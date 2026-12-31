@@ -3562,7 +3562,7 @@ the version the client says it is, when it says one."
 
 (-> test-world-channel-queue-editing () null)
 (defun test-world-channel-queue-editing ()
-  "Test that each edit survives cycling and keeps its place in the queue."
+  "Test that a merged steering edit and each queued edit survive cycling without loss or duplication."
   (world-server-tests--call
    (lambda (server configuration root)
      (declare (ignore configuration))
@@ -3587,8 +3587,14 @@ the version the client says it is, when it says one."
                      (dolist (text '("one" "(values 2)" "three"))
                        (terminal-ui-set-input ui text)
                        (terminal-ui-dispatch-event ui view ':complete))
-                     (channel-subscription-submit view "steer" :steer-p t)
-                     (terminal-ui-dispatch-event ui view ':complete)
+                     (let ((queued (entries)))
+                       (dolist (text '("first steer" "second steer"))
+                         (channel-subscription-submit view text :steer-p t))
+                       (terminal-ui-dispatch-event ui view ':complete)
+                       (test-assert (equal queued (entries))
+                                    "Only the follow-ups are pending while the steering draft is open.")
+                       (terminal-ui-set-input ui (format nil "edited ~A" (line-editor-text (terminal-ui-editor ui))))
+                       (terminal-ui-dispatch-event ui view ':complete-previous))
                      (loop repeat 3
                            for text = (line-editor-text (terminal-ui-editor ui))
                            do (terminal-ui-set-input ui (format nil "edited ~A" text))
@@ -3598,8 +3604,9 @@ the version the client says it is, when it says one."
                        (terminal-ui-dispatch-event ui view ':complete)
                        (let ((texts (mapcar (lambda (entry) (getf entry :text)) (entries))))
                          (test-assert (and (equal "" (line-editor-text (terminal-ui-editor ui)))
-                                           (equal texts '("edited one" "edited (values 2)" "edited three" "later" "steer")))
-                                      (format nil "After editing each follow-up once, the pending inputs are ~S." texts)))
+                                           (equal texts (list "edited one" "edited (values 2)" "edited three" "later"
+                                                              (format nil "edited first steer~%~%second steer"))))
+                                      (format nil "After editing the pending inputs once, the queue contains ~S." texts)))
                        (test-assert
                         (handler-case
                             (progn (channel-subscription-call view ':submit :text "duplicate" :source source) nil)

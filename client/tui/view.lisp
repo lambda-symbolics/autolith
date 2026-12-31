@@ -1263,34 +1263,45 @@ REQUESTS replaces the initial requests for mentions and paths."
 
 (-> channel-view--recall (channel-view &key (:draft (or null string user-message-input))) boolean)
 (defun channel-view--recall (view &key draft)
-  "Requeue DRAFT before withdrawing the preceding follow-up. Wrap to the newest entry if needed."
+  "Withdraw waiting steers together or edit a follow-up. Submit DRAFT before cycling to another follow-up."
   (let* ((connection-id (channel-view--physical-id view))
          (retained      (channel-view-recalled-input view))
          (earlier       (getf retained :earlier-ids)))
-    (flet ((queued-ids ()
-             "Fetch the IDs of the queued entries from the route in FIFO order."
-             (let ((pending (getf (channel-view--physical-call view ':state :connection-id connection-id) :queue)))
-               (loop for entry in (getf pending :entries)
-                     when (eq (getf entry :status) ':queued)
-                       collect (getf entry :submission-id)))))
-      (let ((ids (queued-ids)))
+    (flet ((entries ()
+             "Fetch editable entries on the same connection as the withdrawal."
+             (let ((state (channel-view--physical-call view ':state :connection-id connection-id)))
+               (getf (getf state :queue) :entries)))
+
+           (ids-for (lane entries)
+             "Return the submission IDs in LANE in FIFO order."
+             (loop for entry in entries
+                   when (eq (getf entry :status) lane) collect (getf entry :submission-id)))
+
+           (withdraw (target &optional before)
+             "Put the draft for TARGET in the composer after a successful withdrawal."
+             (channel-view--show-recalled
+              view (list* :connection-id connection-id :earlier-ids before
+                          (channel-view--physical-call
+                           view ':cancel-input :connection-id connection-id
+                                               :fields        (list :submission-id target :return-draft-p t))))
+             t))
+      (let* ((pending  (entries))
+             (steering (unless draft (ids-for ':steering pending)))
+             (ids      (ids-for ':queued pending)))
+        (when steering
+          (return-from channel-view--recall (withdraw steering)))
         (when (and ids draft (or (getf retained :uploads) (non-empty-string-p (user-message-input-text draft))
                                  (user-message-input-image-pathnames draft)))
-          (channel-view--submit view draft :retained retained)
+          (channel-view--submit view draft :retained retained :steer-p (consp (getf retained :submission-id)))
           (channel-view--finish-draft view)
           (terminal-ui-set-input (channel-view-ui view) "")
-          (setf ids (queued-ids)))
+          (setf ids (ids-for ':queued (entries))))
         (when ids
           (let* ((previous (when earlier (find-if (lambda (id) (gethash id earlier)) ids :from-end t)))
                  (id       (or previous (first (last ids))))
                  (before   (make-hash-table :test #'equal)))
             (loop for other in ids until (equal other id) do (setf (gethash other before) t))
-            (channel-view--show-recalled
-             view (list* :connection-id connection-id :earlier-ids before
-                         (channel-view--physical-call
-                          view ':cancel-input :connection-id connection-id
-                                              :fields        (list :submission-id id :return-draft-p t))))
-            t))))))
+            (withdraw id before)))))))
 
 (-> channel-view--interrupt-turn (channel-view) boolean)
 (defun channel-view--interrupt-turn (view)

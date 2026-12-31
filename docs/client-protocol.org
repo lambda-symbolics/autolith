@@ -482,6 +482,14 @@ and =:uploads= for local editing. The result contains =:submission-id= and
 has started or moved, expect =:conflict=. If durable delivery is still
 pending, expect =:busy=.
 
+To edit all your waiting steers as one draft, send =:cancel-input= with
+=:return-draft-p t= and set =:submission-id= to the nonempty list of all
+=:steering= IDs from =:entries= in order. Use a list even for one steer.
+The reply contains the same ID list, the text joined with a blank line
+between messages and the uploads in submission order. The server withdraws
+all entries together. If the list no longer matches your waiting steers,
+read =:state= again. A failed withdrawal removes none of the entries.
+
 A queued draft can also include =:source (:queue ID)=, where =ID= is the
 withdrawn submission ID. Send this value unchanged in =:submit= on the
 same subscription to restore the position among pending inputs. Only the

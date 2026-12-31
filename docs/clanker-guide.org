@@ -301,8 +301,15 @@ For example, you can inspect the workspace directly:
 - Press Tab to complete a command, option, path, or =@= mention. If you complete
   a mention, press Tab again to cycle through candidates. Use Shift-Tab to
   cycle backward.
-- If there is nothing to complete, Tab submits the prompt or queues it during
-  a turn. Finish an open Lisp form before submitting it.
+- If there is nothing to complete, press Tab to submit the prompt or queue it
+  during a turn. Finish an open Lisp form before you submit it.
+- During a turn, press Tab in an empty composer to withdraw all your waiting
+  steering messages as one draft. The messages appear in submission order
+  with a blank line between them. Press Enter to steer with the edit or Tab
+  to queue it as a follow-up.
+- If you have no waiting steers, press Tab in an empty composer to edit your
+  newest queued follow-up. Press Shift-Tab to submit the current edit and
+  move back through the follow-ups. Each follow-up keeps its place in the queue.
 
 Press Ctrl-X to edit the draft in an external editor. Set =VISUAL= or =EDITOR=
 in the environment of the TUI process. Autolith uses the first nonempty value,

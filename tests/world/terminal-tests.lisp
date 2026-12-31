@@ -645,8 +645,7 @@
                            (:state
                             '(:queue (:queued 2 :steering 1
                                               :active-submission-id "active"
-                                              :entries              ((:submission-id "steer" :status :steering :text "change course")
-                                                                     (:submission-id "next" :status :queued :text "second")))))
+                                              :entries              ((:submission-id "next" :status :queued :text "second")))))
                            (:cancel-input
                             (test-assert (and (equal (getf fields :submission-id) "next") (getf fields :return-draft-p))
                                          "Recall requests the queued draft from the fresh route state.")

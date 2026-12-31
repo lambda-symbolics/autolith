@@ -167,7 +167,8 @@ Test that aggregate counts include other scopes and exclude internal operation w
            (deque-pop-front (application-input-controller-work-items controller)))
      (dolist (case '(("other-owner" "foreign" nil)
                      ("queue-owner" "owned-steer" t)
-                     ("other-owner" "foreign-steer" t)))
+                     ("other-owner" "foreign-steer" t)
+                     ("queue-owner" "later-steer" t)))
        (destructuring-bind (scope identifier steer-p) case
          (let ((input (user-message-input-create :text        identifier
                                                   :submission (list :id identifier :client scope
@@ -181,9 +182,9 @@ Test that aggregate counts include other scopes and exclude internal operation w
      (deque-push-back (application-input-controller-work-items controller) (list ':operation-request nil))
      (test-assert (equal (with-lock-held ((application-input-controller-lock controller))
                            (application-input-controller--pending-input-counts-locked controller))
-                         '(:queued 4 :steering 2 :applying 0))
+                         '(:queued 4 :steering 3 :applying 0))
                   "The controller counts internal operations as queued work.")
-     (dolist (case '(("queue-owner" nil "target" ("competitor" "survivor" "owned-steer"))
+     (dolist (case '(("queue-owner" nil "target" ("competitor" "survivor" "owned-steer" "later-steer"))
                      ("other-owner" nil nil ("foreign" "foreign-steer"))
                      ("queue-owner" t nil nil) (nil nil nil nil)))
        (destructuring-bind (scope watches-p expected entries) case
@@ -193,10 +194,28 @@ Test that aggregate counts include other scopes and exclude internal operation w
                 (pending (application-client-pending-input application :recall-route route)))
            (test-assert (equal (getf pending :active-submission-id) expected)
                         "The active submission identity is available to the writable owner scope.")
-           (test-assert (equal (loop for key in '(:queued :steering :applying) collect (getf pending key)) '(3 2 0))
+           (test-assert (equal (loop for key in '(:queued :steering :applying) collect (getf pending key)) '(3 3 0))
                         "The aggregate counts include editable submissions from both scopes without internal operations.")
            (test-assert (equal (mapcar (lambda (entry) (getf entry :text)) (getf pending :entries)) entries)
                         "Owned editable entries are in FIFO order."))))
+     (flet ((recall (ids)
+              "Withdraw the steering messages identified by IDS as a draft."
+              (application-client-cancel-input application (list :submission-id ids :return-draft-p t) nil)))
+       (dolist (case '((:conflict ("owned-steer"))
+                       (:conflict ("owned-steer" "competitor"))
+                       (:not-found ("owned-steer" "foreign-steer"))))
+         (test-assert (eq (first case) (client-operation-tests--error-code (lambda () (recall (second case)))))
+                      "An incomplete or mixed steering list cannot withdraw any input."))
+       (let ((generation (application-input-controller-publication-generation controller))
+             (hub        (application-client-hub application))
+             (steering   (application-input-controller-steering-items controller)))
+         (recall '("owned-steer" "later-steer"))
+         (test-assert (and (= (1+ generation) (application-input-controller-publication-generation controller))
+                           (= 1 (deque-count steering))
+                           (equal "foreign-steer" (agent-steering-input-identifier (deque-ref steering 0)))
+                           (not (gethash "owned-steer" (client-hub-submissions hub)))
+                           (not (gethash "later-steer" (client-hub-submissions hub))))
+                      "One publication settles both owned steers and leaves the foreign steer pending.")))
      (remhash "target" (client-hub-submissions (application-client-hub application)))
      (test-assert (null (getf (application-client-pending-input application :recall-route *application-client-route*)
                               :active-submission-id))
@@ -246,7 +265,7 @@ Test that aggregate counts include other scopes and exclude internal operation w
                                (with-lock-held ((application-input-controller-lock controller))
                                  (multiple-value-list
                                   (application-client--commit-queue-removal
-                                   controller (application-client--queued-submission controller "competitor"))))))
+                                   controller (list (application-client--queued-submission controller "competitor")))))))
                        (funcall settle target "competitor" ':cancelled))))
              (list 'application-client-note-pending-input
                    (lambda (&rest arguments)

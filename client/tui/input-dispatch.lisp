@@ -11,7 +11,7 @@
   (:documentation "Return true while the session behind PORT runs a work item."))
 
 (defgeneric input-port-follow-up-editing-p (port)
-  (:documentation "Return true while a queued follow-up of PORT's session sits in the composer for editing."))
+  (:documentation "Return true while the composer holds recalled steering messages or a queued follow-up."))
 
 (defgeneric input-port-apply (port action &optional payload)
   (:documentation "Have the session behind PORT act on input ACTION and return true when it took it.
@@ -20,8 +20,8 @@ ACTION is one of
   :SUBMIT and :QUEUE, with the draft as PAYLOAD,
   :COMMAND, with command text as PAYLOAD, and :DETACH,
   :ESCAPE, which cancels a running turn and is refused when none runs,
-  :EDIT-QUEUE, :CYCLE-QUEUE with the current draft, and :CLEARED,
-  which move a queued follow-up between the queue and the composer,
+  :EDIT-QUEUE to recall pending input, :CYCLE-QUEUE to submit the current
+  draft and recall another follow-up, :CLEARED to discard the draft,
   and :END-OF-INPUT, which ends the session."))
 
 (defgeneric input-port-complete-type (port text)

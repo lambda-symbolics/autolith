@@ -377,28 +377,33 @@ pending Lisp execution for IDENTIFIER."
 
 (-> application-client--commit-queue-removal
     (application-input-controller list) (values (integer 1) list))
-(defun application-client--commit-queue-removal (controller entry)
-  "Remove ENTRY and return the committed generation and detached notification.
-Persist the removal unless ENTRY is being applied. Restore the queue on failure."
+(defun application-client--commit-queue-removal (controller entries)
+  "Remove FIFO ENTRIES from one lane and return the committed generation and notification.
+Persist the removal unless the lane is applying. Restore the queue on failure."
   (let ((prefix       (application-input-controller-steering-promotion-prefix-count controller))
         (snapshot     (application-input-controller-pending-snapshot-identifier controller))
         (captures     (application-input-controller-vault-capture-identifiers controller))
         (generation   (application-input-controller--next-publication-generation-locked controller))
         (notification nil)
+        (removed      nil)
         (committed-p  nil))
     ;; The caller holds the publication and controller locks through removal and persistence.
-    (application-client--remove-queued controller entry)
     (unwind-protect
          (progn
+           ;; Remove from the back so each index is valid again during rollback from the front.
+           (dolist (entry (reverse entries))
+             (application-client--remove-queued controller entry)
+             (push entry removed))
            (setf notification (application-input-controller--capture-counts-locked controller))
-           (unless (or (eq (getf entry :lane) ':applying)
+           (unless (or (eq (getf (first entries) :lane) ':applying)
                        (application-client--persist-queue-locked controller :generation generation))
              (world-mux-reject ':busy "Pending input cannot be saved in this channel."))
            (setf committed-p t)
            (sb-thread:condition-broadcast (application-input-controller-condition-variable controller))
            (values generation notification))
       (unless committed-p
-        (deque-insert (getf entry :queue) (getf entry :index) (getf entry :item))
+        (dolist (entry removed)
+          (deque-insert (getf entry :queue) (getf entry :index) (getf entry :item)))
         (setf (application-input-controller-steering-promotion-prefix-count controller) prefix
               (application-input-controller-pending-snapshot-identifier controller)     snapshot
               (application-input-controller-vault-capture-identifiers controller)       captures)
@@ -413,16 +418,6 @@ Persist the removal unless ENTRY is being applied. Restore the queue on failure.
         when (and (equal scope (getf metadata :scope))
                   (if id (equal id identifier) (equal operation-id (getf metadata :operation-id))))
           return identifier))
-
-(-> application-client--owned-submission (application &key (:id (option string)) (:operation-id (option string)))
-    (option string))
-(defun application-client--owned-submission (application &key id operation-id)
-  "Resolve an unsettled submission belonging to this authenticated operation scope."
-  (let ((hub   (application-client-hub application))
-        (scope (application-client--route-scope *application-client-route*)))
-    (when scope
-      (with-lock-held ((client-hub-lock hub))
-        (application-client--owned-submission-locked hub scope :id id :operation-id operation-id)))))
 
 (-> application-client--cancel-target
     (application &key (:id (option string)) (:operation-id (option string)) (:ledger (option world-operation-ledger)))
@@ -567,7 +562,7 @@ Include RESULT if supplied and encodable, or a public result delivery error."
         (unless active
           (when-let ((entry (application-client--queued-submission controller identifier)))
             (multiple-value-setq (generation notification)
-              (application-client--commit-queue-removal controller entry))
+              (application-client--commit-queue-removal controller (list entry)))
             (setf removed-p t
                   native (application-input-controller--native-work (getf entry :item))))
           (setf delivery-p (application-client--request-delivery-cancellation
@@ -638,61 +633,91 @@ Include RESULT if supplied and encodable, or a public result delivery error."
             (cons (cons identifier position) (when previous (list previous))))))
   nil)
 
+(-> application-client--steering-entries-locked (application-input-controller client-hub string) list)
+(defun application-client--steering-entries-locked (controller hub scope)
+  "Return editable steering entries for SCOPE in FIFO order. Hold the controller and hub locks."
+  (let ((queue (application-input-controller-steering-items controller)))
+    (loop for index below (deque-count queue)
+          for item = (deque-ref queue index)
+          for work = (application-input-controller--steering-work item)
+          for id = (getf (application-input-controller--work-submission work) :id)
+          when (and id (input-work-editable-p work)
+                    (equal scope (getf (gethash id (client-hub-submissions hub)) :scope)))
+            collect (list :queue queue :lane ':steering :index index :item item :input (second work) :submission-id id))))
+
+(-> application-client--recall-entries-locked (application-input-controller list &key (:steering-p boolean)) list)
+(defun application-client--recall-entries-locked (controller identifiers &key steering-p)
+  "Resolve one pending input or the complete steering list under the controller lock."
+  (let ((hub   (application-client-hub (application-input-controller-application controller)))
+        (scope (unless (world-mux-route-watches-p *application-client-route*)
+                 (application-client--route-scope *application-client-route*))))
+    (with-lock-held ((client-hub-lock hub))
+      (dolist (id identifiers)
+        (let ((metadata (gethash id (client-hub-submissions hub))))
+          (unless (and scope (equal scope (getf metadata :scope)))
+            (world-mux-reject ':not-found "No pending work matches the requested input."))
+          (when (eq (getf metadata :delivery-status) ':pending-delivery)
+            (world-mux-reject ':busy "The outbox has not delivered this input yet."))))
+      (if steering-p
+          (let ((entries (application-client--steering-entries-locked controller hub scope)))
+            (unless (equal identifiers (mapcar (lambda (entry) (getf entry :submission-id)) entries))
+              (world-mux-reject ':conflict "The pending steering messages have changed."))
+            entries)
+          (list (or (application-client--queued-submission controller (first identifiers) :recall-p t)
+                    (world-mux-reject ':conflict "The submission is no longer recallable.")))))))
+
 (-> application-client-cancel-input (application list t &key (:request-id (option (integer 1 #xffffffffffffffff)))) list)
 (defun application-client-cancel-input (application fields upload-store &key request-id)
-  "Cancel one queued submission after validating the optional draft reply.
+  "Cancel one pending input or withdraw all waiting steers as a single draft.
 Use the largest request ID if REQUEST-ID is absent."
   (application-client--check-fields fields '(:submission-id :operation-id :return-draft-p))
-  (let* ((identifier (getf fields :submission-id))
-         (draft-p    (getf fields :return-draft-p))
-         (controller (application-client--controller application))
-         (channel-id (world-mux-route-channel-id *application-client-route*)))
-    (unless (and (non-empty-string-p identifier) (typep draft-p 'boolean))
-      (world-mux-reject ':invalid-arguments "Expected a submission ID and a boolean draft option."))
-    (unless (application-client--owned-submission application :id identifier)
-      (world-mux-reject ':not-found "No pending work matches the requested input."))
-    (let* ((entry        (with-lock-held ((application-input-controller-lock controller))
-                           (application-client--queued-submission controller identifier :recall-p t)))
-           (input        (getf entry :input))
+  (let* ((target      (getf fields :submission-id))
+         (steering-p  (consp target))
+         (identifiers (if steering-p target (list target)))
+         (draft-p     (getf fields :return-draft-p))
+         (controller  (application-client--controller application))
+         (channel-id  (world-mux-route-channel-id *application-client-route*)))
+    (unless (and (typep draft-p 'boolean) (or (not steering-p) draft-p)
+                 (proper-list-p identifiers) (every #'non-empty-string-p identifiers))
+      (world-mux-reject ':invalid-arguments "Supply one submission ID or a list of steering IDs for draft recall."))
+    (let* ((entries      (with-lock-held ((application-input-controller-lock controller))
+                           (application-client--recall-entries-locked controller identifiers :steering-p steering-p)))
            (uploads      nil)
-           (reply        nil)
+           (reply        (list :submission-id target :status ':cancelled))
            (removed-p    nil)
            (generation   nil)
            (notification nil))
-      (unless entry
-        (when (application-client--delivery-pending-p application identifier)
-          (world-mux-reject ':busy "The outbox has not delivered this input yet."))
-        (world-mux-reject ':conflict "The submission is no longer recallable."))
       (unwind-protect
            (progn
-             (setf reply (list :submission-id identifier :status ':cancelled))
              (when draft-p
-               (when (eq (getf entry :lane) ':queued)
-                 (setf (getf reply :source) (list ':queue identifier)))
-               (when-let ((paths (user-message-input-image-pathnames input)))
+               (when (eq (getf (first entries) :lane) ':queued)
+                 (setf (getf reply :source) (list ':queue target)))
+               (let* ((inputs (mapcar (lambda (entry) (getf entry :input)) entries))
+                      (paths  (loop for input in inputs append (user-message-input-image-pathnames input))))
                  (setf uploads (application-client-upload-reinstate-pathnames
-                                upload-store channel-id paths :configuration (application-configuration application))))
-               (setf (getf reply :text)    (user-message-input-text input)
-                     (getf reply :uploads) uploads))
+                                upload-store channel-id paths :configuration (application-configuration application))
+                       (getf reply :text)    (format nil "~{~A~^~%~%~}" (mapcar #'user-message-input-text inputs))
+                       (getf reply :uploads) uploads)))
              (handler-case
                  (world-frame-size (list :reply :id (or request-id #xffffffffffffffff) :result reply))
                (world-frame-error ()
                  (world-mux-reject ':frame-limit "The withdrawn draft exceeds the frame limits.")))
-             ;; Hold both locks through the check and removal of the queued entry.
+             ;; The model takes waiting steers under the same controller lock.
              (with-lock-held ((application-input-controller-publication-lock controller))
                (with-lock-held ((application-input-controller-lock controller))
-                 (let ((current (application-client--queued-submission controller identifier :recall-p t)))
-                   (unless (and current (eq (getf current :item) (getf entry :item)))
+                 (let ((current (application-client--recall-entries-locked controller identifiers :steering-p steering-p)))
+                   (unless (every (lambda (now then) (eq (getf now :item) (getf then :item))) current entries)
                      (world-mux-reject ':conflict "The input moved while it was being recalled."))
                    (let ((position (when (getf reply :source)
                                      (application-input-controller--recall-position-locked
-                                      controller (getf current :index)))))
+                                      controller (getf (first current) :index)))))
                      (multiple-value-setq (generation notification)
                        (application-client--commit-queue-removal controller current))
                      (setf removed-p t)
                      (when position
-                       (application-client--remember-position (application-client-hub application) identifier position))))))
-             (application-client--settle-submission application identifier ':cancelled)
+                       (application-client--remember-position (application-client-hub application) target position))))))
+             (dolist (id identifiers)
+               (application-client--settle-submission application id ':cancelled))
              (handler-case (application-input-controller--publish-counts
                             controller :generation generation :notification notification)
                (error ()
