@@ -664,7 +664,8 @@ new retained history here; admission replaces temporary context when encoding."
           (handler-case
               (setf contributions
                     (append contributions
-                            (context/normalize-result (funcall function request) identifier source)))
+                            (context/normalize-result (funcall function request) identifier
+                                                      (registration-source-layer source))))
             (error (condition)
               (push (cons identifier (bounded-string (format nil "~A" condition) :limit 500))
                     failures))))))

@@ -297,6 +297,18 @@
               "/context renders useful payload-free contribution metadata"))
            (setf *context-contributors* nil)
            (register-context-contributor
+            "plugin-advice"
+            'context-tests/conversation-advice
+            :source (plugin-registration-source "context-test-plugin"))
+           (let ((delivery (context-resolve-request configuration conversation #())))
+             (test-assert
+              (and (null (context-delivery-failures delivery))
+                   (equal '(:plugin)
+                          (mapcar #'context-contribution-source
+                                  (context-delivery-contributions delivery))))
+              "a contributor that a plugin registers delivers its context"))
+           (setf *context-contributors* nil)
+           (register-context-contributor
             "conversation-advice"
             'context-tests/conversation-advice)
            (let ((other-conversation
