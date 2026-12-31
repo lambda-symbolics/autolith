@@ -406,7 +406,7 @@ is unavailable. Without a URI, the result's tail is discarded.")
   "Return a successful tool result with up to LIMIT characters of CONTENT and optional native data."
   (let* ((blocks (tool-result--normalize-content-blocks content-blocks))
          (bounded-content
-           (bounded-string content :limit limit
+           (bounded-string content :limit         limit
                            :overflow-uri-function *tool-result-overflow-function*))
          (native-copy
            (when (and native-present-p (null blocks)
