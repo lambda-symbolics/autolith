@@ -65,7 +65,7 @@ Words compare exactly. Only whitespace separates them, even across deltas."
 
 ;;;; -- Chat Recovery --
 
-(define-condition reasoning-repeat-error (provider-error) ()
+(define-condition reasoning-repeat-error (cl-llm-provider-api:provider-repetition-error) ()
   (:documentation "The current generation repeated a long reasoning span six times."))
 
 (defparameter *reasoning-repeat-projection* nil
@@ -94,7 +94,7 @@ Words compare exactly. Only whitespace separates them, even across deltas."
 (defun reasoning-repeat-stream (conversation stream-turn request-number &key retry-instruction)
   "Call STREAM-TURN with a fresh reasoning detector per Chat attempt.
 Report matches in CONVERSATION under REQUEST-NUMBER. Call RETRY-INSTRUCTION
-once if an interrupted generation needs a new request."
+once when the provider or the local detector interrupts a looping generation."
   (let ((request  nil)
         (delivery nil)
         (detector nil)
@@ -146,7 +146,9 @@ once if an interrupted generation needs a new request."
                  (flush-detector))))
       (let ((*reasoning-repeat-projection* #'project))
         (handler-case (generate)
-          (reasoning-repeat-error ()
+          (cl-llm-provider-api:provider-repetition-error (condition)
+            (unless (and request retry-instruction)
+              (error condition))
             ;; Leave the retry outside the handler. A second loop must escape.
             (incf request-number)
             (setf retry-p t

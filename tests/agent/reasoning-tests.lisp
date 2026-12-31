@@ -51,19 +51,21 @@
         (fiveam:is (= 1 (length (conversation-input-items conversation)))))))
   nil)
 
-(-> reasoning-test-response (integer string) stream)
+(-> reasoning-test-response ((or integer (eql :repetition)) string) stream)
 (defun reasoning-test-response (copies answer)
-  "Return a Chat stream with COPIES of one reasoning span followed by ANSWER."
+  "Return a Chat stream with COPIES of a reasoning span or a provider repetition stop."
   (make-string-input-stream
-   (format nil "data: {\"id\":\"attempt\",\"choices\":[{\"index\":0,\"delta\":{\"reasoning_content\":~A}}]}~%~%data: {\"id\":\"attempt\",\"choices\":[{\"index\":0,\"delta\":{\"content\":~A},\"finish_reason\":\"stop\"}]}~%~%data: [DONE]~%~%"
-           (json-encode (reasoning-test-span 96 copies)) (json-encode answer))))
+   (if (eq copies ':repetition)
+       (format nil "data: {\"choices\":[{\"delta\":{\"content\":\"partial\"},\"finish_reason\":\"stop\",\"stop_reason\":\"repetition_detected\"}]}~%~%data: [DONE]~%~%")
+       (format nil "data: {\"id\":\"attempt\",\"choices\":[{\"index\":0,\"delta\":{\"reasoning_content\":~A}}]}~%~%data: {\"id\":\"attempt\",\"choices\":[{\"index\":0,\"delta\":{\"content\":~A},\"finish_reason\":\"stop\"}]}~%~%data: [DONE]~%~%"
+               (json-encode (reasoning-test-span 96 copies)) (json-encode answer)))))
 
 (-> test-agent-reasoning-recovery () null)
 (defun test-agent-reasoning-recovery ()
   "Test that Chat recovery changes only the tail and stops after one retry."
   (with-test-configuration (configuration)
     (with-test-environment (("AUTOLITH_TEST_CHAT_KEY" "fixture"))
-      (dolist (scenario '((nil 6) (t 3) (t 6 3) (t 6 6)))
+      (dolist (scenario '((nil 6) (t 3) (t 6 3) (t 6 6) (nil :repetition 3) (nil :repetition :repetition)))
         (let* ((*reasoning-repeat-interrupt-p* (first scenario))
                (copies                         (rest scenario))
                (requests                       nil)
@@ -85,20 +87,26 @@
             (test-call-with-function-replacements
              (list (list 'provider--open-response-stream #'respond))
              (lambda ()
-               (if (eql (third scenario) 6)
-                   (fiveam:signals reasoning-repeat-error (run-turn))
-                   (fiveam:is (equal (reasoning-test-span 96 6)
-                                     (provider-result-assistant-text (run-turn))))))))
+               (case (third scenario)
+                 (6
+                  (fiveam:signals reasoning-repeat-error (run-turn)))
+                 (:repetition
+                  (fiveam:is (equal "reasoning_repeat"
+                                    (handler-case (run-turn)
+                                      (provider-error (condition) (provider-error-code condition))))))
+                 (otherwise
+                  (fiveam:is (equal (reasoning-test-span 96 6)
+                                    (provider-result-assistant-text (run-turn)))))))))
           (fiveam:is (null copies))
           (let ((records (test-conversation-records (conversation-pathname conversation))))
             (fiveam:is
              (equal (loop for count in (rest scenario) for number from 1
-                          append (if (= count 6) (list number number) (list number)))
+                          when (integerp count) append (if (= count 6) (list number number) (list number)))
                     (loop for record in records when (eq (first record) ':provider)
                           append (let ((data (getf (rest record) :metadata)))
                                    (when (getf data :reasoning-copies)
                                      (list (getf data :request-number)))))))
-            (when (eql (third scenario) 6)
+            (when (member (third scenario) '(6 :repetition))
               (fiveam:is (= 1 (length (conversation-input-items conversation))))
               (fiveam:is (equal '(1 2)
                                 (loop for record in records when (eq (first record) ':provider)
