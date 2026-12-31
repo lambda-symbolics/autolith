@@ -84,7 +84,7 @@ Unknown fields are ignored."
          (owner         (getf record :completion-owner-conversation))
          (viewer        (conversation-identifier (agent-conversation agent)))
          (identifier    (getf record :execution-id))
-         (terminal      (and terminal-path (probe-file terminal-path)
+         (terminal      (and (null state) terminal-path (probe-file terminal-path)
                              (handler-case (task-continuity--read terminal-path)
                                (task-continuity-error () nil)
                                (sexp-store:store-error () nil))))

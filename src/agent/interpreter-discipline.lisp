@@ -25,9 +25,9 @@
                          :source command :commands (komissar:parse-shell-command command)))
                 (komissar:shell-parse-error () nil)))))))
 
-(-> interpreter-discipline--turn-history (conversation) list)
-(defun interpreter-discipline--turn-history (conversation)
-  "Return timestamped tool and parsed shell history in current-turn order."
+(-> interpreter-discipline--read-history (conversation) list)
+(defun interpreter-discipline--read-history (conversation)
+  "Rebuild the turn from durable records when the transcript tail has a gap."
   (let ((history nil))
     (block turn
       (conversation-map-records-reverse
@@ -42,6 +42,40 @@
                                       item (getf fields :time))))
                (push entry history)))))))
     history))
+
+(-> interpreter-discipline--turn-history (conversation) list)
+(defun interpreter-discipline--turn-history (conversation)
+  "Extend the last inspected turn from the contiguous in-memory transcript suffix."
+  (let (through history records complete-p)
+    (with-recursive-lock-held ((conversation-append-lock conversation))
+      (let* ((tail   (conversation-transcript-tail conversation))
+             (cached (conversation-discipline-history conversation)))
+        (setf through (1- (conversation-next-sequence conversation)))
+        (loop with expected = through
+              for index downfrom (1- (deque-count tail)) to 0
+              for record = (first (deque-ref tail index))
+              while (and (> expected (or (first cached) 0))
+                         (= expected (getf (rest record) :seq)))
+              do (when (conversation-replay--user-turn-record-p record)
+                   (setf complete-p t)
+                   (return))
+                 (when (eq (first record) ':provider-item)
+                   (push record records))
+                 (decf expected)
+              finally (when (= expected (or (first cached) 0))
+                        (setf complete-p t history (rest cached))))))
+    ;; Parse requests and read any missing segment outside the append lock.
+    (if complete-p
+        (dolist (record records)
+          (let* ((fields (rest record))
+                 (item   (json-decode (getf fields :wire-json))))
+            (dolist (entry (interpreter-discipline--history-entries item (getf fields :time)))
+              (push entry history))))
+        (setf history (nreverse (interpreter-discipline--read-history conversation))))
+    (with-recursive-lock-held ((conversation-append-lock conversation))
+      (when (= through (1- (conversation-next-sequence conversation)))
+        (setf (conversation-discipline-history conversation) (cons through history))))
+    (reverse history)))
 
 (-> interpreter-discipline-context (request-context) list)
 (defun interpreter-discipline-context (request)
