@@ -701,6 +701,7 @@
  test-world-native-fresh-channel-rename
  test-world-channel-command-admission test-world-user-operation
  test-world-channel-interrupt-turn
+ test-world-channel-queue-editing
  test-world-server-resume-order test-world-server-open-latest-touched
  test-world-server-startup-inbox
  test-world-server-open-passes-damage

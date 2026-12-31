@@ -3560,6 +3560,68 @@ the version the client says it is, when it says one."
               (test-input-controller-finish-external-work controller))))))))
   nil)
 
+(-> test-world-channel-queue-editing () null)
+(defun test-world-channel-queue-editing ()
+  "Test that Tab recalls the newest follow-up and Shift-Tab cycles backward without changing FIFO order."
+  (world-server-tests--call
+   (lambda (server configuration root)
+     (declare (ignore configuration))
+     (let* ((directory   (world-tests--workspace root "queue-editing"))
+            (channel     (getf (world-server-open server (list :directory directory)) :channel-id))
+            (application (world-host-application (world-server--find-host server channel)))
+            (controller  (application-input-controller application)))
+       (world-server-tests--call-with-mux
+        server
+        (lambda (connection)
+          (let* ((terminal (make-instance 'queued-recording-terminal :rows 24 :columns 80))
+                 (screen   (world-terminal-screen-create :terminal terminal))
+                 (view     (channel-view-create connection channel screen))
+                 (ui       (channel-view-ui view)))
+            (labels ((entries ()
+                       "Read the current queue on the writable subscription."
+                       (getf (getf (channel-subscription-call view ':state) :queue) :entries))
+
+                     (press (event draft queued)
+                       "Dispatch EVENT and check both the composer and the delivery order."
+                       (terminal-ui-dispatch-event ui view event)
+                       (let ((text  (line-editor-text (terminal-ui-editor ui)))
+                             (texts (mapcar (lambda (entry) (getf entry :text)) (entries))))
+                         (test-assert (and (equal draft text) (equal (append queued '("steer")) texts))
+                                      (format nil "After ~S the draft is ~S and the pending inputs are ~S." event text texts)))))
+              (assert (test-input-controller-begin-external-work controller))
+              (unwind-protect
+                   (progn
+                     (channel-subscription-attach view)
+                     (dolist (text '("oldest" "(values 2)" "newest"))
+                       (terminal-ui-set-input ui text)
+                       (terminal-ui-dispatch-event ui view ':complete))
+                     (channel-subscription-submit view "steer" :steer-p t)
+                     (press ':complete "newest" '("oldest" "(values 2)"))
+                     (terminal-ui-set-input ui "edited")
+                     (press ':complete-previous "(values 2)" '("oldest" "edited"))
+                     (press ':complete-previous "oldest" '("(values 2)" "edited"))
+                     (press ':complete-previous "edited" '("oldest" "(values 2)"))
+                     (press ':complete-previous "(values 2)" '("oldest" "edited"))
+                     (channel-subscription-submit view "later" :source ':queue)
+                     (press ':complete-previous "oldest" '("(values 2)" "edited" "later"))
+                     (let ((source (getf (channel-view-recalled-input view) :source)))
+                       (terminal-ui-set-input ui "first")
+                       (press ':complete "" '("first" "(values 2)" "edited" "later"))
+                       (test-assert
+                        (handler-case
+                            (progn (channel-subscription-call view ':submit :text "duplicate" :source source) nil)
+                          (world-mux-request-error (condition)
+                            (eq (world-mux-request-error-code condition) ':conflict)))
+                        "A second submission cannot reuse a withdrawn position.")))
+                (when (channel-subscription-route view)
+                  (dolist (entry (entries))
+                    (channel-subscription-call view ':cancel-input :submission-id (getf entry :submission-id))))
+                (channel-subscription-close view)
+                (world-terminal-screen-close screen)
+                (test-input-controller-finish-external-work controller)))))
+        :capabilities '(:approvals :debugger :evaluation)))))
+  nil)
+
 (-> test-world-channel-interrupt-turn () null)
 (defun test-world-channel-interrupt-turn ()
   "Check turn interruption and scoped recall state over native transport."
