@@ -132,10 +132,17 @@ pending Lisp execution for IDENTIFIER."
   (when route
     (world-mux-connection-scope (world-mux-route-connection route))))
 
+(-> application-client--submission-position (application string) (option input-queue-position))
+(defun application-client--submission-position (application identifier)
+  "Return the withdrawn queue position for IDENTIFIER, including during delayed delivery."
+  (let ((hub (application-client-hub application)))
+    (with-lock-held ((client-hub-lock hub))
+      (getf (gethash identifier (client-hub-submissions hub)) :queue-position))))
+
 (-> application-client--with-submission
-    (application function &key (:source keyword) (:delivery-status (option keyword))) list)
-(defun application-client--with-submission (application admit &key (source ':prompt) delivery-status)
-  "Register private correlation before calling ADMIT with a new submission identity."
+    (application function &key (:source keyword) (:delivery-status (option keyword)) (:recall-id (option string))) list)
+(defun application-client--with-submission (application admit &key (source ':prompt) delivery-status recall-id)
+  "Register a new submission before calling ADMIT. Reserve the position of RECALL-ID until admission succeeds."
   (unless (non-empty-string-p *application-interaction-operation-id*)
     (world-mux-reject ':invalid-arguments "An operation identity is required."))
   (let* ((hub          (application-client-hub application))
@@ -148,12 +155,14 @@ pending Lisp execution for IDENTIFIER."
                              :scope           (application-client--route-scope *application-client-route*)
                              :operation-id    operation-id
                              :source          source
+                             :queue-position  nil
                              :receipt         nil
                              :deletion        nil
                              :delivery-status delivery-status
                              :disconnect-p    (and origin (eq origin *application-client-route*))
                              :visible-p       nil
                              :cancel-p        nil))
+         (draft        nil)
          (cancelled-p  nil)
          (accepted-p   nil))
     (with-lock-held ((client-hub-lock hub))
@@ -161,6 +170,12 @@ pending Lisp execution for IDENTIFIER."
         (when (or (client-hub-closed-p hub)
                   (and (not lost-p) (not (member *application-client-route* (client-hub-routes hub)))))
           (world-mux-reject ':busy "The channel route is not admitting work."))
+        (when recall-id
+          (setf draft (assoc recall-id (gethash *application-client-route* (client-hub-recalled-positions hub))
+                             :test #'equal))
+          (unless (rest draft)
+            (world-mux-reject ':conflict "The withdrawn queue position is unavailable on this subscription."))
+          (setf (getf metadata :queue-position) (shiftf (rest draft) nil)))
         (setf cancelled-p (or (and *application-client-submit-ledger* *application-client-submit-handle*
                                    (world-operation-ledger-transfer-submit-cancellation
                                     *application-client-submit-ledger* *application-client-submit-handle*))
@@ -178,6 +193,8 @@ pending Lisp execution for IDENTIFIER."
            (list :operation-id operation-id :submission-id identifier :status status))
       (unless accepted-p
         (with-lock-held ((client-hub-lock hub))
+          (when draft
+            (setf (rest draft) (getf metadata :queue-position)))
           (remhash identifier (client-hub-submissions hub)))))))
 
 (-> application-client--controller (application) application-input-controller)
@@ -192,13 +209,14 @@ pending Lisp execution for IDENTIFIER."
   (application-client--check-fields fields '(:text :uploads :steer-p :source :cancel-on-disconnect-p :operation-id))
   (unless (typep (getf fields :cancel-on-disconnect-p) 'boolean)
     (world-mux-reject ':invalid-arguments ":cancel-on-disconnect-p must be a boolean."))
-  (let ((text    (getf fields :text))
-        (uploads (getf fields :uploads))
-        (steer-p (getf fields :steer-p))
-        (source  (getf fields :source ':unspecified)))
-    (unless (or (not (loop for key in fields by #'cddr thereis (eq key ':source)))
-                (and (eq source ':queue) (not steer-p)))
-      (world-mux-reject ':invalid-arguments "Only non-steering submissions accept :source :queue."))
+  (let* ((text      (getf fields :text))
+         (uploads   (getf fields :uploads))
+         (steer-p   (getf fields :steer-p))
+         (source    (getf fields :source))
+         (recall-id (when (typep source '(cons (eql :queue) (cons non-empty-string null)))
+                      (second source))))
+    (when (and (get-properties fields '(:source)) (or steer-p (not (or (eq source ':queue) recall-id))))
+      (world-mux-reject ':invalid-arguments "Only non-steering submissions accept :queue or (:queue ID) as the source."))
     (unless (and (stringp text) (proper-list-p uploads) (every #'non-empty-string-p uploads)
                  (typep steer-p 'boolean) (or (non-empty-string-p text) uploads))
       (world-mux-reject ':invalid-arguments "A submission requires text or uploaded attachments."))
@@ -208,7 +226,8 @@ pending Lisp execution for IDENTIFIER."
       (when uploads
         (world-mux-reject ':invalid-arguments "Lisp input does not accept uploads."))
       (return-from application-client-submit
-        (application-client--admit-source application text :provenance (if (eq source ':queue) ':queue ':prompt))))
+        (application-client--admit-source application text :provenance (if source ':queue ':prompt)
+                                                           :recall-id  recall-id)))
     (let ((controller (application-client--controller application)))
       (unless (application-input-controller--prompt-storage-ready-p controller)
         (world-mux-reject ':busy "The channel is not ready to accept a prompt."))
@@ -231,16 +250,17 @@ pending Lisp execution for IDENTIFIER."
              nil))
          (with-lock-held ((client-hub-lock (application-client-hub application)))
            (getf metadata :delivery-status)))
+       :recall-id       recall-id
        :source          (cond (steer-p
                                ':steering)
-                              ((eq source ':queue)
+                              (source
                                ':queue)
                               (t
                                ':prompt))
        :delivery-status ':pending-delivery))))
 
-(-> application-client--admit-source (application string &key (:provenance keyword)) list)
-(defun application-client--admit-source (application source &key (provenance ':prompt))
+(-> application-client--admit-source (application string &key (:provenance keyword) (:recall-id (option string))) list)
+(defun application-client--admit-source (application source &key (provenance ':prompt) recall-id)
   "Admit explicit Lisp on the canonical local-input path."
   (let ((controller (application-client--controller application)))
     (application-client--with-submission
@@ -258,6 +278,7 @@ pending Lisp execution for IDENTIFIER."
             ':queued)
            (otherwise
             ':admitted))))
+     :recall-id       recall-id
      :source          provenance
      :delivery-status (when *application-client-submit-handle* ':routing))))
 
@@ -607,6 +628,16 @@ Include RESULT if supplied and encodable, or a public result delivery error."
                   :cause    cause))))))
   nil)
 
+(-> application-client--remember-position (client-hub string input-queue-position) null)
+(defun application-client--remember-position (hub identifier position)
+  "Keep positions for the composer and the draft withdrawn during a cycle on this route."
+  (with-lock-held ((client-hub-lock hub))
+    (let* ((positions (client-hub-recalled-positions hub))
+           (previous  (first (gethash *application-client-route* positions))))
+      (setf (gethash *application-client-route* positions)
+            (cons (cons identifier position) (when previous (list previous))))))
+  nil)
+
 (-> application-client-cancel-input (application list t &key (:request-id (option (integer 1 #xffffffffffffffff)))) list)
 (defun application-client-cancel-input (application fields upload-store &key request-id)
   "Cancel one queued submission after validating the optional draft reply.
@@ -636,6 +667,8 @@ Use the largest request ID if REQUEST-ID is absent."
            (progn
              (setf reply (list :submission-id identifier :status ':cancelled))
              (when draft-p
+               (when (eq (getf entry :lane) ':queued)
+                 (setf (getf reply :source) (list ':queue identifier)))
                (when-let ((paths (user-message-input-image-pathnames input)))
                  (setf uploads (application-client-upload-reinstate-pathnames
                                 upload-store channel-id paths :configuration (application-configuration application))))
@@ -648,12 +681,17 @@ Use the largest request ID if REQUEST-ID is absent."
              ;; Hold both locks through the check and removal of the queued entry.
              (with-lock-held ((application-input-controller-publication-lock controller))
                (with-lock-held ((application-input-controller-lock controller))
-                (let ((current (application-client--queued-submission controller identifier :recall-p t)))
-                  (unless (and current (eq (getf current :item) (getf entry :item)))
-                    (world-mux-reject ':conflict "The input moved while it was being recalled."))
-                  (multiple-value-setq (generation notification)
-                    (application-client--commit-queue-removal controller current))
-                  (setf removed-p t))))
+                 (let ((current (application-client--queued-submission controller identifier :recall-p t)))
+                   (unless (and current (eq (getf current :item) (getf entry :item)))
+                     (world-mux-reject ':conflict "The input moved while it was being recalled."))
+                   (let ((position (when (getf reply :source)
+                                     (application-input-controller--recall-position-locked
+                                      controller (getf current :index)))))
+                     (multiple-value-setq (generation notification)
+                       (application-client--commit-queue-removal controller current))
+                     (setf removed-p t)
+                     (when position
+                       (application-client--remember-position (application-client-hub application) identifier position))))))
              (application-client--settle-submission application identifier ':cancelled)
              (handler-case (application-input-controller--publish-counts
                             controller :generation generation :notification notification)

@@ -5,6 +5,10 @@
 (defparameter *application-turn-cancellation-deliverable-p* nil
   "Whether to deliver turn cancellation. :OWNED-WORK also permits exact cancellation.")
 
+(deftype input-queue-position ()
+  "A flag for the promoted steering prefix paired with a FIFO sequence number."
+  '(cons boolean (integer 1)))
+
 (defclass application-native-work ()
   ((operation
     :initarg       :operation
@@ -78,6 +82,15 @@
     :reader        application-input-controller-work-items
     :type          deque
     :documentation "FIFO message and command work submitted by clients.")
+   (work-positions
+    :initform      (make-hash-table :test #'eq :weakness ':key)
+    :reader        application-input-controller-work-positions
+    :documentation "FIFO positions of work items that preceded or participated in a draft recall.")
+   (last-work-position
+    :initform      0
+    :accessor      application-input-controller-last-work-position
+    :type          (integer 0)
+    :documentation "The last FIFO position assigned under the controller lock.")
    (initial-work-items
     :initarg       :initial-work-items
     :initform      (make-deque)
@@ -901,19 +914,57 @@ Return NIL without scheduling if the main thread is absent, dead, or the current
           nil))))
   nil)
 
+(-> application-input-controller--recall-position-locked (application-input-controller (integer 0)) input-queue-position)
+(defun application-input-controller--recall-position-locked (controller index)
+  "Return the lane and FIFO position of the item at INDEX under the controller lock.
+Number work through INDEX so that later arrivals follow the withdrawn item."
+  (let* ((queue      (application-input-controller-work-items controller))
+         (positions  (application-input-controller-work-positions controller))
+         (prefix     (application-input-controller-steering-promotion-prefix-count controller))
+         (promoted-p (< index prefix)))
+    (loop for i from (if promoted-p 0 prefix) to index
+          for item = (deque-ref queue i)
+          unless (gethash item positions)
+            do (setf (gethash item positions) (incf (application-input-controller-last-work-position controller))))
+    (cons promoted-p (gethash (deque-ref queue index) positions))))
+
+(-> application-input-controller--queue-work-locked (application-input-controller list) null)
+(defun application-input-controller--queue-work-locked (controller work)
+  "Append WORK or restore its recalled position relative to the work still queued."
+  (let* ((queue      (application-input-controller-work-items controller))
+         (submission (application-input-controller--work-submission work))
+         (position   (when (eq (getf submission :source) ':queue)
+                       (application-client--submission-position
+                        (application-input-controller-application controller) (getf submission :id)))))
+    (if position
+        (let* ((positions  (application-input-controller-work-positions controller))
+               (prefix     (application-input-controller-steering-promotion-prefix-count controller))
+               (promoted-p (first position))
+               (end        (if promoted-p prefix (deque-count queue)))
+               (index      (loop for i from (if promoted-p 0 prefix) below end
+                                 for other = (gethash (deque-ref queue i) positions)
+                                 when (or (not other) (> other (rest position))) return i
+                                 finally (return end))))
+          (setf (gethash work positions) (rest position))
+          (deque-insert queue index work)
+          (when promoted-p
+            (incf (application-input-controller-steering-promotion-prefix-count controller))))
+        (deque-push-back queue work)))
+  nil)
+
 (-> application-input-controller--enqueue
     (application-input-controller keyword (or string user-message-input))
     boolean)
 (defun application-input-controller--enqueue (controller kind input)
-  "Append one work item of KIND carrying INPUT and report acceptance."
+  "Queue one work item of KIND carrying INPUT and report acceptance."
   (let ((queued-p nil))
     (with-lock-held ((application-input-controller-lock controller))
         (unless (application-input-controller-stopping-p controller)
          (setf (application-input-controller-queued-work-paused-p controller) nil
                queued-p t
                (application-input-controller-live-vault-sync-p controller) t)
-         (deque-push-back
-          (application-input-controller-work-items controller)
+         (application-input-controller--queue-work-locked
+          controller
           (append (list kind (user-message-input-copy
                               (if (eq kind ':message) input (user-message-input-text input))))
                   (when (and (not (eq kind ':message)) (user-message-input-submission input))
@@ -1040,7 +1091,7 @@ creating and queuing the job. Return two NIL values if the endpoint is closed."
                (1+ index)))
        ':queued)
       (t
-       (deque-push-back work queued-work)
+       (application-input-controller--queue-work-locked controller queued-work)
        ':queued))))
 
 (-> application-input-controller--has-message-receipt-p

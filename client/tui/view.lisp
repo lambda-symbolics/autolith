@@ -1196,6 +1196,24 @@ REQUESTS replaces the initial requests for mentions and paths."
           (channel-view--finish view (list ':switch :session-id target)))))
   nil)
 
+(-> channel-view--requeue (channel-view string list &key (:uploads list)) list)
+(defun channel-view--requeue (view text retained &key uploads)
+  "Submit edited TEXT and UPLOADS with the queue source returned on the original subscription."
+  (let* ((route  (with-lock-held ((channel-subscription-lock view))
+                   (channel-subscription--check-open view)
+                   (channel-subscription-route view)))
+         (ticket (world-mux-begin-call (channel-subscription-connection view) ':submit
+                                       :channel-id    (channel-subscription-identifier view)
+                                       :connection-id (getf retained :connection-id)
+                                       :route         route
+                                       :fields        (list :text text :source (getf retained :source) :uploads uploads)))
+         (reply  (channel-view--await-admission view ticket))
+         (held   (channel-view-held-input view)))
+    ;; After wraparound the resubmitted draft precedes the held entry under a new ID.
+    (when (getf held :wrapped-p)
+      (setf (gethash (getf reply :submission-id) (getf held :earlier-ids)) t))
+    reply))
+
 (-> channel-view--submit (channel-view (or string user-message-input) &key (:steer-p boolean) (:retained list)) list)
 (defun channel-view--submit (view payload &key steer-p retained)
   "Send PAYLOAD with retained and local attachments. Cache ready IDs until admission."
@@ -1211,17 +1229,21 @@ REQUESTS replaces the initial requests for mentions and paths."
       (setf (channel-view-upload-connection-id view) connection-id))
     (when (and uploads (not (equal connection-id (getf retained :connection-id))))
       (channel-view--upload-failure view "The recalled attachments expired when the connection changed."))
-    (let ((new-uploads (loop for path in images
-                             collect (or (gethash path ready)
-                                         (setf (gethash path ready) (channel-view--upload view path connection-id))))))
+    (let* ((new-uploads (loop for path in images
+                              collect (or (gethash path ready)
+                                          (setf (gethash path ready) (channel-view--upload view path connection-id)))))
+           (all-uploads (append uploads new-uploads))
+           (text        (user-message-input-text payload)))
       (handler-case
-          (prog1 (channel-subscription-submit
-                  view (user-message-input-text payload)
-                  :steer-p        steer-p
-                  :source         (unless steer-p ':queue)
-                  :uploads        (append uploads new-uploads)
-                  :connection-id  (when (or uploads new-uploads) connection-id)
-                  :await-function #'channel-view--await-admission)
+          (prog1 (if (and (not steer-p) (getf retained :source)
+                          (equal connection-id (getf retained :connection-id)))
+                     (channel-view--requeue view text retained :uploads all-uploads)
+                     (channel-subscription-submit
+                      view text :steer-p        steer-p
+                                :source         (unless steer-p ':queue)
+                                :uploads        all-uploads
+                                :connection-id  (when all-uploads connection-id)
+                                :await-function #'channel-view--await-admission))
             (when new-uploads (clrhash ready)))
         (world-mux-request-error (condition)
           (when (and new-uploads (eq (world-mux-request-error-code condition) ':not-found))
@@ -1239,22 +1261,28 @@ REQUESTS replaces the initial requests for mentions and paths."
                               :duration-seconds 4)))
   nil)
 
+(-> channel-view--withdraw-follow-up (channel-view list) list)
+(defun channel-view--withdraw-follow-up (view retained)
+  "Withdraw the newest owned follow-up before RETAINED, wrapping to the newest if needed."
+  (let* ((connection-id (channel-view--physical-id view))
+         (pending       (getf (channel-view--physical-call view ':state :connection-id connection-id) :queue))
+         (ids           (loop for entry in (getf pending :entries)
+                              when (eq (getf entry :status) ':queued) collect (getf entry :submission-id)))
+         (earlier       (getf retained :earlier-ids))
+         (previous      (when earlier (find-if (lambda (id) (gethash id earlier)) ids :from-end t)))
+         (id            (or previous (first (last ids)))))
+    (when id
+      (let ((before (make-hash-table :test #'equal)))
+        (loop for other in ids until (equal other id) do (setf (gethash other before) t))
+        (list* :connection-id connection-id :earlier-ids before :wrapped-p (not previous)
+               (channel-view--physical-call view ':cancel-input :connection-id connection-id
+                                                               :fields        (list :submission-id id :return-draft-p t)))))))
+
 (-> channel-view--recall (channel-view &key (:draft (or null string user-message-input))) boolean)
 (defun channel-view--recall (view &key draft)
-  "Use fresh state from the route to recall the first queued entry before replacing or requeuing DRAFT."
-  (let* ((entry    (or (channel-view-held-input view)
-                       (let* ((connection-id (channel-view--physical-id view))
-                              (pending       (getf (channel-view--physical-call view ':state :connection-id connection-id)
-                                                   :queue))
-                              (queued        (find ':queued (getf pending :entries)
-                                                   :key (lambda (input) (getf input :status))))
-                              (id            (getf queued :submission-id)))
-                         (when id
-                           (list* :connection-id connection-id
-                                  (channel-view--physical-call
-                                   view ':cancel-input :connection-id connection-id
-                                                       :fields        (list :submission-id id :return-draft-p t)))))))
-         (retained (channel-view-recalled-input view)))
+  "Recall a follow-up and keep both drafts if the server refuses DRAFT."
+  (let* ((retained (channel-view-recalled-input view))
+         (entry    (or (channel-view-held-input view) (channel-view--withdraw-follow-up view retained))))
     (when entry
       (setf (channel-view-held-input view) entry)
       (when (and draft (or (getf retained :uploads) (non-empty-string-p (user-message-input-text draft))

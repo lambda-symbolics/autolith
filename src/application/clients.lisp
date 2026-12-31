@@ -47,6 +47,10 @@
     :initform      (make-hash-table :test #'equal)
     :reader        client-hub-submissions
     :documentation "Owner and operation metadata for unsettled submissions.")
+   (recalled-positions
+    :initform      (make-hash-table :test #'eq :weakness ':key)
+    :reader        client-hub-recalled-positions
+    :documentation "The last two withdrawn queue positions per physical route, guarded by the hub lock.")
    (change-function
     :initform      nil
     :accessor      client-hub-change-function

@@ -399,8 +399,9 @@ Read the available levels from =:settings=. Send a separate =:invoke= with
 new identifiers, =:operation "effort"= and, for example, =:arguments ("high")=.
 
 Send text in =:submit= with =:text= and the identifier of your subscription.
-The default source is =:prompt=. For an explicit queue request, add
-=:source :queue=. For steering, use =:steer-p t= instead.
+The default source is =:prompt=. To append a follow-up, add =:source :queue=.
+To restore an edited follow-up, use the =:source= from the draft reply.
+For steering, use =:steer-p t= instead.
 
 Include =:cancel-on-disconnect-p t= to request cancellation if the connection
 used to submit the input is lost unexpectedly. You can only use this option
@@ -470,9 +471,9 @@ in =:state=. Read =:queue= in the reply. The counts in =:queued=, =:steering= an
 include input from other clients. The =:active-submission-id= and =:entries=
 are restricted to your operation scope.
 
-Entries contain =:submission-id=, =:status= and =:text=. You receive every
-queued entry and every steering entry of your operation scope. The =:text=
-field contains the complete text.
+Entries contain =:submission-id=, =:status= and the complete =:text=.
+You receive the queued entries in FIFO order, followed by the steering
+entries. To edit your newest follow-up, select the last =:queued= entry.
 
 To withdraw a queued or steering entry, send =:cancel-input= with
 =:submission-id=. Include =:return-draft-p t= to retrieve the exact =:text=
@@ -480,6 +481,14 @@ and =:uploads= for local editing. The result contains =:submission-id= and
 =:status :cancelled=. Reply size is checked before removal. If the entry
 has started or moved, expect =:conflict=. If durable delivery is still
 pending, expect =:busy=.
+
+A queued draft can also include =:source (:queue ID)=, where =ID= is the
+withdrawn submission ID. Send this value unchanged in =:submit= on the
+same subscription to restore the position among pending inputs. You can
+withdraw the next draft before you submit the current one. Only the two
+most recent queued drafts on that subscription have positions. You can
+retry a refused submission. After admission, a second use of the position
+returns =:conflict=.
 
 To recall editable text from earlier submissions, send =:input-history=
 with =:channel-id= and the =:subscription-id= of a writable subscription.
