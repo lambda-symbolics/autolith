@@ -217,8 +217,13 @@
                    :id     (format nil "method~%(error \"Executed identifier.\")")
                    :target (format nil "(defmethod image-commit-test-operation nil~%  (integer))")
                    :source "(defmethod image-commit-test-operation ((value integer)) (+ value 7))")
-             (list :kind ':set :id "assertion" :target "AUTOLITH::*IMAGE-COMMIT-TEST-RESULT*"
-                   :source "(assert (= 42 (image-commit-test-operation 35)))")))
+             (list :kind   ':definition
+                   :id     "assertion"
+                   :target "(defparameter *image-commit-test-result*)"
+                   :source "(defparameter *image-commit-test-result*
+  (let ((result (image-commit-test-operation 35)))
+    (assert (= 42 result))
+    result))")))
            (test-assert
             (null (image-commit-replay-probe configuration script identifier))
             "generated replay executes methods without evaluating multiline metadata")
