@@ -421,7 +421,7 @@
 
 (-> test-world-channel-resource () null)
 (defun test-world-channel-resource ()
-  "Test channel: reads describe a channel and page its history."
+  "Test that channel reads resolve targets and page the requested history."
   (with-test-configuration (configuration)
     (let ((first  (world-tests/persisted-conversation configuration "bfirst1" 1000))
           (second (world-tests/persisted-conversation configuration "bsecnd2" 2000)))
@@ -439,11 +439,14 @@
                           (search "Residents: " current)
                           (search "hello from bfirst1" current))
                      "channel:current describes the current channel and reads its history"))
-      (let ((other (world-tests/read configuration first "id/b-secnd2" "record-count" 1)))
-        (test-assert (and (search "Channel b-secnd2" other)
-                          (search "hello from bsecnd2" other)
-                          (not (search "hello from bfirst1" other)))
-                     "channel:id/<id> reads another channel's history with the usual arguments"))
+      (world-participant-rename configuration "bsecnd2" "researcher")
+      (dolist (target '("id/b-secnd2" "b-secnd2" "bsecnd2" "SECND" "researcher"
+                        "@researcher" ":/researcher" "/researcher"))
+        (let ((other (world-tests/read configuration first target "record-count" 1)))
+          (test-assert (and (search "Channel b-secnd2" other)
+                            (search "hello from bsecnd2" other)
+                            (not (search "hello from bfirst1" other)))
+                       "IDs, names and paths select the requested channel history")))
       (conversation-append-user-message second "a second message")
       (test-assert (search "a second message"
                            (world-tests/read configuration first "id/bsecnd2"))
@@ -451,11 +454,11 @@
       (test-assert (search "Channel b-secnd2"
                            (world-tests/read configuration first "id/SECND"))
                    "channel:id/ accepts a unique fragment of the identifier")
-      (test-assert (handler-case (progn (world-tests/read configuration first "id/bnone11") nil)
+      (test-assert (handler-case (progn (world-tests/read configuration first "bnone11") nil)
                      (tool-error (condition)
                        (eq (tool-error-code condition) ':not-found)))
                    "an unknown channel is a not-found failure")
-      (test-assert (handler-case (progn (world-tests/read configuration first "id/b") nil)
+      (test-assert (handler-case (progn (world-tests/read configuration first "b") nil)
                      (tool-error (condition)
                        (and (search "b-first1" (autolith-error-message condition))
                             (search "b-secnd2" (autolith-error-message condition)))))
@@ -1593,7 +1596,7 @@
                               "an invalid address selects no channel and ambiguity lists the candidates"))))
       (resolve ":/inbox" (channel-identifier (world-inbox-channel (world-load configuration))))
       (dolist (address '((":/lead" . "broot11") (":/lead/helper" . "bkid11")
-                         ("lead/helper" . "bkid11")))
+                         ("/lead/helper" . "bkid11") ("lead/helper" . "bkid11")))
         (test-assert (equal (getf (world-catalogue-resolve (world-catalogue-create configuration) (first address))
                                  :channel-id)
                             (rest address))

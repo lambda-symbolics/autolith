@@ -597,7 +597,7 @@ requires manual recovery.
 | Resource | Use |
 |----------+-----|
 | =channel:current= | Read recent history, including records from before compaction. |
-| =channel:id/ID= | Read the history of one other channel. |
+| =channel:TARGET= | Read another channel by name, path or ID. |
 | =channel:list= | Find channels and their participants. Reading does not subscribe you. |
 | =papercut:current= | List active reports about the running Autolith harness or its tools. |
 | =papercut:id/ID= | Read one papercut. Percent-encode the stable ID if necessary. |
@@ -1068,8 +1068,9 @@ When you create a child, you subscribe to it automatically. Use
 An idle agent starts work when it receives a message. A working agent receives
 it as steering. Messages for you go to the inbox. Open it with =(open "inbox")=
 and use the =open= form at the end of a notice to jump to its source. To read a
-transcript with =resource.read=, use =channel:id/ID=, where =ID= is the channel
-ID. Child channels nest under the parent. =AUTOLITH_TASK_MAX_DEPTH= defaults to
+transcript with =resource.read=, use =channel:TARGET=. For example, use
+=channel:reviewer=, =channel:/researcher/reviewer= or =channel:id/ID=.
+Child channels nest under the parent. =AUTOLITH_TASK_MAX_DEPTH= defaults to
 three levels below a top-level agent.
 
 * Configure Autolith

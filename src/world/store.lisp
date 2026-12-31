@@ -754,12 +754,12 @@ The inbox is :/inbox. Its children start directly at :/."
 
 (-> world-channel-at-path (world string &key (:error-p boolean)) (option channel))
 (defun world-channel-at-path (world path &key (error-p t))
-  "Resolve PATH by exact ancestry in its :/ or bare hierarchy spelling."
+  "Resolve PATH by exact ancestry with a :/ or / prefix or without a prefix."
   (let* ((canonical (case (world/channel-path-kind path :bare-p t)
                       (:canonical
                        path)
                       (:bare
-                       (concatenate 'string ":/" path))))
+                       (concatenate 'string (if (char= #\/ (char path 0)) ":" ":/") path))))
          (matches   (when canonical
                       (let ((paths (world-channel-paths world)))
                         (remove-if-not (lambda (channel)

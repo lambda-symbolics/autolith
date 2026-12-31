@@ -2,10 +2,8 @@
 
 ;;;; -- Channel Resources --
 
-;;; channel:current describes the channel of the requesting conversation and
-;;; reads its durable history. channel:id/<id>
-;;; names another channel, and channel:list surveys every channel with its
-;;; residents and subscribers. Reads never subscribe the reader.
+;;; Use channel:current for the current channel or channel:TARGET for another
+;;; channel. Use channel:list to find channels and their participants.
 
 (defparameter *channel-resource-current-identifier* "current"
   "The identifier naming the requesting conversation's channel.")
@@ -59,7 +57,7 @@
 (defmethod resource-resolver-read-documentation ((resolver channel-resolver))
   "Document channel: reads."
   (declare (ignore resolver))
-  "Read channel:current or channel:id/<id> for status and history. Use channel:list for recent channels. Use query to search.")
+  "Read channel:current or channel:TARGET by name, path or ID. Use channel:list to find channels and query to search.")
 
 (-> channel-resource/uri (channel-resolver string) string)
 (defun channel-resource/uri (resolver identifier)
@@ -104,40 +102,38 @@
 
 (defmethod resource-resolver-resolve
     ((resolver channel-resolver) identifier (context tool-context))
-  "Resolve channel:current, channel:list, or one named channel:id/<id>."
-  (let ((prefix *channel-resource-identifier-prefix*))
+  "Resolve the channel list, the current channel or a target with an optional id/ prefix."
+  (let ((world  (channel-resource/world context))
+        (prefix *channel-resource-identifier-prefix*))
     (cond
       ((string= identifier *channel-resource-list-identifier*)
        (make-instance 'channel-list-resource
                       :uri   (channel-resource/uri resolver identifier)
-                      :world (channel-resource/world context)))
+                      :world world))
       ((string= identifier *channel-resource-current-identifier*)
        (channel-resource/make resolver
                                :uri-identifier identifier
                                :context        context
-                               :world          (channel-resource/world context)
+                               :world          world
                                :identifier     (conversation-identifier
                                                 (tool-context-conversation context))))
-      ((and (> (length identifier) (length prefix))
-            (string= prefix identifier :end2 (length prefix)))
-       (let* ((world (channel-resource/world context))
-              (named (channel-identifier
-                      (handler-case
-                          (world-channel-designated world
-                                                    (subseq identifier (length prefix)))
-                        (world-error (condition)
-                          (error 'tool-error
-                                 :message (autolith-error-message condition)
-                                 :code    ':not-found))))))
-         (channel-resource/make resolver
-                                 :uri-identifier (concatenate 'string prefix named)
-                                 :context        context
-                                 :world          world
-                                 :identifier     named)))
       (t
-       (error 'resource-operation-unsupported
-              :uri       (channel-resource/uri resolver identifier)
-              :operation ':resolve)))))
+       (let* ((target  (if (uiop:string-prefix-p prefix identifier)
+                           (subseq identifier (length prefix))
+                           identifier))
+              (current (conversation-identifier (tool-context-conversation context)))
+              (sender  (world-participant-find world current))
+              (channel (handler-case (world-channel-designated world target :sender sender)
+                         (world-error (condition)
+                           (error 'tool-error
+                                  :message (autolith-error-message condition)
+                                  :code    ':not-found))))
+              (named   (channel-identifier channel)))
+         (channel-resource/make resolver
+                                :uri-identifier (concatenate 'string prefix named)
+                                :context        context
+                                :world          world
+                                :identifier     named))))))
 
 
 ;;;; -- Rendering --
