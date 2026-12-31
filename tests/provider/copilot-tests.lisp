@@ -203,13 +203,13 @@
                      (conversation-append-provider-item
                       conversation (json-object "type" "function_call" "call_id" "call-1"
                                                 "namespace" "shell" "name" "run" "arguments" "{}"))
-                      (test-assert (equal (rest (assoc "X-Initiator" (copilot--request-headers credentials conversation (json-object)) :test #'string-equal)) "agent")
-                                   "tool follow-ups are correctly marked agent-initiated")
-                      (let* ((other    (configuration-copy selected :model "copilot/gpt-test"))
-                             (switched (provider-with-configuration provider other)))
-                        (test-assert (and (typep switched 'copilot-responses-provider)
-                                          (eq (provider-credential-manager provider) (provider-credential-manager switched)))
-                                     "cross-protocol model switches preserve the credential manager")))))))
+                     (test-assert (equal (rest (assoc "X-Initiator" (copilot--request-headers credentials conversation (json-object)) :test #'string-equal)) "agent")
+                                  "tool follow-ups are correctly marked agent-initiated")
+                     (let* ((other    (configuration-copy selected :model "copilot/gpt-test"))
+                            (switched (provider-with-configuration provider other)))
+                       (test-assert (and (typep switched 'copilot-responses-provider)
+                                         (eq (provider-credential-manager provider) (provider-credential-manager switched)))
+                                    "cross-protocol model switches preserve the credential manager")))))))
           (provider--registry-restore snapshot)))))
   nil)
 

@@ -893,7 +893,7 @@ knowledge of which store invariant a response broke."
                    (tool-error (condition)
                      (setf argument-error (princ-to-string condition))
                      nil))))
-             (blocked-p barrier-seen-p)
+             (blocked-p      barrier-seen-p)
              (persistence
                (if blocked-p
                    ':next-response
@@ -1839,7 +1839,7 @@ A provider without a request encoder gets the known-history estimate."
     (let* ((*provider-context-request*
              (provider-context-request-create
                provider conversation tools))
-           (*request-context-tool-registry*  (agent-tool-registry agent))
+           (*request-context-tool-registry*   (agent-tool-registry agent))
            (*request-context-participant*
              (participant-state-identity (agent-participant-state agent)))
            (*provider-hosted-tools-enabled-p* (not tool-restriction-p))

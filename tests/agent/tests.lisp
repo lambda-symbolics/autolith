@@ -1749,11 +1749,11 @@ REASONING-CONTEXT is the retention mode its response metadata reports."
                                (agent-test-call :call-id "after-call" :arguments "{\"value\":\"after\"}")))
            (provider     (make-instance 'scripted-provider
                                         :configuration configuration
-                                        :results (list (agent-test-result "load" calls)
-                                                       (agent-test-result "reply" (list (agent-test-message "Done."))
-                                                                          :turn-completion ':end)
-                                                       (agent-test-result "next" (list (agent-test-message "OK."))
-                                                                          :turn-completion ':end))))
+                                        :results       (list (agent-test-result "load" calls)
+                                                             (agent-test-result "reply" (list (agent-test-message "Done."))
+                                                                                :turn-completion ':end)
+                                                             (agent-test-result "next" (list (agent-test-message "OK."))
+                                                                                :turn-completion ':end))))
            (agent        (agent-create :configuration configuration :provider provider
                                        :conversation conversation :tool-registry registry :worker nil)))
       (skill-tests--write (skill-global-root configuration) "alpha/SKILL.sexp"

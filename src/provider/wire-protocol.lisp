@@ -578,7 +578,7 @@ provider placement policy. Compaction uses the compaction instructions instead."
                                                              :hosted-web-search-p hosted-web-search-p))
                   :suffix suffix
                   :options
-                  (list :tool-choice *provider-tool-choice*
+                  (list :tool-choice           *provider-tool-choice*
                         :stall-durable-history (when durable (list (first durable)))
                         :responses-instructions-placement
                         (provider-responses-instructions-placement provider)

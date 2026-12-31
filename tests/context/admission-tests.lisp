@@ -1245,7 +1245,7 @@ admission."
                        (lambda (configuration &key web-run-p hosted-web-search-p)
                          (declare (ignore configuration web-run-p hosted-web-search-p))
                          prompt))
-                 (list 'learn-tool-schemas (lambda (catalog) (declare (ignore catalog)) tools)))
+                (list 'learn-tool-schemas (lambda (catalog) (declare (ignore catalog)) tools)))
           (lambda ()
             (let* ((charge   7)
                    (expected (+ 1500 charge)))

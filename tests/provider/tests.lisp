@@ -145,13 +145,13 @@
                   (schemas (tool-registry-provider-schemas registry :tools (list web))))
              (dolist (model '("gpt-5.3-codex" "gpt-6.1-sol"))
                (let ((provider (provider-family-create
-                                ':codex (configuration-copy configuration :model model
+                                ':codex (configuration-copy configuration :model                model
                                                                          :provider-validation-p nil)))
                      (expected (web-run-provider-schema)))
                  (setf (gethash "name" expected) "run")
                  (dolist (choice '(:auto ("web" "run")))
                    (let* ((*provider-tool-choice* choice)
-                          (request (provider-request-object provider conversation schemas)))
+                          (request                (provider-request-object provider conversation schemas)))
                      ;; The encoder uses a different Lisp value for JSON false.
                      (test-assert (equalp (json-decode (json-encode (json-get request "tools")))
                                           (vector expected))
@@ -548,10 +548,10 @@ a Responses function-call output has."
                                 (list schemas '("resource" "read") "read")))
           (destructuring-bind (offered choice expected-name) scenario
             (let* ((*provider-tool-choice* choice)
-                   (request (provider-request-object provider loaded offered))
-                   (input   (json-get request "input"))
-                   (call    (find-if #'function-call-item-p input))
-                   (output  (find-if #'function-call-output-item-p input)))
+                   (request                (provider-request-object provider loaded offered))
+                   (input                  (json-get request "input"))
+                   (call                   (find-if #'function-call-item-p input))
+                   (output                 (find-if #'function-call-output-item-p input)))
               (test-assert
                (and (equal (json-get call "name") expected-name)
                     (null (json-get call "namespace"))

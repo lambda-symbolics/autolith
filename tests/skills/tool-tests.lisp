@@ -24,18 +24,18 @@
 (defun test-skill-provider-context ()
   "Test that only requests with skill.load receive the catalog."
   (with-test-configuration (configuration)
-    (let* ((conversation (conversation-create configuration :identifier "skill-provider"))
-           (registry     (skill-augment-tool-registry (make-instance 'tool-registry)))
+    (let* ((conversation                    (conversation-create configuration :identifier "skill-provider"))
+           (registry                        (skill-augment-tool-registry (make-instance 'tool-registry)))
            (*request-context-tool-registry* registry)
-           (ordinary     (learn-tool-schemas (make-learn-tool registry nil))))
+           (ordinary                        (learn-tool-schemas (make-learn-tool registry nil))))
       (skill-tool-tests--write (skill-global-root configuration) "probe/SKILL.sexp"
                                (skill-tests--definition "probe" "Example skill." "Probe instructions."))
       (flet ((catalog (schemas &key compaction-p)
                (skill-context-contributor
-                (make-instance 'request-context :configuration configuration
-                                                :conversation conversation
+                (make-instance 'request-context :configuration   configuration
+                                                :conversation    conversation
                                                 :tool-namespaces schemas
-                                                :compaction-p compaction-p))))
+                                                :compaction-p    compaction-p))))
         (let ((entries (catalog ordinary)))
           (test-assert (and (= (length entries) 1)
                             (search "probe" (context-contribution-instruction (first entries))))
@@ -128,7 +128,7 @@
     (let* ((root     (skill-global-root configuration))
            (registry (skill-augment-tool-registry (make-instance 'tool-registry)))
            (context  (make-instance 'tool-context :configuration configuration
-                                                  :conversation (conversation-create configuration)
+                                                  :conversation  (conversation-create configuration)
                                                   :worker nil :registry registry)))
       (dolist (body '("Original instructions." "Revised instructions."))
         (skill-tool-tests--write root "alpha/SKILL.sexp"

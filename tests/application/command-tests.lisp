@@ -839,7 +839,7 @@
          (dolist
              (arguments
               '((:channel-idle-minutes "2") (:onboarding-p "off") (:onboarding-p 2)
-               (:terminal-theme :unknown) (:sandbox-procfs :auto) (:sandbox-procfs nil)))
+                (:terminal-theme :unknown) (:sandbox-procfs :auto) (:sandbox-procfs nil)))
            (test-assert
             (handler-case
              (progn (apply #'application-operation-call application 'settings arguments) nil)

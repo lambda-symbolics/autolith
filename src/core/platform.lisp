@@ -469,7 +469,7 @@ Signal an error if PLATFORM cannot apply the policy to every thread."))
   "Reject a mandatory policy without native enforcement."
   (declare (ignore directories))
   (error 'platform-error :operation ':protect-folders
-                         :message "This host cannot enforce protected folders."))
+                         :message   "This host cannot enforce protected folders."))
 
 (-> platform-sandbox-mount-proc-p (configuration) boolean)
 (defun platform-sandbox-mount-proc-p (configuration)

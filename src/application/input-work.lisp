@@ -182,9 +182,9 @@
 (defun input-steering--form-shape-p (form)
   "Return true for a durable steering envelope with an identifier."
   (and (record-check form :properties-p t
-                     :fields '((:indicator :identifier :required t)
-                               (:indicator :input :required t)
-                               (:indicator :operation-request)))
+                     :fields            '((:indicator :identifier :required t)
+                                          (:indicator :input :required t)
+                                          (:indicator :operation-request)))
        (non-empty-string-p (getf form :identifier))
        (proper-list-p (getf form :operation-request))))
 

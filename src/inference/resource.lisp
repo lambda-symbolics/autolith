@@ -111,7 +111,7 @@ count, so a follow-up read can target any region, including the tail."
          (total (length lines))
          (start (tool-integer-argument
                  arguments "start-line" :fallback 1 :minimum 1 :maximum (max 1 total)))
-         (count (resource-read-line-count arguments start :default *rlm-resource-default-line-count*
+         (count (resource-read-line-count arguments start :default  *rlm-resource-default-line-count*
                                                            :maximum *rlm-resource-maximum-line-count*))
          (end   (min total (1- (+ start count)))))
     (rlm--window-render

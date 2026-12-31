@@ -878,8 +878,8 @@ Keep server instructions verbatim. Redact credentials or project the other field
          (make-instance 'mcp-server-runtime :configuration server
                         :registration-source
                         (mcp-server-registration-source registration)
-                        :provider-namespace (concatenate 'string "mcp." name)
-                        :watch-tool-changes-p t
+                        :provider-namespace                (concatenate 'string "mcp." name)
+                        :watch-tool-changes-p              t
                         :client-factory
                         (lambda (runtime notification-handler)
                           (declare (ignore runtime))

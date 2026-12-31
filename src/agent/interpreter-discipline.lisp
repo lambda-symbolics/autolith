@@ -86,7 +86,7 @@
            (interpreter-discipline--turn-history (request-context-conversation request))
            :model   (config :model (request-context-configuration request))
            :context request
-           :policy *interpreter-discipline-policy*)
+           :policy  *interpreter-discipline-policy*)
           for identifier = (komissar:reprimand-identifier reprimand)
           collect (make-context-contribution
                    :identifier        identifier

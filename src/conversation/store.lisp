@@ -446,19 +446,19 @@ compaction checkpoint cites records by these."
 (defun conversation-item-record-p (value)
   "Return true when VALUE names the durable record a provider item shows."
   (and (record-check value
-                     :properties-p     t
-                     :fields           (list (list :indicator ':conversation
-                                                   :validate  #'non-empty-string-p
-                                                   :required  t)
-                                             (list :indicator ':sequence
-                                                   :validate  (lambda (sequence)
-                                                                (typep sequence '(integer 1)))
-                                                   :required  t)
-                                             (list :indicator ':tool
-                                                   :validate  (lambda (tool)
-                                                                (typep tool '(option string))))
-                                             (list :indicator ':status
-                                                   :validate  #'symbolp)))
+                     :properties-p t
+                     :fields       (list (list :indicator ':conversation
+                                               :validate  #'non-empty-string-p
+                                               :required  t)
+                                         (list :indicator ':sequence
+                                               :validate  (lambda (sequence)
+                                                            (typep sequence '(integer 1)))
+                                               :required  t)
+                                         (list :indicator ':tool
+                                               :validate  (lambda (tool)
+                                                            (typep tool '(option string))))
+                                         (list :indicator ':status
+                                               :validate  #'symbolp)))
        t))
 
 (defclass conversation-picker-metadata ()
@@ -2006,8 +2006,8 @@ output for one identifier, so it fails instead of poisoning replay."
           (cond
             ((and (equal tool-name "shell.run") (shell-output-captured-p details))
              (list :success-p success-p :details (shell-output-metadata details)))
-             ((and (stringp tool-name) (uiop:string-prefix-p "procedure." tool-name)
-                   (proper-list-p details) (evenp (length details)) (getf details :shell-calls))
+            ((and (stringp tool-name) (uiop:string-prefix-p "procedure." tool-name)
+                  (proper-list-p details) (evenp (length details)) (getf details :shell-calls))
              (list :shell-calls         (getf details :shell-calls)
                    :shell-calls-omitted (getf details :shell-calls-omitted))))))
     (if (and metadata (stringp output))

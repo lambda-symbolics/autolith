@@ -289,8 +289,8 @@ KNOWLEDGE-P enables proposition proofs and structured views in fact: resources."
          (let ((schema
                  (tool-object-schema
                   (json-object
-                  "root" (tool-string-property
-                          "Use asdf:SYSTEM for literal search in declared dependency sources, without path filters. Omit for workspace search.")
+                   "root" (tool-string-property
+                           "Use asdf:SYSTEM for literal search in declared dependency sources, without path filters. Omit for workspace search.")
                    "query" (tool-string-property
                               "Search text. One path filter may be written inline, for example '*.lisp symbol'; put several in constraints. A Lisp special variable name such as *limit* is searched as text.")
                    "patterns" (json-object

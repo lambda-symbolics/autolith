@@ -572,17 +572,17 @@ array delimiters."
 
 A matched measurement already includes request-local guidance. Charge only
 new retained history here; admission replaces temporary context when encoding."
-  (let* ((tools   (if tool-registry
-                      (learn-tool-schemas (make-learn-tool tool-registry provider))
-                      #()))
-         (items   (conversation-input-items-for-family
-                    conversation (or family (and provider (provider-family provider))
-                                     (model-family (config :model configuration)
-                                                   (config :model-provider configuration)))
-                    :model (when (or (null provider) (typep provider 'responses-api-provider)
-                                     (null (compute-applicable-methods #'provider-configuration (list provider))))
-                             (config :model configuration))))
-         (sample  (conversation-context-usage-sample conversation)))
+  (let* ((tools  (if tool-registry
+                     (learn-tool-schemas (make-learn-tool tool-registry provider))
+                     #()))
+         (items  (conversation-input-items-for-family
+                   conversation (or family (and provider (provider-family provider))
+                                    (model-family (config :model configuration)
+                                                  (config :model-provider configuration)))
+                   :model (when (or (null provider) (typep provider 'responses-api-provider)
+                                    (null (compute-applicable-methods #'provider-configuration (list provider))))
+                            (config :model configuration))))
+         (sample (conversation-context-usage-sample conversation)))
     ;; Without a measurement, estimate the current input directly.
     (when (and provider sample (null (conversation-ephemeral-input-entries conversation)))
       (multiple-value-bind (components header) (provider-context--header-components provider tools)

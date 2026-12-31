@@ -442,7 +442,7 @@ overridden. Model discovery uses only HEADERS."
             (tool-namespaces vector)
             &key goal-context compaction-p)
   "Project product history and context into a Chat Completions request."
-  (let* ((configuration   (provider-configuration provider))
+  (let* ((configuration (provider-configuration provider))
          (delivery
           (unless compaction-p
             (context-resolve-request configuration conversation tool-namespaces
@@ -455,8 +455,8 @@ overridden. Model discovery uses only HEADERS."
               durable-history
               (conversation-input-items-for-family conversation (provider-family provider)
                                                    :include-ephemeral-p t)))
-         (ephemeral-p     (/= (length history) (length durable-history)))
-         (cache-fields    (openai-compatible-provider-cache-breakpoint-fields provider configuration))
+         (ephemeral-p   (/= (length history) (length durable-history)))
+         (cache-fields  (openai-compatible-provider-cache-breakpoint-fields provider configuration))
          (projection
           ;; Project the complete exchange; the wire encoder chooses whole-message cache boundaries.
           (multiple-value-bind (shared items)
@@ -488,7 +488,7 @@ overridden. Model discovery uses only HEADERS."
                      :cache-breakpoint-fields cache-fields
                      :durable-items
                      (if ephemeral-p durable-history (append shared items)))))))
-         (request         (provider-request-object provider projection tool-namespaces)))
+         (request       (provider-request-object provider projection tool-namespaces)))
     (values request (and (not compaction-p) delivery))))
 
 

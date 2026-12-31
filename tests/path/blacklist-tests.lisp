@@ -50,9 +50,9 @@
                      (*tool-path-blacklist* (list denied (concatenate 'string (uiop:native-namestring root) "out*"))))
                 (setf authorization-count 0)
                 (let* ((*workspace-file-resource-maximum-directory-entries* 1)
-                       (listing (test-resource-call registry context :namespace "resource" :name "read"
-                                                    :arguments '("uri" "workspace:.")))
-                       (content (tool-result-content listing)))
+                       (listing                                             (test-resource-call registry context :namespace "resource" :name "read"
+                                                                                                :arguments '("uri" "workspace:.")))
+                       (content                                             (tool-result-content listing)))
                   (test-assert (and (tool-result-success-p listing) (search "private-neighbor/" content)
                                     (not (search "private/" content)) (not (search "alias" content))
                                     (not (search "[directory listing truncated]" content)))

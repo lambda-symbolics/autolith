@@ -40,7 +40,7 @@
          (path     (tool-path-blacklist-check declared)))
     (unless (equal (uiop:subpathp declared root) (uiop:subpathp path (tool-path-blacklist-check root)))
       (error 'resource-access-denied :uri (resource-uri resource)))
-    (let* ((authorized (workspace-tool-path context (uiop:native-namestring path) :tool-name "resource.read"))
+    (let* ((authorized                      (workspace-tool-path context (uiop:native-namestring path) :tool-name "resource.read"))
            (*workspace-tool-readable-roots* (list path)))
       (unless (and (equal path authorized) (eq (workspace-file--path-kind path) ':file))
         (error 'tool-error :message (format nil "Source file unavailable: ~A." (resource-uri resource))

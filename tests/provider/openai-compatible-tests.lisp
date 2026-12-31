@@ -112,8 +112,8 @@
            (request
              (json-decode
               (json-encode
-              (provider-request-object
-               provider conversation (tool-registry-provider-schemas registry :tools (list search-tool))))))
+               (provider-request-object
+                provider conversation (tool-registry-provider-schemas registry :tools (list search-tool))))))
            (tools        (json-get request "tools"))
            (search-function
              (find "content" tools
@@ -780,10 +780,10 @@
     (openai-compatible-provider conversation) null)
 (defun openai-compatible-provider-tests--compaction-choice (provider conversation)
   "Test that a rejected forced checkpoint call is retried once with automatic tool selection."
-  (let* ((rejection             '(400 "tool_choice: type \"tool\" and \"any\" are not supported for this model"))
-         (tools                 (continuation-tool-namespaces))
-         (requests              nil)
-         (failures              (list rejection))
+  (let* ((rejection              '(400 "tool_choice: type \"tool\" and \"any\" are not supported for this model"))
+         (tools                  (continuation-tool-namespaces))
+         (requests               nil)
+         (failures               (list rejection))
          (*provider-tool-choice* *continuation-submit-tool*))
     (flet ((post (url content &key headers)
              "Record the request and return the next rejection or a valid submission."
@@ -1176,7 +1176,7 @@
                                                                       :model-provider "openai-api"))
                       (provider     (provider-create selected))
                       (conversation (conversation-create selected))
-                     (request      (provider-request-object provider conversation schemas)))
+                      (request      (provider-request-object provider conversation schemas)))
                  (test-assert (typep provider 'openai-api-provider)
                               "official models use the API-key Responses adapter")
                  (test-assert
@@ -1189,14 +1189,14 @@
                        (equal (json-get request "prompt_cache_key")
                               (conversation-prompt-cache-key conversation)))
                   "modern and legacy models use default reasoning, storage disabled, parallel calls, and the conversation's cache key")
-                  (test-assert
-                   (every (lambda (tool)
-                            (let ((schema (json-get tool "parameters")))
-                              (and (json-string= (json-get schema "type") "object")
-                                   (notany (lambda (key) (gethash key schema))
-                                           '("oneOf" "anyOf" "allOf" "enum" "const" "not")))))
-                          (json-get request "tools"))
-                   "built-in functions have acceptable Responses parameter roots")
+                 (test-assert
+                  (every (lambda (tool)
+                           (let ((schema (json-get tool "parameters")))
+                             (and (json-string= (json-get schema "type") "object")
+                                  (notany (lambda (key) (gethash key schema))
+                                          '("oneOf" "anyOf" "allOf" "enum" "const" "not")))))
+                         (json-get request "tools"))
+                  "built-in functions have acceptable Responses parameter roots")
                  (test-assert (string= canonical (json-encode (tool-parameters search-tool)))
                               "wire projection leaves canonical validation intact")
                  (let ((compaction (test-compaction-request provider conversation)))
@@ -1446,8 +1446,8 @@
                   (lambda ()
                     (let* ((result (provider-attempt-turn
                                     reconfigured conversation :tool-namespaces tools
-                                    :event-callback (lambda (event) (push event events))
-                                    :force-refresh nil))
+                                    :event-callback                            (lambda (event) (push event events))
+                                    :force-refresh                             nil))
                            (call   (first (provider-result-tool-calls result)))
                            (replay (provider-wire-input-item reconfigured call)))
                       (test-assert

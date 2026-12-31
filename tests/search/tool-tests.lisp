@@ -89,9 +89,9 @@
               (eq (search-tool-engine files-tool)
                   (search-tool-engine content-tool))
               "one registry shares one isolated index across search operations")
-             (let* ((root      "asdf:cl-llm-provider-api")
-                    (uri       (concatenate 'string root "/src/request.lisp"))
-                    (directory (asdf:system-source-directory :cl-llm-provider-api))
+             (let* ((root                            "asdf:cl-llm-provider-api")
+                    (uri                             (concatenate 'string root "/src/request.lisp"))
+                    (directory                       (asdf:system-source-directory :cl-llm-provider-api))
                     (*workspace-tool-readable-roots* (list directory)))
                (flet ((call (namespace name &rest arguments)
                         (test-resource-call registry context :namespace namespace :name name :arguments arguments)))
@@ -127,12 +127,12 @@
                    (test-assert (not (tool-result-success-p (call "search" "content" "root" root "query" "wire-request")))
                                 "The folder policy applies to dependency searches."))))
              (let* ((*tool-path-blacklist* (list (merge-pathnames "docs/" workspace-root)))
-                    (page (search-worker-request (search-tool-engine files-tool) configuration
-                                                 :operation ':structured-files
-                                                 :arguments '("**/*" :glob-p t :page 1 :page-size 1)))
-                    (result (test-resource-call registry context :namespace "search" :name "content"
-                                                :arguments '("patterns" #("AUTOLITH_FFF_SECONDARY" "AUTOLITH_FFF_PRIMARY")
-                                                             "max-results" 1))))
+                    (page                  (search-worker-request (search-tool-engine files-tool) configuration
+                                                                  :operation ':structured-files
+                                                                  :arguments '("**/*" :glob-p t :page 1 :page-size 1)))
+                    (result                (test-resource-call registry context :namespace "search" :name "content"
+                                                               :arguments '("patterns" #("AUTOLITH_FFF_SECONDARY" "AUTOLITH_FFF_PRIMARY")
+                                                                            "max-results" 1))))
                (test-assert (and (= 2 (getf page :total-files) (getf page :total-matched))
                                  (null (getf page :next-page))
                                  (string= "src/specials.lisp" (getf (first (getf page :items)) :path)))

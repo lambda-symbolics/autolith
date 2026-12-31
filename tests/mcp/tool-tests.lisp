@@ -367,7 +367,7 @@
             'mcp-server-runtime
             :configuration       server-configuration
             :registration-source ':runtime
-           :provider-namespace  "mcp.Test Server"
+            :provider-namespace  "mcp.Test Server"
             :client              client))
          (manager
            (test-mcp--create-manager configuration runtime)))
@@ -381,7 +381,7 @@
   "Return REGISTRY's discovered MCP tool with exact RAW-NAME."
   (find raw-name (mcp-tool-registry-discovered-tools registry)
         :test #'string=
-        :key (lambda (tool) (mcp-tool-name (mcp-provider-tool-raw-tool tool)))))
+        :key  (lambda (tool) (mcp-tool-name (mcp-provider-tool-raw-tool tool)))))
 
 (-> test-mcp--first-provider-tool (tool-registry) (option mcp-provider-tool))
 (defun test-mcp--first-provider-tool (registry)
@@ -482,7 +482,7 @@
             'mcp-server-runtime
             :configuration       server
             :registration-source ':runtime
-           :provider-namespace  "mcp.generation-test"
+            :provider-namespace  "mcp.generation-test"
             :client              client))
          (manager
            (test-mcp--create-manager configuration runtime))
@@ -1866,7 +1866,7 @@
              'mcp-server-runtime
              :configuration       server
              :registration-source ':runtime
-            :provider-namespace  "mcp.metadata-boundary"
+             :provider-namespace  "mcp.metadata-boundary"
              :client
              (make-mcp-client
               transport
@@ -2113,7 +2113,7 @@
              'mcp-server-runtime
              :configuration       server
              :registration-source ':runtime
-            :provider-namespace  "mcp.credential-echo"
+             :provider-namespace  "mcp.credential-echo"
              :client
              (make-mcp-client
               transport
@@ -2255,7 +2255,7 @@
                        'mcp-server-runtime
                        :configuration       server
                        :registration-source ':runtime
-                      :provider-namespace  "mcp.credential-stderr"
+                       :provider-namespace  "mcp.credential-stderr"
                        :client              stdio-client))
                     (stdio-manager
                       (test-mcp--create-manager configuration stdio-runtime))
@@ -2659,7 +2659,7 @@
             'mcp-server-runtime
             :configuration       server
             :registration-source ':runtime
-           :provider-namespace  "mcp.credential-rotation"
+            :provider-namespace  "mcp.credential-rotation"
             :client              client))
          (manager
            (test-mcp--create-manager configuration runtime))
@@ -2874,13 +2874,13 @@
            (test-mcp--bounded-runtime
             configuration :name "first.x" :required-p t
             :tools-function (lambda () (list definition (test-mcp--tool-definition "y")))))
-         (manager (test-mcp--create-manager configuration first-runtime second-runtime)))
+         (manager       (test-mcp--create-manager configuration first-runtime second-runtime)))
     (unwind-protect
          (progn
            (test-mcp--connect manager)
            (let* ((registry (make-instance 'tool-registry))
-                  (binding (mcp-tool-registry-bind-manager registry manager))
-                  (tools (test-mcp--tool-objects manager binding)))
+                  (binding  (mcp-tool-registry-bind-manager registry manager))
+                  (tools    (test-mcp--tool-objects manager binding)))
              (test-assert
               (equal (mapcar (lambda (tool) (list (tool-namespace tool) (tool-name tool))) tools)
                      '(("mcp.first" "search.raw") ("mcp.first" "x.y")
@@ -3877,7 +3877,7 @@
             'mcp-server-runtime
             :configuration       server
             :registration-source ':runtime
-           :provider-namespace  "mcp.resources-only"
+            :provider-namespace  "mcp.resources-only"
             :client
             (make-mcp-client transport :name "autolith-test"))))
     (unwind-protect
@@ -4036,22 +4036,22 @@
                   (conversation (conversation-create configuration))
                   (application  (application-tests--presenter :columns 160)))
              (test-mcp--lease registry manager)
-             (let* ((tool      (test-mcp--tool-with-raw-name registry "read file"))
-                    (name      (tool-canonical-name tool))
-                    (call      (json-object "type" "function_call"
-                                            "call_id" "durable-call"
-                                            "name" "use"
-                                            "arguments" (json-encode (json-object "name" name
-                                                                                  "arguments" (json-object)))))
-                    (provider  (make-instance
-                                'scripted-provider
-                                :results (list (agent-test-result "labels-1" (list call))
-                                               (agent-test-result "labels-2"
-                                                                  (list (agent-test-message "done"))))))
-                    (agent     (agent-create :configuration configuration
-                                             :provider      provider
-                                             :conversation  conversation
-                                             :tool-registry registry :worker ':unused)))
+             (let* ((tool     (test-mcp--tool-with-raw-name registry "read file"))
+                    (name     (tool-canonical-name tool))
+                    (call     (json-object "type" "function_call"
+                                           "call_id" "durable-call"
+                                           "name" "use"
+                                           "arguments" (json-encode (json-object "name" name
+                                                                                 "arguments" (json-object)))))
+                    (provider (make-instance
+                               'scripted-provider
+                               :results (list (agent-test-result "labels-1" (list call))
+                                              (agent-test-result "labels-2"
+                                                                 (list (agent-test-message "done"))))))
+                    (agent    (agent-create :configuration configuration
+                                            :provider      provider
+                                            :conversation  conversation
+                                            :tool-registry registry :worker ':unused)))
                (agent-run-user-turn agent "read the scripted file")
                (mcp-manager-close manager)
                (let* ((loaded        (conversation-load (conversation-pathname conversation)))
@@ -4094,13 +4094,13 @@
   (with-test-configuration (configuration)
     (multiple-value-bind (manager transport) (test-mcp--manager configuration)
       (unwind-protect
-           (let* ((registry (make-instance 'tool-registry))
+           (let* ((registry     (make-instance 'tool-registry))
                   (conversation (conversation-create configuration))
-                  (provider (provider-create configuration))
-                  (agent (agent-create :configuration configuration :provider provider
-                                       :conversation conversation :tool-registry registry
-                                       :worker ':unused))
-                  (approval nil)
+                  (provider     (provider-create configuration))
+                  (agent        (agent-create :configuration configuration :provider provider
+                                              :conversation conversation :tool-registry registry
+                                              :worker ':unused))
+                  (approval     nil)
                   (observer
                     (callback-agent-observer-create
                      :tool-authorization-callback
@@ -4110,8 +4110,8 @@
                        (values ':deny '(:denial-source :classifier :denial-reason "unrequested edit"))))))
              (test-mcp--lease registry manager)
              (let* ((read-tool (test-mcp--tool-with-raw-name registry "read file"))
-                    (mutate (test-mcp--tool-with-raw-name registry "mutate"))
-                    (catalog (make-learn-tool registry provider)))
+                    (mutate    (test-mcp--tool-with-raw-name registry "mutate"))
+                    (catalog   (make-learn-tool registry provider)))
                (labels ((call (tool arguments &key restricted-p)
                           (if restricted-p
                               (json-object "type" "function_call" "call_id" "mcp-direct"
@@ -4124,10 +4124,10 @@
 
                         (invoke (call &key (snapshot catalog) restricted-tools)
                           (let* ((plans   (agent--tool-call-plans agent (list call)
-                                                                  :catalog (unless restricted-tools snapshot)
+                                                                  :catalog          (unless restricted-tools snapshot)
                                                                   :restricted-tools restricted-tools))
                                  (outcome (agent--execute-tool-plan agent (first plans) :observer observer
-                                                                    :tool-restriction-p (not (null restricted-tools)))))
+                                                                    :tool-restriction-p           (not (null restricted-tools)))))
                             (when-let ((condition (getf outcome :condition))) (error condition))
                             (getf outcome :result)))
 
@@ -4171,7 +4171,7 @@
                     (and (tool-result-denied-p (invoke (call read-tool (json-object))))
                          (= before (send-count)))
                     "refresh revokes the request's old projection without sending"))
-                 (let* ((fresh (test-mcp--tool-with-raw-name registry "read file"))
+                 (let* ((fresh    (test-mcp--tool-with-raw-name registry "read file"))
                         (snapshot (make-learn-tool registry provider)))
                    (test-assert (and (not (eq read-tool fresh))
                                      (tool-result-success-p

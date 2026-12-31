@@ -9,7 +9,7 @@
   "Return RESULT or signal a failed native protection OPERATION."
   (when (minusp result)
     (error 'platform-error :operation ':protect-folders
-                           :message (format nil "~A failed (errno ~D)." operation (sb-alien:get-errno))))
+                           :message   (format nil "~A failed (errno ~D)." operation (sb-alien:get-errno))))
   result)
 
 #+(or linux darwin openbsd)
@@ -26,6 +26,7 @@
         (cl-exec-sandbox:close-workspace-launcher *platform-workspace-launcher*)
         (setf *platform-workspace-launcher* nil))))
   nil)
+
 
 ;;;; -- Linux Landlock --
 
@@ -125,7 +126,7 @@
   (let ((version (landlock--call 444 "Landlock ABI detection" 0 0 1)))
     (when (< version 8)
       (error 'platform-error :operation ':protect-folders
-                             :message "Protected folders require Landlock ABI 8 with thread synchronization."))
+                             :message   "Protected folders require Landlock ABI 8 with thread synchronization."))
     ;; Handle filesystem rights through IOCTL_DEV and, from ABI 9, RESOLVE_UNIX.
     (sb-alien:with-alien ((rights sb-alien:unsigned-long-long (if (>= version 9) #x1ffff #xffff)))
       (let ((ruleset (landlock--call 444 "landlock_create_ruleset"
