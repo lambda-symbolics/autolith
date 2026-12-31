@@ -117,11 +117,6 @@ output translations must then map the source root."
     (when (probe-file directory)
       (pushnew directory (symbol-value directories) :test #'equal))))
 
-(defun autolith-script-setenv (name value)
-  "Set environment variable NAME to VALUE for this process and its children."
-  (sb-posix:setenv name value 1)
-  nil)
-
 (defun autolith-script-replace-file (source target)
   "Rename SOURCE over TARGET."
   (uiop:rename-file-overwriting-target source target))

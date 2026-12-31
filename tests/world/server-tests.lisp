@@ -3595,8 +3595,8 @@ the version the client says it is, when it says one."
                                     "Only the follow-ups are pending while the steering draft is open.")
                        (terminal-ui-set-input ui (format nil "edited ~A" (line-editor-text (terminal-ui-editor ui))))
                        (terminal-ui-dispatch-event ui view ':complete-previous))
-                     (loop repeat 3
-                           for text = (line-editor-text (terminal-ui-editor ui))
+                     (loop for text = (line-editor-text (terminal-ui-editor ui))
+                           repeat 3
                            do (terminal-ui-set-input ui (format nil "edited ~A" text))
                               (terminal-ui-dispatch-event ui view ':complete-previous))
                      (channel-subscription-submit view "later" :source ':queue)

@@ -538,7 +538,7 @@ printf '%s\\n' \"${LIBRARY_PATH:-}\" > \"${AUTOLITH_TEST_EVENT_LOG:?}\"
      (merge-pathnames "build-sandbox.lisp" script-directory)
      "(uiop:run-program (list (uiop:getenv \"AUTOLITH_SBCL\") \"--script\" \"fixture-sandbox\")
                    :output :interactive :error-output :interactive)
-(autolith-script-setenv \"AUTOLITH_TEST_SANDBOX_SELECTION\" \"installed\")
+(pushnew ':fixture-sandbox *features*)
 ")
     (test-write-text
      (merge-pathnames "setup.lisp" quicklisp-directory)
@@ -612,7 +612,7 @@ printf '%s\\n' \"${LIBRARY_PATH:-}\" > \"${AUTOLITH_TEST_EVENT_LOG:?}\"
 (in-package #:colorlisp)
 
 (defun native-library-path ()
-  (unless (equal (uiop:getenv \"AUTOLITH_TEST_SANDBOX_SELECTION\") \"installed\")
+  (unless (member :fixture-sandbox *features*)
     (error \"The sandbox selection was lost between bootstrap steps.\"))
   (when (uiop:getenvp \"AUTOLITH_TEST_COLORLISP_FAIL\")
     (error \"fixture ColorLisp build failed\"))
