@@ -66,9 +66,15 @@ RLM tools never accept raw filesystem paths.
 | Field  | Content                                                                                                                          |
 |--------+----------------------------------------------------------------------------------------------------------------------------------|
 | =text=   | Literal view content.                                                                                                            |
-| =uri=    | Resource observation, for example =workspace:src/main.lisp=. Restricted frames remain confined to their readable resource schemes. |
+| =uri=    | Full text of a resource, for example =workspace:src/main.lisp=.                                                                    |
 | =object= | Stored context object, =context:<sha256>= or the bare digest.                                                                      |
 | =label=  | Optional short name.                                                                                                             |
+
+From the primary agent, pass the exact =shell-log:= URI of a complete
+capture as a view in =rlm.infer= or =rlm.map=, or as the root context in
+=rlm.complete=. The input contains the text of the selected stream.
+The UTF-8 limit is 4 MiB per view and 64 MiB per root context.
+Use =resource.read= for excerpts from larger or incomplete captures.
 
 Pass the smallest complete evidence set that lets the frame answer the
 task. When several independent views need the same treatment, prefer

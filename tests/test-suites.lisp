@@ -236,6 +236,7 @@
 (define-test-suite shell-log-resource
   test-shell-log-private-allocation
   test-shell-log-byte-windows-and-search
+  test-shell-log-rlm-inputs
   test-shell-log-resource-authority
   test-shell-log-expiry
   test-shell-log-capture-failure-metadata

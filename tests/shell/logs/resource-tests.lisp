@@ -142,17 +142,12 @@
                                                #'refuse-approval)))
           (flet ((read-log (reference arguments &key restricted-p)
                    (setf (gethash "uri" arguments) reference)
-                   (getf
-                    (agent--execute-tool-plan child
-                                              (list :call
-                                                    (json-object "namespace" "resource"
-                                                                 "name" "read"
-                                                                 "arguments"
-                                                                 (json-encode
-                                                                  arguments)))
-                                              :observer observer :tool-restriction-p
-                                              restricted-p)
-                    :result)))
+                   (let* ((call (agent-test-direct-call :namespace "resource" :name "read"
+                                                        :arguments (json-encode arguments)))
+                          (tool (tool-registry-find registry "resource" "read"))
+                          (plan (first (agent--tool-call-plans child (list call) :restricted-tools (list tool)))))
+                     (getf (agent--execute-tool-plan child plan :observer observer :tool-restriction-p restricted-p)
+                           :result))))
             (unwind-protect
                 (progn
                  (shell-log-tests--finish artifact
@@ -318,6 +313,51 @@
                            (format nil "~A above its limit is reduced with a note" key))))))))
   nil)
 
+(-> test-shell-log-rlm-inputs () null)
+(defun test-shell-log-rlm-inputs ()
+  "Test that RLM frames and root contexts receive the complete selected shell stream."
+  (with-test-configuration (configuration)
+    (let* ((context  (make-instance 'tool-context :configuration configuration :worker nil
+                                    :conversation (conversation-create configuration)
+                                    :registry     (make-default-tool-registry :configuration configuration)))
+           (artifact (shell-log-allocate context :merge-output-p nil))
+           (text     (concatenate 'string (make-string 4095 :initial-element #\x) "界 end"))
+           (bytes    (utf8-string-to-octets text))
+           (provider (make-instance 'rlm-inference-test-provider
+                                    :results (list (rlm-inference-test-result "frame" "ok" 10))))
+           (tool     (rlm-infer-tool-create :provider provider))
+           (view     (json-object "label" "patch" "uri" (shell-log-reference artifact)))
+           (request  (json-object "task" "Review the patch." "views" (json-array view) "capabilities" "none")))
+      (shell-log-tests--finish artifact bytes :error-bytes #(255 33))
+      (let ((*resource-readable-schemes* '("workspace")))
+        (fiveam:is (tool-result-denied-p (tool-execute tool context request))))
+      (let* ((*rlm-view-maximum-bytes* (length bytes))
+             (result                   (tool-execute tool context request)))
+        (test-assert (tool-result-success-p result) (tool-result-content result))
+        (fiveam:is (search text (rlm-map-test--trailing-user-text
+                                 (first (rlm-inference-test-provider-input-snapshots provider))))))
+      (let ((*rlm-view-maximum-bytes* (1- (length bytes))))
+        (fiveam:signals tool-error (tool-execute tool context request)))
+      (let* ((call     (agent-test-direct-call
+                        :call-id "read" :namespace "env" :name "eval"
+                        :arguments (json-encode (json-object "form" "(finish (context-slice 0 (context-length)))"))))
+             (root     (make-instance 'rlm-litmus-provider
+                                      :window-limit 100000
+                                      :root-results (list (agent-test-result "root" (list call)))))
+             (complete (rlm-complete-tool-create :provider root))
+             (input    (json-object "uri" (shell-log-reference artifact ':error)))
+             (request  (json-object "task" "Return the error stream." "context" input)))
+        (let ((*rlm-context-maximum-bytes* 3))
+          (fiveam:signals tool-error (tool-execute complete context request)))
+        (let* ((*rlm-view-maximum-bytes*    1)
+               (*rlm-context-maximum-bytes* 4)
+               (result                      (tool-execute complete context request))
+               (*read-eval*                 nil))
+          (test-assert (tool-result-success-p result) (tool-result-content result))
+          (fiveam:is (equal (coerce '(#\Replacement_Character #\!) 'string)
+                            (getf (read-from-string (tool-result-content result)) :value)))))))
+  nil)
+
 (-> test-shell-log-resource-authority () null)
 (defun test-shell-log-resource-authority ()
   "Allow exact reference handoff while rejecting traversal and symbolic-link substitution."
@@ -394,6 +434,9 @@
                           "Old output and the directories that are then empty are deleted")
              (test-assert (probe-file (shell-log-capture-directory running))
                           "The output of a running command is kept")
+             (fiveam:signals shell-log-error
+               (resource-whole-text (shell-log-tests--resolve finished context ':error) context
+                                    :maximum-bytes 256 :tool-name "rlm"))
              (dolist (arguments (list (json-object) (json-object "query" "failure")))
                (test-assert (tool-result-success-p
                              (shell-log-tests--read (shell-log-tests--resolve finished context ':error)
@@ -422,6 +465,9 @@
                                                      :status status :timed-out-p (eq status ':timeout)
                                                      :cancelled-p (eq status ':cancelled))))
                  (record   (first (getf metadata :captures))))
+            (fiveam:signals shell-log-error
+              (resource-whole-text (shell-log-tests--resolve artifact context) context
+                                   :maximum-bytes 32 :tool-name "rlm"))
             (test-assert (and (eq status (getf metadata :status))
                              (= 7 (getf record :byte-count))
                              (= 100 (getf record :observed-byte-count))

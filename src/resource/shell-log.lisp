@@ -68,6 +68,14 @@
         (getf (shell-log-resource-metadata resource) :captures)
         :key (lambda (capture) (getf capture :stream))))
 
+(-> shell-log-resource--path (shell-log-resource t) pathname)
+(defun shell-log-resource--path (resource file)
+  "Return the path of FILE in the capture directory of RESOURCE."
+  ;; A persisted filename is data, not a native path designator.
+  (unless (shell-log--capture-file-p file)
+    (shell-log--fail "Invalid shell capture filename in manifest."))
+  (merge-pathnames file (shell-log-resource-directory resource)))
+
 (-> shell-log-resource--deleted-result (shell-log-resource) tool-result)
 (defun shell-log-resource--deleted-result (resource)
   "Return a result that explains why the output of RESOURCE cannot be read."
@@ -139,6 +147,36 @@ The next offset resumes without skipping matches spanning the scan boundary."
                       :scanned-byte-count (- end start)
                       :next-byte-offset   (and (< next size) next)))))))
 
+(defmethod resource-whole-text
+    ((resource shell-log-resource) (context tool-context) &key maximum-bytes tool-name)
+  "Return the complete text of the selected stream within the UTF-8 limit for TOOL-NAME."
+  (let* ((capture (shell-log-resource--capture resource))
+         (size    (getf capture :byte-count)))
+    (unless (and (eq (getf (shell-log-resource-metadata resource) :state) ':closed)
+                 (getf capture :complete-p) (not (getf capture :truncated-p)))
+      (shell-log--fail
+       (format nil "No complete capture is available for ~A. Use resource.read to check the status."
+               (resource-uri resource))))
+    (flet ((check-limit (count)
+             (when (> count maximum-bytes)
+               (shell-log--fail
+                (format nil "Shell log ~A exceeds the ~:D-byte limit for ~A. Use resource.read for excerpts."
+                        (resource-uri resource) maximum-bytes tool-name)))))
+      (check-limit size)
+      (multiple-value-bind (bytes actual-size)
+          (handler-case
+              (shell-log-resource--read-bytes (tool-context-configuration context)
+                                              (shell-log-resource--path resource (getf capture :file))
+                                              :count size)
+            ((or platform-error file-error stream-error) ()
+              (shell-log--fail (format nil "Cannot read shell log ~A." (resource-uri resource)))))
+        (unless (= size actual-size (length bytes))
+          (shell-log--fail (format nil "The size of shell log ~A changed during the read." (resource-uri resource))))
+        (let ((text (cl-exec-sandbox:decode-capture-bytes bytes)))
+          ;; Replacement characters can take more bytes than the malformed input.
+          (check-limit (utf8-string-length text))
+          text)))))
+
 (defmethod resource-tool-read
     ((resource shell-log-resource) (tool resource-read-tool)
      (context tool-context) (arguments hash-table))
@@ -176,10 +214,7 @@ The next offset resumes without skipping matches spanning the scan boundary."
     (unless file
       (return-from resource-tool-read
         (tool-success (format nil "URI: ~A~%The command has not stored this output stream." (resource-uri resource)))))
-    ;; A persisted filename is data, not a native path designator.
-    (unless (shell-log--capture-file-p file)
-      (shell-log--fail "Invalid shell capture filename in manifest."))
-    (let ((path (merge-pathnames file (shell-log-resource-directory resource))))
+    (let ((path (shell-log-resource--path resource file)))
       (shell-log--safe-path configuration path)
       (unless (probe-file path)
         (return-from resource-tool-read (shell-log-resource--deleted-result resource)))
@@ -204,5 +239,5 @@ The next offset resumes without skipping matches spanning the scan boundary."
                      (if (getf capture :observed-byte-count-known-p t)
                          (getf capture :observed-byte-count 0)
                          "unknown (capture interrupted or still active)")
-                      (- next (length bytes)) (length bytes) (and (< next size) next)
+                     (- next (length bytes)) (length bytes) (and (< next size) next)
                      (cl-exec-sandbox:decode-capture-bytes bytes))))))))
