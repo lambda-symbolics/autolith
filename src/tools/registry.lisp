@@ -1537,12 +1537,19 @@ one wins and the duplicate is dropped."
       (tool--corrected-object (tool--schema-properties schema) arguments)
       arguments))
 
-(-> tool--argument-problem (tool json-object) (option tool-result))
-(defun tool--argument-problem (tool arguments)
+(defgeneric tool-argument-retry (tool arguments diagnostic)
+  (:documentation "Return suggested arguments for TOOL after DIAGNOSTIC, or NIL if no example applies."))
+
+(defmethod tool-argument-retry ((tool tool) arguments diagnostic)
+  "Return a retry example based on the parameter schema of TOOL."
+  (cl-llm-provider-api:provider-schema-argument-retry (tool-parameters tool) arguments diagnostic))
+
+(-> tool--argument-problem (tool json-object string) (option tool-result))
+(defun tool--argument-problem (tool arguments canonical-name)
   "Drop unknown fields from detached ARGUMENTS if the call otherwise passes validation.
 Keep the original diagnostic for invalid calls so the model can correct misspellings."
-  (let* ((schema  (tool-parameters tool))
-         (allowed (when (tool-correction-metadata-p tool) '("corrects_previous")))
+  (let* ((schema     (tool-parameters tool))
+         (allowed    (when (tool-correction-metadata-p tool) '("corrects_previous")))
          (diagnostic (cl-llm-provider-api:provider-schema-argument-diagnostic
                       schema arguments :allowed-extra-names allowed)))
     (when (and diagnostic (eq (cl-llm-provider-api:provider-argument-diagnostic-code diagnostic)
@@ -1562,19 +1569,18 @@ Keep the original diagnostic for invalid calls so the model can correct misspell
                               (mapcar (lambda (name)
                                         (let ((suggestion (rest (assoc name suggestions :test #'equal))))
                                           (if suggestion
-
                                               (format nil "~A (did you mean ~A?)" name suggestion)
                                               name))) names)
                               names))
-             (retry       (cl-llm-provider-api:provider-schema-argument-retry schema arguments diagnostic)))
+             (retry       (tool-argument-retry tool arguments diagnostic)))
         (tool-mechanics
-         (format nil "Tool ~A was not executed because ~A: ~{~A~^, ~}.~%Pass the arguments in this form: ~A"
-                 (tool-canonical-name tool)
+         (format nil "Tool ~A was not executed because ~A: ~{~A~^, ~}.~@[~%Pass the arguments in this form: ~A~]"
+                 canonical-name
                  (if (eq code ':unknown-arguments)
                      "it received unknown arguments"
                      "required arguments are missing")
                  reports
-                 (json-encode retry))
+                 (when retry (json-encode retry)))
          :code code)))))
 
 (defgeneric tool-decode-native-arguments (tool arguments)
@@ -1629,7 +1635,7 @@ Custom textual decoders receive encoded input unless they specialize this protoc
                        :message (format nil "Arguments for ~A are not a JSON object."
                                         canonical-name)))
               (setf arguments (tool--corrected-arguments (tool-parameters tool) arguments))
-              (let ((problem (tool--argument-problem tool arguments)))
+              (let ((problem (tool--argument-problem tool arguments canonical-name)))
                 (if problem
                     problem
                     (progn

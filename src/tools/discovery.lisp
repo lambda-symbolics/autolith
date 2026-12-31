@@ -127,6 +127,17 @@ Stored procedures are also mentioned if PROCEDURES-P is true."
           (error 'tool-error :message (format nil "Ambiguous tool name ~A." name)))
         (setf match target)))))
 
+(defmethod tool-argument-retry ((tool learn-tool) arguments diagnostic)
+  "Suggest a namespace and query for a known tool name. Omit examples with no namespace."
+  (let* ((name   (json-get arguments "tool"))
+         (target (when (non-empty-string-p name)
+                   (tool-resolve-target name (learn-tool-targets tool)))))
+    (if target
+        (json-object "namespace" (tool-namespace target) "query" (tool-name target))
+        (let ((retry (call-next-method)))
+          (when (non-empty-string-p (json-get retry "namespace"))
+            retry)))))
+
 (-> learn-tool-resolve (learn-tool configuration json-object) (option tool))
 (defun learn-tool-resolve (catalog configuration call)
   "Resolve CALL against CATALOG. Replace a use envelope with the exact target and its arguments."
