@@ -194,7 +194,7 @@ route-private data and for mutations.
 | =:job-cancel= | =:job-id= | none | yes |
 | =:image-content= | =:image-id= | =:offset=, =:limit= | no |
 | =:upload= | =:content= | =:name=, =:mime=, =:resource-id=, =:offset=, =:more-p= | yes |
-| =:submit= | =:text= | =:uploads=, =:steer-p=, =:source=, =:cancel-on-disconnect-p= | yes |
+| =:submit= | =:text= | =:uploads=, =:steer-p=, =:source=, =:before-submission-id=, =:cancel-on-disconnect-p= | yes |
 | =:cancel= | none | =:submission-id=, =:target-operation-id= | yes |
 | =:interrupt-turn= | =:turn-token=, =:subscription-id= | none | yes |
 | =:cancel-input= | =:submission-id= | =:return-draft-p= | yes |
@@ -401,6 +401,10 @@ new identifiers, =:operation "effort"= and, for example, =:arguments ("high")=.
 Send text in =:submit= with =:text= and the identifier of your subscription.
 The default source is =:prompt=. For an explicit queue request, add
 =:source :queue=. For steering, use =:steer-p t= instead.
+
+To queue input ahead of another queued submission, add =:before-submission-id=
+to a request with =:source :queue=. If that submission has left the queue, the
+input goes ahead of the other follow-ups.
 
 Include =:cancel-on-disconnect-p t= to request cancellation if the connection
 used to submit the input is lost unexpectedly. You can only use this option

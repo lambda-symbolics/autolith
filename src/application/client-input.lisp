@@ -133,8 +133,9 @@ pending Lisp execution for IDENTIFIER."
     (world-mux-connection-scope (world-mux-route-connection route))))
 
 (-> application-client--with-submission
-    (application function &key (:source keyword) (:delivery-status (option keyword))) list)
-(defun application-client--with-submission (application admit &key (source ':prompt) delivery-status)
+    (application function &key (:source keyword) (:delivery-status (option keyword))
+                                (:before-submission-id (option string))) list)
+(defun application-client--with-submission (application admit &key (source ':prompt) delivery-status before-submission-id)
   "Register private correlation before calling ADMIT with a new submission identity."
   (unless (non-empty-string-p *application-interaction-operation-id*)
     (world-mux-reject ':invalid-arguments "An operation identity is required."))
@@ -143,17 +144,18 @@ pending Lisp execution for IDENTIFIER."
          (operation-id *application-interaction-operation-id*)
          (origin       (when *application-client-submit-handle*
                          (world-operation-handle-submit-origin *application-client-submit-handle*)))
-         (metadata     (list :route           (sb-ext:make-weak-pointer *application-client-route*)
-                             :principal       *application-interaction-owner*
-                             :scope           (application-client--route-scope *application-client-route*)
-                             :operation-id    operation-id
-                             :source          source
-                             :receipt         nil
-                             :deletion        nil
-                             :delivery-status delivery-status
-                             :disconnect-p    (and origin (eq origin *application-client-route*))
-                             :visible-p       nil
-                             :cancel-p        nil))
+         (metadata     (list :route                (sb-ext:make-weak-pointer *application-client-route*)
+                             :principal            *application-interaction-owner*
+                             :scope                (application-client--route-scope *application-client-route*)
+                             :operation-id         operation-id
+                             :source               source
+                             :before-submission-id before-submission-id
+                             :receipt              nil
+                             :deletion             nil
+                             :delivery-status      delivery-status
+                             :disconnect-p         (and origin (eq origin *application-client-route*))
+                             :visible-p            nil
+                             :cancel-p             nil))
          (cancelled-p  nil)
          (accepted-p   nil))
     (with-lock-held ((client-hub-lock hub))
@@ -189,16 +191,21 @@ pending Lisp execution for IDENTIFIER."
 (-> application-client-submit (application list t) list)
 (defun application-client-submit (application fields upload-store)
   "Admit text and uploaded attachments as channel input."
-  (application-client--check-fields fields '(:text :uploads :steer-p :source :cancel-on-disconnect-p :operation-id))
+  (application-client--check-fields fields '(:text :uploads :steer-p :source :before-submission-id
+                                              :cancel-on-disconnect-p :operation-id))
   (unless (typep (getf fields :cancel-on-disconnect-p) 'boolean)
     (world-mux-reject ':invalid-arguments ":cancel-on-disconnect-p must be a boolean."))
-  (let ((text    (getf fields :text))
-        (uploads (getf fields :uploads))
-        (steer-p (getf fields :steer-p))
-        (source  (getf fields :source ':unspecified)))
+  (let ((text                 (getf fields :text))
+        (uploads              (getf fields :uploads))
+        (steer-p              (getf fields :steer-p))
+        (source               (getf fields :source ':unspecified))
+        (before-submission-id (getf fields :before-submission-id)))
     (unless (or (not (loop for key in fields by #'cddr thereis (eq key ':source)))
                 (and (eq source ':queue) (not steer-p)))
       (world-mux-reject ':invalid-arguments "Only non-steering submissions accept :source :queue."))
+    (unless (or (null before-submission-id)
+                (and (non-empty-string-p before-submission-id) (eq source ':queue)))
+      (world-mux-reject ':invalid-arguments ":before-submission-id requires a submission ID and :source :queue."))
     (unless (and (stringp text) (proper-list-p uploads) (every #'non-empty-string-p uploads)
                  (typep steer-p 'boolean) (or (non-empty-string-p text) uploads))
       (world-mux-reject ':invalid-arguments "A submission requires text or uploaded attachments."))
@@ -208,7 +215,9 @@ pending Lisp execution for IDENTIFIER."
       (when uploads
         (world-mux-reject ':invalid-arguments "Lisp input does not accept uploads."))
       (return-from application-client-submit
-        (application-client--admit-source application text :provenance (if (eq source ':queue) ':queue ':prompt))))
+        (application-client--admit-source application text
+                                         :provenance           (if (eq source ':queue) ':queue ':prompt)
+                                         :before-submission-id before-submission-id)))
     (let ((controller (application-client--controller application)))
       (unless (application-input-controller--prompt-storage-ready-p controller)
         (world-mux-reject ':busy "The channel is not ready to accept a prompt."))
@@ -231,16 +240,18 @@ pending Lisp execution for IDENTIFIER."
              nil))
          (with-lock-held ((client-hub-lock (application-client-hub application)))
            (getf metadata :delivery-status)))
-       :source          (cond (steer-p
-                               ':steering)
-                              ((eq source ':queue)
-                               ':queue)
-                              (t
-                               ':prompt))
-       :delivery-status ':pending-delivery))))
+       :source               (cond (steer-p
+                                    ':steering)
+                                   ((eq source ':queue)
+                                    ':queue)
+                                   (t
+                                    ':prompt))
+       :before-submission-id before-submission-id
+       :delivery-status      ':pending-delivery))))
 
-(-> application-client--admit-source (application string &key (:provenance keyword)) list)
-(defun application-client--admit-source (application source &key (provenance ':prompt))
+(-> application-client--admit-source
+    (application string &key (:provenance keyword) (:before-submission-id (option string))) list)
+(defun application-client--admit-source (application source &key (provenance ':prompt) before-submission-id)
   "Admit explicit Lisp on the canonical local-input path."
   (let ((controller (application-client--controller application)))
     (application-client--with-submission
@@ -258,8 +269,9 @@ pending Lisp execution for IDENTIFIER."
             ':queued)
            (otherwise
             ':admitted))))
-     :source          provenance
-     :delivery-status (when *application-client-submit-handle* ':routing))))
+     :source               provenance
+     :before-submission-id before-submission-id
+     :delivery-status      (when *application-client-submit-handle* ':routing))))
 
 (-> application-client-evaluate (application list) list)
 (defun application-client-evaluate (application fields)
@@ -333,6 +345,31 @@ pending Lisp execution for IDENTIFIER."
                              (or (not recall-p) (input-work-editable-p work)))
                      do (return-from application-client--queued-submission
                           (list :queue queue :lane lane :index index :item item :input input)))))
+
+(-> application-client--insert-queued (application-input-controller list) null)
+(defun application-client--insert-queued (controller work)
+  "Queue WORK ahead of its :before-submission-id, or last if it has none."
+  (let* ((hub        (application-client-hub (application-input-controller-application controller)))
+         (identifier (getf (application-input-controller--work-submission work) :id))
+         (before     (when identifier
+                       (with-lock-held ((client-hub-lock hub))
+                         (getf (gethash identifier (client-hub-submissions hub)) :before-submission-id))))
+         (entry      (when before (application-client--queued-submission controller before)))
+         (queue      (application-input-controller-work-items controller))
+         (prefix     (min (application-input-controller-steering-promotion-prefix-count controller)
+                          (deque-count queue)))
+         (index      (cond
+                       ((not before)
+                        (deque-count queue))
+                       ((eq (getf entry :lane) ':queued)
+                        (getf entry :index))
+                       ;; The submission has left the queue.
+                       (t
+                        prefix))))
+    (deque-insert queue index work)
+    (when (< index prefix)
+      (incf (application-input-controller-steering-promotion-prefix-count controller))))
+  nil)
 
 (-> application-client--remove-queued (application-input-controller list) null)
 (defun application-client--remove-queued (controller entry)

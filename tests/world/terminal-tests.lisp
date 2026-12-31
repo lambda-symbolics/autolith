@@ -629,14 +629,17 @@
 
 (-> test-channel-view-recalled-uploads () null)
 (defun test-channel-view-recalled-uploads ()
-  "Test that a refused cycle preserves both drafts and a retry queues the old uploads once."
-  (let* ((screen      (world-terminal-screen-create :terminal (make-instance 'recording-terminal :rows 12 :columns 80)))
-         (view        (channel-view-create (make-world-mux-connection :scope "test") "channel" screen))
-         (ui          (channel-view-ui view))
-         (recalls     0)
-         (state-reads 0)
-         (accepted    nil)
-         (refuse-p    t))
+  "Test that a refused cycle preserves both drafts and a retry queues the old uploads once.
+Test that recall starts at the newest follow-up and that cycling preserves the queue order."
+  (let* ((screen   (world-terminal-screen-create :terminal (make-instance 'recording-terminal :rows 12 :columns 80)))
+         (view     (channel-view-create (make-world-mux-connection :scope "test") "channel" screen))
+         (ui       (channel-view-ui view))
+         (recalls  0)
+         (accepted nil)
+         (queue    '((:submission-id "steer" :status :steering :text "change course")
+                     (:submission-id "oldest" :status :queued :text "oldest")
+                     (:submission-id "next" :status :queued :text "second" :uploads ("image-b"))))
+         (refuse-p t))
     (unwind-protect
          (test-call-with-function-replacements
            (list (list 'channel-view--physical-call
@@ -644,23 +647,28 @@
                          (declare (ignore subscription connection-id))
                          (ecase method
                            (:state
-                            (incf state-reads)
-                            '(:queue (:queued 2 :steering 1
-                                              :active-submission-id "active"
-                                              :entries              ((:submission-id "steer" :status :steering :text "change course")
-                                                                     (:submission-id "next" :status :queued :text "second")))))
+                            (list :queue (list :queued 2 :steering 1 :active-submission-id "active" :entries queue)))
                            (:cancel-input
-                            (test-assert (and (equal (getf fields :submission-id) "next") (getf fields :return-draft-p))
-                                         "Recall requests the queued draft from the fresh route state.")
-                            (incf recalls)
-                            '(:submission-id "next" :status :cancelled :text "second" :uploads ("image-b"))))))
+                            (let ((entry (find (getf fields :submission-id) queue
+                                               :key (lambda (entry) (getf entry :submission-id)) :test #'equal)))
+                              (test-assert (and (eq (getf entry :status) ':queued) (getf fields :return-draft-p))
+                                           "Recall requests a queued draft from the fresh route state.")
+                              (incf recalls)
+                              (setf queue (remove entry queue))
+                              entry)))))
                 (list 'channel-subscription-submit
-                      (lambda (subscription text &key uploads source steer-p &allow-other-keys)
+                      (lambda (subscription text &key uploads source steer-p before-submission-id &allow-other-keys)
                         (declare (ignore subscription))
                         (when refuse-p
                           (error 'channel-subscription-unavailable :message "Queue admission refused."))
                         (push (list text uploads source steer-p) accepted)
-                        '(:status :queued))))
+                        (unless steer-p
+                          (let ((index (position before-submission-id queue
+                                                 :key (lambda (entry) (getf entry :submission-id)) :test #'equal)))
+                            (setf queue (append (subseq queue 0 index)
+                                                (list (list :submission-id text :status ':queued :text text))
+                                                (when index (nthcdr index queue))))))
+                        (list :submission-id text :status ':queued))))
           (lambda ()
             (channel-subscription-present-event
              view '(:event :topic :state :data (:queue
@@ -694,7 +702,7 @@
                          "A refused queue admission leaves the prior draft in the composer.")
             (setf refuse-p nil)
             (terminal-ui-dispatch-event ui view ':complete-previous)
-            (test-assert (and (= state-reads 1) (= recalls 1)
+            (test-assert (and (= recalls 1)
                               (equal accepted '(("edited first" ("image-a") :queue nil)))
                               (string= "second" (line-editor-text (terminal-ui-editor ui))))
                          "The prior draft is queued once with both drafts' attachments accounted for.")
@@ -705,7 +713,17 @@
             (test-assert (and (equal (first accepted) '("third" nil :queue nil))
                               (input-port-apply view ':edit-queue)
                               (= recalls 2) (= (length accepted) 3))
-                         "Queueing a follow-up and editing the next draft make one submission.")))
+                         "Queueing a follow-up and editing the next draft make one submission.")
+            (loop for (draft remaining) in '(("third" ("oldest" "edited first"))
+                                             ("edited first" ("oldest" "third"))
+                                             ("oldest" ("edited first" "third"))
+                                             ("third" ("oldest" "edited first")))
+                  for first-p = t then nil
+                  do (unless first-p
+                       (terminal-ui-dispatch-event ui view ':complete-previous))
+                     (test-assert (and (string= draft (line-editor-text (terminal-ui-editor ui)))
+                                       (equal remaining (mapcar (lambda (entry) (getf entry :text)) (rest queue))))
+                                  "Each cycle recalls the previous follow-up and wraps without a change to the order."))))
       (world-terminal-screen-close screen)))
   nil)
 

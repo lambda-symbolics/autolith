@@ -912,8 +912,8 @@ Return NIL without scheduling if the main thread is absent, dead, or the current
          (setf (application-input-controller-queued-work-paused-p controller) nil
                queued-p t
                (application-input-controller-live-vault-sync-p controller) t)
-         (deque-push-back
-          (application-input-controller-work-items controller)
+         (application-client--insert-queued
+          controller
           (append (list kind (user-message-input-copy
                               (if (eq kind ':message) input (user-message-input-text input))))
                   (when (and (not (eq kind ':message)) (user-message-input-submission input))
@@ -1040,7 +1040,7 @@ creating and queuing the job. Return two NIL values if the endpoint is closed."
                (1+ index)))
        ':queued)
       (t
-       (deque-push-back work queued-work)
+       (application-client--insert-queued controller queued-work)
        ':queued))))
 
 (-> application-input-controller--has-message-receipt-p

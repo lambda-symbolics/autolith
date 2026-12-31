@@ -160,7 +160,8 @@
 (defun test-client-queue-removal-publication ()
   "Test that recall and cancellation persist once and publish the committed generation.
 Test that active identities and editable entries are private to their writable scope.
-Test that aggregate counts include other scopes and exclude internal operation work."
+Test that aggregate counts include other scopes and exclude internal operation work.
+Test that input can be queued ahead of another submission."
   (client-operation-tests--with-queued-input
    (lambda (application controller)
      (setf (application-input-controller-active-work controller)
@@ -201,6 +202,24 @@ Test that aggregate counts include other scopes and exclude internal operation w
      (test-assert (null (getf (application-client-pending-input application :recall-route *application-client-route*)
                               :active-submission-id))
                   "Registered ownership is required even if the active work contains the submission identity.")))
+  (dolist (case '((nil ("target" "competitor" "survivor" "edited") 1)
+                  ("target" ("edited" "target" "competitor" "survivor") 2)
+                  ("survivor" ("target" "competitor" "edited" "survivor") 1)
+                  ("finished" ("target" "edited" "competitor" "survivor") 1)))
+    (destructuring-bind (before expected prefix) case
+      (client-operation-tests--with-queued-input
+       (lambda (application controller)
+         (setf (gethash "edited" (client-hub-submissions (application-client-hub application)))
+               (list :scope "queue-owner" :before-submission-id before))
+         (application-input-controller--enqueue
+          controller ':message
+          (user-message-input-create :text       "edited"
+                                     :submission '(:id "edited" :client "queue-owner" :source :queue)))
+         (test-assert (and (equal expected
+                                  (mapcar (lambda (work) (user-message-input-text (second work)))
+                                          (deque->list (application-input-controller-work-items controller))))
+                           (= prefix (application-input-controller-steering-promotion-prefix-count controller)))
+                      "Queued input goes ahead of the named submission and does not split the promoted messages.")))))
   (dolist (operation '(:recall :cancel))
     (dolist (scenario '(nil :snapshot :vault :competing))
       (client-operation-tests--with-queued-input
