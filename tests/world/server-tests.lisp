@@ -1316,7 +1316,7 @@ the version the client says it is, when it says one."
 
 (-> test-world-client-new-command () null)
 (defun test-world-client-new-command ()
-  "Test that detached channels support sole and explicit CLI targets."
+  "Test that detached channels take launch options and support sole and explicit CLI targets."
   (world-server-tests/call
    (lambda (server configuration root)
      (test-call-with-function-replacements
@@ -1331,8 +1331,9 @@ the version the client says it is, when it says one."
             (dolist (name '("pause" "detach"))
               (test-assert (test-caught-error 'configuration-error (lambda () (invoke (list name))))
                            "An omitted target requires a hosted channel."))
-            (dolist (flag '("-d" "--detached"))
-              (let* ((output (invoke (list "new" flag (namestring root))))
+            (dolist (options '(("-d")
+                               ("--detached" "--permissions" "full" "--model" "gpt-5.6-luna" "--immutable")))
+              (let* ((output (invoke (append '("new") options (list (namestring root)))))
                      (host   (find-if-not (lambda (host)
                                             (member (world-host-channel host) identifiers :test #'equal))
                                           (world-server/hosts server))))
@@ -1344,6 +1345,13 @@ the version the client says it is, when it says one."
                   (test-assert (and (string= (world-host-workspace host) (world-workspace-name root))
                                     (not (world-host-attached-p host)))
                                "the created channel serves the requested directory without a client")
+                  (when (rest options)
+                    (let* ((application   (world-host-application host))
+                           (configuration (application-configuration application)))
+                      (test-assert (and (eq (application-permission-mode application) ':full-access)
+                                        (string= (config :model configuration) "gpt-5.6-luna")
+                                        (config :immutable-p configuration))
+                                   "the created channel has the permission mode, model and immutability from the command line")))
                   (world-server-tests/call-with-terminal-client
                    configuration identifier
                    (lambda (type-event await-exit view)
