@@ -58,6 +58,22 @@ AUTOLITH_FFF_LIBRARY overrides the library path; the Nix package uses this overr
 
 ;;;; -- Tool Arguments --
 
+(defmethod tool-decode-arguments ((tool search-content-tool) source)
+  "Decode dotted and nested constraints.path arguments as string filters.
+Use constraints if both spellings occur in SOURCE."
+  (let ((arguments (call-next-method)))
+    (when (json-object-p arguments)
+      (let ((constraints (gethash "constraints" arguments)))
+        (cond
+          ((and (json-object-p constraints) (= 1 (hash-table-count constraints)))
+           (setf (gethash "constraints" arguments)
+                 (tool-string-argument constraints "path" :required t :empty-p nil)))
+          ((and (null constraints) (nth-value 1 (gethash "constraints.path" arguments)))
+           (setf (gethash "constraints" arguments)
+                 (tool-string-argument arguments "constraints.path" :required t :empty-p nil))))
+        (remhash "constraints.path" arguments)))
+    arguments))
+
 (-> search-tool/common-content-options (json-object) list)
 (defun search-tool/common-content-options (arguments)
   "Return validated keyword options shared by content search tools."

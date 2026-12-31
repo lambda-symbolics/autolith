@@ -177,6 +177,21 @@
                              (tool-result-content result)))
                 (format nil "search.content renders locations and bounded context: ~S"
                         (tool-result-content result))))
+             (flet ((filtered (&rest filters)
+                      (tool-result-content
+                       (application-operation/call-tool context content-tool
+                                                        (list* :query "AUTOLITH_FFF_" filters)))))
+               (let ((expected (filtered :constraints "docs/"))
+                     (nested   (test-resource-call registry context :namespace "search" :name "content"
+                                                   :arguments (list "query" "AUTOLITH_FFF_" "constraints"
+                                                                    (json-object "path" "docs/")))))
+                 (test-assert (and (search "docs/search-guide.org" expected)
+                                   (not (search "src/model-selection.lisp" expected))
+                                   (string= expected (filtered :constraints.path "docs/"))
+                                   (string= expected (tool-result-content nested)))
+                              "Dotted and nested paths select the same directory as the string filter.")
+                 (test-assert (string= expected (filtered :constraints "docs/" :constraints.path "src/"))
+                              "The declared filter takes precedence over the alias.")))
              (let ((result
                      (test-resource-call registry context
                                          :namespace "search"
@@ -198,6 +213,16 @@
                               (list "query" "AUTOLITH_FFF_PRIMARY"
                                     "patterns" #("AUTOLITH_FFF_SECONDARY"))
                               "exactly one of query or patterns")
+                        (list "a non-string path"
+                              (list "query" "AUTOLITH_FFF_" "constraints.path" 42)
+                              :invalid-arguments)
+                        (list "a null path"
+                              (list "query" "AUTOLITH_FFF_" "constraints" (json-object "path" nil))
+                              :invalid-arguments)
+                        (list "additional nested filters"
+                              (list "query" "AUTOLITH_FFF_" "constraints"
+                                    (json-object "path" "docs/" "exclude" "search-guide.org"))
+                              :invalid-arguments)
                         (list "mode with patterns"
                               (list "patterns" #("AUTOLITH_FFF_PRIMARY")
                                     "mode" "plain")
