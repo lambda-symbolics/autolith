@@ -167,6 +167,8 @@
            (log-generation :initform 0 :accessor conversation-log-generation :type
             (integer 0) :documentation
             "The count of active-log replacements since this object loaded.")
+           (append-position :initform nil :accessor conversation-append-position :type list
+            :documentation "The next sequence and file revision after replay or a successful write.")
            (append-lock :initform (make-recursive-lock "Autolith conversation append")
             :reader conversation-append-lock :type t :documentation
             "The lock serializing durable record sequence assignment.")
@@ -993,13 +995,47 @@ it began in."
                                    :reasoning-effort (config :reasoning-effort configuration)
                                    :next-sequence 1 :input-items nil)))
 
+(-> conversation/log-revision (pathname) list)
+(defun conversation/log-revision (pathname)
+  "Return the identity and size of the append-only log at PATHNAME, or NIL if unavailable."
+  (handler-case
+      (when-let ((status (platform-path-status *platform* pathname :follow-links-p t)))
+        (list (platform-file-status-identity status) (platform-file-status-size status)))
+    ;; A failed observation after a durable write invalidates the next append.
+    (platform-error ()
+      nil)))
+
+(-> conversation/check-append-position (conversation) null)
+(defun conversation/check-append-position (conversation)
+  "Check the active segment and the replayed position under the source lock."
+  (let* ((path     (conversation-log-pathname conversation))
+         (sequence (conversation-next-sequence conversation))
+         (revision (conversation/log-revision path)))
+    (unless (and revision
+                 (equal (cons sequence revision) (conversation-append-position conversation))
+                 (equal path (conversation-storage-active-pathname (conversation-pathname conversation))))
+      (error 'conversation-invariant-error
+             :message  "The conversation position is stale. Reload it before appending."
+             :pathname path
+             :sequence sequence)))
+  nil)
+
+(-> conversation/note-append-position (conversation) null)
+(defun conversation/note-append-position (conversation)
+  "Record the position after a write under the source lock."
+  (setf (conversation-append-position conversation)
+        (cons (conversation-next-sequence conversation)
+              (conversation/log-revision (conversation-log-pathname conversation))))
+  nil)
+
 (-> conversation/repair-incomplete-tail (conversation) null)
 (defun conversation/repair-incomplete-tail (conversation)
   "Repair the active torn tail while interrupts remain enabled."
   (handler-case
       (progn
         (when (sexp-store:log-repair-tail (conversation-log-pathname conversation))
-          (incf (conversation-log-generation conversation)))
+          (incf (conversation-log-generation conversation))
+          (conversation/note-append-position conversation))
         (setf (conversation-incomplete-tail-p conversation) nil))
     (error (condition)
       (error 'conversation-invariant-error
@@ -1091,9 +1127,10 @@ Run before post-publication adapters; callbacks must perform only local bookkeep
              :message  "A conversation record must begin with a keyword."
              :pathname (conversation-pathname conversation)
              :sequence (conversation-next-sequence conversation)))
-    (when (and (conversation-persisted-p conversation)
-               (conversation-incomplete-tail-p conversation))
-      (conversation/repair-incomplete-tail conversation))
+    (when (conversation-persisted-p conversation)
+      (conversation/check-append-position conversation)
+      (when (conversation-incomplete-tail-p conversation)
+        (conversation/repair-incomplete-tail conversation)))
     (let* ((sequence  (conversation-next-sequence conversation))
            (sequenced (list* (first record)
                              :seq  sequence
@@ -1108,11 +1145,6 @@ Run before post-publication adapters; callbacks must perform only local bookkeep
         (handler-case
             (if (conversation-persisted-p conversation)
                 (let ((pathname (conversation-log-pathname conversation)))
-                  (unless (probe-file pathname)
-                    (error 'conversation-invariant-error
-                           :message  "The active persisted conversation log is missing."
-                           :pathname pathname
-                           :sequence sequence))
                   (if (conversation/compaction-record-p sequenced)
                       (conversation/write-rotated-record conversation sequenced)
                       (progn
@@ -1135,6 +1167,7 @@ Run before post-publication adapters; callbacks must perform only local bookkeep
                    :pathname (conversation-pathname conversation)
                    :sequence sequence)))
         (incf (conversation-next-sequence conversation))
+        (conversation/note-append-position conversation)
         (conversation/note-transcript-record conversation sequenced)
         (conversation/note-image-record conversation sequenced)
         (when *conversation-append-publication-function*
@@ -1250,16 +1283,18 @@ Run before post-publication adapters; callbacks must perform only local bookkeep
     (conversation &key sequence title source)
   "Return the expected final title record when it was durably published."
   (handler-case
-      (multiple-value-bind (forms incomplete-tail-p)
-          (log-read (conversation-log-pathname conversation))
-        (let ((record (and forms (lastcar forms))))
-          (and (not incomplete-tail-p)
-               (listp record)
-               (eq (first record) ':title)
-               (= (or (getf (rest record) :seq) 0) sequence)
-               (string= (or (getf (rest record) :value) "") title)
-               (eq (getf (rest record) :source) source)
-               record)))
+      (let* ((path     (conversation-log-pathname conversation))
+             (revision (conversation/log-revision path)))
+        (multiple-value-bind (forms incomplete-tail-p) (log-read path)
+          (let ((record (and forms (lastcar forms))))
+            (when (and (not incomplete-tail-p)
+                       (listp record)
+                       (eq (first record) ':title)
+                       (= (or (getf (rest record) :seq) 0) sequence)
+                       (string= (or (getf (rest record) :value) "") title)
+                       (eq (getf (rest record) :source) source))
+              (setf (conversation-append-position conversation) (cons (1+ sequence) revision))
+              record))))
     (error ()
       nil)))
 
@@ -2227,18 +2262,18 @@ A stored selection can have no model. Such a selection can also have no reasonin
            :message  "A conversation model selection is invalid."
            :pathname (conversation-pathname conversation)
            :sequence (conversation-next-sequence conversation)))
-  (unless (and (string= model (or (conversation-model conversation) ""))
-               (equal provider (conversation-model-provider conversation))
-               (string= reasoning-effort
-                        (or (conversation-reasoning-effort conversation) "")))
-    (when (conversation-persisted-p conversation)
-      (conversation-append-record
-       conversation
-       (list :configuration :model model :model-provider provider
-             :reasoning-effort reasoning-effort)))
-    (setf (conversation-model conversation) model
-          (conversation-model-provider conversation) provider
-          (conversation-reasoning-effort conversation) reasoning-effort))
+  (with-recursive-lock-held ((conversation-append-lock conversation))
+    (unless (and (string= model (or (conversation-model conversation) ""))
+                 (equal provider (conversation-model-provider conversation))
+                 (string= reasoning-effort (or (conversation-reasoning-effort conversation) "")))
+      (when (conversation-persisted-p conversation)
+        (conversation-append-record
+         conversation
+         (list :configuration :model model :model-provider provider
+               :reasoning-effort reasoning-effort)))
+      (setf (conversation-model conversation)            model
+            (conversation-model-provider conversation)   provider
+            (conversation-reasoning-effort conversation) reasoning-effort)))
   nil)
 
 (defparameter *conversation-summary-prefix*
@@ -3113,9 +3148,10 @@ malformed current evidence returns NIL."
 (-> conversation/load-active-segment (pathname pathname boolean) conversation)
 (defun conversation/load-active-segment (identity pathname resume-p)
   "Load the active chunk at PATHNAME for IDENTITY. If RESUME-P, mark prior work for resumption."
-  (let* ((header (conversation/peek-segment-header pathname))
-         (conversation
-           (conversation/from-header identity pathname header)))
+  ;; Capture the revision before replay so a concurrent append cannot authorize a stale sequence.
+  (let* ((revision     (conversation/log-revision pathname))
+         (header       (conversation/peek-segment-header pathname))
+         (conversation (conversation/from-header identity pathname header)))
     (multiple-value-bind
         (position incomplete-tail-p record-count start-sequence next-sequence)
         (conversation/map-segment-records
@@ -3128,13 +3164,14 @@ malformed current evidence returns NIL."
                       (or (member (first record) '(:message :provider-item :tool-result))
                           (conversation/compaction-record-p record)))
              (setf (conversation-resumed-p conversation) t))))
-      (declare (ignore position start-sequence next-sequence))
+      (declare (ignore position start-sequence))
       (unless (plusp record-count)
         (error 'conversation-invariant-error
                :message  "The conversation chunk has no durable record."
                :pathname pathname
                :sequence nil))
-      (setf (conversation-incomplete-tail-p conversation)       incomplete-tail-p
+      (setf (conversation-append-position conversation)         (cons next-sequence revision)
+            (conversation-incomplete-tail-p conversation)       incomplete-tail-p
             (conversation-resume-notice-pending-p conversation) (conversation-resumed-p conversation))
       conversation)))
 

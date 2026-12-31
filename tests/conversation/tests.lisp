@@ -1036,6 +1036,28 @@
                 (and (string= (conversation-model reloaded) "gpt-5.6-terra")
                      (string= (conversation-reasoning-effort reloaded) "low"))
                 "conversation replay accepts retired reasoning efforts")))
+           (dolist (change '(:sequence :append :rotate))
+             (let* ((path     (conversation-pathname conversation))
+                    (snapshot (conversation-load-snapshot path)))
+               (ecase change
+                 (:sequence
+                  (decf (conversation-next-sequence snapshot)))
+                 (:append
+                  (conversation-append-user-message conversation "Continue."))
+                 (:rotate
+                  (conversation-append-summary conversation (make-continuation :intent "Continue."))))
+               (test-assert
+                (handler-case
+                    (progn
+                      (conversation-set-model-selection snapshot "gpt-5.6-luna" "high")
+                      nil)
+                  (conversation-invariant-error () t))
+                "A stale selection cannot overwrite the next sequence or extend a sealed segment.")
+               (let ((loaded (conversation-load path)))
+                 (test-assert (and (equal (conversation-model loaded) "gpt-5.6-terra")
+                                   (= (length (test-conversation/all-records loaded))
+                                      (1- (conversation-next-sequence conversation))))
+                              "The active selection and the complete history replay after a rejected write."))))
            (let* ((unselected-configuration
                     (configuration-copy configuration :model nil :model-provider ""))
                   (conversation
