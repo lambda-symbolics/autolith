@@ -2885,8 +2885,6 @@ Return NIL if the display does not provide geometry for the editor text."
        (values :changed nil))
       ((eq event :edit-queue)
        (values :edit-queue nil))
-      ((eq event :keep-queue-edit)
-       (values :kept nil))
       ((eq event :cycle-queue)
        (values :cycle-queue
                (terminal-ui--submission-input
@@ -2998,9 +2996,6 @@ NIL after delivering any other action."
                ((and (eq event :complete)
                      (null completion-items))
                 (cond
-                  ((and queue-editing-p
-                        (zerop (length (line-editor-text editor))))
-                   ':keep-queue-edit)
                   ;; Inside a form being typed there is nothing to send yet:
                   ;; submitting would only break the line or evaluate half a
                   ;; form, so Tab waits for completions to exist.

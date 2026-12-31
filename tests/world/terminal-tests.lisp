@@ -685,6 +685,8 @@
                                                 (:queued 2 :steering 0 :entries ((:submission-id "old" :status :queued :text "follow up"))))))
             (test-assert (equal (terminal-ui-queued-input-previews ui) '("follow up")) "Show the queued draft.")
             (channel-view--show-recalled view '(:text "first" :uploads ("image-a")))
+            (terminal-ui-dispatch-event ui view ':kill-line)
+            (terminal-ui-dispatch-event ui view ':complete)
             (terminal-ui-set-input ui "edited first")
             (terminal-ui-dispatch-event ui view ':complete-previous)
             (test-assert (and (null accepted) (zerop recalls)

@@ -915,14 +915,6 @@
           (test-assert
            (not (eq action ':cycle-queue))
            "shift-tab does not cycle without a recalled follow-up"))
-        (terminal-ui-set-input active-ui "")
-        (multiple-value-bind (action payload)
-            (terminal-ui-process-event
-             active-ui :complete :queue-editing-p t)
-          (declare (ignore payload))
-          (test-assert
-           (eq action ':kept)
-           "empty tab keeps an already recalled follow-up selected"))
         (terminal-ui-set-input active-ui "edited follow-up")
         (multiple-value-bind (action payload)
             (terminal-ui-process-event

@@ -1266,7 +1266,10 @@ REQUESTS replaces the initial requests for mentions and paths."
   "Withdraw waiting steers together or edit a follow-up. Submit DRAFT before cycling to another follow-up."
   (let* ((connection-id (channel-view--physical-id view))
          (retained      (channel-view-recalled-input view))
-         (earlier       (getf retained :earlier-ids)))
+         (earlier       (when draft (getf retained :earlier-ids))))
+    ;; Clearing the text does not remove uploads from a recalled draft.
+    (when (and (null draft) (getf retained :uploads))
+      (return-from channel-view--recall nil))
     (flet ((entries ()
              "Fetch editable entries on the same connection as the withdrawal."
              (let ((state (channel-view--physical-call view ':state :connection-id connection-id)))
