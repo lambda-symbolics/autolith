@@ -220,14 +220,17 @@
              *standard-output* (list (terminal-span ':notice "· no world server is running"))
              (world-terminal/status-output-styled-p *standard-output*)))))))
 
-(defmethod main/new-detached ((directory pathname))
-  "Create a fresh channel for DIRECTORY without opening a view."
+(defmethod main/new-detached ((directory pathname) (launch list))
+  "Create a fresh channel for DIRECTORY with the options LAUNCH without opening a view."
   (let* ((configuration   (main/world-configuration))
          (permission-mode (or (config :permission-mode configuration) ':ask))
-         (connection      (world-startup-connect configuration :start-p t :permission-mode permission-mode)))
+         (connection      (world-startup-connect configuration :start-p         t
+                                                                :permission-mode permission-mode
+                                                                :immutable-p     (getf launch :immutable-p))))
     (unwind-protect
          (let ((identifier (world-client-open connection :directory directory :new-p t
-                                                        :permission-mode permission-mode)))
+                                                        :permission-mode permission-mode
+                                                        :launch          launch)))
            (world-terminal/write-styled-line
             *standard-output* (channel-open-instruction identifier)
             (world-terminal/status-output-styled-p *standard-output*)))

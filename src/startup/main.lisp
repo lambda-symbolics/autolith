@@ -567,8 +567,8 @@ with the provider in AUTHENTICATION-SELECTION and the selected AUTHENTICATION-ME
                             (main/single-selection command "channel or agent designator")
                             (first (command-arguments command)))))))
 
-(defgeneric main/new-detached (directory)
-  (:documentation "Create a channel for DIRECTORY, print instructions for opening it and return NIL."))
+(defgeneric main/new-detached (directory launch)
+  (:documentation "Create a channel for DIRECTORY with the options LAUNCH, print instructions for opening it and return NIL."))
 
 (-> main/new-command () clingon:command)
 (defun main/new-command ()
@@ -592,7 +592,7 @@ with the provider in AUTHENTICATION-SELECTION and the selected AUTHENTICATION-ME
          (error 'configuration-error :message
                 (format nil "The directory ~A does not exist." directory)))
        (if (getopt command ':detached)
-           (main/new-detached directory)
+           (main/new-detached directory (main/launch-options command :permission-mode (getopt* command ':permissions)))
            (main/start-session command :new-directory directory))))))
 
 (-> main/auth-command () clingon:command)
