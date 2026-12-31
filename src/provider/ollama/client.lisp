@@ -175,8 +175,10 @@
                            :suffix  (if compaction-p
                                         (list *compaction-instructions*)
                                         (append (list goal-context) turn-context (list request-context)))
-                           :options (append (list :shared-items  shared
-                                                  :durable-items durable)
+                           :options (append (list :shared-items          shared
+                                                  :durable-items         durable
+                                                  :tool-choice           *provider-tool-choice*
+                                                  :maximum-output-tokens (provider-output-ceiling provider))
                                             (when thinking
                                               (list :think thinking))))
             tool-namespaces :compaction-p compaction-p)
