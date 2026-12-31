@@ -168,8 +168,8 @@
   :version "git-5c6eeb484488d5ce5fa195839281f5a9c23414c4"))
 ("parenchek" .
  (:class qlot/source/git:source-git
-  :initargs (:remote-url "https://github.com/lambda-symbolics/parenchek.git" :ref "78a0bd83bbbb85e41a9a99875f224b8dd2255dae")
-  :version "git-78a0bd83bbbb85e41a9a99875f224b8dd2255dae"))
+  :initargs (:remote-url "https://github.com/lambda-symbolics/parenchek.git" :ref "25ac1c9659ce0444f339e62eab7cb42702bffcfe")
+  :version "git-25ac1c9659ce0444f339e62eab7cb42702bffcfe"))
 ("org-templater" .
  (:class qlot/source/git:source-git
   :initargs (:remote-url "https://github.com/lambda-symbolics/org-templater.git" :ref "24cb11f48db19102c3e7e939d0ac95d6f5a6b5f4")
