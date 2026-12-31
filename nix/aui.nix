@@ -17,7 +17,7 @@ let
     name = "${repo}-${rev}-source";
   };
   auiSource = fetchSource "aui" auiRevision "sha256-2M3bG0+kwWa8/wEWsTiaugMV5hqYDUQ7xuFzm2zsuxY=";
-  lightfastSource = fetchSource "lightfast" lightfastRevision "sha256-JeVzmwI9N4TGDymUVUwv8tQKk97fLyHvRdRLybPeZpE=";
+  lightfastSource = fetchSource "lightfast" lightfastRevision "sha256-3n1dnZdCVi8lVmzQISxmbSTwgeB2H5pxy3iIviXvUUI=";
   bridge = pkgs.callPackage ./aui-bridge.nix {
     src = lightfastSource;
     version = "unstable-${builtins.substring 0 7 lightfastRevision}";
