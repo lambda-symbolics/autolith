@@ -135,6 +135,8 @@ takes a fraction of a second, and otherwise loads the system from source."
                  :stage    ':entry
                  :pathname nil))
         (platform-setenv "AUTOLITH_SOURCE_ROOT" (namestring source-root))
+        (uiop:call-image-restore-hook)
+        (asdf:initialize-output-translations)
         (restart-case
             (if (equal (second arguments) "--autolith-daemon")
                 (daemon-main (cddr arguments))
@@ -151,7 +153,7 @@ takes a fraction of a second, and otherwise loads the system from source."
 (defun active-image--prepare-saver ()
   "Clear the session and temporary-directory state of this process before it is saved.
 
-The image entry point runs no UIOP restore hooks. With the temporary directory
+The active-image probe runs no UIOP restore hooks. With the temporary directory
 cleared, UIOP reads TMPDIR again in the booted image."
   (setf uiop:*temporary-directory* nil
         *active-application* nil)
