@@ -193,8 +193,6 @@ The caller must hold the presentation lock of UI."
                   :documentation "The names and aliases of the commands on the channel.")
    (recalled-input :initform nil :accessor channel-view-recalled-input :type list
                    :documentation "The queue entry now edited in the local composer, including upload references.")
-   (held-input :initform nil :accessor channel-view-held-input :type list
-               :documentation "The recalled entry held after a rejected attempt to queue the prior draft.")
    (ready-uploads :initform (make-hash-table :test #'equal) :reader channel-view-ready-uploads
                   :documentation "The ready upload references by local pathname for this draft.")
    (upload-connection-id :initform nil :accessor channel-view-upload-connection-id :type (option string)
@@ -1206,13 +1204,8 @@ REQUESTS replaces the initial requests for mentions and paths."
                                        :channel-id    (channel-subscription-identifier view)
                                        :connection-id (getf retained :connection-id)
                                        :route         route
-                                       :fields        (list :text text :source (getf retained :source) :uploads uploads)))
-         (reply  (channel-view--await-admission view ticket))
-         (held   (channel-view-held-input view)))
-    ;; After wraparound the resubmitted draft precedes the held entry under a new ID.
-    (when (getf held :wrapped-p)
-      (setf (gethash (getf reply :submission-id) (getf held :earlier-ids)) t))
-    reply))
+                                       :fields        (list :text text :source (getf retained :source) :uploads uploads))))
+    (channel-view--await-admission view ticket)))
 
 (-> channel-view--submit (channel-view (or string user-message-input) &key (:steer-p boolean) (:retained list)) list)
 (defun channel-view--submit (view payload &key steer-p retained)
@@ -1261,44 +1254,43 @@ REQUESTS replaces the initial requests for mentions and paths."
                               :duration-seconds 4)))
   nil)
 
-(-> channel-view--withdraw-follow-up (channel-view list) list)
-(defun channel-view--withdraw-follow-up (view retained)
-  "Withdraw the newest owned follow-up before RETAINED, wrapping to the newest if needed."
-  (let* ((connection-id (channel-view--physical-id view))
-         (pending       (getf (channel-view--physical-call view ':state :connection-id connection-id) :queue))
-         (ids           (loop for entry in (getf pending :entries)
-                              when (eq (getf entry :status) ':queued) collect (getf entry :submission-id)))
-         (earlier       (getf retained :earlier-ids))
-         (previous      (when earlier (find-if (lambda (id) (gethash id earlier)) ids :from-end t)))
-         (id            (or previous (first (last ids)))))
-    (when id
-      (let ((before (make-hash-table :test #'equal)))
-        (loop for other in ids until (equal other id) do (setf (gethash other before) t))
-        (list* :connection-id connection-id :earlier-ids before :wrapped-p (not previous)
-               (channel-view--physical-call view ':cancel-input :connection-id connection-id
-                                                               :fields        (list :submission-id id :return-draft-p t)))))))
+(-> channel-view--finish-draft (channel-view) null)
+(defun channel-view--finish-draft (view)
+  "Clear the recalled metadata and the ready uploads."
+  (clrhash (channel-view-ready-uploads view))
+  (setf (channel-view-recalled-input view) nil)
+  nil)
 
 (-> channel-view--recall (channel-view &key (:draft (or null string user-message-input))) boolean)
 (defun channel-view--recall (view &key draft)
-  "Recall a follow-up and keep both drafts if the server refuses DRAFT."
-  (let* ((retained (channel-view-recalled-input view))
-         (entry    (or (channel-view-held-input view) (channel-view--withdraw-follow-up view retained))))
-    (when entry
-      (setf (channel-view-held-input view) entry)
-      (when (and draft (or (getf retained :uploads) (non-empty-string-p (user-message-input-text draft))
-                           (user-message-input-image-pathnames draft)))
-        (channel-view--submit view draft :retained retained))
-      (channel-view--show-recalled view (shiftf (channel-view-held-input view) nil))
-      t)))
-
-(-> channel-view--finish-draft (channel-view) null)
-(defun channel-view--finish-draft (view)
-  "Clear the recalled metadata and restore any queue entry held after a failed cycle."
-  (clrhash (channel-view-ready-uploads view))
-  (setf (channel-view-recalled-input view) nil)
-  (when-let ((entry (shiftf (channel-view-held-input view) nil)))
-    (channel-view--show-recalled view entry))
-  nil)
+  "Requeue DRAFT before withdrawing the preceding follow-up. Wrap to the newest entry if needed."
+  (let* ((connection-id (channel-view--physical-id view))
+         (retained      (channel-view-recalled-input view))
+         (earlier       (getf retained :earlier-ids)))
+    (flet ((queued-ids ()
+             "Fetch the IDs of the queued entries from the route in FIFO order."
+             (let ((pending (getf (channel-view--physical-call view ':state :connection-id connection-id) :queue)))
+               (loop for entry in (getf pending :entries)
+                     when (eq (getf entry :status) ':queued)
+                       collect (getf entry :submission-id)))))
+      (let ((ids (queued-ids)))
+        (when (and ids draft (or (getf retained :uploads) (non-empty-string-p (user-message-input-text draft))
+                                 (user-message-input-image-pathnames draft)))
+          (channel-view--submit view draft :retained retained)
+          (channel-view--finish-draft view)
+          (terminal-ui-set-input (channel-view-ui view) "")
+          (setf ids (queued-ids)))
+        (when ids
+          (let* ((previous (when earlier (find-if (lambda (id) (gethash id earlier)) ids :from-end t)))
+                 (id       (or previous (first (last ids))))
+                 (before   (make-hash-table :test #'equal)))
+            (loop for other in ids until (equal other id) do (setf (gethash other before) t))
+            (channel-view--show-recalled
+             view (list* :connection-id connection-id :earlier-ids before
+                         (channel-view--physical-call
+                          view ':cancel-input :connection-id connection-id
+                                              :fields        (list :submission-id id :return-draft-p t))))
+            t))))))
 
 (-> channel-view--interrupt-turn (channel-view) boolean)
 (defun channel-view--interrupt-turn (view)
@@ -1727,8 +1719,7 @@ Return :RESULT, :CANCELLED or :DISCONNECTED. Cancelling effort keeps the selecte
       (let* ((editor (terminal-ui-editor ui))
              (input  (terminal-ui--submission-input ui (copy-seq (line-editor-text editor))))
              (draft  (list :input input :cursor (line-editor-cursor editor)
-                           :recalled (channel-view-recalled-input view)
-                           :held     (channel-view-held-input view))))
+                           :recalled (channel-view-recalled-input view))))
         (with-lock-held ((world-terminal-screen-lock screen))
           (setf (gethash (channel-subscription-identifier view) (world-terminal-screen-channel-drafts screen))
                 draft)))))
@@ -1743,8 +1734,7 @@ Return :RESULT, :CANCELLED or :DISCONNECTED. Cancelling effort keeps the selecte
          (ui     (channel-view-ui view)))
     (when draft
       (with-terminal-ui-locked (ui)
-        (setf (channel-view-recalled-input view) (getf draft :recalled)
-              (channel-view-held-input view) (getf draft :held))
+        (setf (channel-view-recalled-input view) (getf draft :recalled))
         (terminal-ui--set-draft-input ui (getf draft :input))
         (let* ((editor (terminal-ui-editor ui))
                (text   (line-editor-text editor)))

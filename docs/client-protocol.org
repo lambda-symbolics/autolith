@@ -484,11 +484,14 @@ pending, expect =:busy=.
 
 A queued draft can also include =:source (:queue ID)=, where =ID= is the
 withdrawn submission ID. Send this value unchanged in =:submit= on the
-same subscription to restore the position among pending inputs. You can
-withdraw the next draft before you submit the current one. Only the two
-most recent queued drafts on that subscription have positions. You can
+same subscription to restore the position among pending inputs. Only the
+two most recent queued drafts on that subscription have positions. You can
 retry a refused submission. After admission, a second use of the position
 returns =:conflict=.
+
+When you cycle through follow-ups, submit the current edit before you
+withdraw the next draft. If admission fails, keep the edit in the composer.
+After admission, read =:state= again before you select another follow-up.
 
 To recall editable text from earlier submissions, send =:input-history=
 with =:channel-id= and the =:subscription-id= of a writable subscription.

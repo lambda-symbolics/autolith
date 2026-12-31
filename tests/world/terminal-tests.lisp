@@ -630,13 +630,12 @@
 (-> test-channel-view-recalled-uploads () null)
 (defun test-channel-view-recalled-uploads ()
   "Test that a refused cycle preserves both drafts and a retry queues the old uploads once."
-  (let* ((screen      (world-terminal-screen-create :terminal (make-instance 'recording-terminal :rows 12 :columns 80)))
-         (view        (channel-view-create (make-world-mux-connection :scope "test") "channel" screen))
-         (ui          (channel-view-ui view))
-         (recalls     0)
-         (state-reads 0)
-         (accepted    nil)
-         (refuse-p    t))
+  (let* ((screen   (world-terminal-screen-create :terminal (make-instance 'recording-terminal :rows 12 :columns 80)))
+         (view     (channel-view-create (make-world-mux-connection :scope "test") "channel" screen))
+         (ui       (channel-view-ui view))
+         (recalls  0)
+         (accepted nil)
+         (refuse-p t))
     (unwind-protect
          (test-call-with-function-replacements
            (list (list 'channel-view--physical-call
@@ -644,7 +643,6 @@
                          (declare (ignore subscription connection-id))
                          (ecase method
                            (:state
-                            (incf state-reads)
                             '(:queue (:queued 2 :steering 1
                                               :active-submission-id "active"
                                               :entries              ((:submission-id "steer" :status :steering :text "change course")
@@ -690,11 +688,12 @@
             (channel-view--show-recalled view '(:text "first" :uploads ("image-a")))
             (terminal-ui-set-input ui "edited first")
             (terminal-ui-dispatch-event ui view ':complete-previous)
-            (test-assert (and (null accepted) (string= "edited first" (line-editor-text (terminal-ui-editor ui))))
-                         "A refused queue admission leaves the prior draft in the composer.")
+            (test-assert (and (null accepted) (zerop recalls)
+                              (string= "edited first" (line-editor-text (terminal-ui-editor ui))))
+                         "After a refusal the current edit is in the composer and the other draft is still queued.")
             (setf refuse-p nil)
             (terminal-ui-dispatch-event ui view ':complete-previous)
-            (test-assert (and (= state-reads 1) (= recalls 1)
+            (test-assert (and (= recalls 1)
                               (equal accepted '(("edited first" ("image-a") :queue nil)))
                               (string= "second" (line-editor-text (terminal-ui-editor ui))))
                          "The prior draft is queued once with both drafts' attachments accounted for.")
