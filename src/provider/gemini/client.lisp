@@ -31,6 +31,7 @@ Return the encoded request and its context delivery."
                                (and delivery (context-delivery-rendered delivery))))
             :options (list :tool-choice           *provider-tool-choice*
                            :maximum-output-tokens (provider-output-ceiling provider)
+                           :reasoning-effort      (config :reasoning-effort configuration)
                            :include-thoughts-p
                            (not (string= (config :reasoning-effort configuration) "none"))
                            :failed-output-p

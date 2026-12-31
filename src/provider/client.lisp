@@ -910,6 +910,7 @@ are request-scoped and included in transport and result redaction."))
              (let ((result
                      (cl-llm-provider-api:provider-execute-request
                       adapter request
+                      :model              (config :model (provider-configuration adapter))
                       :secrets            *provider-active-credential-values*
                       ;; Every Ollama line contains data. SSE keepalives do not.
                       :call-with-deadline (if (typep adapter 'cl-llm-provider-api:ollama-cloud-provider)

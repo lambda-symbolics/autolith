@@ -50,8 +50,37 @@
 (defun vertex-test--fixture (name)
   "Return a complete native SSE response for either Vertex protocol."
   (if (string= name "vertex-gemini")
-      (format nil "data: {\"responseId\":\"vertex-1\",\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"ok\"}]},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":1,\"candidatesTokenCount\":1,\"totalTokenCount\":2}}~%~%")
+      (format nil "data: {\"responseId\":\"vertex-1\",\"modelVersion\":\"gemini-3.5-flash-001\",\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"ok\"},{\"functionCall\":{\"name\":\"use\",\"args\":{\"name\":\"resource.read\",\"arguments\":{\"uri\":\"workspace:example\"}}},\"thoughtSignature\":\"signed-call\"}]},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":1,\"candidatesTokenCount\":1,\"totalTokenCount\":2}}~%~%")
       (format nil "event: message_start~%data: {\"type\":\"message_start\",\"message\":{\"id\":\"vertex-1\",\"type\":\"message\",\"role\":\"assistant\",\"content\":[],\"usage\":{\"input_tokens\":1,\"output_tokens\":0}}}~%~%event: content_block_start~%data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}~%~%event: content_block_delta~%data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"ok\"}}~%~%event: content_block_stop~%data: {\"type\":\"content_block_stop\",\"index\":0}~%~%event: message_delta~%data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":1}}~%~%event: message_stop~%data: {\"type\":\"message_stop\"}~%~%")))
+
+(-> vertex-test--signed-replay (model-provider conversation provider-result) null)
+(defun vertex-test--signed-replay (provider conversation result)
+  "Test that a signed Gemini call survives tool resolution, storage and request projection."
+  (let* ((configuration (provider-configuration provider))
+         (registry      (make-default-tool-registry :configuration configuration))
+         (call          (first (provider-result-tool-calls result))))
+    (learn-tool-resolve (make-learn-tool registry provider) configuration call)
+    (fiveam:is (equal "resource.read" (function-call-canonical-name call)))
+    (agent--persist-provider-result (agent-create :configuration configuration
+                                                 :conversation   conversation
+                                                 :provider       provider)
+                                    result :request-number 1)
+    (conversation-append-tool-result conversation (json-get call "call_id")
+                                     :tool-name "resource.read" :output "file contents" :success-p t)
+    (let* ((loaded   (conversation-load (conversation-pathname conversation)))
+           (request  (provider-request-object provider loaded #()))
+           (body     (cl-llm-provider-api:vertex-request-body provider request))
+           (thinking (json-get (json-get body "generationConfig") "thinkingConfig"))
+           (contents (json-get body "contents"))
+           (model    (position "model" contents :test #'equal :key (lambda (item) (json-get item "role"))))
+           (parts    (json-get (aref contents model) "parts"))
+           (response (aref (json-get (aref contents (1+ model)) "parts") 0)))
+      (fiveam:is (equal "LOW" (json-get thinking "thinkingLevel")))
+      (fiveam:is (equal "ok" (json-get (aref parts 0) "text")))
+      (fiveam:is (equal "signed-call" (json-get (aref parts 1) "thoughtSignature")))
+      (fiveam:is (equal "use" (json-get (json-get (aref parts 1) "functionCall") "name")))
+      (fiveam:is (equal "use" (json-get (json-get response "functionResponse") "name")))))
+  nil)
 
 (-> vertex-test--credential-scope-and-streaming () null)
 (defun vertex-test--credential-scope-and-streaming ()
@@ -96,7 +125,7 @@
                             ("vertex-anthropic" "claude-haiku-4-5@20251001")))
              (destructuring-bind (name model) entry
                (let* ((configuration (configuration-copy base :model model :model-provider name
-                                                              :vertex-project "test-project"))
+                                                            :reasoning-effort "low" :vertex-project "test-project"))
                       (provider      (provider-create configuration))
                       (conversation  (conversation-create configuration))
                       (posted        nil))
@@ -117,7 +146,9 @@
                                    provider conversation :tool-namespaces #()
                                    :event-callback                        (lambda (event) (declare (ignore event))))))
                       (test-assert (and posted (equal (provider-result-assistant-text result) "ok"))
-                                   "both Vertex streams complete through the product request path")))))))
+                                   "both Vertex streams complete through the product request path")
+                      (when (eq (provider-family provider) ':gemini)
+                        (vertex-test--signed-replay provider conversation result))))))))
            (with-credentials (credentials (make-instance 'vertex-credential-manager) :force-refresh t)
              (test-assert (equal (oauth-credentials-access-token credentials) "test-access")
                           "forced refresh accepts a newly issued short-lived token")))))
