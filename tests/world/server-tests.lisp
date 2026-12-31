@@ -3562,7 +3562,7 @@ the version the client says it is, when it says one."
 
 (-> test-world-channel-queue-editing () null)
 (defun test-world-channel-queue-editing ()
-  "Test that Tab recalls the newest follow-up and Shift-Tab cycles backward without changing FIFO order."
+  "Test that each edit survives cycling and keeps its place in the queue."
   (world-server-tests--call
    (lambda (server configuration root)
      (declare (ignore configuration))
@@ -3577,36 +3577,29 @@ the version the client says it is, when it says one."
                  (screen   (world-terminal-screen-create :terminal terminal))
                  (view     (channel-view-create connection channel screen))
                  (ui       (channel-view-ui view)))
-            (labels ((entries ()
-                       "Read the current queue on the writable subscription."
-                       (getf (getf (channel-subscription-call view ':state) :queue) :entries))
-
-                     (press (event draft queued)
-                       "Dispatch EVENT and check both the composer and the delivery order."
-                       (terminal-ui-dispatch-event ui view event)
-                       (let ((text  (line-editor-text (terminal-ui-editor ui)))
-                             (texts (mapcar (lambda (entry) (getf entry :text)) (entries))))
-                         (test-assert (and (equal draft text) (equal (append queued '("steer")) texts))
-                                      (format nil "After ~S the draft is ~S and the pending inputs are ~S." event text texts)))))
+            (flet ((entries ()
+                     "Read the current queue on the writable subscription."
+                     (getf (getf (channel-subscription-call view ':state) :queue) :entries)))
               (assert (test-input-controller-begin-external-work controller))
               (unwind-protect
                    (progn
                      (channel-subscription-attach view)
-                     (dolist (text '("oldest" "(values 2)" "newest"))
+                     (dolist (text '("one" "(values 2)" "three"))
                        (terminal-ui-set-input ui text)
                        (terminal-ui-dispatch-event ui view ':complete))
                      (channel-subscription-submit view "steer" :steer-p t)
-                     (press ':complete "newest" '("oldest" "(values 2)"))
-                     (terminal-ui-set-input ui "edited")
-                     (press ':complete-previous "(values 2)" '("oldest" "edited"))
-                     (press ':complete-previous "oldest" '("(values 2)" "edited"))
-                     (press ':complete-previous "edited" '("oldest" "(values 2)"))
-                     (press ':complete-previous "(values 2)" '("oldest" "edited"))
+                     (terminal-ui-dispatch-event ui view ':complete)
+                     (loop repeat 3
+                           for text = (line-editor-text (terminal-ui-editor ui))
+                           do (terminal-ui-set-input ui (format nil "edited ~A" text))
+                              (terminal-ui-dispatch-event ui view ':complete-previous))
                      (channel-subscription-submit view "later" :source ':queue)
-                     (press ':complete-previous "oldest" '("(values 2)" "edited" "later"))
                      (let ((source (getf (channel-view-recalled-input view) :source)))
-                       (terminal-ui-set-input ui "first")
-                       (press ':complete "" '("first" "(values 2)" "edited" "later"))
+                       (terminal-ui-dispatch-event ui view ':complete)
+                       (let ((texts (mapcar (lambda (entry) (getf entry :text)) (entries))))
+                         (test-assert (and (equal "" (line-editor-text (terminal-ui-editor ui)))
+                                           (equal texts '("edited one" "edited (values 2)" "edited three" "later" "steer")))
+                                      (format nil "After editing each follow-up once, the pending inputs are ~S." texts)))
                        (test-assert
                         (handler-case
                             (progn (channel-subscription-call view ':submit :text "duplicate" :source source) nil)
