@@ -75,6 +75,7 @@ Without a connected wakeup, no completion turn is expected."
   (let ((application (application-input-controller-application controller)))
     (and (eq controller (application-input-controller application))
          (application-input-controller-pending-persistence-enabled-p controller)
+         (not (application-input-controller-job-turns-paused-p controller))
          (application-job-completions/presentation-admissible-p controller))))
 
 (-> application-job-completions-awaited-count (application) (integer 0))

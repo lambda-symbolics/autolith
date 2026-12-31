@@ -408,6 +408,13 @@ used to submit the input is lost unexpectedly. You can only use this option
 on non-steering submissions. The server delivers prose through the ordinary
 queue, even during an active turn. This option does not change the source.
 
+For an ACP prompt, send =:source :acp= without steering. The submission is
+recorded as a prompt. You receive one =:work-finished= event after the
+automatic turns for eligible background jobs.
+Use the same submission ID to cancel during a wait or a continuation. If another
+prompt takes the next turn, the first submission ends before that turn starts.
+Lisp input completes at its usual evaluation boundary.
+
 Before you send the request, register the operation identifier so you can
 match a =:work-finished= event even if it arrives before the reply. The
 admission result contains =:operation-id=, =:submission-id= and =:status=.

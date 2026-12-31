@@ -161,7 +161,17 @@
     :initform      nil
     :accessor      application-input-controller-running-message-work
     :type          (option list)
-    :documentation "The running message work, even if the receipt for the submission was acknowledged.")
+    :documentation "The running message or its automatic continuation, independent of receipt acknowledgement.")
+   (waiting-submission
+    :initform      nil
+    :accessor      application-input-controller-waiting-submission
+    :type          list
+    :documentation "The submission awaiting a job continuation between turns.")
+   (job-turns-paused-p
+    :initform      nil
+    :accessor      application-input-controller-job-turns-paused-p
+    :type          boolean
+    :documentation "Whether a cancelled or failed submission has suspended automatic turns until the next prompt.")
    (active-work
     :initform      nil
     :accessor      application-input-controller-active-work
@@ -1162,9 +1172,10 @@ cannot be restored from a stale inbox delivery. PENDING-P rejects settled delive
                    controller (application-input-controller/next-publication-generation-locked controller) t)))
           (application-input-controller/publish-pending-publication-locked controller publication t)))
       (funcall acknowledge-function)
-      (application-client-note-prompt-admission application input :status status :idle-p idle-p))
-    (with-lock-held ((application-input-controller-lock controller))
-      (sb-thread:condition-broadcast (application-input-controller-condition-variable controller)))
+      ;; The controller must see the same admission state at prompt settlement and dequeue.
+      (with-lock-held ((application-input-controller-lock controller))
+        (application-client-note-prompt-admission application input :status status :idle-p idle-p)
+        (sb-thread:condition-broadcast (application-input-controller-condition-variable controller))))
     (application-input-controller/publish-counts controller)
     t))
 
@@ -1342,39 +1353,46 @@ work receive steering as soon as possible instead of as follow-ups."
 
 (-> application-input-controller/request-active-turn-cancellation
     (application-input-controller
-     &key (:pause-queued-work-p boolean) (:expected-work list) (:evaluation-operation-id (option string)))
+     &key (:pause-queued-work-p boolean) (:submission-id (option string)) (:evaluation-operation-id (option string)))
     boolean)
 (defun application-input-controller/request-active-turn-cancellation
-    (controller &key pause-queued-work-p (expected-work nil expected-work-p) evaluation-operation-id)
-  "Atomically request cancellation only for CONTROLLER's current active turn.
+    (controller &key pause-queued-work-p submission-id evaluation-operation-id)
+  "Request cancellation of the active turn or the job wait for SUBMISSION-ID.
 
-If EXPECTED-WORK is supplied, match the exact running message and limit client
-evaluation cancellation to EVALUATION-OPERATION-ID.
+If supplied, SUBMISSION-ID must match the running or waiting submission.
+Limit client evaluation cancellation to EVALUATION-OPERATION-ID in that case.
 PAUSE-QUEUED-WORK-P holds follow-ups after cancellation until explicit new input
 resumes them. Unconsumed steering is promoted in FIFO order after the turn."
-  (let ((delivery nil))
+  (let ((application (application-input-controller-application controller))
+        (waiting     nil)
+        (delivery    nil))
     (with-lock-held ((application-input-controller-lock controller))
-      (when (and (application-input-controller-active-p controller)
-                 (if expected-work-p
-                     (eq expected-work (application-input-controller-running-message-work controller))
-                     (not (eq (application-input-controller-active-work-kind controller)
-                              ':job-completion-maintenance)))
-                 (not (application-input-controller-stopping-p controller))
-                 (not
-                  (application-input-controller-turn-cancellation-p controller)))
-        (setf (application-input-controller-exact-turn-cancellation-p controller) expected-work-p
-              (application-deferred-goal-continuation
-               (application-input-controller-application controller)) nil
-              (application-input-controller-queued-work-paused-p controller) pause-queued-work-p
-              delivery (application-input-controller/mark-turn-cancellation-locked controller))))
+      (cond
+        ((and submission-id (equal submission-id (getf (application-input-controller-waiting-submission controller) :id)))
+         (setf waiting (shiftf (application-input-controller-waiting-submission controller) nil)
+               (application-input-controller-job-turns-paused-p controller) t)
+         (sb-thread:condition-broadcast (application-input-controller-condition-variable controller)))
+        ((and (application-input-controller-active-p controller)
+              (if submission-id
+                  (equal submission-id
+                         (getf (application-input-controller/work-submission
+                                (application-input-controller-running-message-work controller)) :id))
+                  (not (eq (application-input-controller-active-work-kind controller) ':job-completion-maintenance)))
+              (not (application-input-controller-stopping-p controller))
+              (not (application-input-controller-turn-cancellation-p controller)))
+         (setf (application-input-controller-exact-turn-cancellation-p controller) (not (null submission-id))
+               (application-deferred-goal-continuation application) nil
+               (application-input-controller-queued-work-paused-p controller) pause-queued-work-p
+               delivery (application-input-controller/mark-turn-cancellation-locked controller)))))
+    (when waiting
+      (application-clients-publish
+       application (list :work-finished :kind ':message :submission waiting :outcome ':cancelled)))
     (when delivery
-      (let ((application
-              (application-input-controller-application controller)))
-        (when (or (not expected-work-p) evaluation-operation-id)
-          (application-client-cancel-evaluations application :operation-id evaluation-operation-id :reason ':cancelled)))
+      (when (or (not submission-id) evaluation-operation-id)
+        (application-client-cancel-evaluations application :operation-id evaluation-operation-id :reason ':cancelled))
       (application-input-controller/interrupt-main-for-turn-cancellation controller delivery)
       (application-input-controller/publish-turn-state controller))
-    (not (null delivery))))
+    (not (null (or waiting delivery)))))
 
 (-> application-input-controller-interrupt-turn
     (application-input-controller string &key (:route-valid-p (option function))) keyword)
@@ -2205,6 +2223,29 @@ External tools cannot receive a local command sandbox grant. ASK owns the UI."
              (not (deque-empty-p
                    (application-input-controller-steering-in-flight-items controller)))))))
 
+(-> application-input-controller/take-job-settlement-locked (application-input-controller) list)
+(defun application-input-controller/take-job-settlement-locked (controller)
+  "Take the waiting submission for settlement if it cannot own the next automatic turn.
+The caller holds the controller lock. A new prompt takes precedence over a job result."
+  (when-let ((submission (application-input-controller-waiting-submission controller)))
+    (let ((application (application-input-controller-application controller))
+          (queue       (application-input-controller-work-items controller)))
+      (unless (and (application-job-completions/controller-admissible-p controller)
+                   (not (and (application-input-controller/queued-work-ready-locked-p controller)
+                             (member (first (deque-ref queue 0)) '(:message :operation-request))))
+                   (application-job-completions-awaited-p application :include-terminal-p t))
+        (setf (application-input-controller-waiting-submission controller) nil)
+        (list :work-finished :kind ':message :submission submission
+              :outcome (cond
+                         ((application-input-controller-failure controller)
+                          ':failed)
+                         ((or (application-input-controller-stopping-p controller)
+                              (application-world-terminal-paused-p application))
+                          ':cancelled)
+                         (t
+                          ':done))
+              :idle-p  (deque-empty-p queue))))))
+
 (-> application-input-controller/take-work-or-idle-wakeup
     (application-input-controller) (option list))
 (defun application-input-controller/take-work-or-idle-wakeup (controller)
@@ -2216,6 +2257,8 @@ External tools cannot receive a local command sandbox grant. ASK owns the UI."
     (with-lock-held ((application-input-controller-lock controller))
       (setf (application-input-controller-active-work-kind controller) nil)
       (loop
+        (when-let ((event (application-input-controller/take-job-settlement-locked controller)))
+          (return-from application-input-controller/take-work-or-idle-wakeup event))
         (when (or (application-input-controller-failure controller)
                   (application-input-controller-stopping-p controller))
           (return))
@@ -2279,6 +2322,14 @@ External tools cannot receive a local command sandbox grant. ASK owns the UI."
       (when (and work (not (eq (first work) ':idle-wakeup)))
         (setf (application-input-controller-idle-wakeup-armed-p controller) t
               (application-input-controller-active-work-kind controller) (first work))
+        (case (first work)
+          ((:message :operation-request)
+           (setf (application-input-controller-job-turns-paused-p controller) nil))
+          (:job-completion
+           (when-let ((submission (application-input-controller-waiting-submission controller)))
+             (setf (getf (second work) :submission) submission
+                   (application-input-controller-waiting-submission controller) nil
+                   (application-input-controller-running-message-work controller) work))))
         ;; Maintenance holds the busy fence without opening an interruptible turn.
         (unless (eq (first work) ':job-completion-maintenance)
           (application-input-controller/observe-activation-locked controller)
@@ -2296,11 +2347,16 @@ External tools cannot receive a local command sandbox grant. ASK owns the UI."
 
 (-> application-input-controller/next-work (application-input-controller) (option list))
 (defun application-input-controller/next-work (controller)
-  "Wait for CONTROLLER's next work item. Send idle wakeups outside the controller lock."
-  (loop for work = (application-input-controller/take-work-or-idle-wakeup controller)
-        while (eq (first work) ':idle-wakeup)
-        do (application-world-notify-idle (application-input-controller-application controller))
-        finally (return work)))
+  "Wait for the next work item. Publish settlements and idle wakeups outside the controller lock."
+  (loop with application = (application-input-controller-application controller)
+        for work = (application-input-controller/take-work-or-idle-wakeup controller)
+        do (case (first work)
+             (:work-finished
+              (application-clients-publish application work))
+             (:idle-wakeup
+              (application-world-notify-idle application))
+             (otherwise
+              (return work)))))
 
 (-> application-input-controller/finish-work
     (application-input-controller)
@@ -2386,6 +2442,7 @@ External tools cannot receive a local command sandbox grant. ASK owns the UI."
            (application-input-controller-active-p controller) nil
            (application-input-controller-active-work-kind controller) nil
            (application-input-controller-running-message-work controller) nil
+           (application-input-controller-waiting-submission controller) nil
            (application-input-controller-active-work controller) nil
            (application-input-controller-active-work-identifier controller) nil
            (application-input-controller-work-status controller) 0
@@ -2570,6 +2627,8 @@ user model turn, while retaining cancellation and error presentation."
   (case (first work)
     ((:message :client-operation)
      (user-message-input-submission (application-input-controller/work-input work)))
+    (:job-completion
+     (getf (second work) :submission))
     ((:lisp :native-lisp)
      (or (getf (rest (rest work)) :submission)
          (user-message-input-submission (second work))))))
@@ -2656,6 +2715,7 @@ If ORDINARY-P is true, record prompt status and report queue idleness."
   "Publish the exact outcome of WORK and the result of a native operation."
   (let ((application (application-input-controller-application controller))
         (kind        (first work))
+        (submission  (application-input-controller/work-submission work))
         (retire-p    nil))
     (multiple-value-bind (outcome idle-p)
         (with-lock-held ((application-input-controller-lock controller))
@@ -2663,7 +2723,12 @@ If ORDINARY-P is true, record prompt status and report queue idleness."
             (setf (application-input-controller-running-message-work controller) nil)
             (when (application-input-controller-turn-cancellation-p controller)
               (setf (application-input-controller-work-status controller) 130))
-            (when (application-input-controller-exact-turn-cancellation-p controller)
+            (when (and submission (application-client/await-jobs-p application (getf submission :id)))
+              (if (zerop (application-input-controller-work-status controller))
+                  (setf (application-input-controller-waiting-submission controller) submission
+                        submission nil)
+                  (setf (application-input-controller-job-turns-paused-p controller) t)))
+            (when (and (eq kind ':message) (application-input-controller-exact-turn-cancellation-p controller))
               (setf (application-input-controller-active-work controller) nil
                     (application-input-controller-active-work-identifier controller) nil
                     retire-p t)))
@@ -2685,9 +2750,8 @@ If ORDINARY-P is true, record prompt status and report queue idleness."
         (application-input-controller/settle-native-work controller native :outcome outcome :result result :idle-p idle-p)
         (application-clients-publish
          application
-         (list :work-finished :kind kind
-               :submission    (application-input-controller/work-submission work)
-               :outcome outcome :idle-p idle-p)))))
+         (list :work-finished :kind (if (eq kind ':job-completion) ':message kind)
+               :submission submission :outcome outcome :idle-p idle-p)))))
   nil)
 
 (-> application-input-controller/run-work (application-input-controller list) null)
@@ -2723,11 +2787,10 @@ however it ended."
              (unless (eq work (fourth (application-deferred-goal-continuation application)))
                (setf (application-deferred-goal-continuation application) nil)))
            (application-input-controller/begin-prompt-work controller)
-           (application-clients-publish
-            application
-            (append (list :work-started :kind (first work))
-                    (when (application-input-controller/work-submission work)
-                      (list :submission (application-input-controller/work-submission work)))))
+           (unless (eq (first work) ':job-completion)
+             (application-clients-publish
+              application
+              (list :work-started :kind (first work) :submission (application-input-controller/work-submission work))))
            (application-world-before-turn application (first work))
            (case (first work)
              (:idle-compaction

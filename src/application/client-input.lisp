@@ -139,9 +139,17 @@ pending Lisp execution for IDENTIFIER."
     (with-lock-held ((client-hub-lock hub))
       (getf (gethash identifier (client-hub-submissions hub)) :queue-position))))
 
+(-> application-client/await-jobs-p (application string) boolean)
+(defun application-client/await-jobs-p (application identifier)
+  "Return true if the client requested one outcome for IDENTIFIER and its automatic turns."
+  (let ((hub (application-client-hub application)))
+    (with-lock-held ((client-hub-lock hub))
+      (getf (gethash identifier (client-hub-submissions hub)) :await-jobs-p))))
+
 (-> application-client/with-submission
-    (application function &key (:source keyword) (:delivery-status (option keyword)) (:recall-id (option string))) list)
-(defun application-client/with-submission (application admit &key (source ':prompt) delivery-status recall-id)
+    (application function &key (:source keyword) (:delivery-status (option keyword)) (:recall-id (option string))
+                               (:await-jobs-p boolean)) list)
+(defun application-client/with-submission (application admit &key (source ':prompt) delivery-status recall-id await-jobs-p)
   "Register a new submission before calling ADMIT. Reserve the position of RECALL-ID until admission succeeds."
   (unless (non-empty-string-p *application-interaction-operation-id*)
     (world-mux-reject ':invalid-arguments "An operation identity is required."))
@@ -159,6 +167,7 @@ pending Lisp execution for IDENTIFIER."
                              :receipt         nil
                              :deletion        nil
                              :delivery-status delivery-status
+                             :await-jobs-p    await-jobs-p
                              :disconnect-p    (and origin (eq origin *application-client-route*))
                              :visible-p       nil
                              :cancel-p        nil))
@@ -206,17 +215,19 @@ pending Lisp execution for IDENTIFIER."
 (-> application-client-submit (application list t) list)
 (defun application-client-submit (application fields upload-store)
   "Admit text and uploaded attachments as channel input."
-  (application-client/check-fields fields '(:text :uploads :steer-p :source :cancel-on-disconnect-p :operation-id))
+  (application-client/check-fields
+   fields '(:text :uploads :steer-p :source :cancel-on-disconnect-p :operation-id))
   (unless (typep (getf fields :cancel-on-disconnect-p) 'boolean)
     (world-mux-reject ':invalid-arguments ":cancel-on-disconnect-p must be a boolean."))
-  (let* ((text      (getf fields :text))
-         (uploads   (getf fields :uploads))
-         (steer-p   (getf fields :steer-p))
-         (source    (getf fields :source))
-         (recall-id (when (typep source '(cons (eql :queue) (cons non-empty-string null)))
-                      (second source))))
-    (when (and (get-properties fields '(:source)) (or steer-p (not (or (eq source ':queue) recall-id))))
-      (world-mux-reject ':invalid-arguments "Only non-steering submissions accept :queue or (:queue ID) as the source."))
+  (let* ((text       (getf fields :text))
+         (uploads    (getf fields :uploads))
+         (steer-p    (getf fields :steer-p))
+         (source     (getf fields :source))
+         (recall-id  (when (typep source '(cons (eql :queue) (cons non-empty-string null)))
+                       (second source)))
+         (provenance (if (or recall-id (eq source ':queue)) ':queue ':prompt)))
+    (when (and (get-properties fields '(:source)) (or steer-p (not (or (member source '(:queue :acp)) recall-id))))
+      (world-mux-reject ':invalid-arguments "Only non-steering submissions accept :acp, :queue or (:queue ID) as the source."))
     (unless (and (stringp text) (proper-list-p uploads) (every #'non-empty-string-p uploads)
                  (typep steer-p 'boolean) (or (non-empty-string-p text) uploads))
       (world-mux-reject ':invalid-arguments "A submission requires text or uploaded attachments."))
@@ -226,8 +237,7 @@ pending Lisp execution for IDENTIFIER."
       (when uploads
         (world-mux-reject ':invalid-arguments "Lisp input does not accept uploads."))
       (return-from application-client-submit
-        (application-client/admit-source application text :provenance (if source ':queue ':prompt)
-                                                           :recall-id recall-id)))
+        (application-client/admit-source application text :provenance provenance :recall-id recall-id)))
     (let ((controller (application-client/controller application)))
       (unless (application-input-controller/prompt-storage-ready-p controller)
         (world-mux-reject ':busy "The channel is not ready to accept a prompt."))
@@ -251,12 +261,8 @@ pending Lisp execution for IDENTIFIER."
          (with-lock-held ((client-hub-lock (application-client-hub application)))
            (getf metadata :delivery-status)))
        :recall-id       recall-id
-       :source          (cond (steer-p
-                               ':steering)
-                              (source
-                               ':queue)
-                              (t
-                               ':prompt))
+       :await-jobs-p    (eq source ':acp)
+       :source          (if steer-p ':steering provenance)
        :delivery-status ':pending-delivery))))
 
 (-> application-client/admit-source (application string &key (:provenance keyword) (:recall-id (option string))) list)
@@ -549,24 +555,19 @@ Include RESULT if supplied and encodable, or a public result delivery error."
   (let ((removed-p    nil)
         (delivery-p   nil)
         (source-p     nil)
-        (active       nil)
         (native       nil)
         (generation   nil)
         (notification nil))
     ;; Hold both locks through queue removal and cancellation of pending delivery.
     (with-lock-held ((application-input-controller-publication-lock controller))
       (with-lock-held ((application-input-controller-lock controller))
-        (let ((work (application-input-controller-running-message-work controller)))
-          (when (equal identifier (getf (application-input-controller/work-submission work) :id))
-            (setf active work)))
-        (unless active
-          (when-let ((entry (application-client/queued-submission controller identifier)))
-            (multiple-value-setq (generation notification)
-              (application-client/commit-queue-removal controller (list entry)))
-            (setf removed-p t
-                  native (application-input-controller/native-work (getf entry :item))))
-          (setf delivery-p (application-client/request-delivery-cancellation
-                            application identifier :removed-p removed-p)))
+        (when-let ((entry (application-client/queued-submission controller identifier)))
+          (multiple-value-setq (generation notification)
+            (application-client/commit-queue-removal controller (list entry)))
+          (setf removed-p t
+                native (application-input-controller/native-work (getf entry :item))))
+        (setf delivery-p (application-client/request-delivery-cancellation
+                          application identifier :removed-p removed-p))
         (unless (or removed-p delivery-p)
           (setf source-p (application-client/request-source-cancellation application identifier)))))
     (when removed-p
@@ -587,16 +588,15 @@ Include RESULT if supplied and encodable, or a public result delivery error."
        ':cancelling)
       (removed-p
        ':cancelled)
-      ((and active
-            (application-client-call-with-submission-owner
-             application identifier
-             (lambda ()
-               (when *application-interaction-operation-id*
-                 (application-input-controller/request-active-turn-cancellation
-                  controller :expected-work           active
-                             :evaluation-operation-id *application-interaction-operation-id*)))))
-       ':cancelling)
       (source-p
+       ':cancelling)
+      ((application-client-call-with-submission-owner
+        application identifier
+        (lambda ()
+          (when *application-interaction-operation-id*
+            (application-input-controller/request-active-turn-cancellation
+             controller :submission-id           identifier
+                        :evaluation-operation-id *application-interaction-operation-id*))))
        ':cancelling)
       (t
        nil))))

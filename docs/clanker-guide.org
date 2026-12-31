@@ -2751,13 +2751,16 @@ server is running.
   channel for the session. An existing channel refuses new servers and returns
   the reason. Literal environment values and headers are kept temporarily and
   redacted from server output.
-- *Closing.* Cancel a prompt to stop the current turn. A prompt returns after
-  the turn ends. Closing the session stops following the channel. Autolith
-  closes a channel it started for that session if nothing else follows it.
-  =Ctrl-C= leaves all channels and exits the ACP process with status 130.
-- *Finished jobs.* The editor receives the turns that finished jobs start.
-  Cancellation or an inference failure pauses these turns. Submit a prompt to
-  resume them.
+- *Background jobs.* A prompt includes the automatic turns that follow job
+  completion. The editor receives the final updates before =end_turn=. If you
+  send another message from a different client, the prompt ends before the
+  next message starts a turn.
+- *Cancellation.* You can cancel a prompt during a turn or while you wait for
+  a job. Cancellation or an inference failure pauses automatic turns until
+  you submit another prompt.
+- *Closing.* Close the session to request cancellation of its active prompt
+  and stop following the channel. Use =Ctrl-C= to leave all channels and exit
+  the ACP process with status 130.
 
 ** Remote clients
 

@@ -147,7 +147,9 @@
   (when (zerop (length (string-trim *line-whitespace* text)))
     (return-from acp-session-prompt ':end-turn))
   (handler-case
-      (let ((fields (channel-subscription-await-submission session text :cancel-on-disconnect-p t)))
+      (let ((fields (channel-subscription-await-operation
+                     session ':submit :fields   (list :text text :source ':acp :cancel-on-disconnect-p t)
+                                      :prompt-p t)))
         (acp-session-flush session)
         (case (getf fields :outcome)
           (:cancelled

@@ -1697,6 +1697,8 @@
   test-client-transcript-singleton-preflight
   test-acp-attachment-history-boundary
   test-acp-session-wire-new-prompt-replay-close
+  test-acp-session-job-continuations
+  test-acp-session-cancel-job-wait
   test-acp-session-submission-sources
   test-acp-session-nonprose-prompts
   test-acp-session-literal-presentations

@@ -189,6 +189,88 @@
                         "detaching an editor does not close its channel"))))))
   nil)
 
+(-> test-acp-session-job-continuations () null)
+(defun test-acp-session-job-continuations ()
+  "Test that one ACP prompt includes the results of successive automatic turns."
+  (with-test-configuration (configuration root)
+    (let ((expected '("waiting" "working" "finished")))
+     (acp-session-test/call-with-client
+      configuration
+      (lambda (service client)
+        (declare (ignore service))
+        (let ((identifier (agentcomms:client-new-session client (namestring root)))
+              (run-turn   (symbol-function 'agent-run-user-turn))
+              (turns      0))
+          (test-call-with-function-replacements
+           (list (list 'agent-run-user-turn
+                       (lambda (agent input &rest options)
+                         (multiple-value-prog1 (apply run-turn agent input options)
+                           ;; Count the normalized turn, not the call that converts a string to input.
+                           (when (and (typep input 'user-message-input) (< (incf turns) 3))
+                             (job-completion-tests/start agent (task-completion/runtime agent)))))))
+           (lambda ()
+             (test-assert (eq ':end-turn (agentcomms:client-prompt
+                                          client identifier (list (agentcomms:acp-text-content "start"))
+                                          :timeout 15))
+                          "The editor receives a terminal result.")
+             ;; The editor also receives progress notices as message chunks.
+             (let ((replies (loop for update in (reverse (acp-session-test-updates client))
+                                  when (eq (agentcomms:acp-update-kind update) ':agent-message-chunk)
+                                    collect (agentcomms:acp-content-text (agentcomms:json-get update "content")))))
+               (test-assert (equal expected (remove-if-not (lambda (text) (member text expected :test #'equal)) replies))
+                            (format nil "The editor received ~S across ~D turns before the prompt returned." replies turns)))))))
+      :provider (make-instance 'acp-session-test-nonstreaming-provider
+                               :configuration configuration
+                                :results      (mapcar #'acp-session-test-text-result expected)))))
+  nil)
+
+(-> test-acp-session-cancel-job-wait () null)
+(defun test-acp-session-cancel-job-wait ()
+  "Test that an editor can cancel between the first reply and a detached job result."
+  (with-test-configuration (configuration root)
+    (acp-session-test/call-with-client
+     configuration
+     (lambda (service client)
+       (let* ((identifier  (agentcomms:client-new-session client (namestring root)))
+              (application (acp-session-test/application (acp-service/session service identifier)))
+              (controller  (application-input-controller application))
+              (run-turn    (symbol-function 'agent-run-user-turn))
+              (release     (sb-thread:make-semaphore)))
+         (flet ((complete ()
+                  (sb-thread:wait-on-semaphore release)
+                  (tool-success "completed"))
+                (prompt ()
+                  (handler-case (agentcomms:client-prompt
+                                 client identifier (list (agentcomms:acp-text-content "start")) :timeout 15)
+                    (agentcomms:acp-error (condition) condition))))
+           (test-call-with-function-replacements
+            (list (list 'agent-run-user-turn
+                        (lambda (agent text &rest options)
+                          (multiple-value-prog1 (apply run-turn agent text options)
+                            (task-completion-watch
+                             (task-orchestrator-start-execution-job
+                              (task-completion/runtime agent) agent :tool-name "completion.fixture"
+                              :summary "waiting" :operation-function #'complete :detached-p t)
+                             agent)))))
+            (lambda ()
+              (let ((thread (make-thread #'prompt)))
+                (unwind-protect
+                     (progn
+                       (test-assert
+                        (task-tests/wait-until
+                         (lambda ()
+                           (with-lock-held ((application-input-controller-lock controller))
+                             (let ((state (world-terminal/activity-locked application controller)))
+                               (and (getf state :waiting-for-input-p) (getf state :waiting-for-jobs-p)))))
+                         5)
+                        "The channel is waiting for the job between turns.")
+                       (agentcomms:client-cancel client identifier)
+                       (test-assert (eq ':cancelled (join-thread thread))
+                                    "The editor receives cancellation before the job finishes."))
+                  (sb-thread:signal-semaphore release))))))))
+     :results (list (acp-session-test-text-result "waiting"))))
+  nil)
+
 (-> test-acp-session-cancel-blocked-provider-and-reuse () null)
 (defun test-acp-session-cancel-blocked-provider-and-reuse ()
   "Cancel a blocked real-channel prompt and prove the next prompt is admitted."
