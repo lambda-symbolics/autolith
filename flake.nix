@@ -139,8 +139,11 @@
                 export XDG_DATA_HOME="$first_run/data"
                 export XDG_STATE_HOME="$first_run/state"
                 export XDG_CACHE_HOME="$first_run/cache"
-                mkdir -p "$XDG_STATE_HOME/autolith"
+                mkdir -p "$XDG_STATE_HOME/autolith" "$XDG_CONFIG_HOME/autolith"
                 printf '%s\n' preserved > "$XDG_STATE_HOME/autolith/private-state"
+                cp -R ${./tests/fixtures/lode-basic} "$first_run/lode-basic"
+                printf '(declare-lode :system "lode-basic" :source (list :file "%s/"))\n' \
+                  "$first_run/lode-basic" > "$XDG_CONFIG_HOME/autolith/init.lisp"
                 printf '%s\n' '(status)' > "$first_run/input"
                 status=0
                 "${bundle}/bin/autolith" < "$first_run/input" \
@@ -161,6 +164,12 @@
                 fi
                 if ! grep -Fq 'conversation' "$first_run/stdout"; then
                   echo "Autolith first run omitted its status response" >&2
+                  exit 1
+                fi
+                # ASDF must use the runtime cache rather than the home of the image builder.
+                fasl=$(find "$XDG_CACHE_HOME" -type f -path '*/lode-basic/source.fasl' -print -quit)
+                if [ ! -s "$fasl" ]; then
+                  echo "Autolith did not compile the lode into the runtime cache" >&2
                   exit 1
                 fi
               )
