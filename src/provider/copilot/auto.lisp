@@ -74,12 +74,12 @@
                             (getf catalog :document))))
         (unless (stringp document)
           (error 'configuration-error
-                 :message "Copilot Auto route cache is missing; refresh with (models)."))
+                 :message "The Copilot Auto route cache is missing. Run (models :refresh)."))
         (json-decode document))
     (configuration-error (condition) (error condition))
     (error ()
       (error 'configuration-error
-             :message "Copilot Auto route cache is invalid; refresh with (models)."))))
+             :message "The Copilot Auto route cache is invalid. Run (models :refresh)."))))
 
 (-> copilot-auto/model
     (copilot-auto-provider json-object &key (:vision-p boolean)) (values list string))

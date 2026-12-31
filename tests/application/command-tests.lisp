@@ -1217,7 +1217,7 @@
 
 (-> test-command-view-model-warnings () null)
 (defun test-command-view-model-warnings ()
-  "Present discovered models and partial discovery failures through native operations."
+  "Test that model discovery runs only on refresh and reports partial failures."
   (with-test-configuration (configuration root)
     (declare (ignore root))
     (let* ((application (make-instance 'application :configuration configuration))
@@ -1235,13 +1235,16 @@
                                                     (push entry entries) nil)))
        (lambda ()
          (application-operation-call application 'models)
-         (test-assert (= (length entries) 1) "native model discovery presents its view")
+         (test-assert (not (command-view-tests/kind-p (first entries) ':warning "discovery unavailable"))
+                      "Listing registered models skips discovery.")
+         (application-operation-call application 'models ':refresh)
+         (test-assert (= (length entries) 2) "Both commands present the model list.")
          (dolist (entry entries)
            (test-assert (document-p entry) "model discovery returns a document")
            (test-assert (command-view-tests/kind-p entry ':code model) "model identifiers use code style")
-           (test-assert (command-view-tests/kind-p entry ':success "current") "current model is distinguished")
-           (test-assert (command-view-tests/kind-p entry ':warning "discovery unavailable")
-                        "partial model discovery errors use warning severity"))))))
+           (test-assert (command-view-tests/kind-p entry ':success "current") "current model is distinguished"))
+         (test-assert (command-view-tests/kind-p (first entries) ':warning "discovery unavailable")
+                      "A refresh reports partial discovery failures.")))))
   nil)
 
 (-> test-command-view-permissions-and-conversations () null)

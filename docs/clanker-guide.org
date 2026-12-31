@@ -1761,8 +1761,8 @@ fields in =init.lisp= and restart Autolith:
   such as =/v1/chat/completions= or =/v1/responses=.
 - *Models:* Set =:models= to the IDs you want to use, =:models-endpoint= to the
   full model-list URL, or both. Use static IDs if you want to select a model on
-  the first launch. Inside Autolith, use =(models :provider "my-provider")=
-  to refresh the model list from the service.
+  the first launch. Use =(models :refresh :provider "my-provider")= to refresh
+  the model list from the service.
 - *Credentials:* Set =:api-key-environment-variable= to the name of a variable
   that contains the service key, or run =autolith auth my-provider= to store
   the key privately. A nonempty environment value takes precedence. Replace
@@ -1822,8 +1822,8 @@ You can also use either of these forms:
 (setf (settings :model) "neuralwatt/glm-5.3-flash")
 #+end_src
 
-Use =(models :provider "neuralwatt")= to refresh and list the models of one
-provider. Use =(model nil :provider "neuralwatt")= to filter the picker.
+Use =(models :provider "neuralwatt")= to list the models of one provider.
+Use =(model nil :provider "neuralwatt")= to filter the picker.
 
 For bare IDs, the provider is selected in registration order. A prefix is
 only treated as a provider name if the provider is registered. You can use
@@ -1845,13 +1845,13 @@ For that launch, your choice takes precedence over the model in the environment,
 the saved default and the model recorded in a resumed channel. The model is
 validated after initialization and after the local catalog is loaded. You can
 therefore select providers that you registered in =init.lisp=. Use
-=autolith models= to list locally known IDs and =(models)= to refresh them.
+=autolith models= or =(models)= to list locally known IDs.
 
 *** Model catalogs and sign-in
 
-Startup uses built-in model metadata and the last successful local catalog.
-It makes no catalog request. Use =(models)= to refresh the picker. For several
-built-in providers, Autolith reads public metadata from
+At startup, Autolith uses built-in model metadata and the last successful local
+catalog. Run =(models :refresh)= to refresh the catalog and list the models.
+For several built-in providers, Autolith reads public metadata from
 [[https://models.autolith.org/][models.autolith.org]] and falls back to
 [[https://models.dev/][models.dev]] if the first source fails. Custom
 registrations use the discovery URL that you configure. Copilot and Nous use
@@ -1893,7 +1893,7 @@ OpenCode Go and Zen have separate provider selections and catalogs. Use
 =(auth "opencode-go")= for Go and =(auth "opencode-zen")= for Zen. Go models
 use =opencode/...= IDs and =OPENCODE_API_KEY= or a saved key. Zen models use
 =opencode-zen/...= IDs and =OPENCODE_ZEN_API_KEY= or a separately saved key.
-Refresh with =(models)= to load each tier's context windows and available models.
+Run =(models :refresh)= to load the context windows and models for each tier.
 
 Go uses =https://opencode.ai/inference/go/openai/v1= and Zen uses
 =https://opencode.ai/inference/openai/v1=. Both use Chat Completions. To override
@@ -1920,7 +1920,7 @@ Login discovers tool-capable picker models and =copilot/auto=, and attempts to
 enable unconfigured picker models. Models are named =copilot/<model-id>= locally
 to avoid collisions with direct vendor subscriptions. Successful Copilot login
 selects Auto and saves it as the default, unless the current Copilot model is
-still available. Use =(models)= to refresh the catalog, then
+still available. Use =(models :refresh)= to refresh the catalog, then
 =(model "copilot/auto")= to select Auto on an existing installation, or launch
 with =--model copilot/auto=. Normal startup reads the last successful catalog
 without a network request.
@@ -2024,9 +2024,9 @@ autolith auth kimi-code
 #+END_SRC
 
 Kimi Code subscriptions use OAuth device login and the Anthropic Messages protocol.
-Run =(models)= after login to refresh the models, context windows, and supported
-thinking efforts for your account. Autolith uses the public OAuth client
-identifier of the Kimi Code CLI. HTTP requests include an Autolith User-Agent.
+Run =(models :refresh)= after login to refresh the models, context windows, and
+supported thinking efforts for your account. Autolith uses the public OAuth
+client identifier of the Kimi Code CLI. HTTP requests include an Autolith User-Agent.
 
 Set =KIMI_CODE_REGION= to =global= for =kimi.ai= or =mainland-cn= for =kimi.com=.
 If unset, Autolith uses the region from your last login, or =global= before the
@@ -2040,8 +2040,8 @@ autolith --provider kimi-code --model k3.1-pro
 autolith auth nous
 #+END_SRC
 
-Nous models are discovered from the authenticated account. Run =(models)= after
-login to refresh the catalog. Model identifiers beginning with =anthropic/=
+Nous models are discovered from the authenticated account. Run =(models :refresh)=
+after login to refresh the catalog. Model identifiers beginning with =anthropic/=
 use the native Anthropic Messages route; the rest use OpenAI-compatible Chat
 Completions. Hermes model identifiers are omitted from the catalog because they
 are not reliable for agentic tool calling.
@@ -2081,8 +2081,8 @@ key in the private credential store. =OLLAMA_API_KEY= takes precedence over a
 saved key. Run =(logout "ollama-cloud")= to remove the saved key. If you also set
 =OLLAMA_API_KEY=, unset it to stop using that key.
 
-Run =(models :provider :ollama-cloud)= to refresh the Cloud catalog. The picker
-excludes models whose advertised capabilities lack chat completion or tools.
+Run =(models :refresh :provider "ollama-cloud")= to refresh the Cloud catalog.
+The picker excludes models whose advertised capabilities lack chat completion or tools.
 If Ollama omits the capabilities, the model can still appear in the picker.
 For models that advertise thinking controls, choose an effort in the picker.
 Choose =default= to leave the setting to Ollama. Ollama Cloud does not support

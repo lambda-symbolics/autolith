@@ -68,12 +68,12 @@
                (protocol (and spec (getf spec :protocol))))
           (unless (member protocol '(:auto :chat-completions :messages :responses))
             (error 'configuration-error
-                   :message "Copilot route cache is missing or invalid; refresh with (models) or autolith auth copilot."))
+                   :message "The Copilot route cache is missing or invalid. Run (models :refresh) or autolith auth copilot."))
           protocol)
       (configuration-error (condition) (error condition))
       (error ()
         (error 'configuration-error
-               :message "Copilot route cache is invalid; refresh with (models) or autolith auth copilot.")))))
+               :message "The Copilot route cache is invalid. Run (models :refresh) or autolith auth copilot.")))))
 
 
 ;;;; -- Account Adapters --

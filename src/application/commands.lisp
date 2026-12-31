@@ -609,12 +609,13 @@ if notices are disabled."
          (loop for failure in failures
                collect (document-item (document-span ':warning (autolith-error-message failure))))))))))
 
-(-> application-models-command (application &key (:provider (option string))) null)
-(defun application-models-command (application &key provider)
-  "Refresh and show registered models, optionally restricted to PROVIDER."
-  (when provider (provider-model-selections :provider provider))
-  (let ((failures (provider-refresh-models (application-configuration application)
-                                         :provider-name (and provider (provider/canonical-name provider)))))
+(-> application-models-command (application boolean &key (:provider (option string))) null)
+(defun application-models-command (application refresh-p &key provider)
+  "List registered models for PROVIDER or all offered providers. Refresh first if REFRESH-P is true."
+  (let ((failures (when refresh-p
+                    (when provider (provider-model-selections :provider provider))
+                    (provider-refresh-models (application-configuration application)
+                                             :provider-name (and provider (provider/canonical-name provider))))))
     (application-present-document application
                                   (application-models-document application failures :provider provider)))
   nil)
@@ -1652,13 +1653,15 @@ Return the value for a query about NAME and NIL otherwise."
     (:name              "models"
      :help-topic        :models
      :help-order        3
-     :argument          "[:provider PROVIDER]"
+     :argument          "[:refresh] [:provider PROVIDER]"
      :description       "list registered providers and models"
-     :tip               "Use (models :provider \"NAME\") to list one provider's models."
+     :tip               "Use (models :refresh) to refresh the list or (models :refresh :provider \"NAME\") to refresh one provider."
      :busy-behavior     :inspect
      :terminal-behavior :shared)
-    (application &key provider)
-  (application-models-command application :provider provider)
+    (application &rest arguments)
+  (let ((refresh-p (eq (first arguments) ':refresh)))
+    (apply #'application-models-command application refresh-p
+           (if refresh-p (rest arguments) arguments)))
   ':continue)
 
 (define-application-command application/builtin-effort-command
