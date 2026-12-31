@@ -323,6 +323,12 @@ KNOWLEDGE-P enables proposition proofs and structured views in fact: resources."
     (default-tools/register registry specification))
   registry)
 
+(-> papercut-ids-property (string) json-object)
+(defun papercut-ids-property (description)
+  "Return the schema for a list of local evidence identifiers."
+  (json-object "type" "array" "items" (json-object "type" "string" "minLength" 1)
+               "description" description))
+
 (-> default-tools/register-papercut (tool-registry) tool-registry)
 (defun default-tools/register-papercut (registry)
   "Register the model-facing papercut report tool in REGISTRY."
@@ -342,7 +348,10 @@ KNOWLEDGE-P enables proposition proofs and structured views in fact: resources."
       "issue-kind" (cl-llm-provider-api:provider-enum-schema
                     '("broken_tool" "misleading_success" "authorization" "performance" "other")
                     "Explicit issue category; omit when unknown.")
-      "tool" (tool-string-property "Affected builtin tool name; omit when unknown."))
+      "tool" (tool-string-property "Affected tool name, if known.")
+      "job-ids" (papercut-ids-property "Related full job IDs, such as exec:12.")
+      "execution-ids" (papercut-ids-property "Related execution IDs.")
+      "inference-trace-ids" (papercut-ids-property "Related trace IDs without the inference: prefix."))
      '("title" "content"))))
   registry)
 

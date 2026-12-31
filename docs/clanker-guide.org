@@ -609,6 +609,12 @@ close it. Agents can report a harness defect with =papercut.report= or assess
 and close a report through its resource where authorized. Put project bugs
 and test failures in the plan or agenda rather than the harness reports.
 
+In the full report, check the Autolith version, source commit, private image
+commit and platform at the time of the incident. Look for the affected tool,
+issue category, source conversation and any job, execution or inference trace
+IDs. Each assessment and closure records the Autolith version in use at that
+time. Missing values in older reports are unknown.
+
 ** Facts
 
 Use a fact to record a preference, convention, or value you want to reuse. A

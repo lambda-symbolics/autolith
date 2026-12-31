@@ -64,12 +64,17 @@ This creates a prominent user-visible report, so dont use it for
 routine progress, ordinary uncertainty, or as a substitute for the
 final answer.
 
+Supply the affected =tool= and =issue-kind= when known. In =papercut.report=,
+use =job-ids=, =execution-ids= and =inference-trace-ids= for lists of relevant
+local IDs. Use full job IDs such as =exec:12= and bare execution and trace IDs.
+Keep these references in the local report, separate from =diagnostic=.
+
 Papercuts are also current-workspace resources.
 
-| URI                                      | Access                                                        |
-|------------------------------------------+---------------------------------------------------------------|
-| =papercut:current=                       | Read active reports or create one with =papercut-report=.     |
-| =papercut:id/<percent-encoded-stable-id>= | Read one active report or close it with =papercut-close=.      |
+| URI                                      | Access                                                              |
+|------------------------------------------+---------------------------------------------------------------------|
+| =papercut:current=                       | List active reports with the Autolith version at the time of filing. |
+| =papercut:id/<percent-encoded-stable-id>= | Read an active report or use =papercut-assess= or =papercut-close=. |
 
 Papercut resource edits are revision-gated. Closing requires a complete
 resolution. Task child agents cannot resolve papercut resources. Preserve

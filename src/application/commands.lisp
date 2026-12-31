@@ -71,9 +71,12 @@
          (document
           (list (document-heading "papercut")
                 (document-fields
-                 (list (list "id" (document-span ':identifier (papercut-identifier papercut)))
-                       (list "reported"
-                             (document-span ':time (format-utc-timestamp (papercut-reported-at papercut))))))
+                 (append
+                  (list (list "id" (document-span ':identifier (papercut-identifier papercut)))
+                        (list "reported"
+                              (document-span ':time (format-utc-timestamp (papercut-reported-at papercut)))))
+                  (papercut/incident-fields papercut)
+                  (papercut/assessment-fields papercut *papercut-assessment-note-limit*)))
                 (document-paragraph (document-span ':title (papercut-title papercut)))
                 (document-paragraph (papercut-content papercut)))))
         (:ambiguous

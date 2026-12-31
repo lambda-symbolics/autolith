@@ -183,27 +183,16 @@
 
 ;;;; -- Presentation and Snapshots --
 
-(-> papercut-resource/render-assessment (papercut integer) non-empty-string)
-(defun papercut-resource/render-assessment (papercut note-limit)
-  "Return the latest PAPERCUT assessment with NOTE-LIMIT applied to its note."
-  (if (papercut-assessment-verdict papercut)
-      (format nil
-              "assessment: ~(~A~)~%assessed: ~A~%assessment note: ~A"
-              (papercut-assessment-verdict papercut)
-              (format-utc-timestamp (papercut-assessed-at papercut))
-              (single-line-excerpt (papercut-assessment-note papercut) note-limit))
-      "assessment: unassessed"))
-
 (-> papercut-resource/render-summary (papercut) non-empty-string)
 (defun papercut-resource/render-summary (papercut)
   "Return one complete collection-summary entry for PAPERCUT."
   (format nil
-          "id: ~A~%uri: ~A~%reported: ~A~%~A~%title: ~A~%excerpt: ~A"
+          "id: ~A~%uri: ~A~%reported: ~A~%~:{~A: ~A~%~}title: ~A~%excerpt: ~A"
           (papercut-identifier papercut)
           (resource-item-uri "papercut" (papercut-identifier papercut))
           (format-utc-timestamp (papercut-reported-at papercut))
-          (papercut-resource/render-assessment
-           papercut *papercut-resource-excerpt-limit*)
+          (append (papercut/incident-fields papercut :summary-p t)
+                  (papercut/assessment-fields papercut *papercut-resource-excerpt-limit*))
           (papercut-title papercut)
           (single-line-excerpt
            (papercut-content papercut)
@@ -224,14 +213,12 @@
 (defun papercut-resource/render-item (papercut)
   "Return complete model-visible data for one active PAPERCUT."
   (format nil
-          "id: ~A~%uri: ~A~%reported: ~A~%workspace: ~A~%source conversation: ~A~%~A~%title: ~A~2%~A~@[~2%diagnostic (optional redacted export):~%~A~]"
+          "id: ~A~%uri: ~A~%reported: ~A~%~:{~A: ~A~%~}title: ~A~2%~A~@[~2%diagnostic (optional redacted export):~%~A~]"
           (papercut-identifier papercut)
           (resource-item-uri "papercut" (papercut-identifier papercut))
           (format-utc-timestamp (papercut-reported-at papercut))
-          (papercut-workspace papercut)
-          (or (papercut-source-conversation papercut) "unknown")
-          (papercut-resource/render-assessment
-           papercut *papercut-assessment-note-limit*)
+          (append (papercut/incident-fields papercut)
+                  (papercut/assessment-fields papercut *papercut-assessment-note-limit*))
           (papercut-title papercut)
           (papercut-content papercut)
           (papercut-diagnostic papercut)))
@@ -239,21 +226,21 @@
 (-> papercut-resource/assessment-snapshot (papercut) list)
 (defun papercut-resource/assessment-snapshot (papercut)
   "Return PAPERCUT's detached latest-assessment snapshot."
-  (list :verdict     (papercut-assessment-verdict papercut)
-        :note        (papercut-assessment-note papercut)
-        :assessed-at (papercut-assessed-at papercut)))
+  (list :verdict          (papercut-assessment-verdict papercut)
+        :note             (papercut-assessment-note papercut)
+        :autolith-version (papercut-assessment-version papercut)
+        :assessed-at      (papercut-assessed-at papercut)))
 
 (-> papercut-resource/collection-snapshot (non-empty-string list) list)
 (defun papercut-resource/collection-snapshot (workspace papercuts)
   "Return an exact snapshot of active reports and assessments in WORKSPACE."
-  (list :kind        ':collection
-        :workspace   workspace
-        :identifiers (mapcar #'papercut-identifier papercuts)
-        :assessments
-        (mapcar (lambda (papercut)
-                  (list (papercut-identifier papercut)
-                        (papercut-resource/assessment-snapshot papercut)))
-                papercuts)))
+  (list :kind      ':collection
+        :workspace workspace
+        :reports
+        (loop for papercut in papercuts
+              collect (list (papercut-identifier papercut)
+                            (papercut/incident-fields papercut :summary-p t)
+                            (papercut-resource/assessment-snapshot papercut)))))
 
 (-> papercut-resource/item-snapshot (papercut) list)
 (defun papercut-resource/item-snapshot (papercut)
@@ -436,17 +423,18 @@
 (defun papercut-resource/closed-observation (resource papercut resolution)
   "Return a revisioned terminal observation for closed PAPERCUT."
   (let* ((identifier (papercut-identifier papercut))
-         (snapshot   (list :kind       ':closed
-                           :identifier identifier
-                           :resolution resolution)))
+         (snapshot   (list :kind             ':closed
+                           :identifier       identifier
+                           :autolith-version *autolith-version*
+                           :resolution       resolution)))
     (make-instance 'papercut-observation
                    :uri        (resource-uri resource)
                    :revision   (resource-readable-snapshot-digest
                                 *papercut-resource-digest-key*
                                 snapshot)
                    :content    (format nil
-                                       "Papercut ~A was closed.~%resolution: ~A"
-                                       identifier resolution)
+                                       "Papercut ~A was closed.~%closed on Autolith: ~A~%resolution: ~A"
+                                       identifier *autolith-version* resolution)
                    :metadata   (list :closed t)
                    :identifier identifier
                    :workspace  (papercut-workspace papercut)

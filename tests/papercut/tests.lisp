@@ -35,10 +35,11 @@
          (root          (test-configuration-root configuration)))
     (unwind-protect
          (let* ((report
-                  (papercut-report
-                   configuration
-                   :title   "Assessment target"
-                   :content "Measure whether the intervention helped."))
+                  (let ((*autolith-version* "0.50.0"))
+                    (papercut-report
+                     configuration
+                     :title   "Assessment target"
+                     :content "Measure whether the intervention helped.")))
                 (identifier (papercut-identifier report)))
            (test-assert
             (and (null (papercut-assessment-verdict report))
@@ -78,17 +79,22 @@
                    :note    (make-string (1+ *papercut-assessment-note-limit*)
                                          :initial-element #\x))))
             "papercut assessment notes have a hard size bound")
-           (test-papercut-assess configuration identifier
-                                 :verdict ':improved
-                                 :note    "The intervention now works reliably.")
-           (test-assert
-            (eq (papercut-assessment-verdict
-                 (papercut-find configuration identifier))
-                ':improved)
-            "a newer improved assessment supersedes an unfavorable verdict")
-           (papercut-mark-closed
-            configuration identifier
-            :resolution "Latest assessment confirms the fix.")
+           (let ((*autolith-version* "0.51.0"))
+             (test-papercut-assess configuration identifier
+                                   :verdict ':improved
+                                   :note    "The intervention now works reliably."))
+           (let ((replayed (papercut-find configuration identifier)))
+             (test-assert
+              (and (eq (papercut-assessment-verdict replayed) ':improved)
+                   (equal (getf (papercut-metadata replayed) :autolith-version) "0.50.0")
+                   (equal (papercut-assessment-version replayed) "0.51.0"))
+              "Replay distinguishes the reporting release from the latest assessment release."))
+           (let ((*autolith-version* "0.52.0"))
+             (papercut-mark-closed configuration identifier :resolution "Latest assessment confirms the fix."))
+           (let ((closure (first (last (sexp-store:log-read (configuration-papercut-path configuration))))))
+             (test-assert (and (eq (first closure) ':papercut-closed)
+                               (equal (getf (rest closure) :autolith-version) "0.52.0"))
+                          "The closure records its own release."))
            (test-assert (null (papercut-find configuration identifier))
                         "improved papercuts may be closed")
            (test-assert
@@ -97,6 +103,21 @@
                                         :verdict ':improved
                                         :note    "Closed reports cannot be reassessed.")))
             "closed papercuts cannot be assessed")
+           (let ((path (configuration-papercut-path configuration)))
+             (sexp-store:log-append
+              path (list :papercut :version 1 :id "historical" :reported-at (get-universal-time)
+                         :workspace (papercut/workspace configuration) :issue-kind ':other
+                         :title "Historical report" :content "No build data was recorded."))
+             (sexp-store:log-append
+              path (list :papercut-assessed :version 1 :id "historical" :assessed-at (get-universal-time)
+                         :verdict ':improved :note "Verified on an unknown release."))
+             (let ((historical (papercut-find configuration "historical")))
+               (test-assert (and (null (papercut-metadata historical))
+                                 (null (papercut-assessment-version historical)))
+                            "Replay leaves the versions of historical records unknown."))
+             (sexp-store:log-append
+              path (list :papercut-closed :version 1 :id "historical" :closed-at (get-universal-time)
+                         :resolution "Verified.")))
            (let ((legacy
                    (papercut-report
                     configuration
@@ -293,12 +314,23 @@
                   (papercut-error ()
                     t))
                 "papercuts cannot be closed more than once")))
+           (dolist (invalid '(("job-ids" "exec:12") ("job-ids" #("exec:12" 13))
+                              ("execution-ids" #("../private")) ("inference-trace-ids" #("trace/1"))))
+             (test-assert
+              (not (tool-result-success-p
+                    (papercut-tests/call registry context "papercut.report"
+                                         "title" "Invalid reference" "content" "Invalid local evidence."
+                                         (first invalid) (second invalid))))
+              "Evidence fields require arrays of identifiers."))
            (let* ((result
                     (papercut-tests/call
                      registry
                      context
                      "papercut.report"
                      "title" "Provider limit"
+                     "job-ids" #("exec:12" "exec:13")
+                     "execution-ids" #("B4JFq84")
+                     "inference-trace-ids" #("trace-17")
                      "content" "The provider returned a rate limit twice."))
                   (report
                     (find "Provider limit"
@@ -308,6 +340,17 @@
                   (tool (tool-registry-find registry "papercut" "report")))
              (test-assert (tool-result-success-p result)
                           "papercut.report returns a successful tool result")
+             (let ((metadata (papercut-metadata report)))
+               (test-assert
+                (and (equal (papercut-source-conversation report) (conversation-identifier conversation))
+                     (equal (getf metadata :job-ids) '("exec:12" "exec:13"))
+                     (equal (getf metadata :execution-ids) '("B4JFq84"))
+                     (equal (getf metadata :inference-trace-ids) '("trace-17"))
+                     (equal (getf metadata :source-commit) (getf (rest (image-running-build-record)) :source-commit))
+                     (equal (getf metadata :os) (software-type))
+                     (equal (getf metadata :architecture) (machine-type))
+                     (equal (getf metadata :lisp-version) (lisp-implementation-version)))
+                "Reports retain their local evidence and runtime after replay."))
              (test-assert (and report
                                (search (papercut-identifier report)
                                        (tool-result-content result))

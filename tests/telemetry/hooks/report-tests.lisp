@@ -217,9 +217,10 @@
   "Classified reports and resource edits retain metadata through durable replay."
   (test-telemetry/call
    (lambda (configuration)
-     (let* ((registry   (make-default-tool-registry))
-            (context    (make-instance 'tool-context :configuration configuration :worker nil
-                                       :conversation (conversation-create configuration)))
+     (let* ((registry                         (make-default-tool-registry))
+            (*active-image-commit-identifier* "private-image-137")
+            (context                          (make-instance 'tool-context :configuration configuration :worker nil
+                                                             :conversation (conversation-create configuration)))
             (bodies
               (test-telemetry-hooks/capture
                configuration
@@ -235,6 +236,8 @@
                        :name      "report"
                        :arguments (list "title" "Shell permission denial"
                                         "content" "Fixture command authorization fails."
+                                        "job-ids" #("exec:421") "execution-ids" #("B4JFq84")
+                                        "inference-trace-ids" #("private-trace-15")
                                         "issue-kind" "authorization" "tool" "shell.run")))
                      "The direct report tool accepts explicit metadata.")
                     (let ((papercut (papercut-report configuration :title "Image renderer returns blank pixels"
@@ -244,20 +247,23 @@
                                               :verdict ':improved :note "Private fixture assessment.")
                         (papercut-mark-closed configuration (papercut-identifier papercut)
                                               :resolution "Private fixture closure.")))))))
-            (reports    (test-telemetry-hooks/kind (first bodies) "report"))
-            (assessment (first (test-telemetry-hooks/kind (first bodies) "assessment")))
-            (closure    (first (test-telemetry-hooks/kind (first bodies) "closure"))))
-        (test-assert (equal (mapcar (lambda (span) (test-telemetry/attribute span "autolith.issue.kind")) reports)
-                            '("authorization" "broken_tool")) "Reports emit their classified issue kinds.")
-        (test-assert (equal (mapcar (lambda (span) (test-telemetry/attribute span "gen_ai.tool.name")) reports)
-                            '("shell.run" "fs.view-image")) "Affected tools reach the wire.")
-        (test-assert (equal (test-telemetry/attribute assessment "autolith.repair.outcome") "improved")
-                     "Assessment retains its effectiveness verdict.")
-        (test-assert (equal (test-telemetry/attribute closure "autolith.repair.outcome") "closed")
-                     "Closure is a separate event with a closed outcome.")
-        (dolist (span (list assessment closure))
-          (test-assert (equal (test-telemetry/attribute span "autolith.repair.target") "fs.view-image")
-                       "Assessment and closure retain the affected tool.")))))
+            (reports                          (test-telemetry-hooks/kind (first bodies) "report"))
+            (assessment                       (first (test-telemetry-hooks/kind (first bodies) "assessment")))
+            (closure                          (first (test-telemetry-hooks/kind (first bodies) "closure"))))
+       (dolist (private '("private-image-137" "exec:421" "B4JFq84" "private-trace-15"))
+         (test-assert (notany (lambda (body) (search private body)) bodies)
+                      "The upload excludes private image and evidence identifiers."))
+       (test-assert (equal (mapcar (lambda (span) (test-telemetry/attribute span "autolith.issue.kind")) reports)
+                           '("authorization" "broken_tool")) "Reports emit their classified issue kinds.")
+       (test-assert (equal (mapcar (lambda (span) (test-telemetry/attribute span "gen_ai.tool.name")) reports)
+                           '("shell.run" "fs.view-image")) "Affected tools reach the wire.")
+       (test-assert (equal (test-telemetry/attribute assessment "autolith.repair.outcome") "improved")
+                    "Assessment retains its effectiveness verdict.")
+       (test-assert (equal (test-telemetry/attribute closure "autolith.repair.outcome") "closed")
+                    "Closure is a separate event with a closed outcome.")
+       (dolist (span (list assessment closure))
+         (test-assert (equal (test-telemetry/attribute span "autolith.repair.target") "fs.view-image")
+                      "Assessment and closure retain the affected tool.")))))
   nil)
 
 (-> test-telemetry-issue-correlation () null)

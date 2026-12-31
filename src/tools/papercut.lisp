@@ -35,6 +35,14 @@
 
 ;;;; -- Tool Executions --
 
+(-> papercut-tool/ids (json-object string) list)
+(defun papercut-tool/ids (arguments name)
+  "Read the optional array named NAME as a list of evidence identifiers."
+  (let ((value (tool-argument arguments name)))
+    (unless (or (proper-list-p value) (and (vectorp value) (not (stringp value))))
+      (error 'tool-argument-error :message (format nil "Supply ~A as an array of IDs." name)))
+    (coerce value 'list)))
+
 (defmethod tool-execute ((tool papercut-report-tool)
                          (context tool-context)
                          (arguments hash-table))
@@ -51,11 +59,14 @@ existing report instead."
     (multiple-value-bind (papercut duplicate-p)
         (papercut-report
          (tool-context-configuration context)
-         :title      title
-         :content    content
-         :diagnostic (tool-argument arguments "diagnostic")
-         :issue-kind (papercut/issue-kind (or (tool-argument arguments "issue-kind") ':other))
-         :tool       (tool-argument arguments "tool")
+         :title               title
+         :content             content
+         :diagnostic          (tool-argument arguments "diagnostic")
+         :issue-kind          (papercut/issue-kind (or (tool-argument arguments "issue-kind") ':other))
+         :tool                (tool-argument arguments "tool")
+         :job-ids             (papercut-tool/ids arguments "job-ids")
+         :execution-ids       (papercut-tool/ids arguments "execution-ids")
+         :inference-trace-ids (papercut-tool/ids arguments "inference-trace-ids")
          :source-conversation
          (conversation-identifier (tool-context-conversation context)))
       (tool-success (papercut-tool/result papercut duplicate-p)))))

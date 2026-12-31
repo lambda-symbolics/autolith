@@ -97,13 +97,22 @@
                 (not (tool-result-success-p
                       (read-resource first-context "papercut:id/missing")))
                 "exact papercut resources reject missing active reports")
-               (let* ((papercut (papercut-report configuration :title "Resource papercut"
-                                                 :content             "Complete resource report content."))
+               (let* ((papercut
+                        (let ((*autolith-version*               "0.49.1")
+                              (*active-image-commit-identifier* "private-build-137"))
+                          (papercut-report configuration :title "Resource papercut"
+                                           :content             "Complete resource report content."
+                                           :tool "local.fixture" :issue-kind ':performance
+                                           :job-ids '("exec:19") :execution-ids '("B4JFq84")
+                                           :inference-trace-ids '("trace-34"))))
                       (uri      (resource-item-uri "papercut" (papercut-identifier papercut))))
                  (let* ((item-read     (read-resource first-context uri))
                         (item-revision (revision item-read)))
                    (test-assert
                     (and (tool-result-success-p item-read)
+                         (every (lambda (value) (search value (tool-result-content item-read)))
+                                '("0.49.1" "private-build-137" "local.fixture" "performance"
+                                  "exec:19" "B4JFq84" "trace-34"))
                          (search "Complete resource report content."
                                  (tool-result-content item-read))
                          (search "assessment: unassessed"
@@ -165,6 +174,8 @@
                        (test-assert
                         (and (search "assessment: worse"
                                      (tool-result-content collection))
+                             (search "0.49.1" (tool-result-content collection))
+                             (search *autolith-version* (tool-result-content collection))
                              (search "The attempted fix increased failures."
                                      (tool-result-content collection)))
                         "papercut collections expose unfavorable outcomes"))
@@ -219,9 +230,9 @@
                          (test-assert (tool-result-success-p closed)
                                       "improved exact papercuts may be closed")
                          (test-assert
-                          (search "Implemented through resources."
-                                  (tool-result-content closed))
-                          "papercut closure results include the durable resolution")
+                          (and (search *autolith-version* (tool-result-content closed))
+                               (search "Implemented through resources." (tool-result-content closed)))
+                          "The closure includes the release and resolution.")
                          (test-assert
                           (null (papercut-find
                                  configuration (papercut-identifier papercut)))
