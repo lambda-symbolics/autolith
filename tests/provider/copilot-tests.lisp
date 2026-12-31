@@ -2,13 +2,13 @@
 
 ;;;; -- Copilot Subscription Checks --
 
-(-> copilot-test--http-backend-request () symbol)
-(defun copilot-test--http-backend-request ()
+(-> copilot-test/http-backend-request () symbol)
+(defun copilot-test/http-backend-request ()
   "Return the transport entry point, preserving Dexador's public argument validation."
   (uiop:find-symbol* "REQUEST" '#:dexador.backend.usocket))
 
-(-> copilot-test--credentials (configuration &key (:expired-p boolean)) oauth-credentials)
-(defun copilot-test--credentials (configuration &key expired-p)
+(-> copilot-test/credentials (configuration &key (:expired-p boolean)) oauth-credentials)
+(defun copilot-test/credentials (configuration &key expired-p)
   "Save deterministic Copilot credentials in an isolated private store."
   (let ((manager (copilot-credential-manager-create configuration)))
     (credential-source-save
@@ -19,8 +19,8 @@
                     :expires-at   (+ (get-universal-time) (if expired-p -10 3600))
                     :source-path  (credential-source-pathname (credential-manager-primary-source manager))))))
 
-(-> copilot-test--authentication () null)
-(defun copilot-test--authentication ()
+(-> copilot-test/authentication () null)
+(defun copilot-test/authentication ()
   "Exercise device login, Copilot exchange, storage, and renewal."
   (with-test-environment (("AUTOLITH_COPILOT_DOMAIN" nil))
     (with-test-configuration (configuration)
@@ -58,7 +58,7 @@
             (test-assert (and (equal (oauth-credentials-refresh-token credentials) "github-secret")
                               (equal (oauth-credentials-account-id credentials) "github.com:42"))
                          "credentials retain the GitHub identity and token")
-            (test-assert (equal (copilot--base-url credentials) "https://api.business.githubcopilot.com")
+            (test-assert (equal (copilot/base-url credentials) "https://api.business.githubcopilot.com")
                          "the token selects the subscription-specific API endpoint")
             (let ((renewed (credential-manager-refresh manager credentials)))
               (test-assert (and (= exchanges 2)
@@ -69,17 +69,17 @@
                          "managers do not retain tokens outside request scope")))))))
   nil)
 
-(-> copilot-test--failures () null)
-(defun copilot-test--failures ()
+(-> copilot-test/failures () null)
+(defun copilot-test/failures ()
   "Reject hostile proxy hosts and malformed or rejected token responses without leaking secrets."
   (with-test-environment (("AUTOLITH_COPILOT_DOMAIN" nil))
     (with-test-configuration (configuration)
       (let* ((manager     (copilot-credential-manager-create configuration))
-             (credentials (copilot-test--credentials configuration)))
+             (credentials (copilot-test/credentials configuration)))
         (dolist (token '("proxy-ep=proxy.evil.example;" "proxy-ep=proxy.individual.githubcopilot.com/evil;"
                          "proxy-ep=proxy.individual.githubcopilot.com@evil.example;"))
           (let ((bad (make-instance 'oauth-credentials :access-token token :account-id "github.com:42")))
-            (test-assert (handler-case (progn (copilot--base-url bad) nil)
+            (test-assert (handler-case (progn (copilot/base-url bad) nil)
                            (authentication-error () t)) "untrusted token hosts are rejected")))
         (dolist (response '("{}" "{\"token\":\"copilot-secret\",\"expires_at\":0}"))
           (test-call-with-function-replacements
@@ -105,13 +105,13 @@
              (authentication-error () t)) "an issuer switch cannot reuse another host's GitHub token")))))
   nil)
 
-(-> copilot-test--stream (string) stream)
-(defun copilot-test--stream (url)
+(-> copilot-test/stream (string) stream)
+(defun copilot-test/stream (url)
   "Return the smallest successful SSE stream for each Copilot wire endpoint."
   (make-string-input-stream
    (cond
      ((uiop:string-suffix-p url "/responses")
-      (provider-tests--completed-sse-source "copilot-response"))
+      (provider-tests/completed-sse-source "copilot-response"))
      ((uiop:string-suffix-p url "/v1/messages")
       (apply #'concatenate 'string
              (mapcar #'test-sse-event-string
@@ -131,17 +131,17 @@
                                                           "finish_reason" "stop"))))
                    (format nil "data: [DONE]~%~%"))))))
 
-(-> copilot-test--discovery-and-transport () null)
-(defun copilot-test--discovery-and-transport ()
+(-> copilot-test/discovery-and-transport () null)
+(defun copilot-test/discovery-and-transport ()
   "Discover three wire routes, preserve namespaces, and send correct bearer and initiator headers."
   (with-test-environment (("AUTOLITH_COPILOT_DOMAIN" nil))
     (with-test-configuration (configuration)
-      (let ((snapshot (provider--registry-snapshot)) (posts nil))
+      (let ((snapshot (provider/registry-snapshot)) (posts nil))
         (unwind-protect
              (progn
                (test-assert (typep (provider-authentication-provider configuration "copilot") 'copilot-chat-provider)
                             "autolith auth copilot bootstraps before discovery")
-               (copilot-test--credentials configuration)
+               (copilot-test/credentials configuration)
                (test-call-with-function-replacements
                 (list
                  (list 'dexador:get
@@ -154,7 +154,7 @@
                  (list 'provider-post-event-stream
                        (lambda (url body &key headers)
                          (push (list url (json-decode (babel:octets-to-string body :encoding :utf-8)) headers) posts)
-                         (values (copilot-test--stream url) 200 nil))))
+                         (values (copilot-test/stream url) 200 nil))))
                 (lambda ()
                   (let ((failures (provider-refresh-models configuration :provider-name "copilot")))
                     (when failures (error (first failures))))
@@ -203,22 +203,22 @@
                      (conversation-append-provider-item
                       conversation (json-object "type" "function_call" "call_id" "call-1"
                                                 "namespace" "shell" "name" "run" "arguments" "{}"))
-                     (test-assert (equal (rest (assoc "X-Initiator" (copilot--request-headers credentials conversation (json-object)) :test #'string-equal)) "agent")
+                     (test-assert (equal (rest (assoc "X-Initiator" (copilot/request-headers credentials conversation (json-object)) :test #'string-equal)) "agent")
                                   "tool follow-ups are correctly marked agent-initiated")
                      (let* ((other    (configuration-copy selected :model "copilot/gpt-test"))
                             (switched (provider-with-configuration provider other)))
                        (test-assert (and (typep switched 'copilot-responses-provider)
                                          (eq (provider-credential-manager provider) (provider-credential-manager switched)))
                                     "cross-protocol model switches preserve the credential manager")))))))
-          (provider--registry-restore snapshot)))))
+          (provider/registry-restore snapshot)))))
   nil)
 
-(-> copilot-test--model-policies () null)
-(defun copilot-test--model-policies ()
+(-> copilot-test/model-policies () null)
+(defun copilot-test/model-policies ()
   "Exercise policy enabling, Individual fallback, strict Business filtering, and cache failure."
   (with-test-environment (("AUTOLITH_COPILOT_DOMAIN" nil))
     (with-test-configuration (configuration)
-      (let* ((credentials (copilot-test--credentials configuration))
+      (let* ((credentials (copilot-test/credentials configuration))
              (posts       0)
              (state       "unconfigured")
              (picker      t))
@@ -231,7 +231,7 @@
                                                             (json-object "id" "claude-test"
                                                                          "model_picker_enabled" (if picker t (json-false))
                                                                          "policy" (json-object "state" state))))) 200 nil)))
-          (list (copilot-test--http-backend-request)
+          (list (copilot-test/http-backend-request)
                 (lambda (url &rest arguments)
                   (test-assert (and (search "/models/claude-test/policy" url)
                                     (eq (getf arguments :method) ':post)
@@ -243,40 +243,40 @@
                   (values "{}" 200 nil))))
          (lambda ()
             (test-assert (equal (mapcar (lambda (model) (getf model :name))
-                                       (copilot--fetch-models configuration))
+                                       (copilot/fetch-models configuration))
                                 '("copilot/auto"))
                          "ordinary discovery offers Auto without changing policies")
             (test-assert (= posts 0) "no policy POST occurs without explicit login")
             (test-assert (find "copilot/claude-test"
-                               (copilot--fetch-models configuration :enable-p t)
+                               (copilot/fetch-models configuration :enable-p t)
                                :key (lambda (model) (getf model :name)) :test #'equal)
                          "login includes a successfully enabled picker model")
             (setf picker nil)
             (test-assert (equal (mapcar (lambda (model) (getf model :name))
-                                       (copilot--fetch-models configuration))
+                                       (copilot/fetch-models configuration))
                                 '("copilot/auto"))
                          "hidden individual models are reachable only through Auto")
            (setf (slot-value credentials 'cl-rfc8628::access-token)
                  "tid=test;proxy-ep=proxy.business.githubcopilot.com;")
            (credential-source-save (credential-manager-primary-source (copilot-credential-manager-create configuration)) credentials)
            (test-assert (equal (mapcar (lambda (model) (getf model :name))
-                                      (copilot--fetch-models configuration))
+                                      (copilot/fetch-models configuration))
                                '("copilot/auto"))
                         "Business discovery also respects manual picker restrictions")
            (setf picker t state "disabled")
            (test-assert (equal (mapcar (lambda (model) (getf model :name))
-                                      (copilot--fetch-models configuration :enable-p t))
+                                      (copilot/fetch-models configuration :enable-p t))
                                '("copilot/auto"))
                         "disabled manual policies are not enabled automatically")
            (test-assert (= posts 1) "only the unconfigured model is enabled"))))))
   nil)
 
-(-> copilot-test--login-selects-backend () null)
-(defun copilot-test--login-selects-backend ()
+(-> copilot-test/login-selects-backend () null)
+(defun copilot-test/login-selects-backend ()
   "Test that sign-in selects Copilot and a prompt works without ChatGPT credentials."
   (with-test-environment (("AUTOLITH_COPILOT_DOMAIN" nil) ("AUTOLITH_MODEL" nil))
     (with-test-configuration (configuration)
-      (let ((snapshot         (provider--registry-snapshot))
+      (let ((snapshot         (provider/registry-snapshot))
             (initial-model    (config :model configuration))
             (initial-provider (config :model-provider configuration))
             (output           (make-string-output-stream))
@@ -291,7 +291,7 @@
                        (declare (ignore client manager stream open-browser-p))
                        (when deny-p
                          (error 'authentication-error :message "Synthetic login denial."))
-                       (copilot-test--credentials configuration)))
+                       (copilot-test/credentials configuration)))
                 (list 'dexador:get
                       (lambda (url &rest arguments)
                         (declare (ignore arguments))
@@ -301,7 +301,7 @@
                                    "{\"data\":[{\"id\":\"chat-test\",\"model_picker_enabled\":true},{\"id\":\"other-test\",\"model_picker_enabled\":true}]}"
                                    "{\"data\":[]}")
                                200 nil)))
-                (list (copilot-test--http-backend-request)
+                (list (copilot-test/http-backend-request)
                       (lambda (url &rest arguments)
                         (declare (ignore arguments))
                         (test-assert (search "githubcopilot.com/models/session" url)
@@ -315,7 +315,7 @@
                         (test-assert (and (search "githubcopilot.com/chat/completions" url)
                                           (search "Bearer tid=test" (rest (assoc "Authorization" headers :test #'string-equal))))
                                      "the first prompt uses the saved Copilot credentials and endpoint")
-                        (values (copilot-test--stream url) 200 nil))))
+                        (values (copilot-test/stream url) 200 nil))))
               (lambda ()
                 (let ((*standard-output* output))
                   (main-authenticate configuration "copilot"))
@@ -357,7 +357,7 @@
                                    (setf reply (application-client-auth-status application id)))
                           (test-assert (eq (getf reply :status) ':authenticated)
                                        "In-session sign-in succeeds on the admitted route."))
-                     (client-hub--route-cleanup application route ':test-finished))
+                     (client-hub/route-cleanup application route ':test-finished))
                    (let ((agent (and (slot-boundp application 'agent) (application-agent application))))
                      (test-assert (and agent
                                        (typep (application-provider application) 'copilot-auto-provider)
@@ -385,38 +385,38 @@
                        (configuration-error (condition)
                          (search "provider copilot has no available models" (autolith-error-message condition))))
                      "an empty account catalog reports why no backend can be selected")))))
-          (provider--registry-restore snapshot)))))
+          (provider/registry-restore snapshot)))))
   nil)
 
-(-> copilot-test--domain-validation () null)
-(defun copilot-test--domain-validation ()
+(-> copilot-test/domain-validation () null)
+(defun copilot-test/domain-validation ()
   "Accept only GitHub.com and one canonical Enterprise Cloud tenant hostname."
   (test-assert
    (with-test-environment (("AUTOLITH_COPILOT_DOMAIN" "github.com"))
-     (string= (copilot--domain) "github.com"))
+     (string= (copilot/domain) "github.com"))
    "github.com is an accepted Copilot issuer")
   (test-assert
    (with-test-environment (("AUTOLITH_COPILOT_DOMAIN" "Company.ghe.com"))
-     (string= (copilot--domain) "company.ghe.com"))
+     (string= (copilot/domain) "company.ghe.com"))
    "Enterprise Cloud issuers are canonicalized to lowercase")
   (dolist (domain '("https://github.com" "ghe.com" "a.b.ghe.com"
                     "foo..ghe.com" "-tenant.ghe.com" "tenant-.ghe.com"
                     "tenant.ghe.com/path"))
     (test-assert
      (with-test-environment (("AUTOLITH_COPILOT_DOMAIN" domain))
-       (handler-case (progn (copilot--domain) nil)
+       (handler-case (progn (copilot/domain) nil)
          (configuration-error () t)))
      "invalid Copilot issuer is rejected"))
   nil)
 
-(-> copilot-test--route-cache-validation () null)
-(defun copilot-test--route-cache-validation ()
+(-> copilot-test/route-cache-validation () null)
+(defun copilot-test/route-cache-validation ()
   "Reject missing, malformed, stale, and unknown routes at account construction."
   (with-test-environment (("AUTOLITH_COPILOT_DOMAIN" nil))
     (with-test-configuration (configuration)
       (setf configuration (configuration-copy configuration :model                   "copilot/chat-test"
                                                               :provider-validation-p nil))
-      (let ((path (copilot--catalog-path configuration)))
+      (let ((path (copilot/catalog-path configuration)))
         (dolist (cache '(missing
                          (:domain "github.com" :models "not-a-model-list")
                          (:domain "company.ghe.com"
@@ -433,15 +433,15 @@
            "an invalid route cache fails with configuration-error")))))
   nil)
 
-(-> copilot-test--authentication-repairs-route-cache () null)
-(defun copilot-test--authentication-repairs-route-cache ()
+(-> copilot-test/authentication-repairs-route-cache () null)
+(defun copilot-test/authentication-repairs-route-cache ()
   "Repair a selected model's route with and without registered model metadata."
   (with-test-environment (("AUTOLITH_COPILOT_DOMAIN" nil) ("AUTOLITH_MODEL" nil))
     (with-test-configuration (configuration)
       (setf configuration (configuration-copy configuration :model                   "copilot/chat-test"
                                                               :provider-validation-p nil))
-      (let ((snapshot (provider--registry-snapshot))
-            (path     (copilot--catalog-path configuration))
+      (let ((snapshot (provider/registry-snapshot))
+            (path     (copilot/catalog-path configuration))
             (logins   0)
             (output   (make-string-output-stream)))
         (unwind-protect
@@ -455,7 +455,7 @@
                        (lambda (client manager &key stream open-browser-p)
                          (declare (ignore client manager stream open-browser-p))
                          (incf logins)
-                         (copilot-test--credentials configuration)))
+                         (copilot-test/credentials configuration)))
                  (list 'dexador:get
                        (lambda (url &rest arguments)
                          (declare (ignore arguments))
@@ -475,15 +475,15 @@
                                  "explicit login proceeds independently of the invalid route")
                     (test-assert (typep (provider-create configuration) 'copilot-chat-provider)
                                  "the refreshed route constructs the selected account adapter")))))
-          (provider--registry-restore snapshot)))))
+          (provider/registry-restore snapshot)))))
   nil)
 
-(-> copilot-test--auto-routing () null)
-(defun copilot-test--auto-routing ()
+(-> copilot-test/auto-routing () null)
+(defun copilot-test/auto-routing ()
   "Route hidden Student models, retain affinity, renew credentials, and redact session tokens."
   (with-test-environment (("AUTOLITH_COPILOT_DOMAIN" nil))
     (with-test-configuration (configuration)
-      (let* ((snapshot      (provider--registry-snapshot))
+      (let* ((snapshot      (provider/registry-snapshot))
              (configuration (configuration-copy configuration :model                 "copilot/auto"
                                                               :provider-validation-p nil))
              (catalog       "{\"data\":[{\"id\":\"chat-test\",\"model_picker_enabled\":false,\"supported_endpoints\":[\"/chat/completions\"]},{\"id\":\"claude-test\",\"model_picker_enabled\":false,\"supported_endpoints\":[\"/v1/messages\"]},{\"id\":\"gpt-test\",\"model_picker_enabled\":false,\"supported_endpoints\":[\"/responses\"]}]}")
@@ -497,7 +497,7 @@
              (stream-hosts  nil))
         (unwind-protect
              (progn
-               (copilot-test--credentials configuration)
+               (copilot-test/credentials configuration)
                (test-call-with-function-replacements
                 (list
                  (list 'dexador:get
@@ -512,7 +512,7 @@
                                               "expires_at" (+ (- (get-universal-time) 2208988800) 3600))))
                               catalog)
                           200 nil)))
-                 (list (copilot-test--http-backend-request)
+                 (list (copilot-test/http-backend-request)
                        (lambda (url &rest arguments)
                          (incf sessions)
                          (test-assert (uiop:string-suffix-p url "/models/session")
@@ -547,7 +547,7 @@
                                         "every protocol carries its Auto entitlement token"))
                          (if deny-p
                              (progn (setf deny-p nil) (values (make-string-input-stream "") 401 nil))
-                             (values (copilot-test--stream url) 200
+                             (values (copilot-test/stream url) 200
                                      (list (cons "x-echo-session" session-token)))))))
                 (lambda ()
                   (test-assert (null (provider-refresh-models configuration :provider-name "copilot"))
@@ -585,7 +585,7 @@
                                  "bounded credential recovery resolves Auto again at the renewed host")
                     (test-assert (and (not (test-object-contains-string-p provider "auto-secret-"))
                                       (not (search "auto-secret-"
-                                                   (uiop:read-file-string (copilot--catalog-path configuration))))
+                                                   (uiop:read-file-string (copilot/catalog-path configuration))))
                                       (null *copilot-auto-request*))
                                  "routing secrets do not outlive a request")
                     (setf available-p nil selected "unknown")
@@ -598,21 +598,21 @@
                          (not (test-object-contains-string-p condition "auto-secret-"))))
                      "unknown Auto routes fail safely after a catalog refresh")
                     (test-assert (= streams 6) "invalid Auto routes never open a chat stream")))))
-          (provider--registry-restore snapshot)))))
+          (provider/registry-restore snapshot)))))
   nil)
 
-(-> copilot-test--auto-session-boundary () null)
-(defun copilot-test--auto-session-boundary ()
+(-> copilot-test/auto-session-boundary () null)
+(defun copilot-test/auto-session-boundary ()
   "Reject secret-bearing failures and restrict session headers to their owning adapter."
   (with-test-environment (("AUTOLITH_COPILOT_DOMAIN" nil))
     (with-test-configuration (configuration)
       (let* ((configuration  (configuration-copy configuration :model                 "copilot/chat-test"
                                                                :provider-validation-p nil))
-             (credentials    (copilot-test--credentials configuration))
+             (credentials    (copilot-test/credentials configuration))
              (manager        (copilot-credential-manager-create configuration))
-             (owner          (copilot-provider--make configuration manager "session" :protocol ':chat-completions))
-             (peer           (copilot-provider--make configuration manager "session" :protocol ':chat-completions))
-             (auto           (copilot-provider--make configuration manager "session" :protocol ':auto))
+             (owner          (copilot-provider/make configuration manager "session" :protocol ':chat-completions))
+             (peer           (copilot-provider/make configuration manager "session" :protocol ':chat-completions))
+             (auto           (copilot-provider/make configuration manager "session" :protocol ':auto))
              (conversation   (conversation-create configuration))
              (expect-token-p nil))
         (conversation-append-user-message conversation "hello")
@@ -635,37 +635,37 @@
                         ("{\"session_token\":\"session-secret\",\"expires_at\":1}" 200 configuration-error)
                         ("{\"session_token\":\"session-secret\"}" 404 provider-error)))
           (test-call-with-function-replacements
-           (list (list (copilot-test--http-backend-request)
+           (list (list (copilot-test/http-backend-request)
                        (lambda (&rest ignored)
                          (declare (ignore ignored))
                          (values (first spec) (second spec) nil))))
            (lambda ()
              (test-assert
-              (handler-case (progn (copilot-auto--session auto credentials) nil)
+              (handler-case (progn (copilot-auto/session auto credentials) nil)
                 (error (condition)
                   (and (typep condition (third spec))
                        (not (test-object-contains-string-p condition "session-secret")))))
               "Auto session transport failures discard secret-bearing bodies")))))))
   nil)
 
-(-> copilot-test--request-failure-context () null)
-(defun copilot-test--request-failure-context ()
+(-> copilot-test/request-failure-context () null)
+(defun copilot-test/request-failure-context ()
   "Expose resolved Auto routes without secrets or changes to retry condition identity."
   (with-test-environment (("AUTOLITH_COPILOT_DOMAIN" nil))
     (with-test-configuration (configuration)
       (let* ((configuration (configuration-copy configuration :model                "copilot/auto"
                                                              :provider-validation-p nil))
-             (credentials   (copilot-test--credentials configuration))
+             (credentials   (copilot-test/credentials configuration))
              (manager       (copilot-credential-manager-create configuration))
-             (auto          (copilot-provider--make configuration manager "session" :protocol ':auto))
+             (auto          (copilot-provider/make configuration manager "session" :protocol ':auto))
              (conversation  (conversation-create configuration)))
         (conversation-append-user-message conversation "hello")
-        (snapshot-write (copilot--catalog-path configuration)
+        (snapshot-write (copilot/catalog-path configuration)
                         (list :domain   "github.com"
                               :document "{\"data\":[{\"id\":\"concrete\",\"model_picker_enabled\":false,\"supported_endpoints\":[\"/responses\"]}]}")
                         :mode #o600)
         (test-call-with-function-replacements
-         (list (list 'copilot-auto--session
+         (list (list 'copilot-auto/session
                      (lambda (provider credentials)
                        (declare (ignore provider credentials))
                        (json-object "selected_model" "concrete" "session_token" "session-secret"))))

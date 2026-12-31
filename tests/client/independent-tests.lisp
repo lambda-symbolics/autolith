@@ -2,8 +2,8 @@
 
 ;;;; -- Independent Client Tests --
 
-(-> independent-client-tests--browse (function string) string)
-(defun independent-client-tests--browse (request channel)
+(-> independent-client-tests/browse (function string) string)
+(defun independent-client-tests/browse (request channel)
   "Use REQUEST to find CHANNEL in the catalogue and page through its unloaded history."
   (let* ((catalogue (funcall request ':catalogue))
          (records   (getf catalogue :records))
@@ -41,8 +41,8 @@
                      "The exclusive cursor gives the preceding record of the unloaded channel."))
       id)))
 
-(-> independent-client-tests--exchange (stream string) null)
-(defun independent-client-tests--exchange (stream channel)
+(-> independent-client-tests/exchange (stream string) null)
+(defun independent-client-tests/exchange (stream channel)
   "Browse, open and submit to CHANNEL on binary STREAM."
   (let ((request-id 0)
         (events     nil))
@@ -118,7 +118,7 @@
                     "Channel history includes the approved shell output.")))))
       (let* ((hello       (request ':hello :versions '(2) :capabilities '(:debugger :approvals)))
              (scope       (getf hello :operation-scope))
-             (id          (independent-client-tests--browse #'request channel))
+             (id          (independent-client-tests/browse #'request channel))
              (opened      (request ':open :channel id :operation-id (format nil "~A:1" scope)))
              (incarnation (getf opened :incarnation))
              (cut         (request ':subscribe
@@ -227,7 +227,7 @@
   (with-test-configuration (configuration root)
     (let* ((configuration (configuration-copy configuration :working-directory root :session-title-generation-p nil))
            (channel       "independent-client")
-           (conversation  (world-tests--persisted-conversation configuration channel 1000))
+           (conversation  (world-tests/persisted-conversation configuration channel 1000))
            (call          (agent-test-call :call-id   "shell"
                                            :namespace "shell"
                                            :name      "run"
@@ -237,13 +237,13 @@
                                          :results       (list (agent-test-result "shell-call" (list call))
                                                               (agent-test-result "done" (list (agent-test-message "Done.")))))))
       (conversation-append-user-message conversation "The second message.")
-      (world-tests--persisted-conversation configuration "independent-target" 1001)
+      (world-tests/persisted-conversation configuration "independent-target" 1001)
       (test-call-with-function-replacements
        (list (list 'provider-create (lambda (&rest arguments)
                                       (declare (ignore arguments))
                                       provider)))
        (lambda ()
-         (world-server-tests--call-with-server
+         (world-server-tests/call-with-server
           configuration
           (lambda (server)
             (let ((locator (world-server-locator server))
@@ -253,7 +253,7 @@
                      (sb-bsd-sockets:socket-connect socket
                                                     (sb-bsd-sockets:make-inet-address (getf locator :host))
                                                     (getf locator :port))
-                     (independent-client-tests--exchange
+                     (independent-client-tests/exchange
                       (sb-bsd-sockets:socket-make-stream socket :input        t
                                                                 :output       t
                                                                 :element-type '(unsigned-byte 8)

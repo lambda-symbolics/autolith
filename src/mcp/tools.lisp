@@ -52,61 +52,61 @@
   (make-lock "Autolith MCP environment fingerprint key")
   "The lock protecting the process-local mapped-environment digest key.")
 
-(-> mcp-tools--sanitize-string (string) string)
-(defun mcp-tools--sanitize-string (source)
+(-> mcp-tools/sanitize-string (string) string)
+(defun mcp-tools/sanitize-string (source)
   "Redact every dynamically scoped configured MCP credential from SOURCE."
   (redact-exact-string-values
    source
    *mcp-active-credential-values*
    *mcp-active-credential-redaction-marker*))
 
-(-> mcp-tools--sanitize-value (t) t)
-(defun mcp-tools--sanitize-value (value)
+(-> mcp-tools/sanitize-value (t) t)
+(defun mcp-tools/sanitize-value (value)
   "Return a detached copy of server VALUE with configured credentials redacted."
   (cond
     ((stringp value)
-     (mcp-tools--sanitize-string value))
+     (mcp-tools/sanitize-string value))
     ((hash-table-p value)
      (let ((copy (make-hash-table :test (hash-table-test value)
                                   :size (hash-table-count value))))
        (maphash
         (lambda (key child)
-          (setf (gethash (mcp-tools--sanitize-value key) copy)
-                (mcp-tools--sanitize-value child)))
+          (setf (gethash (mcp-tools/sanitize-value key) copy)
+                (mcp-tools/sanitize-value child)))
         value)
        copy))
     ((vectorp value)
-     (map 'vector #'mcp-tools--sanitize-value value))
+     (map 'vector #'mcp-tools/sanitize-value value))
     ((consp value)
-     (cons (mcp-tools--sanitize-value (first value))
-           (mcp-tools--sanitize-value (rest value))))
+     (cons (mcp-tools/sanitize-value (first value))
+           (mcp-tools/sanitize-value (rest value))))
     (t
      value)))
 
-(defgeneric mcp-transport-configuration--credential-bindings (transport)
+(defgeneric mcp-transport-configuration/credential-bindings (transport)
   (:documentation
    "Return TRANSPORT's environment-backed credential bindings."))
 
-(defmethod mcp-transport-configuration--credential-bindings
+(defmethod mcp-transport-configuration/credential-bindings
     ((transport mcp-stdio-transport-configuration))
   "Return the stdio TRANSPORT's environment-backed credential bindings."
   (mcp-stdio-configuration-environment-bindings transport))
 
-(defmethod mcp-transport-configuration--credential-bindings
+(defmethod mcp-transport-configuration/credential-bindings
     ((transport mcp-http-transport-configuration))
   "Return the HTTP TRANSPORT's header-backed credential bindings."
   (mcp-http-configuration-header-bindings transport))
 
-(-> mcp-tools--credential-bindings (mcp-server-configuration) list)
-(defun mcp-tools--credential-bindings (configuration)
+(-> mcp-tools/credential-bindings (mcp-server-configuration) list)
+(defun mcp-tools/credential-bindings (configuration)
   "Return CONFIGURATION's environment-backed credential bindings."
-  (mcp-transport-configuration--credential-bindings
+  (mcp-transport-configuration/credential-bindings
    (mcp-server-configuration-transport configuration)))
 
-(-> mcp-tools--environment-unavailable-condition
+(-> mcp-tools/environment-unavailable-condition
     (mcp-server-configuration mcp-environment-binding)
     mcp-environment-unavailable)
-(defun mcp-tools--environment-unavailable-condition (configuration binding)
+(defun mcp-tools/environment-unavailable-condition (configuration binding)
   "Return the structured missing-environment condition for BINDING."
   (let ((source (mcp-environment-binding-source binding)))
     (make-condition
@@ -121,15 +121,15 @@
      :cause       nil
      :variable    source)))
 
-(-> mcp-tools--resolve-environment-snapshot
+(-> mcp-tools/resolve-environment-snapshot
     (mcp-server-configuration)
     (values list (option mcp-environment-unavailable)))
-(defun mcp-tools--resolve-environment-snapshot (configuration)
+(defun mcp-tools/resolve-environment-snapshot (configuration)
   "Resolve CONFIGURATION bindings once and report the first missing value."
   (let ((snapshot          nil)
         (missing-condition nil)
         (source-values     (make-hash-table :test #'equal)))
-    (dolist (binding (mcp-tools--credential-bindings configuration))
+    (dolist (binding (mcp-tools/credential-bindings configuration))
       (let* ((source (mcp-environment-binding-source binding))
              (value
                (multiple-value-bind (cached-value present-p)
@@ -143,36 +143,36 @@
             (unless missing-condition
               (setf
                missing-condition
-               (mcp-tools--environment-unavailable-condition
+               (mcp-tools/environment-unavailable-condition
                 configuration binding))))))
     (values (nreverse snapshot) missing-condition)))
 
-(-> mcp-tools--snapshot-credential-values (list) list)
-(defun mcp-tools--snapshot-credential-values (snapshot)
+(-> mcp-tools/snapshot-credential-values (list) list)
+(defun mcp-tools/snapshot-credential-values (snapshot)
   "Return unique nonempty values from SNAPSHOT longest first."
   (stable-sort
    (remove-duplicates (mapcar #'rest snapshot) :test #'string=)
    #'>
    :key #'length))
 
-(-> mcp-tools--environment-fingerprint-key
+(-> mcp-tools/environment-fingerprint-key
     ()
     (simple-array (unsigned-byte 8) (*)))
-(defun mcp-tools--environment-fingerprint-key ()
+(defun mcp-tools/environment-fingerprint-key ()
   "Return a fresh copy of the process-local environment digest key."
   (with-lock-held (*mcp-environment-fingerprint-key-lock*)
     (unless *mcp-environment-fingerprint-key*
       (setf *mcp-environment-fingerprint-key* (random-data 16)))
     (copy-seq *mcp-environment-fingerprint-key*)))
 
-(-> mcp-tools--environment-snapshot-fingerprint (list) (option string))
-(defun mcp-tools--environment-snapshot-fingerprint (snapshot)
+(-> mcp-tools/environment-snapshot-fingerprint (list) (option string))
+(defun mcp-tools/environment-snapshot-fingerprint (snapshot)
   "Return a keyed collision-resistant digest of exact launch SNAPSHOT values."
   (when snapshot
     (let ((mac
             (make-mac
              ':siphash
-             (mcp-tools--environment-fingerprint-key)
+             (mcp-tools/environment-fingerprint-key)
              :digest-length 16)))
       (labels ((feed-length (length)
                  "Mix one unsigned 64-bit LENGTH into the digest."
@@ -201,25 +201,25 @@
             (feed-string value))))
       (string-upcase (ironclad:byte-array-to-hex-string (produce-mac mac))))))
 
-(defgeneric acp-mcp--transport-values (transport)
+(defgeneric acp-mcp/transport-values (transport)
   (:documentation "Return ephemeral literal credential bindings, or NIL for native policy."))
 
-(defmethod acp-mcp--transport-values ((transport mcp-transport-configuration))
+(defmethod acp-mcp/transport-values ((transport mcp-transport-configuration))
   "Native transports resolve their credentials from the environment snapshot."
   nil)
 
-(-> mcp-tools--scope-credential-values (mcp-server-configuration list) list)
-(defun mcp-tools--scope-credential-values (configuration snapshot)
+(-> mcp-tools/scope-credential-values (mcp-server-configuration list) list)
+(defun mcp-tools/scope-credential-values (configuration snapshot)
   "Collect native and literal credential values for one guarded scope."
-  (append (mcp-tools--snapshot-credential-values snapshot)
-          (mapcar #'rest (acp-mcp--transport-values
+  (append (mcp-tools/snapshot-credential-values snapshot)
+          (mapcar #'rest (acp-mcp/transport-values
                           (mcp-server-configuration-transport configuration)))))
 
-(-> mcp-tools--call-with-server-secret-use
+(-> mcp-tools/call-with-server-secret-use
     (mcp-server-configuration function
      &key (:allow-incomplete-p boolean))
     t)
-(defun mcp-tools--call-with-server-secret-use
+(defun mcp-tools/call-with-server-secret-use
     (configuration function &key allow-incomplete-p)
   "Call FUNCTION under one exact guarded snapshot and literal credential scope."
   (if (eq configuration *mcp-active-environment-configuration*)
@@ -229,9 +229,9 @@
           (error *mcp-active-environment-missing-condition*))
         (funcall function))
       (multiple-value-bind (snapshot missing-condition)
-          (mcp-tools--resolve-environment-snapshot configuration)
+          (mcp-tools/resolve-environment-snapshot configuration)
        (let* ((credential-values
-                (mcp-tools--scope-credential-values configuration snapshot))
+                (mcp-tools/scope-credential-values configuration snapshot))
               (*mcp-active-environment-configuration* configuration)
               (*mcp-active-environment-snapshot*      snapshot)
               (*mcp-active-environment-missing-condition*
@@ -245,22 +245,22 @@
             (error missing-condition))
           (funcall function)))))
 
-(-> mcp-tools--sanitized-diagnostic (t &key (:limit (integer 1))) string)
-(defun mcp-tools--sanitized-diagnostic (value &key (limit 1000))
+(-> mcp-tools/sanitized-diagnostic (t &key (:limit (integer 1))) string)
+(defun mcp-tools/sanitized-diagnostic (value &key (limit 1000))
   "Return a bounded credential-redacted diagnostic for arbitrary VALUE."
   (bounded-string
-   (mcp-tools--sanitize-string (format nil "~A" value))
+   (mcp-tools/sanitize-string (format nil "~A" value))
    :limit limit))
 
-(-> mcp-tools--server-error
+(-> mcp-tools/server-error
     (mcp-server-configuration t &optional string)
     nil)
-(defun mcp-tools--server-error (configuration cause &optional message)
+(defun mcp-tools/server-error (configuration cause &optional message)
   "Signal a structured startup failure retaining only sanitized diagnostics."
   (let ((sanitized-cause
-          (and cause (mcp-tools--sanitized-diagnostic cause)))
+          (and cause (mcp-tools/sanitized-diagnostic cause)))
         (sanitized-message
-          (mcp-tools--sanitized-diagnostic
+          (mcp-tools/sanitized-diagnostic
            (or message
                (format nil "MCP server ~A failed: ~A"
                        (mcp-server-configuration-name configuration)
@@ -280,8 +280,8 @@
     "SSL_CERT_FILE" "SSL_CERT_DIR")
   "Non-secret parent environment names inherited by MCP standard-input servers.")
 
-(-> mcp-tools--xdg-base-environment-name-p (string) boolean)
-(defun mcp-tools--xdg-base-environment-name-p (name)
+(-> mcp-tools/xdg-base-environment-name-p (string) boolean)
+(defun mcp-tools/xdg-base-environment-name-p (name)
   "Return true when NAME denotes one of the four XDG base directories."
   (not
    (null
@@ -290,20 +290,20 @@
               "XDG_DATA_HOME" "XDG_STATE_HOME")
             :test #'string=))))
 
-(-> mcp-tools--inherited-environment-value-p (string string) boolean)
-(defun mcp-tools--inherited-environment-value-p (name value)
+(-> mcp-tools/inherited-environment-value-p (string string) boolean)
+(defun mcp-tools/inherited-environment-value-p (name value)
   "Return true when inherited NAME=VALUE is safe to forward to a child."
-  (or (not (mcp-tools--xdg-base-environment-name-p name))
+  (or (not (mcp-tools/xdg-base-environment-name-p name))
       (and (plusp (length value))
            (char= (char value 0) #\/))))
 
-(-> mcp-tools--environment-value
+(-> mcp-tools/environment-value
     (mcp-server-configuration mcp-environment-binding)
     string)
-(defun mcp-tools--environment-value (configuration binding)
+(defun mcp-tools/environment-value (configuration binding)
   "Return BINDING only from CONFIGURATION's exact guarded snapshot."
   (unless (eq configuration *mcp-active-environment-configuration*)
-    (mcp-tools--server-error
+    (mcp-tools/server-error
      configuration
      nil
      (format nil
@@ -313,18 +313,18 @@
              (assoc binding *mcp-active-environment-snapshot* :test #'eq)))
       (rest entry)
       (error
-       (mcp-tools--environment-unavailable-condition
+       (mcp-tools/environment-unavailable-condition
         configuration binding))))
 
-(-> mcp-tools--environment-entry-name (string) string)
-(defun mcp-tools--environment-entry-name (entry)
+(-> mcp-tools/environment-entry-name (string) string)
+(defun mcp-tools/environment-entry-name (entry)
   "Return the variable name from one NAME=VALUE environment ENTRY."
   (if-let ((separator (position #\= entry))) (subseq entry 0 separator) entry))
 
-(-> mcp-tools--stdio-environment-function
+(-> mcp-tools/stdio-environment-function
     (mcp-server-configuration mcp-stdio-transport-configuration)
     function)
-(defun mcp-tools--stdio-environment-function (configuration transport)
+(defun mcp-tools/stdio-environment-function (configuration transport)
   "Return a late-binding allowlisted process environment function."
   (let ((bindings
           (copy-list
@@ -335,7 +335,7 @@
         (dolist (name *mcp-stdio-inherited-environment-names*)
           (let ((value (uiop:getenv name)))
             (when (and value
-                       (mcp-tools--inherited-environment-value-p name value))
+                       (mcp-tools/inherited-environment-value-p name value))
               (push (format nil "~A=~A" name value) environment))))
         (dolist (binding bindings)
           (let ((target (mcp-environment-binding-target binding)))
@@ -343,9 +343,9 @@
                   (remove target
                           environment
                           :test #'string=
-                          :key  #'mcp-tools--environment-entry-name))
+                          :key  #'mcp-tools/environment-entry-name))
             (let ((value
-                    (mcp-tools--environment-value
+                    (mcp-tools/environment-value
                      configuration binding)))
               (push
                (format nil "~A=~A" target value)
@@ -354,18 +354,18 @@
         (setf
          *mcp-stdio-launch-environment-observed-p* t
          *mcp-stdio-launch-environment-fingerprint*
-         (mcp-tools--environment-snapshot-fingerprint
+         (mcp-tools/environment-snapshot-fingerprint
           (nreverse mapped-environment)))
         environment))))
 
-(-> mcp-tools--identity-ingress-projector (keyword t) t)
-(defun mcp-tools--identity-ingress-projector (kind value)
+(-> mcp-tools/identity-ingress-projector (keyword t) t)
+(defun mcp-tools/identity-ingress-projector (kind value)
   "Return VALUE unchanged for a standard-input server without mapped secrets."
   (declare (ignore kind))
   value)
 
-(-> mcp-tools--credential-stdio-ingress-projector (keyword t) t)
-(defun mcp-tools--credential-stdio-ingress-projector (kind value)
+(-> mcp-tools/credential-stdio-ingress-projector (keyword t) t)
+(defun mcp-tools/credential-stdio-ingress-projector (kind value)
   "Project secret-capable standard-input ingress without retaining diagnostics."
   (ecase kind
     (:response
@@ -392,10 +392,10 @@
     (:reader-failure
      "The MCP stdio reader stopped.")))
 
-(-> mcp-tools--http-headers-function
+(-> mcp-tools/http-headers-function
     (mcp-server-configuration mcp-http-transport-configuration)
     function)
-(defun mcp-tools--http-headers-function (configuration transport)
+(defun mcp-tools/http-headers-function (configuration transport)
   "Return a per-request environment-backed HTTP header provider."
   (let ((bindings
           (copy-list
@@ -405,14 +405,14 @@
        (lambda (binding)
          (cons
           (mcp-environment-binding-target binding)
-          (mcp-tools--environment-value configuration binding)))
+          (mcp-tools/environment-value configuration binding)))
        bindings))))
 
-(-> mcp-tools--stdio-directory
+(-> mcp-tools/stdio-directory
     (mcp-server-configuration configuration
      mcp-stdio-transport-configuration)
     pathname)
-(defun mcp-tools--stdio-directory
+(defun mcp-tools/stdio-directory
     (server-configuration configuration transport)
   "Resolve TRANSPORT's configured directory against CONFIGURATION."
   (let* ((configured (mcp-stdio-configuration-directory transport))
@@ -428,19 +428,19 @@
                 :want-directory   t
                 :want-existing    t))))
     (unless (uiop:directory-exists-p candidate)
-      (mcp-tools--server-error
+      (mcp-tools/server-error
        server-configuration
        candidate
        (format nil "MCP stdio directory ~A does not exist." candidate)))
     (uiop:ensure-directory-pathname (platform-truename *platform* candidate))))
 
-(defgeneric mcp-transport-configuration--materialize
+(defgeneric mcp-transport-configuration/materialize
     (transport server-configuration configuration
      &key notification-handler exchange-scope-function)
   (:documentation
    "Materialize TRANSPORT for SERVER-CONFIGURATION and CONFIGURATION."))
 
-(defmethod mcp-transport-configuration--materialize
+(defmethod mcp-transport-configuration/materialize
     ((transport mcp-stdio-transport-configuration)
      (server-configuration mcp-server-configuration)
      (configuration configuration)
@@ -452,38 +452,38 @@
    :arguments            (mcp-stdio-configuration-arguments transport)
    :directory
    (lambda ()
-     (mcp-tools--stdio-directory
+     (mcp-tools/stdio-directory
       server-configuration configuration transport))
    :environment-function
-   (mcp-tools--stdio-environment-function server-configuration transport)
+   (mcp-tools/stdio-environment-function server-configuration transport)
    :notification-handler notification-handler
    :ingress-projector
    (if (null (mcp-stdio-configuration-environment-bindings transport))
-       #'mcp-tools--identity-ingress-projector
-       #'mcp-tools--credential-stdio-ingress-projector)))
+       #'mcp-tools/identity-ingress-projector
+       #'mcp-tools/credential-stdio-ingress-projector)))
 
-(-> mcp-tools--project-http-listener-failure (mcp-server-configuration condition) condition)
-(defun mcp-tools--project-http-listener-failure (configuration condition)
+(-> mcp-tools/project-http-listener-failure (mcp-server-configuration condition) condition)
+(defun mcp-tools/project-http-listener-failure (configuration condition)
   "Detach a listener diagnostic without acquiring any client lock.
 
 An error entering or leaving the exchange scope has no exact snapshot.
 Keep a generic diagnostic in that case rather than re-resolving credentials."
   (make-condition 'mcparen:mcp-transport-error
                   :message   (if (eq configuration *mcp-active-environment-configuration*)
-                                 (mcp-tools--sanitized-diagnostic condition)
+                                 (mcp-tools/sanitized-diagnostic condition)
                                  "The MCP HTTP listener stopped outside its exchange scope.")
                   :transport nil
                   :cause     nil))
 
-(-> mcp-tools--http-exchange-scope (mcp-server-configuration function) t)
-(defun mcp-tools--http-exchange-scope (configuration function)
+(-> mcp-tools/http-exchange-scope (mcp-server-configuration function) t)
+(defun mcp-tools/http-exchange-scope (configuration function)
   "Supply exchange credentials without consulting or projecting the client.
 
 McParen may already hold its lifecycle lock or be joining the listener."
-  (mcp-tools--call-with-server-secret-use configuration function
+  (mcp-tools/call-with-server-secret-use configuration function
                                          :allow-incomplete-p t))
 
-(defmethod mcp-transport-configuration--materialize
+(defmethod mcp-transport-configuration/materialize
     ((transport mcp-http-transport-configuration)
      (server-configuration mcp-server-configuration)
      (configuration configuration)
@@ -493,23 +493,23 @@ McParen may already hold its lifecycle lock or be joining the listener."
   (make-mcp-streamable-http-transport
    (mcp-http-configuration-url transport)
    :headers-function
-   (mcp-tools--http-headers-function server-configuration transport)
+   (mcp-tools/http-headers-function server-configuration transport)
    :exchange-scope-function
    (or exchange-scope-function
        (lambda (function)
-         (mcp-tools--http-exchange-scope server-configuration function)))
+         (mcp-tools/http-exchange-scope server-configuration function)))
    :listener-failure-projector
    (lambda (condition)
-     (mcp-tools--project-http-listener-failure server-configuration condition))
+     (mcp-tools/project-http-listener-failure server-configuration condition))
    :legacy-ingress-projector
    (lambda (kind value)
      (ecase kind
        (:endpoint
-        (mcp-tools--sanitize-string value))
+        (mcp-tools/sanitize-string value))
        (:response
-        (mcp-tools--sanitize-value value))
+        (mcp-tools/sanitize-value value))
        (:initialize-response
-        (let* ((projected        (mcp-tools--sanitize-value value))
+        (let* ((projected        (mcp-tools/sanitize-value value))
                (instructions     (json-get (json-get value "result") "instructions"))
                (projected-result (json-get projected "result")))
           ;; Initialize instructions follow the same policy as in Streamable HTTP.
@@ -517,38 +517,38 @@ McParen may already hold its lifecycle lock or be joining the listener."
             (setf (gethash "instructions" projected-result) instructions))
           projected))
        ((:request :notification)
-        (mcp-tools--credential-stdio-ingress-projector kind (mcp-tools--sanitize-value value)))))
+        (mcp-tools/credential-stdio-ingress-projector kind (mcp-tools/sanitize-value value)))))
    :notification-handler notification-handler
    :connect-timeout
    (mcp-http-configuration-connect-timeout-seconds transport)))
 
-(-> mcp-tools--transport
+(-> mcp-tools/transport
     (mcp-server-configuration configuration
      &key (:notification-handler (option function))
        (:exchange-scope-function (option function)))
     mcp-transport)
-(defun mcp-tools--transport
+(defun mcp-tools/transport
     (server-configuration configuration
      &key notification-handler exchange-scope-function)
   "Materialize SERVER-CONFIGURATION's lazy MCP transport."
-  (mcp-transport-configuration--materialize
+  (mcp-transport-configuration/materialize
    (mcp-server-configuration-transport server-configuration)
    server-configuration
    configuration
    :notification-handler    notification-handler
    :exchange-scope-function exchange-scope-function))
 
-(-> mcp-tools--client
+(-> mcp-tools/client
     (mcp-server-configuration configuration
      &key (:notification-handler (option function))
           (:exchange-scope-function (option function)))
     mcp-client)
-(defun mcp-tools--client
+(defun mcp-tools/client
     (server-configuration configuration
      &key notification-handler exchange-scope-function)
   "Create a lazy Mcparen client for SERVER-CONFIGURATION."
   (make-mcp-client
-   (mcp-tools--transport
+   (mcp-tools/transport
     server-configuration configuration
     :notification-handler    notification-handler
     :exchange-scope-function exchange-scope-function)
@@ -623,8 +623,8 @@ McParen may already hold its lifecycle lock or be joining the listener."
   "Return RUNTIME's raw configured server name."
   (mcp-server-configuration-name (mcp-server-runtime-configuration runtime)))
 
-(-> mcp-tools--policy-annotations (mcp-tool) (option hash-table))
-(defun mcp-tools--policy-annotations (tool)
+(-> mcp-tools/policy-annotations (mcp-tool) (option hash-table))
+(defun mcp-tools/policy-annotations (tool)
   "Retain only TOOL annotation booleans used by Autolith call policy."
   (let ((source    (mcp-tool-annotations tool))
         (retained  (json-object))
@@ -640,27 +640,27 @@ McParen may already hold its lifecycle lock or be joining the listener."
                   present-p t)))))
     (and present-p retained)))
 
-(-> mcp-tools--sanitize-tool
+(-> mcp-tools/sanitize-tool
     (mcp-tool &key (:input-schema t))
     mcp-tool)
-(defun mcp-tools--sanitize-tool (tool &key input-schema)
+(defun mcp-tools/sanitize-tool (tool &key input-schema)
   "Return a minimal detached MCP TOOL containing only fields Autolith uses."
   (let ((description  (mcp-tool-description tool))
         (task-support (mcp-tool-task-support tool)))
     (make-instance
      'mcp-tool
-     :name  (mcp-tools--sanitize-string (mcp-tool-name tool))
-     :title (mcp-tools--sanitize-value (mcp-tool-title tool))
+     :name  (mcp-tools/sanitize-string (mcp-tool-name tool))
+     :title (mcp-tools/sanitize-value (mcp-tool-title tool))
      :description
      (if (stringp description)
-         (mcp-tools--sanitize-string description)
+         (mcp-tools/sanitize-string description)
          "")
      :input-schema
-     (mcp-tools--sanitize-value
+     (mcp-tools/sanitize-value
       (or input-schema
           (mcp-tool-input-schema tool)))
      :annotations
-     (mcp-tools--policy-annotations tool)
+     (mcp-tools/policy-annotations tool)
      :task-support
      (if (and
           (stringp task-support)
@@ -671,8 +671,8 @@ McParen may already hold its lifecycle lock or be joining the listener."
          task-support
          "forbidden"))))
 
-(-> mcp-tools--project-capabilities (t) t)
-(defun mcp-tools--project-capabilities (capabilities)
+(-> mcp-tools/project-capabilities (t) t)
+(defun mcp-tools/project-capabilities (capabilities)
   "Project recognized capability presence without retaining server metadata."
   (when (hash-table-p capabilities)
     (let ((projected (json-object)))
@@ -684,8 +684,8 @@ McParen may already hold its lifecycle lock or be joining the listener."
             (setf (gethash name projected) (json-object)))))
       projected)))
 
-(-> mcp-tools--sanitize-client-state (mcp-server-runtime) null)
-(defun mcp-tools--sanitize-client-state (runtime)
+(-> mcp-tools/sanitize-client-state (mcp-server-runtime) null)
+(defun mcp-tools/sanitize-client-state (runtime)
   "Sanitize retained server-controlled state in the client of RUNTIME.
 
 Keep server instructions verbatim. Redact credentials or project the other fields."
@@ -696,28 +696,28 @@ Keep server instructions verbatim. Redact credentials or project the other field
        (:instructions
         value)
        (:server-capabilities
-        (mcp-tools--project-capabilities value))
+        (mcp-tools/project-capabilities value))
        (:server-info
         nil)
        (:stderr-text
-        (mcp-tools--sanitize-string value))
+        (mcp-tools/sanitize-string value))
        ((:session-identifier :pending-session-identifier :legacy-post-url)
         (if (stringp value)
-            (mcp-tools--sanitize-string value)
+            (mcp-tools/sanitize-string value)
             value))
        (:listener-failure
         (when value
-          (mcp-tools--sanitized-diagnostic value)))))))
+          (mcp-tools/sanitized-diagnostic value)))))))
 
-(-> mcp-tools--clear-client-server-state (mcp-server-runtime) null)
-(defun mcp-tools--clear-client-server-state (runtime)
+(-> mcp-tools/clear-client-server-state (mcp-server-runtime) null)
+(defun mcp-tools/clear-client-server-state (runtime)
   "Reset McParen's retained server metadata and transport diagnostics."
   (mcp-client-clear-retained-state (mcp-server-runtime-client runtime)))
 
-(-> mcp-server-runtime--persistent-launch-environment-p
+(-> mcp-server-runtime/persistent-launch-environment-p
     (mcp-server-runtime)
     boolean)
-(defun mcp-server-runtime--persistent-launch-environment-p (runtime)
+(defun mcp-server-runtime/persistent-launch-environment-p (runtime)
   "Return true when RUNTIME launches a process with mapped environment values."
   (let ((transport
           (mcp-server-configuration-transport
@@ -731,12 +731,12 @@ Keep server instructions verbatim. Redact credentials or project the other field
       (null
        (mcp-stdio-configuration-environment-bindings transport))))))
 
-(-> mcp-tools--call-with-runtime-secret-use
+(-> mcp-tools/call-with-runtime-secret-use
     (mcp-server-runtime function)
     t)
-(defun mcp-tools--call-with-runtime-secret-use (runtime function)
+(defun mcp-tools/call-with-runtime-secret-use (runtime function)
   "Call FUNCTION with raw server values confined to one secret scope."
-  (mcp-tools--call-with-server-secret-use
+  (mcp-tools/call-with-server-secret-use
    (mcp-server-runtime-configuration runtime)
    (lambda ()
      (let ((*mcp-stdio-launch-environment-observed-p*  nil)
@@ -749,14 +749,14 @@ Keep server instructions verbatim. Redact credentials or project the other field
                   (mcp-server-startup-error (condition)
                     (error condition))
                   (error (cause)
-                    (mcp-tools--server-error
+                    (mcp-tools/server-error
                      (mcp-server-runtime-configuration runtime)
                      cause)))
               (setf completed-p t))
          (when
              (and
               completed-p
-              (mcp-server-runtime--persistent-launch-environment-p runtime)
+              (mcp-server-runtime/persistent-launch-environment-p runtime)
               *mcp-stdio-launch-environment-observed-p*
               (mcp-client-connected-p
                (mcp-server-runtime-client runtime))
@@ -766,22 +766,22 @@ Keep server instructions verbatim. Redact credentials or project the other field
            (setf
             (mcp-server-runtime-launch-environment-fingerprint runtime)
             *mcp-stdio-launch-environment-fingerprint*))
-         (mcp-tools--sanitize-client-state runtime))))
+         (mcp-tools/sanitize-client-state runtime))))
    :allow-incomplete-p t))
 
-(-> mcp-tools--call-cleanup-with-snapshot
+(-> mcp-tools/call-cleanup-with-snapshot
     (mcp-server-runtime function
      &key (:snapshot list)
           (:missing-condition t)
           (:local-p boolean))
     t)
-(defun mcp-tools--call-cleanup-with-snapshot
+(defun mcp-tools/call-cleanup-with-snapshot
     (runtime function &key snapshot missing-condition local-p)
   "Call cleanup FUNCTION with SNAPSHOT available only for exact redaction."
   (let* ((configuration                              (mcp-server-runtime-configuration runtime))
          (credential-values
            (unless local-p
-             (mcp-tools--scope-credential-values configuration snapshot)))
+             (mcp-tools/scope-credential-values configuration snapshot)))
          (*mcp-active-environment-configuration*     configuration)
          (*mcp-active-environment-snapshot*          snapshot)
          (*mcp-active-environment-missing-condition* missing-condition)
@@ -792,46 +792,46 @@ Keep server instructions verbatim. Redact credentials or project the other field
             credential-values)))
     (unwind-protect
          (funcall function)
-      (mcp-tools--sanitize-client-state runtime))))
+      (mcp-tools/sanitize-client-state runtime))))
 
-(-> mcp-tools--call-with-runtime-cleanup
+(-> mcp-tools/call-with-runtime-cleanup
     (mcp-server-runtime function)
     t)
-(defun mcp-tools--call-with-runtime-cleanup (runtime function)
+(defun mcp-tools/call-with-runtime-cleanup (runtime function)
   "Resolve and scope cleanup credentials; Mcparen owns the local fallback."
   (let ((configuration (mcp-server-runtime-configuration runtime)))
     (if (eq configuration *mcp-active-environment-configuration*)
-        (mcp-tools--call-cleanup-with-snapshot
+        (mcp-tools/call-cleanup-with-snapshot
          runtime function
          :snapshot          *mcp-active-environment-snapshot*
          :missing-condition *mcp-active-environment-missing-condition*)
         (multiple-value-bind (snapshot missing-condition)
-            (mcp-tools--resolve-environment-snapshot configuration)
-          (mcp-tools--call-cleanup-with-snapshot
+            (mcp-tools/resolve-environment-snapshot configuration)
+          (mcp-tools/call-cleanup-with-snapshot
            runtime function :snapshot snapshot
            :missing-condition         missing-condition)))))
 
-(-> mcp-tools--provider-schema
+(-> mcp-tools/provider-schema
     (mcp-server-runtime t)
     (values json-object (integer 0)))
-(defun mcp-tools--provider-schema (runtime schema)
+(defun mcp-tools/provider-schema (runtime schema)
   "Validate SCHEMA and return a detached copy."
   (handler-case
       (mcparen:mcp-validate-input-schema schema)
     (mcparen:mcp-input-schema-error (condition)
-      (mcp-tools--server-error
+      (mcp-tools/server-error
        (mcp-server-runtime-configuration runtime)
        condition
        (format nil "MCP server ~A advertised an invalid input schema: ~A"
                (mcp-server-runtime-name runtime) condition)))))
 
-(-> mcp-tools--prepare-provider-tools (mcp-server-runtime list) list)
-(defun mcp-tools--prepare-provider-tools (runtime tools)
+(-> mcp-tools/prepare-provider-tools (mcp-server-runtime list) list)
+(defun mcp-tools/prepare-provider-tools (runtime tools)
   "Apply schema projection and product redaction to the metadata of TOOLS."
   (let ((prepared-tools nil))
     (dolist (tool tools)
       (unless (typep tool 'mcp-tool)
-        (mcp-tools--server-error
+        (mcp-tools/server-error
          (mcp-server-runtime-configuration runtime) tool
          (format nil "MCP server ~A advertised invalid tool metadata."
                  (mcp-server-runtime-name runtime))))
@@ -839,36 +839,36 @@ Keep server instructions verbatim. Redact credentials or project the other field
             (title       (mcp-tool-title tool))
             (description (mcp-tool-description tool)))
         (unless (non-empty-string-p name)
-          (mcp-tools--server-error
+          (mcp-tools/server-error
            (mcp-server-runtime-configuration runtime) name
            (format nil "MCP server ~A advertised an invalid tool name."
                    (mcp-server-runtime-name runtime))))
         (unless (typep title '(option string))
-          (mcp-tools--server-error
+          (mcp-tools/server-error
            (mcp-server-runtime-configuration runtime) name
            (format nil "MCP server ~A advertised an invalid title for ~S."
                    (mcp-server-runtime-name runtime) name)))
         (unless (stringp description)
-          (mcp-tools--server-error
+          (mcp-tools/server-error
            (mcp-server-runtime-configuration runtime) name
            (format nil "MCP server ~A advertised an invalid description for ~S."
                    (mcp-server-runtime-name runtime) name))))
-      (push (mcp-tools--sanitize-tool
-             tool :input-schema (mcp-tools--provider-schema runtime (mcp-tool-input-schema tool)))
+      (push (mcp-tools/sanitize-tool
+             tool :input-schema (mcp-tools/provider-schema runtime (mcp-tool-input-schema tool)))
             prepared-tools))
     (nreverse prepared-tools)))
 
-(-> mcp-manager--runtime-required
+(-> mcp-manager/runtime-required
     (mcp-manager string)
     mcp-server-runtime)
-(defun mcp-manager--runtime-required (manager name)
+(defun mcp-manager/runtime-required (manager name)
   "Return server NAME from MANAGER or signal a tool error."
   (or (mcp-manager-runtime manager name)
       (error 'tool-error
              :message (format nil "MCP server ~S is not configured." name))))
 
-(-> mcp-manager--server-factories (configuration list) list)
-(defun mcp-manager--server-factories (configuration registrations)
+(-> mcp-manager/server-factories (configuration list) list)
+(defun mcp-manager/server-factories (configuration registrations)
   "Build lazy runtime factories from the captured registration snapshot."
   (mapcar
    (lambda (registration)
@@ -883,7 +883,7 @@ Keep server instructions verbatim. Redact credentials or project the other field
                         :client-factory
                         (lambda (runtime notification-handler)
                           (declare (ignore runtime))
-                          (mcp-tools--client server configuration
+                          (mcp-tools/client server configuration
                                              :notification-handler
                                              notification-handler))))))
    registrations))
@@ -992,7 +992,7 @@ Keep server instructions verbatim. Redact credentials or project the other field
 (defmethod tool-runtime-resume
     ((tool mcp-managed-tool) (registry tool-registry))
   "Acquire a new lease on the connections of REGISTRY."
-  (mcp-tool-registry--resume-lease registry))
+  (mcp-tool-registry/resume-lease registry))
 
 (-> mcp-provider-tool-read-only-p (mcp-provider-tool) boolean)
 (defun mcp-provider-tool-read-only-p (tool)
@@ -1045,8 +1045,8 @@ Keep server instructions verbatim. Redact credentials or project the other field
     :documentation "Bounded portable native structured content for display."))
   (:documentation "An MCP outcome retaining content boundaries for transcript replay."))
 
-(-> mcp-tools--transcript-value (t) t)
-(defun mcp-tools--transcript-value (value)
+(-> mcp-tools/transcript-value (t) t)
+(defun mcp-tools/transcript-value (value)
   "Project native MCP VALUE into bounded, portable transcript metadata."
   (let ((remaining 64))
     (labels ((project (item depth)
@@ -1076,19 +1076,19 @@ Keep server instructions verbatim. Redact credentials or project the other field
   (list :mcp-content        :sections (mcp-content-result-sections result)
         :structured-content (mcp-content-result-structured-content result)))
 
-(-> mcp-tools--json-sequence (t) list)
-(defun mcp-tools--json-sequence (value)
+(-> mcp-tools/json-sequence (t) list)
+(defun mcp-tools/json-sequence (value)
   "Return JSON array VALUE as a list without accepting Lisp list stand-ins."
   (unless (vectorp value)
     (error 'tool-error
            :message "An MCP result contains a value where an array is required."))
   (coerce value 'list))
 
-(-> mcp-tools--image-attachment
+(-> mcp-tools/image-attachment
     (tool-context string
      &key (:mime-type string) (:source-name string) (:index integer))
     image-attachment)
-(defun mcp-tools--image-attachment
+(defun mcp-tools/image-attachment
     (context encoded &key mime-type source-name index)
   "Prepare one base64 MCP image as a private conversation attachment."
   (unless (non-empty-string-p encoded)
@@ -1151,11 +1151,11 @@ Keep server instructions verbatim. Redact credentials or project the other field
           (delete-file (image-attachment-pathname prepared))))
       attachment)))
 
-(-> mcp-tools--resource-content
+(-> mcp-tools/resource-content
     (tool-context hash-table
      &key (:source-name string) (:index integer) (:include-images-p boolean))
     (values string (option image-attachment)))
-(defun mcp-tools--resource-content
+(defun mcp-tools/resource-content
     (context resource &key source-name index include-images-p)
   "Render one embedded RESOURCE and optionally return its image attachment."
   (let* ((uri       (json-get resource "uri"))
@@ -1175,7 +1175,7 @@ Keep server instructions verbatim. Redact credentials or project the other field
             (yolokuva:image-format-for-mime-type mime-type))
        (values
         (format nil "~A~%[Image #~D]" heading index)
-        (mcp-tools--image-attachment
+        (mcp-tools/image-attachment
          context blob
          :mime-type   mime-type
          :source-name source-name
@@ -1189,11 +1189,11 @@ Keep server instructions verbatim. Redact credentials or project the other field
       (t
        (values (json-encode resource) nil)))))
 
-(-> mcp-tools--content-block
+(-> mcp-tools/content-block
     (tool-context hash-table
      &key (:source-name string) (:index integer) (:include-images-p boolean))
     (values string (option image-attachment)))
-(defun mcp-tools--content-block
+(defun mcp-tools/content-block
     (context block &key source-name index include-images-p)
   "Project one ordered MCP content BLOCK and optional image attachment."
   (let ((type (json-get block "type")))
@@ -1205,7 +1205,7 @@ Keep server instructions verbatim. Redact credentials or project the other field
        (values (json-encode block) nil))
       ((and (string= (or type "") "resource")
             (hash-table-p (json-get block "resource")))
-       (mcp-tools--resource-content
+       (mcp-tools/resource-content
         context
         (json-get block "resource")
         :source-name      source-name
@@ -1219,7 +1219,7 @@ Keep server instructions verbatim. Redact credentials or project the other field
             (format nil "[Image #~D: ~A]"
                     index
                     (json-get block "mimeType"))
-            (mcp-tools--image-attachment
+            (mcp-tools/image-attachment
              context (json-get block "data")
              :mime-type   (json-get block "mimeType")
              :source-name source-name
@@ -1240,11 +1240,11 @@ Keep server instructions verbatim. Redact credentials or project the other field
       (t
        (values (json-encode block) nil)))))
 
-(-> mcp-tools--render-content
+(-> mcp-tools/render-content
     (tool-context list string &key (:structured-content t)
                                    (:include-images-p boolean))
     (values string list list list))
-(defun mcp-tools--render-content
+(defun mcp-tools/render-content
     (context blocks source-name
      &key structured-content (include-images-p t))
   "Render MCP BLOCKS and return text, images, provider blocks, and display ranges."
@@ -1261,7 +1261,7 @@ Keep server instructions verbatim. Redact credentials or project the other field
                       :message "An MCP content block is not an object."))
              (incf index)
              (multiple-value-bind (section attachment)
-                 (mcp-tools--content-block
+                 (mcp-tools/content-block
                   context block
                   :source-name      source-name
                   :index            index
@@ -1299,12 +1299,12 @@ Keep server instructions verbatim. Redact credentials or project the other field
                                              start)
                                          end)))))
       (unless complete-p
-        (conversation--delete-image-attachments attachments)))))
+        (conversation/delete-image-attachments attachments)))))
 
-(-> mcp-tools--call-result
+(-> mcp-tools/call-result
     (mcp-provider-tool tool-context mcp-call-result)
     tool-result)
-(defun mcp-tools--call-result (tool context result)
+(defun mcp-tools/call-result (tool context result)
   "Project one raw MCP RESULT into an Autolith tool result."
   (let* ((runtime            (mcp-provider-tool-runtime tool))
          (source-name
@@ -1312,11 +1312,11 @@ Keep server instructions verbatim. Redact credentials or project the other field
                    (mcp-server-runtime-name runtime)
                    (mcp-tool-name (mcp-provider-tool-raw-tool tool))))
          (error-p            (mcp-call-result-error-p result))
-         (structured-content (mcp-tools--sanitize-value (mcp-call-result-structured-content result))))
+         (structured-content (mcp-tools/sanitize-value (mcp-call-result-structured-content result))))
     (multiple-value-bind (content attachments provider-blocks sections)
-        (mcp-tools--render-content
+        (mcp-tools/render-content
          context
-         (mcp-tools--sanitize-value
+         (mcp-tools/sanitize-value
           (mcp-call-result-content result))
          source-name
          :structured-content structured-content
@@ -1330,13 +1330,13 @@ Keep server instructions verbatim. Redact credentials or project the other field
              (tool-failure rendered)
              (tool-success rendered :content-blocks (when attachments provider-blocks)))
          'mcp-content-result :sections sections
-         :structured-content           (mcp-tools--transcript-value structured-content))))))
+         :structured-content           (mcp-tools/transcript-value structured-content))))))
 
 
 ;;;; -- MCP Tool Execution --
 
-(-> mcp-tools--stale-call-result (mcp-provider-tool &key (:attempted-p boolean)) tool-result)
-(defun mcp-tools--stale-call-result (tool &key attempted-p)
+(-> mcp-tools/stale-call-result (mcp-provider-tool &key (:attempted-p boolean)) tool-result)
+(defun mcp-tools/stale-call-result (tool &key attempted-p)
   "Revoke this projection and report whether an external call was attempted."
   (unless (mcp-provider-tool-stale-p tool)
     (setf (mcp-provider-tool-stale-p tool) t)
@@ -1351,7 +1351,7 @@ Keep server instructions verbatim. Redact credentials or project the other field
     ((tool mcp-provider-tool) (context tool-context) (arguments hash-table))
   "Authorize and execute TOOL only on the client generation that advertised it."
   (when (mcp-provider-tool-stale-p tool)
-    (return-from tool-execute (mcp-tools--stale-call-result tool)))
+    (return-from tool-execute (mcp-tools/stale-call-result tool)))
   (multiple-value-bind (decision denial)
       (mcp-provider-tool-authorization-decision tool context arguments)
     (if (eq decision ':deny)
@@ -1368,7 +1368,7 @@ Keep server instructions verbatim. Redact credentials or project the other field
          :details denial :code ':permission-denied)
       (let ((runtime (mcp-provider-tool-runtime tool)))
         (handler-case
-            (mcp-tools--call-runtime
+            (mcp-tools/call-runtime
              runtime
              (lambda (client)
                ;; Catch the typed guard failure inside the secret-use boundary,
@@ -1376,7 +1376,7 @@ Keep server instructions verbatim. Redact credentials or project the other field
                (if (and (eq client (mcp-provider-tool-discovery-client tool))
                         (not (mcp-provider-tool-stale-p tool)))
                    (handler-case
-                       (mcp-tools--call-result
+                       (mcp-tools/call-result
                         tool context
                         (mcp-client-call-tool
                          client (mcp-provider-tool-raw-tool tool) arguments
@@ -1384,24 +1384,24 @@ Keep server instructions verbatim. Redact credentials or project the other field
                          :timeout             (mcp-server-configuration-tool-timeout-seconds
                                                (mcp-server-runtime-configuration runtime))))
                      (mcp-stale-tool-discovery (condition)
-                       (mcp-tools--stale-call-result
+                       (mcp-tools/stale-call-result
                         tool :attempted-p (eq (mcp-stale-tool-discovery-reason condition) ':session-expired))))
-                   (mcp-tools--stale-call-result tool))))
+                   (mcp-tools/stale-call-result tool))))
           (mcp-server-startup-error (condition)
             (tool-failure (autolith-error-message condition))))))))
 
-(-> mcp-tools--server-list-result
+(-> mcp-tools/server-list-result
     (mcp-manager
      &key (:server-name (option string))
           (:list-function function)
           (:item-label string))
     tool-result)
-(defun mcp-tools--server-list-result
+(defun mcp-tools/server-list-result
        (manager &key server-name list-function item-label)
   "Render library discovery observations according to Autolith result policy."
-  (when server-name (mcp-manager--runtime-required manager server-name))
+  (when server-name (mcp-manager/runtime-required manager server-name))
   (multiple-value-bind (results failures)
-      (mcp-tools--collect manager :server-name server-name :list-function list-function)
+      (mcp-tools/collect manager :server-name server-name :list-function list-function)
     (let* ((sections
             (mapcar
              (lambda (entry)
@@ -1431,7 +1431,7 @@ Keep server instructions verbatim. Redact credentials or project the other field
      (arguments hash-table))
   "List resource metadata from one or every configured MCP server."
   (declare (ignore context))
-  (mcp-tools--server-list-result
+  (mcp-tools/server-list-result
    (mcp-managed-tool-manager tool)
    :server-name   (tool-argument arguments "server")
    :list-function #'mcp-client-list-resources
@@ -1443,7 +1443,7 @@ Keep server instructions verbatim. Redact credentials or project the other field
      (arguments hash-table))
   "List resource template metadata from configured MCP servers."
   (declare (ignore context))
-  (mcp-tools--server-list-result
+  (mcp-tools/server-list-result
    (mcp-managed-tool-manager tool)
    :server-name   (tool-argument arguments "server")
    :list-function #'mcp-client-list-resource-templates
@@ -1458,24 +1458,24 @@ Keep server instructions verbatim. Redact credentials or project the other field
            (tool-argument arguments "server" :required t))
          (uri (tool-argument arguments "uri" :required t))
          (runtime
-           (mcp-manager--runtime-required
+           (mcp-manager/runtime-required
             (mcp-managed-tool-manager tool)
             server-name)))
     (unless (non-empty-string-p uri)
       (error 'tool-error
              :message "MCP resource URI must be a non-empty string."))
     (handler-case
-        (mcp-tools--call-runtime
+        (mcp-tools/call-runtime
          runtime
          (lambda (client)
            (let* ((result
-                    (mcp-tools--sanitize-value
+                    (mcp-tools/sanitize-value
                      (mcp-client-read-resource client uri)))
                   (contents
-                    (mcp-tools--json-sequence
+                    (mcp-tools/json-sequence
                      (json-get result "contents"))))
              (multiple-value-bind (content attachments provider-blocks)
-                 (mcp-tools--render-content
+                 (mcp-tools/render-content
                   context
                   (mapcar
                    (lambda (resource)
@@ -1500,16 +1500,16 @@ Keep server instructions verbatim. Redact credentials or project the other field
      (arguments hash-table))
   "List prompt metadata from one or every configured MCP server."
   (declare (ignore context))
-  (mcp-tools--server-list-result
+  (mcp-tools/server-list-result
    (mcp-managed-tool-manager tool)
    :server-name   (tool-argument arguments "server")
    :list-function #'mcp-client-list-prompts
    :item-label    "prompts"))
 
-(-> mcp-tools--prompt-result
+(-> mcp-tools/prompt-result
     (tool-context hash-table string)
     tool-result)
-(defun mcp-tools--prompt-result (context result source-name)
+(defun mcp-tools/prompt-result (context result source-name)
   "Project a resolved MCP prompt RESULT into ordered provider content."
   (let ((description (json-get result "description"))
         (messages    (json-get result "messages")))
@@ -1542,7 +1542,7 @@ Keep server instructions verbatim. Redact credentials or project the other field
                                  "An MCP prompt message has invalid role or content."))
                         (incf index)
                         (multiple-value-bind (section attachment)
-                            (mcp-tools--content-block
+                            (mcp-tools/content-block
                              context
                              content
                              :source-name      source-name
@@ -1580,7 +1580,7 @@ Keep server instructions verbatim. Redact credentials or project the other field
                (setf complete-p t)
                tool-result))
         (unless complete-p
-          (conversation--delete-image-attachments attachments))))))
+          (conversation/delete-image-attachments attachments))))))
 
 (defmethod tool-execute
     ((tool mcp-get-prompt-tool)
@@ -1591,7 +1591,7 @@ Keep server instructions verbatim. Redact credentials or project the other field
          (name             (tool-argument arguments "name" :required t))
          (prompt-arguments (tool-argument arguments "arguments"))
          (runtime
-           (mcp-manager--runtime-required
+           (mcp-manager/runtime-required
             (mcp-managed-tool-manager tool)
             server-name)))
     (unless (non-empty-string-p name)
@@ -1606,12 +1606,12 @@ Keep server instructions verbatim. Redact credentials or project the other field
                :message
                "MCP prompt arguments must be an object of string values.")))
     (handler-case
-        (mcp-tools--call-runtime
+        (mcp-tools/call-runtime
          runtime
          (lambda (client)
-           (mcp-tools--prompt-result
+           (mcp-tools/prompt-result
             context
-            (mcp-tools--sanitize-value
+            (mcp-tools/sanitize-value
              (mcp-client-get-prompt client name prompt-arguments))
             (format nil "mcp://~A/prompt/~A"
                     server-name name))))
@@ -1621,31 +1621,31 @@ Keep server instructions verbatim. Redact credentials or project the other field
 
 ;;;; -- Registry Construction and Status --
 
-(defgeneric mcp-transport-configuration--kind (transport)
+(defgeneric mcp-transport-configuration/kind (transport)
   (:documentation "Return TRANSPORT's concise status kind."))
 
-(defmethod mcp-transport-configuration--kind
+(defmethod mcp-transport-configuration/kind
     ((transport mcp-stdio-transport-configuration))
   "Report a stdio transport as :STDIO."
   (declare (ignore transport))
   ':stdio)
 
-(defmethod mcp-transport-configuration--kind
+(defmethod mcp-transport-configuration/kind
     ((transport mcp-http-transport-configuration))
   "Report a streamable HTTP transport as :HTTP."
   (declare (ignore transport))
   ':http)
 
-(-> mcp-tools--transport-kind
+(-> mcp-tools/transport-kind
     (mcp-server-configuration)
     keyword)
-(defun mcp-tools--transport-kind (configuration)
+(defun mcp-tools/transport-kind (configuration)
   "Return CONFIGURATION's concise transport kind."
-  (mcp-transport-configuration--kind
+  (mcp-transport-configuration/kind
    (mcp-server-configuration-transport configuration)))
 
-(-> mcp-tools--task-required-tool-count (list) (integer 0))
-(defun mcp-tools--task-required-tool-count (tools)
+(-> mcp-tools/task-required-tool-count (list) (integer 0))
+(defun mcp-tools/task-required-tool-count (tools)
   "Return the number of TOOLS requiring unsupported MCP task execution."
   (count-if #'mcp-tool-task-required-p tools))
 
@@ -1656,7 +1656,7 @@ Keep server instructions verbatim. Redact credentials or project the other field
    (lambda (runtime snapshot)
      (let* ((configuration       (mcp-server-runtime-configuration runtime))
             (tools               (and snapshot (mcparen:mcp-discovery-snapshot-tools snapshot)))
-            (task-required-count (mcp-tools--task-required-tool-count tools)))
+            (task-required-count (mcp-tools/task-required-tool-count tools)))
        (list :name    (if snapshot
                           (mcparen:mcp-discovery-snapshot-name snapshot)
                           (mcp-server-runtime-name runtime))
@@ -1664,7 +1664,7 @@ Keep server instructions verbatim. Redact credentials or project the other field
              (registration-source-layer
               (mcp-server-runtime-registration-source runtime))
              :transport
-             (mcp-tools--transport-kind configuration) :required-p
+             (mcp-tools/transport-kind configuration) :required-p
              (mcp-server-configuration-required-p configuration) :state
              (if snapshot (mcparen:mcp-discovery-snapshot-state snapshot) ':pending) :tool-count
              (- (length tools) task-required-count) :task-required-tool-count
@@ -1673,10 +1673,10 @@ Keep server instructions verbatim. Redact credentials or project the other field
                   *mcp-task-required-tool-unavailable-reason*)
              :failure (and snapshot (mcparen:mcp-discovery-snapshot-diagnostic snapshot)))))
    (mcp-manager-runtimes manager)
-   (mapcar #'second (mcp-manager--discovery-observations manager))))
+   (mapcar #'second (mcp-manager/discovery-observations manager))))
 
-(-> mcp-tools--render-status-record (list) string)
-(defun mcp-tools--render-status-record (record)
+(-> mcp-tools/render-status-record (list) string)
+(defun mcp-tools/render-status-record (record)
   "Render one portable MCP status RECORD."
   (with-output-to-string (stream)
     (format stream
@@ -1703,11 +1703,11 @@ Keep server instructions verbatim. Redact credentials or project the other field
   (if-let ((records (mcp-manager-status-records manager)))
       (format nil
               "~{~A~^~%~}"
-              (mapcar #'mcp-tools--render-status-record records))
+              (mapcar #'mcp-tools/render-status-record records))
       "No MCP servers are configured."))
 
-(-> mcp-tools--bounded-server-instructions (string) string)
-(defun mcp-tools--bounded-server-instructions (instructions)
+(-> mcp-tools/bounded-server-instructions (string) string)
+(defun mcp-tools/bounded-server-instructions (instructions)
   "Bound untrusted MCP server INSTRUCTIONS for request-local evidence."
   (let* ((limit  *context-contribution-evidence-limit*)
          (notice (format nil "~%... [MCP server instructions truncated]")))
@@ -1728,7 +1728,7 @@ Keep server instructions verbatim. Redact credentials or project the other field
          (discovered    (and binding (mcp-registry-binding-discovered-tools binding)))
          (contributions nil))
     (when manager
-      (dolist (observation (mcp-manager--instruction-observations manager))
+      (dolist (observation (mcp-manager/instruction-observations manager))
         (destructuring-bind (runtime instructions) observation
           (let ((count
                      (count-if
@@ -1751,7 +1751,7 @@ Keep server instructions verbatim. Redact credentials or project the other field
                           (non-empty-string-p instructions))
                   :evidence
                   (and (non-empty-string-p instructions)
-                       (mcp-tools--bounded-server-instructions instructions))
+                       (mcp-tools/bounded-server-instructions instructions))
                   :priority 20
                   :lifetime ':while-relevant)
                  contributions))))))
@@ -1790,23 +1790,23 @@ Keep server instructions verbatim. Redact credentials or project the other field
   (let ((binding (mcp-tool-registry-binding registry)))
     (and binding (mcp-registry-binding-manager binding))))
 
-(-> mcp-tools--runtime-observation (mcp-server-runtime) (values mcp-discovery-snapshot mcp-client &optional))
-(defun mcp-tools--runtime-observation (runtime)
+(-> mcp-tools/runtime-observation (mcp-server-runtime) (values mcp-discovery-snapshot mcp-client &optional))
+(defun mcp-tools/runtime-observation (runtime)
   "Capture discovery with its owning client, whose identity is fixed for RUNTIME."
   (values (mcparen:mcp-server-runtime-snapshot runtime) (mcp-server-runtime-client runtime)))
 
-(-> mcp-tools--project-runtime-tools
+(-> mcp-tools/project-runtime-tools
     (mcp-server-runtime mcp-manager (option mcp-discovery-snapshot)
      &key (:client (option mcp-client)) (:binding mcp-registry-binding))
     list)
-(defun mcp-tools--project-runtime-tools (runtime manager snapshot &key client binding)
+(defun mcp-tools/project-runtime-tools (runtime manager snapshot &key client binding)
   "Project provider tools from one completed observation and its client."
   (let ((raw-tools (and snapshot client (mcparen:mcp-discovery-snapshot-tools snapshot))))
     (when raw-tools
       (let ((configuration (mcp-server-runtime-configuration runtime)))
           (loop for raw-tool in raw-tools
                 for schema = (unless (mcp-tool-task-required-p raw-tool)
-                               (mcp-tools--provider-schema runtime (mcp-tool-input-schema raw-tool)))
+                               (mcp-tools/provider-schema runtime (mcp-tool-input-schema raw-tool)))
                 when schema
                   collect
                   (let ((raw-name (mcp-tool-name raw-tool)))
@@ -1849,10 +1849,10 @@ Keep server instructions verbatim. Redact credentials or project the other field
     (remove-if #'mcp-provider-tool-stale-p
                (copy-list (mcp-registry-binding-discovered-tools binding)))))
 
-(-> mcp-tool-registry--replace-dynamic-tools
+(-> mcp-tool-registry/replace-dynamic-tools
     (tool-registry mcp-manager list)
     tool-registry)
-(defun mcp-tool-registry--replace-dynamic-tools
+(defun mcp-tool-registry/replace-dynamic-tools
     (registry manager replacements)
   "Replace MANAGER's discovered tools, rejecting duplicate exact namespace/name pairs."
   (let ((binding (mcp-tool-registry-binding registry))
@@ -1883,19 +1883,19 @@ With ONLY-DIRTY-P, only wait for required servers that need a new discovery."
   (when-let ((binding (mcp-tool-registry-binding registry)))
     (when (mcp-registry-binding-lease-active-p binding)
       (let ((manager (mcp-registry-binding-manager binding)))
-        (if (and only-dirty-p (not (mcp-manager--required-refresh-p manager)))
-            (mcp-manager--schedule-discovery manager)
-            (mcp-manager--refresh manager)))
-      (mcp-tool-registry--reconcile-published registry binding))))
+        (if (and only-dirty-p (not (mcp-manager/required-refresh-p manager)))
+            (mcp-manager/schedule-discovery manager)
+            (mcp-manager/refresh manager)))
+      (mcp-tool-registry/reconcile-published registry binding))))
 
-(-> mcp-tools--make-helper
+(-> mcp-tools/make-helper
     (symbol &key (:name string)
                  (:description string)
                  (:parameters json-object)
                  (:manager mcp-manager)
                  (:binding mcp-registry-binding))
     mcp-managed-tool)
-(defun mcp-tools--make-helper
+(defun mcp-tools/make-helper
     (class &key name description parameters manager binding)
   "Create one read-only MCP resource helper tool."
   (make-instance class
@@ -1920,7 +1920,7 @@ With ONLY-DIRTY-P, only wait for required servers that need a new discovery."
            nil)))
     (tool-registry-register
      registry
-     (mcp-tools--make-helper
+     (mcp-tools/make-helper
       'mcp-status-tool
       :name       "status"
       :description
@@ -1929,7 +1929,7 @@ With ONLY-DIRTY-P, only wait for required servers that need a new discovery."
       :manager    manager :binding binding))
     (tool-registry-register
      registry
-     (mcp-tools--make-helper
+     (mcp-tools/make-helper
       'mcp-resources-tool
       :name       "resources"
       :description
@@ -1938,7 +1938,7 @@ With ONLY-DIRTY-P, only wait for required servers that need a new discovery."
       :manager    manager :binding binding))
     (tool-registry-register
      registry
-     (mcp-tools--make-helper
+     (mcp-tools/make-helper
       'mcp-resource-templates-tool
       :name       "resource-templates"
       :description
@@ -1947,7 +1947,7 @@ With ONLY-DIRTY-P, only wait for required servers that need a new discovery."
       :manager    manager :binding binding))
     (tool-registry-register
      registry
-     (mcp-tools--make-helper
+     (mcp-tools/make-helper
       'mcp-read-resource-tool
       :name        "read-resource"
       :description "Read one exact URI from one configured MCP server."
@@ -1962,7 +1962,7 @@ With ONLY-DIRTY-P, only wait for required servers that need a new discovery."
       :manager     manager :binding binding))
     (tool-registry-register
      registry
-     (mcp-tools--make-helper
+     (mcp-tools/make-helper
       'mcp-prompts-tool
       :name       "prompts"
       :description
@@ -1971,7 +1971,7 @@ With ONLY-DIRTY-P, only wait for required servers that need a new discovery."
       :manager    manager :binding binding))
     (tool-registry-register
      registry
-     (mcp-tools--make-helper
+     (mcp-tools/make-helper
       'mcp-get-prompt-tool
       :name    "get-prompt"
       :description
@@ -1991,7 +1991,7 @@ With ONLY-DIRTY-P, only wait for required servers that need a new discovery."
          (tool-string-property "One prompt argument value.")))
        '("server" "name"))
       :manager manager :binding binding))
-    (mcp-tool-registry--reconcile-published registry binding))
+    (mcp-tool-registry/reconcile-published registry binding))
   registry)
 
 (-> mcp-tool-registry-augment (tool-registry configuration mcp-manager-pool) tool-registry)
@@ -1999,11 +1999,11 @@ With ONLY-DIRTY-P, only wait for required servers that need a new discovery."
   "Add the tools of the configured MCP servers to REGISTRY and share their connections in POOL.
 Wait until the required servers are discovered. Optional servers are discovered in the background."
   (when-let ((registrations (mcp-server-registrations)))
-    (mcp-tool-registry--install-lease
+    (mcp-tool-registry/install-lease
      registry
-     (mcp-manager-pool--acquire pool configuration
+     (mcp-manager-pool/acquire pool configuration
                                 :registrations registrations
-                                :key           (mcp-manager--pool-key configuration registrations))))
+                                :key           (mcp-manager/pool-key configuration registrations))))
   registry)
 
 
@@ -2015,51 +2015,51 @@ Wait until the required servers are discovered. Optional servers are discovered 
 
 (defmethod mcparen:mcp-managed-call-with-scope ((runtime mcp-server-runtime) function)
   "Contain credentials and server-controlled data within Autolith secret use."
-  (mcp-tools--call-with-runtime-secret-use runtime function))
+  (mcp-tools/call-with-runtime-secret-use runtime function))
 
 (defmethod mcparen:mcp-managed-call-with-cleanup ((runtime mcp-server-runtime) function)
   "Resolve cleanup credentials without preventing local teardown."
-  (mcp-tools--call-with-runtime-cleanup runtime function))
+  (mcp-tools/call-with-runtime-cleanup runtime function))
 
 (defmethod mcparen:mcp-managed-call-with-local-cleanup
     ((runtime mcp-server-runtime) function cause)
   "Apply product redaction without a new credential or secret-use dependency."
-  (mcp-tools--call-cleanup-with-snapshot runtime function
+  (mcp-tools/call-cleanup-with-snapshot runtime function
                                        :local-p t :missing-condition cause))
 
 (defmethod mcparen:mcp-managed-prepare-client ((runtime mcp-server-runtime))
   "Apply Autolith metadata redaction and instruction trust policy."
-  (mcp-tools--sanitize-client-state runtime))
+  (mcp-tools/sanitize-client-state runtime))
 
 (defmethod mcparen:mcp-managed-reset-client ((runtime mcp-server-runtime))
   "Clear Autolith's retained server-controlled transport metadata."
-  (mcp-tools--clear-client-server-state runtime))
+  (mcp-tools/clear-client-server-state runtime))
 
 (defmethod mcparen:mcp-managed-credential-key ((runtime mcp-server-runtime))
   "Expose only the non-secret identity of the exact active environment snapshot."
   (values
-   (mcp-tools--environment-snapshot-fingerprint *mcp-active-environment-snapshot*)
+   (mcp-tools/environment-snapshot-fingerprint *mcp-active-environment-snapshot*)
    *mcp-active-environment-missing-condition*))
 
 (defmethod mcparen:mcp-managed-credential-check-p ((runtime mcp-server-runtime))
   "Recognize configured persistent environment mappings."
-  (mcp-server-runtime--persistent-launch-environment-p runtime))
+  (mcp-server-runtime/persistent-launch-environment-p runtime))
 
 (defmethod mcparen:mcp-managed-prepare-tools
     ((runtime mcp-server-runtime) tools &key (allocated-schema-bytes 0))
   "Project provider metadata before generic identity validation."
-  (call-next-method runtime (mcp-tools--prepare-provider-tools runtime tools)
+  (call-next-method runtime (mcp-tools/prepare-provider-tools runtime tools)
                     :allocated-schema-bytes allocated-schema-bytes))
 
 (defmethod mcparen:mcp-managed-error ((runtime mcp-server-runtime) cause &optional message)
   "Signal a credential-safe Autolith startup condition."
-  (mcp-tools--server-error (mcp-server-runtime-configuration runtime) cause message))
+  (mcp-tools/server-error (mcp-server-runtime-configuration runtime) cause message))
 
 (defmethod mcparen:mcp-managed-failure ((runtime mcp-server-runtime) cause)
   "Retain only Autolith's bounded, redacted diagnostic."
   (if (typep cause 'autolith-error)
       (autolith-error-message cause)
-      (mcp-tools--sanitized-diagnostic cause)))
+      (mcp-tools/sanitized-diagnostic cause)))
 
 (defmethod mcparen:mcp-managed-cached-error ((runtime mcp-server-runtime))
   "Reconstruct the product condition without retaining transient credentials."
@@ -2072,4 +2072,4 @@ Wait until the required servers are discovered. Optional servers are discovered 
 
 (defmethod mcparen:mcp-managed-project-result ((runtime mcp-server-runtime) items)
   "Redact configured credentials before retaining resource or prompt discovery."
-  (mcp-tools--sanitize-value items))
+  (mcp-tools/sanitize-value items))

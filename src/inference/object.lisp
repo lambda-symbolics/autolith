@@ -8,8 +8,8 @@
   (merge-pathnames "inferences/objects/"
                    (config :data-root configuration)))
 
-(-> rlm-context--store (configuration) cl-llm-provider-api:rlm-context-store)
-(defun rlm-context--store (configuration)
+(-> rlm-context/store (configuration) cl-llm-provider-api:rlm-context-store)
+(defun rlm-context/store (configuration)
   "Return the provider API context store for CONFIGURATION."
   (cl-llm-provider-api:rlm-context-store-create
    (rlm-object-root configuration)))
@@ -20,7 +20,7 @@
 (defun rlm-context-intern (configuration content &key label)
   "Intern CONTENT in CONFIGURATION's provider API context store."
   (cl-llm-provider-api:rlm-context-intern
-   (rlm-context--store configuration)
+   (rlm-context/store configuration)
    content
    :label label))
 
@@ -30,12 +30,12 @@
 (defun rlm-context-object-find (configuration digest)
   "Return CONFIGURATION's verified context object for DIGEST and its content."
   (cl-llm-provider-api:rlm-context-object-find
-   (rlm-context--store configuration)
+   (rlm-context/store configuration)
    digest))
 
 (-> rlm-context-designator-object (configuration t) rlm-context-object)
 (defun rlm-context-designator-object (configuration designator)
   "Resolve DESIGNATOR in CONFIGURATION's provider API context store."
   (cl-llm-provider-api:rlm-context-designator-object
-   (rlm-context--store configuration)
+   (rlm-context/store configuration)
    designator))

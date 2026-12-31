@@ -9,19 +9,19 @@
   "Give UI its bounded transcript viewport."
   (declare (ignore slot-names))
   (unless (terminal-ui-viewport ui)
-    (setf (terminal-ui-viewport ui) (terminal-ui-fullscreen--make-viewport ui 80))))
+    (setf (terminal-ui-viewport ui) (terminal-ui-fullscreen/make-viewport ui 80))))
 
-(-> terminal-ui-fullscreen--make-viewport (terminal-ui (integer 1)) clinedi:transcript-viewport)
-(defun terminal-ui-fullscreen--make-viewport (ui width)
+(-> terminal-ui-fullscreen/make-viewport (terminal-ui (integer 1)) clinedi:transcript-viewport)
+(defun terminal-ui-fullscreen/make-viewport (ui width)
   "Return an empty viewport WIDTH columns wide that forgets the records it evicts."
   (clinedi:make-transcript-viewport
    :width           width
    :character-limit *fullscreen-transcript-character-limit*
    :evict-function  (lambda (identifiers)
-                      (terminal-ui-fullscreen--forget-evicted ui identifiers))))
+                      (terminal-ui-fullscreen/forget-evicted ui identifiers))))
 
-(-> terminal-ui-fullscreen--identifiers (terminal-ui list) list)
-(defun terminal-ui-fullscreen--identifiers (ui identifiers)
+(-> terminal-ui-fullscreen/identifiers (terminal-ui list) list)
+(defun terminal-ui-fullscreen/identifiers (ui identifiers)
   "Return the semantic identities associated with the chunk IDENTIFIERS."
   (remove-duplicates
    (loop for identifier in identifiers
@@ -29,8 +29,8 @@
          append (or (getf record :identifiers) (list identifier)))
    :test #'equal))
 
-(-> terminal-ui-fullscreen--forget-evicted (terminal-ui list) null)
-(defun terminal-ui-fullscreen--forget-evicted (ui identifiers)
+(-> terminal-ui-fullscreen/forget-evicted (terminal-ui list) null)
+(defun terminal-ui-fullscreen/forget-evicted (ui identifiers)
   "Forget evicted chunks, their associated outcomes and all resident identity aliases."
   (let ((index (terminal-ui-presentation-records ui)))
     (dolist (identifier identifiers)
@@ -40,18 +40,18 @@
             (when (and key (eq record (gethash key index)))
               (remhash key index)))
           (dolist (outcome (getf record :identifiers))
-            (terminal-ui--forget-finalized ui outcome))))
-      (terminal-ui--forget-finalized ui identifier)))
+            (terminal-ui/forget-finalized ui outcome))))
+      (terminal-ui/forget-finalized ui identifier)))
   nil)
 
-(-> terminal-ui--note-finalized-output (terminal-ui list) null)
-(defun terminal-ui--note-finalized-output (ui identifiers)
+(-> terminal-ui/note-finalized-output (terminal-ui list) null)
+(defun terminal-ui/note-finalized-output (ui identifiers)
   "Associate the finalized IDENTIFIERS with the newest output of UI.
 
 The identifiers are queued if output is queued. They are forgotten when the output is evicted."
   (if (terminal-ui-deferred-operations ui)
       (push (list ':tag identifiers) (terminal-ui-deferred-operations ui))
-      (terminal-ui-fullscreen--tag-last ui identifiers))
+      (terminal-ui-fullscreen/tag-last ui identifiers))
   nil)
 
 (-> terminal-ui-fullscreen-invalidate (terminal-ui) null)
@@ -82,7 +82,7 @@ The identifiers are queued if output is queued. They are forgotten when the outp
     (when (and (terminal-interactive-p terminal) (not (terminal-ui-active-p ui)))
       (let ((previous (shiftf (terminal-ui-screen-status ui) ':pending)))
         (setf (terminal-ui-screen-status ui)
-              (terminal-screen--check-status (terminal-screen-enter terminal) previous))
+              (terminal-screen/check-status (terminal-screen-enter terminal) previous))
         (when (terminal-ui-active-p ui)
           (terminal-ui-fullscreen-invalidate ui)))))
   nil)
@@ -99,14 +99,14 @@ The identifiers are queued if output is queued. They are forgotten when the outp
             (if boot
                 (destructuring-bind (rows cursor-row) boot
                   (terminal-ui-fullscreen-paint ui :rows rows :cursor-row cursor-row :whole-screen-p t))
-                (terminal-ui--paint-live ui))))))
+                (terminal-ui/paint-live ui))))))
     t))
 
 
 ;;;; -- Incremental Transcript and Reflow --
 
-(-> terminal-ui-fullscreen--ensure-width (terminal-ui integer) null)
-(defun terminal-ui-fullscreen--ensure-width (ui width)
+(-> terminal-ui-fullscreen/ensure-width (terminal-ui integer) null)
+(defun terminal-ui-fullscreen/ensure-width (ui width)
   "Replay resident source callbacks once when WIDTH changes."
   (let ((viewport (terminal-ui-viewport ui)))
     (unless (= width (clinedi:transcript-viewport-width viewport))
@@ -114,31 +114,31 @@ The identifiers are queued if output is queued. They are forgotten when the outp
       (terminal-ui-fullscreen-invalidate ui)))
   nil)
 
-(-> terminal-ui-fullscreen--append
+(-> terminal-ui-fullscreen/append
     (terminal-ui string string &key (:regions list))
     null)
-(defun terminal-ui-fullscreen--append (ui text display &key regions)
+(defun terminal-ui-fullscreen/append (ui text display &key regions)
   "Extend the transcript with one committed output chunk and its click REGIONS."
   (when (plusp (length text))
     (clinedi:transcript-viewport-append (terminal-ui-viewport ui)
                                         text display :regions regions))
   nil)
 
-(-> terminal-ui-fullscreen--display-rows (terminal-ui list integer) list)
-(defun terminal-ui-fullscreen--display-rows (ui rows width)
+(-> terminal-ui-fullscreen/display-rows (terminal-ui list integer) list)
+(defun terminal-ui-fullscreen/display-rows (ui rows width)
   "Wrap styled live ROWS into independent trusted display strings."
   (loop for row in rows
         append (multiple-value-bind (plain display)
-                   (terminal-ui--row-content (terminal-ui-terminal ui) row)
+                   (terminal-ui/row-content (terminal-ui-terminal ui) row)
                  (mapcar #'second (clinedi:wrap-styled-text plain display width)))))
 
-(-> terminal-ui-fullscreen--composer (terminal-ui integer integer)
+(-> terminal-ui-fullscreen/composer (terminal-ui integer integer)
     (values list integer integer))
-(defun terminal-ui-fullscreen--composer (ui width height)
+(defun terminal-ui-fullscreen/composer (ui width height)
   "Return a cursor-containing composer window, bounded to part of the screen."
-  (multiple-value-bind (rows cursor-row cursor-offset) (terminal-ui--composer-rows ui)
+  (multiple-value-bind (rows cursor-row cursor-offset) (terminal-ui/composer-rows ui)
     (multiple-value-bind (text display cursor)
-        (terminal-ui--rows-content (terminal-ui-terminal ui) rows
+        (terminal-ui/rows-content (terminal-ui-terminal ui) rows
                                   :cursor-row cursor-row :cursor-offset cursor-offset)
       ;; Rows and cursor come from one row model, so a space at a flush wrap
       ;; keeps its cell instead of shifting the cursor past the text.
@@ -153,25 +153,25 @@ The identifiers are queued if output is queued. They are forgotten when the outp
                            (max 0 (- (length lines) count)))))
           (values (subseq lines start (+ start count)) (- row start) column))))))
 
-(-> terminal-ui-fullscreen--position-text
+(-> terminal-ui-fullscreen/position-text
     (terminal-ui &key (:top integer) (:total integer) (:space integer))
     string)
-(defun terminal-ui-fullscreen--position-text (ui &key top total space)
+(defun terminal-ui-fullscreen/position-text (ui &key top total space)
   "Return LIVE while following the newest output, or the visible row range out of TOTAL."
   (let ((viewport (terminal-ui-viewport ui)))
     (if (clinedi:transcript-viewport-following-p viewport)
         "LIVE"
         (format nil "~D-~D / ~D" (1+ top) (min total (+ top space)) total))))
 
-(-> terminal-ui-fullscreen--prompt-prefix
+(-> terminal-ui-fullscreen/prompt-prefix
     (terminal-ui &key (:width integer) (:limit (integer 0)) (:now (option real)))
     list)
-(defun terminal-ui-fullscreen--prompt-prefix (ui &key width limit now)
+(defun terminal-ui-fullscreen/prompt-prefix (ui &key width limit now)
   "Bound prompt-adjacent rows to LIMIT and retain visible widget hit regions."
   (let ((rows    nil)
         (actions nil))
-    (dolist (row (terminal-ui--prompt-prefix-rows ui now))
-      (let ((display (terminal-ui-fullscreen--display-rows ui (list row) width)))
+    (dolist (row (terminal-ui/prompt-prefix-rows ui now))
+      (let ((display (terminal-ui-fullscreen/display-rows ui (list row) width)))
         (when (and (listp row) (= (length display) 1))
           (dolist (region (termdown:widget-regions (termdown:fit-spans row width) :unit ':cell :start 1))
             (push (cons (length rows) region) actions)))
@@ -188,18 +188,18 @@ The identifiers are queued if output is queued. They are forgotten when the outp
                     collect (list (- row leading) start end action)))
       (subseq visible 0 count))))
 
-(-> terminal-ui-fullscreen--frame (terminal-ui (option real))
+(-> terminal-ui-fullscreen/frame (terminal-ui (option real))
     (values list integer integer (integer 0)))
-(defun terminal-ui-fullscreen--frame (ui status-now)
+(defun terminal-ui-fullscreen/frame (ui status-now)
   "Return the frame rows, cursor row and column, and the number of visible transcript rows."
   (let* ((terminal (terminal-ui-terminal ui))
          (width    (max 1 (terminal-columns terminal)))
          (height   (max 1 (terminal-rows terminal))))
-    (terminal-ui-fullscreen--ensure-width ui width)
+    (terminal-ui-fullscreen/ensure-width ui width)
     (multiple-value-bind (composer cursor-row cursor-column)
-        (terminal-ui-fullscreen--composer ui width height)
+        (terminal-ui-fullscreen/composer ui width height)
       (flet ((prefix (limit)
-               (terminal-ui-fullscreen--prompt-prefix
+               (terminal-ui-fullscreen/prompt-prefix
                 ui :width width :limit limit :now status-now)))
         (let* ((viewport  (terminal-ui-viewport ui))
                (available (max 0 (- height (length composer))))
@@ -209,7 +209,7 @@ The identifiers are queued if output is queued. They are forgotten when the outp
           (flet ((note-position (top space)
                    "Record for the modeline that the transcript shows SPACE rows from TOP."
                    (setf (terminal-ui-transcript-position ui)
-                         (terminal-ui-fullscreen--position-text
+                         (terminal-ui-fullscreen/position-text
                           ui :top top :total total :space space))))
             ;; The modeline says where the transcript is, and the transcript's rows
             ;; are those the prefix leaves. The prefix seldom changes its height, so
@@ -263,8 +263,8 @@ row that still overruns instead of scrolling."
                            :whole-screen-p   whole-screen-p))
   nil)
 
-(-> terminal-ui-fullscreen--history-tail (terminal-ui) (values list t))
-(defun terminal-ui-fullscreen--history-tail (ui)
+(-> terminal-ui-fullscreen/history-tail (terminal-ui) (values list t))
+(defun terminal-ui-fullscreen/history-tail (ui)
   "Return the last resident record and the last non-attached group."
   (let* ((viewport (terminal-ui-viewport ui))
          (index    (terminal-ui-presentation-records ui))
@@ -278,11 +278,11 @@ row that still overruns instead of scrolling."
             do (return (values last (getf record :group)))
           finally (return (values last nil)))))
 
-(-> terminal-ui-fullscreen--append-history-separator
+(-> terminal-ui-fullscreen/append-history-separator
     (terminal-ui terminal-ui &key (:identifier t) (:next-id t) (:group t)) t)
-(defun terminal-ui-fullscreen--append-history-separator (ui page &key identifier next-id group)
+(defun terminal-ui-fullscreen/append-history-separator (ui page &key identifier next-id group)
   "Append a source-backed history separator to PAGE and return IDENTIFIER."
-  (terminal-ui-fullscreen--append-entry
+  (terminal-ui-fullscreen/append-entry
    page identifier ""
    :metadata
    (list :kind ':history-separator :group ':attached :history-separator next-id
@@ -293,16 +293,16 @@ row that still overruns instead of scrolling."
                   (next  (gethash next-id index))
                   (text  (if (or (not (gethash identifier index))
                                  (and next (zerop (length (getf next :prefix "")))
-                                      (terminal-ui--separated-p group (getf next :group))))
+                                      (terminal-ui/separated-p group (getf next :group))))
                              (string #\Newline) "")))
              (values text text nil)))))
   identifier)
 
-(-> terminal-ui-fullscreen--separate-history
+(-> terminal-ui-fullscreen/separate-history
     (terminal-ui terminal-ui &key (:removed-identifiers list)) t)
-(defun terminal-ui-fullscreen--separate-history (ui page &key removed-identifiers)
+(defun terminal-ui-fullscreen/separate-history (ui page &key removed-identifiers)
   "Reserve a separator chunk in PAGE and return the new or resident identity."
-  (multiple-value-bind (record group) (terminal-ui-fullscreen--history-tail page)
+  (multiple-value-bind (record group) (terminal-ui-fullscreen/history-tail page)
     (when record
       (or (and (getf record :history-separator) (getf record :identifier))
           (let* ((resident  (terminal-ui-viewport ui))
@@ -318,20 +318,20 @@ row that still overruns instead of scrolling."
                                          (return entry)))))
             (or separator
                 (when (and next (or removed-identifiers (zerop (length (getf next :prefix ""))))
-                           (terminal-ui--separated-p group (getf next :group)))
+                           (terminal-ui/separated-p group (getf next :group)))
                   ;; Keep the bounded incoming records and reserve one additional newline chunk.
                   (let* ((viewport (terminal-ui-viewport page))
                          (reserved (let ((*fullscreen-transcript-character-limit* nil))
-                                     (terminal-ui-fullscreen--make-viewport
+                                     (terminal-ui-fullscreen/make-viewport
                                       page (clinedi:transcript-viewport-width viewport)))))
                     (clinedi:transcript-viewport-prepend reserved viewport)
                     (setf (terminal-ui-viewport page) reserved)
-                    (terminal-ui-fullscreen--append-history-separator
+                    (terminal-ui-fullscreen/append-history-separator
                      ui page :identifier (list ':history-separator (getf record :identifier) (getf next :identifier))
                              :next-id (getf next :identifier) :group group)))))))))
 
-(-> terminal-ui-fullscreen--place-history-separator (terminal-ui t t) null)
-(defun terminal-ui-fullscreen--place-history-separator (ui identifier group)
+(-> terminal-ui-fullscreen/place-history-separator (terminal-ui t t) null)
+(defun terminal-ui-fullscreen/place-history-separator (ui identifier group)
   "Place the separator at IDENTIFIER after leading attachments, or remove it if orphaned."
   (let* ((viewport (terminal-ui-viewport ui))
          (index    (terminal-ui-presentation-records ui))
@@ -342,24 +342,24 @@ row that still overruns instead of scrolling."
                (clinedi:transcript-viewport-splice
                 viewport (getf record :tag)
                 (clinedi:make-transcript-viewport :width (clinedi:transcript-viewport-width viewport)) :count 1))
-      (terminal-ui-fullscreen--forget-evicted ui (list identifier))
+      (terminal-ui-fullscreen/forget-evicted ui (list identifier))
       (when (and next (zerop (length (getf next :prefix "")))
-                 (terminal-ui--separated-p group (getf next :group)))
+                 (terminal-ui/separated-p group (getf next :group)))
         (let ((page (terminal-ui-create :terminal (terminal-ui-terminal ui))))
           (clinedi:transcript-viewport-resize
            (terminal-ui-viewport page) (clinedi:transcript-viewport-width viewport))
-          (terminal-ui-fullscreen--append-history-separator ui page :identifier identifier :next-id next-id :group group)
+          (terminal-ui-fullscreen/append-history-separator ui page :identifier identifier :next-id next-id :group group)
           (when (clinedi:transcript-viewport-splice viewport (getf next :tag) (terminal-ui-viewport page) :count 0)
-            (terminal-ui-fullscreen--index-record ui (gethash identifier (terminal-ui-presentation-records page)))
-            (terminal-ui--remember-finalized ui (list identifier) :note-output-p nil))))))
+            (terminal-ui-fullscreen/index-record ui (gethash identifier (terminal-ui-presentation-records page)))
+            (terminal-ui/remember-finalized ui (list identifier) :note-output-p nil))))))
   nil)
 
 (-> terminal-ui-fullscreen-prepend-history (terminal-ui terminal-ui) null)
 (defun terminal-ui-fullscreen-prepend-history (ui page)
   "Prepend the rendered history in PAGE and update retained record identities."
   (with-terminal-ui-locked (ui)
-    (let ((separator (terminal-ui-fullscreen--separate-history ui page))
-          (group     (nth-value 1 (terminal-ui-fullscreen--history-tail page)))
+    (let ((separator (terminal-ui-fullscreen/separate-history ui page))
+          (group     (nth-value 1 (terminal-ui-fullscreen/history-tail page)))
           (index     (terminal-ui-presentation-records ui)))
       (multiple-value-bind (viewport kept dropped)
           (clinedi:transcript-viewport-prepend (terminal-ui-viewport ui)
@@ -370,21 +370,21 @@ row that still overruns instead of scrolling."
                      (setf (gethash identifier index) record)))
                  (terminal-ui-presentation-records page))
         (dolist (identifiers kept)
-          (terminal-ui--remember-finalized ui (terminal-ui-fullscreen--identifiers ui identifiers)
+          (terminal-ui/remember-finalized ui (terminal-ui-fullscreen/identifiers ui identifiers)
                                           :note-output-p nil))
         (dolist (identifiers dropped)
-          (terminal-ui-fullscreen--forget-evicted ui identifiers)))
+          (terminal-ui-fullscreen/forget-evicted ui identifiers)))
       (when separator
-        (terminal-ui-fullscreen--place-history-separator ui separator group))
-      (multiple-value-bind (tail tail-group) (terminal-ui-fullscreen--history-tail ui)
+        (terminal-ui-fullscreen/place-history-separator ui separator group))
+      (multiple-value-bind (tail tail-group) (terminal-ui-fullscreen/history-tail ui)
         (when (getf tail :history-separator)
-          (terminal-ui-fullscreen--place-history-separator ui (getf tail :identifier) tail-group))
+          (terminal-ui-fullscreen/place-history-separator ui (getf tail :identifier) tail-group))
         (setf (terminal-ui-compact-tail-group ui) tail-group))
-      (terminal-ui--paint-live ui)))
+      (terminal-ui/paint-live ui)))
   nil)
 
-(-> terminal-ui-fullscreen--request-history (terminal-ui list) boolean)
-(defun terminal-ui-fullscreen--request-history (ui navigation)
+(-> terminal-ui-fullscreen/request-history (terminal-ui list) boolean)
+(defun terminal-ui-fullscreen/request-history (ui navigation)
   "Defer NAVIGATION until the UI owner has loaded an earlier durable page."
   (when (and (terminal-ui-history-function ui)
              (terminal-ui-history-more-p ui))
@@ -398,20 +398,20 @@ row that still overruns instead of scrolling."
          (top      (or (clinedi:transcript-viewport-top viewport)
                        (clinedi:transcript-viewport-maximum-top viewport))))
     (unless (and (minusp delta) (< (+ top delta) 0)
-                 (terminal-ui-fullscreen--request-history ui (list ':scroll delta)))
+                 (terminal-ui-fullscreen/request-history ui (list ':scroll delta)))
       (clinedi:transcript-viewport-scroll viewport delta)
-      (terminal-ui--paint-live ui)))
+      (terminal-ui/paint-live ui)))
   nil)
 
 (-> terminal-ui-fullscreen-bottom (terminal-ui) null)
 (defun terminal-ui-fullscreen-bottom (ui)
   "Follow the latest transcript output again."
   (clinedi:transcript-viewport-follow (terminal-ui-viewport ui))
-  (terminal-ui--paint-live ui)
+  (terminal-ui/paint-live ui)
   nil)
 
-(-> terminal-ui-fullscreen--message-start-p (terminal-ui string (integer 0)) boolean)
-(defun terminal-ui-fullscreen--message-start-p (ui text offset)
+(-> terminal-ui-fullscreen/message-start-p (terminal-ui string (integer 0)) boolean)
+(defun terminal-ui-fullscreen/message-start-p (ui text offset)
   "Return true when TEXT's row at OFFSET begins with a message prefix."
   (and (or (zerop offset)
            (char= (char text (1- offset)) #\Newline))
@@ -422,15 +422,15 @@ row that still overruns instead of scrolling."
              (terminal-ui-message-header-prefixes ui))
        t))
 
-(-> terminal-ui-fullscreen--message-section-p (terminal-ui list string) boolean)
-(defun terminal-ui-fullscreen--message-section-p (ui identifiers text)
+(-> terminal-ui-fullscreen/message-section-p (terminal-ui list string) boolean)
+(defun terminal-ui-fullscreen/message-section-p (ui identifiers text)
   "Accept a message or side status whose opening line has a message prefix."
   (let* ((opening (position-if-not (lambda (character) (char= character #\Newline)) text))
          (index   (terminal-ui-presentation-records ui))
          (record  (loop for identifier in identifiers thereis (gethash identifier index))))
     (and opening
          (member (getf record :entry-kind) '(nil :message :side-status))
-         (terminal-ui-fullscreen--message-start-p ui text opening))))
+         (terminal-ui-fullscreen/message-start-p ui text opening))))
 
 (-> terminal-ui-fullscreen-jump-message (terminal-ui (member -1 1)) null)
 (defun terminal-ui-fullscreen-jump-message (ui direction)
@@ -439,18 +439,18 @@ row that still overruns instead of scrolling."
     ((clinedi:transcript-viewport-jump-tagged
       (terminal-ui-viewport ui) direction
       (lambda (identifiers text)
-        (terminal-ui-fullscreen--message-section-p ui identifiers text)))
-     (terminal-ui--paint-live ui))
+        (terminal-ui-fullscreen/message-section-p ui identifiers text)))
+     (terminal-ui/paint-live ui))
     ((minusp direction)
-     (terminal-ui-fullscreen--request-history ui (list ':jump direction)))
+     (terminal-ui-fullscreen/request-history ui (list ':jump direction)))
     (t
      (terminal-ui-fullscreen-bottom ui)))
   nil)
 
-(-> terminal-ui-fullscreen--click-action
+(-> terminal-ui-fullscreen/click-action
     (terminal-ui integer integer)
     list)
-(defun terminal-ui-fullscreen--click-action (ui column row)
+(defun terminal-ui-fullscreen/click-action (ui column row)
   "Return the pinned widget or transcript action at one-based COLUMN and ROW."
   (or (loop for (action-row start end action) in (terminal-ui-pinned-actions ui)
             when (and (= row action-row) (<= start column) (< column end))
@@ -462,31 +462,31 @@ row that still overruns instead of scrolling."
               (let ((url (url-at text index)))
                 (and url (list ':open-url url))))))))
 
-(-> terminal-ui-fullscreen--click (terminal-ui integer integer) boolean)
-(defun terminal-ui-fullscreen--click (ui column row)
+(-> terminal-ui-fullscreen/click (terminal-ui integer integer) boolean)
+(defun terminal-ui-fullscreen/click (ui column row)
   "Toggle a resident expanded entry or queue the transcript action under COLUMN and ROW.
 
 External actions run after TERMINAL-UI-PROCESS-EVENT releases the presentation
 lock, because copying and browser launches present notices of their own."
-  (let ((action (terminal-ui-fullscreen--click-action ui column row)))
+  (let ((action (terminal-ui-fullscreen/click-action ui column row)))
     (cond
       ((eq (first action) ':toggle-tool-input)
-       (terminal-ui-fullscreen--toggle-tool-input ui (second action)))
+       (terminal-ui-fullscreen/toggle-tool-input ui (second action)))
       ((eq (first action) ':toggle-reasoning)
-       (terminal-ui-fullscreen--toggle-expanded ui (second action)))
+       (terminal-ui-fullscreen/toggle-expanded ui (second action)))
       (action
        (setf (terminal-ui-pending-action ui) action)
        t)
       (t
        nil))))
 
-(-> terminal-ui-fullscreen--autoscroll-tick
+(-> terminal-ui-fullscreen/autoscroll-tick
     (terminal-ui &optional (integer 0))
     boolean)
-(defun terminal-ui-fullscreen--autoscroll-tick (ui &optional (now (get-internal-real-time)))
+(defun terminal-ui-fullscreen/autoscroll-tick (ui &optional (now (get-internal-real-time)))
   "Scroll once when a held transcript drag has rested at an edge long enough."
   (multiple-value-bind (scrolled-p acquired-p)
-      (terminal-ui--call-with-lock-if-available
+      (terminal-ui/call-with-lock-if-available
        ui
        (lambda ()
          (let* ((viewport  (terminal-ui-viewport ui))
@@ -504,12 +504,12 @@ lock, because copying and browser launches present notices of their own."
              (setf (terminal-ui-autoscroll-time ui) now)
              (when (clinedi:transcript-viewport-selection-autoscroll
                     viewport (first position) (second position))
-               (terminal-ui--paint-live ui)
+               (terminal-ui/paint-live ui)
                t)))))
     (and acquired-p (not (null scrolled-p)))))
 
-(-> terminal-ui-fullscreen--pointer (terminal-ui list) boolean)
-(defun terminal-ui-fullscreen--pointer (ui event)
+(-> terminal-ui-fullscreen/pointer (terminal-ui list) boolean)
+(defun terminal-ui-fullscreen/pointer (ui event)
   "Select transcript text with a press, drag and release, or act on a plain click, as pointer EVENT says.
 
 EVENT is (KIND COLUMN ROW) with KIND :CLICK, :DRAG or :RELEASE.
@@ -527,14 +527,14 @@ drag is a click: the selection ends and the transcript action there runs."
                (terminal-ui-drag-position ui) nil
                (terminal-ui-autoscroll-direction ui) nil
                (terminal-ui-autoscroll-time ui) nil)
-         (terminal-ui--paint-live ui)
+         (terminal-ui/paint-live ui)
          t)
         (:drag
          (when (terminal-ui-press ui)
            (clinedi:transcript-viewport-selection-extend viewport column row)
            (setf (terminal-ui-dragged-p ui) t
                  (terminal-ui-drag-position ui) (list column row))
-           (terminal-ui--paint-live ui))
+           (terminal-ui/paint-live ui))
          t)
         (:release
          (let* ((press (shiftf (terminal-ui-press ui) nil))
@@ -549,9 +549,9 @@ drag is a click: the selection ends and the transcript action there runs."
               (setf (terminal-ui-pending-action ui) (list ':copy text)))
              (t
               (clinedi:transcript-viewport-selection-clear viewport)
-              (terminal-ui--paint-live ui)
+              (terminal-ui/paint-live ui)
               (when press
-                (terminal-ui-fullscreen--click ui (first press) (second press)))))
+                (terminal-ui-fullscreen/click ui (first press) (second press)))))
            t))))))
 
 (-> terminal-ui-fullscreen-handle-event (terminal-ui t) boolean)
@@ -567,7 +567,7 @@ drag is a click: the selection ends and the transcript action there runs."
         ui (clinedi:transcript-viewport-page-rows (terminal-ui-viewport ui))))
       ((eq event ':scroll-top)
        (clinedi:transcript-viewport-scroll-to-top (terminal-ui-viewport ui))
-       (terminal-ui--paint-live ui))
+       (terminal-ui/paint-live ui))
       ((eq event ':scroll-bottom)
        (terminal-ui-fullscreen-bottom ui))
       ((eq event ':previous-section)
@@ -577,10 +577,10 @@ drag is a click: the selection ends and the transcript action there runs."
       ((and (consp event) (eq (first event) ':scroll) (member (second event) '(-1 1)))
        (terminal-ui-fullscreen-scroll ui (* 3 (second event))))
       ((typep event '(cons (member :click :drag :release) (cons (integer 1) (cons (integer 1) null))))
-       (terminal-ui-fullscreen--pointer ui event))
+       (terminal-ui-fullscreen/pointer ui event))
       ((eq event ':clear-screen)
        (terminal-ui-fullscreen-invalidate ui)
-       (terminal-ui--paint-live ui))
+       (terminal-ui/paint-live ui))
       (t
        (return nil)))
     t))
@@ -588,27 +588,27 @@ drag is a click: the selection ends and the transcript action there runs."
 
 ;;;; -- Presentation Transactions --
 
-(-> terminal-ui--append-output
+(-> terminal-ui/append-output
     (terminal-ui string string &key (:regions list) (:compact-first-group t) (:compact-last-group t))
     null)
-(defun terminal-ui--append-output (ui text display &key regions compact-first-group compact-last-group)
+(defun terminal-ui/append-output (ui text display &key regions compact-first-group compact-last-group)
   "Append plain TEXT and the trusted styled DISPLAY to the transcript of UI.
 
 REGIONS are the click regions (START END ACTION) of TEXT. A compact boundary
 group is :SUCCESS for a single-line success, the exact tool name for a
 single-line call, or NIL. A separator is appended when the next group differs."
-  (terminal-ui-fullscreen--submit
+  (terminal-ui-fullscreen/submit
    ui (list ':output text display regions compact-first-group compact-last-group)))
 
-(-> terminal-ui-fullscreen--separate-output
+(-> terminal-ui-fullscreen/separate-output
     (terminal-ui list) (values string string list))
-(defun terminal-ui-fullscreen--separate-output (ui operation)
+(defun terminal-ui-fullscreen/separate-output (ui operation)
   "Return OPERATION's text, display and regions with the current group separator."
   (destructuring-bind (kind text display regions first-group last-group) operation
     (declare (ignore kind))
     (let* ((previous (terminal-ui-compact-tail-group ui))
            (prefix   (if (and (plusp (length text))
-                              (terminal-ui--separated-p previous first-group))
+                              (terminal-ui/separated-p previous first-group))
                          (string #\Newline)
                          "")))
       (when (plusp (length text))
@@ -618,8 +618,8 @@ single-line call, or NIL. A separator is appended when the next group differs."
               (concatenate 'string prefix display)
               (termdown:shift-regions regions (length prefix))))))
 
-(-> terminal-ui-fullscreen--submit (terminal-ui list) null)
-(defun terminal-ui-fullscreen--submit (ui operation)
+(-> terminal-ui-fullscreen/submit (terminal-ui list) null)
+(defun terminal-ui-fullscreen/submit (ui operation)
   "Queue OPERATION and publish once, retaining older queued work if publication fails."
   (let ((previous       (terminal-ui-deferred-operations ui))
         (previous-base  (terminal-ui-deferred-base-group ui))
@@ -631,8 +631,8 @@ single-line call, or NIL. A separator is appended when the next group differs."
         (if (terminal-ui-live-output-suspended-p ui)
             ;; Later output reads the tail group before the suspended output is published.
             (when (eq (first operation) ':output)
-              (terminal-ui-fullscreen--separate-output ui operation))
-            (terminal-ui--present-live ui))
+              (terminal-ui-fullscreen/separate-output ui operation))
+            (terminal-ui/present-live ui))
       (error (condition)
         (setf (terminal-ui-deferred-operations ui) previous
               (terminal-ui-deferred-base-group ui) previous-base
@@ -640,8 +640,8 @@ single-line call, or NIL. A separator is appended when the next group differs."
         (error condition))))
   nil)
 
-(-> terminal-ui-fullscreen--copy-publication-value (t) t)
-(defun terminal-ui-fullscreen--copy-publication-value (value)
+(-> terminal-ui-fullscreen/copy-publication-value (t) t)
+(defun terminal-ui-fullscreen/copy-publication-value (value)
   "Copy mutable publication bookkeeping, retaining immutable record values."
   (typecase value
     (hash-table
@@ -653,21 +653,21 @@ single-line call, or NIL. A separator is appended when the next group differs."
     (t
      value)))
 
-(-> terminal-ui-fullscreen--apply-operation (terminal-ui list) string)
-(defun terminal-ui-fullscreen--apply-operation (ui operation)
+(-> terminal-ui-fullscreen/apply-operation (terminal-ui list) string)
+(defun terminal-ui-fullscreen/apply-operation (ui operation)
   "Apply one queued OPERATION and return newly appended display text."
   (case (first operation)
     (:output
      (multiple-value-bind (text display regions)
-         (terminal-ui-fullscreen--separate-output ui operation)
-       (terminal-ui-fullscreen--append ui text display :regions regions)
+         (terminal-ui-fullscreen/separate-output ui operation)
+       (terminal-ui-fullscreen/append ui text display :regions regions)
        display))
     (:tag
-     (terminal-ui-fullscreen--tag-last ui (second operation))
+     (terminal-ui-fullscreen/tag-last ui (second operation))
      "")))
 
-(-> terminal-ui--present-live (terminal-ui &key (:status-now t)) null)
-(defun terminal-ui--present-live (ui &key status-now)
+(-> terminal-ui/present-live (terminal-ui &key (:status-now t)) null)
+(defun terminal-ui/present-live (ui &key status-now)
   "Publish the queued output of UI and paint the frame at the time STATUS-NOW.
 
 If the publication fails, the transcript and the queue are restored."
@@ -691,24 +691,24 @@ If the publication fails, the transcript and the queue are restored."
               (progn
                 (dolist (binding saved)
                   (setf (slot-value ui (first binding))
-                        (terminal-ui-fullscreen--copy-publication-value (rest binding))))
-                (terminal-ui-fullscreen--ensure-width ui (max 1 (terminal-columns terminal)))
+                        (terminal-ui-fullscreen/copy-publication-value (rest binding))))
+                (terminal-ui-fullscreen/ensure-width ui (max 1 (terminal-columns terminal)))
                 (when (terminal-ui-deferred-operations ui)
                   (setf (terminal-ui-compact-tail-group ui)
                         (terminal-ui-deferred-base-group ui)))
                 (let ((display
                         (with-output-to-string (output)
                           (dolist (operation (reverse (terminal-ui-deferred-operations ui)))
-                            (write-string (terminal-ui-fullscreen--apply-operation ui operation) output)))))
+                            (write-string (terminal-ui-fullscreen/apply-operation ui operation) output)))))
                   (when (terminal-ui-started-p ui)
                     (if (terminal-interactive-p terminal)
                         (when (terminal-ui-active-p ui)
                           (let ((now (or status-now (funcall (terminal-ui-clock-function ui)))))
-                            (terminal-ui--expire-notice-at ui now)
+                            (terminal-ui/expire-notice-at ui now)
                             (setf (terminal-ui-status-rendered-signature ui)
-                                  (terminal-ui--animation-signature-at ui now))
+                                  (terminal-ui/animation-signature-at ui now))
                             (multiple-value-bind (rows cursor-row cursor-column)
-                                (terminal-ui-fullscreen--frame ui now)
+                                (terminal-ui-fullscreen/frame ui now)
                               (terminal-ui-fullscreen-paint
                                ui :rows rows :cursor-row cursor-row :cursor-column cursor-column))))
                         (when (and (plusp (length display)) (terminal-plain-output-p terminal))

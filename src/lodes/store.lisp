@@ -12,8 +12,8 @@
   "Return the directory that holds lode checkouts."
   (merge-pathnames "checkouts/" (lode-store-root configuration)))
 
-(-> lode-store--slug (string) string)
-(defun lode-store--slug (value)
+(-> lode-store/slug (string) string)
+(defun lode-store/slug (value)
   "Return a filesystem-safe lowercase slug for VALUE.
 
 Letters and digits are kept. Every run of other characters becomes one
@@ -44,8 +44,8 @@ legacy word plugin."
 (defun lode-store-checkout-name (identity)
   "Return the checkout directory name for IDENTITY."
   (format nil "~A-~A"
-          (lode-store--slug (lode-identity-source identity))
-          (lode-store--slug (lode-identity-commit identity))))
+          (lode-store/slug (lode-identity-source identity))
+          (lode-store/slug (lode-identity-commit identity))))
 
 (-> lode-store-checkout-directory (configuration lode-identity) pathname)
 (defun lode-store-checkout-directory (configuration identity)
@@ -111,7 +111,7 @@ This only computes the path. It does not create the directory."
   "Write the checkout marker for SPECIFICATION at COMMIT into DIRECTORY."
   (let ((form (list :lode-checkout
                     :version 1
-                    :source (lode--source-spec-copy specification)
+                    :source (lode/source-spec-copy specification)
                     :commit commit)))
     (with-standard-io-syntax
       (with-open-file (stream (lode-store-checkout-marker-path directory)
@@ -122,16 +122,16 @@ This only computes the path. It does not create the directory."
         (terpri stream))))
   nil)
 
-(-> lode-store--signal-checkout-error (pathname keyword string &rest t) null)
-(defun lode-store--signal-checkout-error (directory operation control &rest arguments)
+(-> lode-store/signal-checkout-error (pathname keyword string &rest t) null)
+(defun lode-store/signal-checkout-error (directory operation control &rest arguments)
   "Signal a checkout failure at DIRECTORY described by CONTROL and ARGUMENTS."
   (error 'lode-checkout-error
          :message   (apply #'format nil control arguments)
          :pathname  directory
          :operation operation))
 
-(-> lode-store--read-checkout-marker (pathname) t)
-(defun lode-store--read-checkout-marker (directory)
+(-> lode-store/read-checkout-marker (pathname) t)
+(defun lode-store/read-checkout-marker (directory)
   "Return the validated checkout marker form stored in DIRECTORY."
   (let ((marker-path (lode-store-checkout-marker-path directory))
         (form        nil))
@@ -141,16 +141,16 @@ This only computes the path. It does not create the directory."
             (with-open-file (stream marker-path :direction :input)
               (setf form (read stream nil nil)))))
       (file-error (condition)
-        (lode-store--signal-checkout-error
+        (lode-store/signal-checkout-error
          directory ':read "The checkout marker at ~A cannot be read: ~A."
          marker-path condition))
       (stream-error (condition)
-        (lode-store--signal-checkout-error
+        (lode-store/signal-checkout-error
          directory ':read "The checkout marker at ~A cannot be read: ~A."
          marker-path condition)))
     (unless (and (proper-list-p form)
                  (eq (first form) ':lode-checkout))
-      (lode-store--signal-checkout-error
+      (lode-store/signal-checkout-error
        directory ':read "The checkout marker at ~A is not a lode checkout form."
        marker-path))
     (let ((options (rest form)))
@@ -160,7 +160,7 @@ This only computes the path. It does not create the directory."
                    (proper-list-p (getf options :source))
                    (member :source options :test #'eq)
                    (member :commit options :test #'eq))
-        (lode-store--signal-checkout-error
+        (lode-store/signal-checkout-error
          directory ':read
          "The checkout marker at ~A has an unsupported version or is incomplete."
          marker-path)))
@@ -175,19 +175,19 @@ at the computed directory is a read failure rather than a reuse."
   (let* ((directory (lode-store-checkout-directory configuration identity))
          (pathname  (uiop:ensure-directory-pathname directory)))
     (when (uiop:directory-exists-p pathname)
-      (let* ((marker        (lode-store--read-checkout-marker pathname))
+      (let* ((marker        (lode-store/read-checkout-marker pathname))
              (options       (rest marker))
              (marker-source (getf options :source))
              (marker-commit (getf options :commit)))
         (unless (equal marker-source specification)
-          (lode-store--signal-checkout-error
+          (lode-store/signal-checkout-error
            pathname ':read
            "The checkout marker at ~A records source ~S, not ~S."
            (lode-store-checkout-marker-path pathname)
            marker-source
            specification))
         (unless (string-equal marker-commit (lode-identity-commit identity))
-          (lode-store--signal-checkout-error
+          (lode-store/signal-checkout-error
            pathname ':read
            "The checkout marker at ~A records commit ~A, not ~A."
            (lode-store-checkout-marker-path pathname)
@@ -195,5 +195,5 @@ at the computed directory is a read failure rather than a reuse."
            (lode-identity-commit identity)))
         (make-instance 'lode-checkout
                        :identity  identity
-                       :source    (lode--source-spec-copy specification)
+                       :source    (lode/source-spec-copy specification)
                        :directory pathname)))))

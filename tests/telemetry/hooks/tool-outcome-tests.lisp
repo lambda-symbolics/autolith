@@ -15,10 +15,10 @@
 (-> test-telemetry-explicit-correction-hook () null)
 (defun test-telemetry-explicit-correction-hook ()
   "An explicit correction reaches telemetry without changing arguments or leaking between calls."
-  (test-telemetry--call
+  (test-telemetry/call
    (lambda (configuration)
      (let* ((registry     (make-instance 'tool-registry))
-            (tool         (default-tools--register
+            (tool         (default-tools/register
                            registry (list 'telemetry-test-correction-tool "test" "echo" "Fixture echo."
                                           (tool-object-schema (json-object "value" (tool-string-property "Value.")) '("value")))))
             (conversation (conversation-create configuration :identifier "telemetry-correction"))
@@ -32,14 +32,14 @@
                                                (agent-test-result "done" (list (agent-test-message "done"))))))
             (agent        (agent-create :configuration configuration :conversation conversation
                                         :provider provider :tool-registry registry :worker :unused))
-            (bodies       (test-telemetry-hooks--capture configuration
+            (bodies       (test-telemetry-hooks/capture configuration
                                                          (lambda () (agent-run-user-turn agent "Fixture correction."))))
-            (spans        (test-telemetry-hooks--kind (first bodies) "tool")))
+            (spans        (test-telemetry-hooks/kind (first bodies) "tool")))
        (test-assert (equal (json-get (json-get (json-get (tool-parameters tool) "properties") "corrects_previous") "type") "boolean")
                     "Builtin registration advertises the annotation as a boolean.")
-       (test-assert (equal (mapcar (lambda (span) (json-true-p (test-telemetry--attribute span "autolith.tool.corrects_previous"))) spans)
+       (test-assert (equal (mapcar (lambda (span) (json-true-p (test-telemetry/attribute span "autolith.tool.corrects_previous"))) spans)
                            '(nil t nil)) "The explicit correction is recorded on exactly its own call.")
-       (test-assert (json-true-p (test-telemetry--attribute (second spans) "autolith.tool.same_as_previous"))
+       (test-assert (json-true-p (test-telemetry/attribute (second spans) "autolith.tool.same_as_previous"))
                     "Control metadata does not change local argument equality.")
        (test-assert (= (length (agent-test-tool-outputs conversation)) 3) "All calls preserve their normal results.")
        (test-assert (null *telemetry-tool-arguments*) "Decoded arguments do not escape their execution binding."))))
@@ -48,7 +48,7 @@
 (-> test-telemetry-shell-exit-hook () null)
 (defun test-telemetry-shell-exit-hook ()
   "Export actual shell failures and exit status through the agent completion path."
-  (test-telemetry--call
+  (test-telemetry/call
    (lambda (configuration)
      (let* ((registry     (make-default-tool-registry))
             (conversation (conversation-create configuration))
@@ -66,10 +66,10 @@
             (observer     (callback-agent-observer-create
                            :command-authorization-callback
                            (lambda (command directory) (declare (ignore command directory)) ':full-access)))
-            (bodies       (test-telemetry-hooks--capture
+            (bodies       (test-telemetry-hooks/capture
                            configuration (lambda () (agent-run-user-turn agent "exit" :observer observer))))
-            (span         (first (test-telemetry-hooks--kind (first bodies) "tool"))))
-       (test-telemetry-hooks--assert-attributes
+            (span         (first (test-telemetry-hooks/kind (first bodies) "tool"))))
+       (test-telemetry-hooks/assert-attributes
         span
         '((failed-command "autolith.tool.outcome" "error"
            "Nonzero exit is exported as failure.")
@@ -82,7 +82,7 @@
 (-> test-telemetry-tool-failure-categories () null)
 (defun test-telemetry-tool-failure-categories ()
   "Export real worker and missing-resource failures through agent completion."
-  (test-telemetry--call
+  (test-telemetry/call
    (lambda (configuration)
      (let* ((registry                                (task-augment-tool-registry (make-default-tool-registry)))
             (orchestrator                            (task-orchestrator-tool-orchestrator
@@ -108,26 +108,26 @@
                                                                    :conversation (conversation-create configuration)
                                                                    :tool-registry registry :worker worker)))
        (unwind-protect
-            (let* ((bodies (test-telemetry-hooks--capture
+            (let* ((bodies (test-telemetry-hooks/capture
                             configuration (lambda () (agent-run-user-turn agent "Exercise failures."))))
-                   (tools  (test-telemetry-hooks--kind (first bodies) "tool")))
+                   (tools  (test-telemetry-hooks/kind (first bodies) "tool")))
               (test-assert (= (length tools) (length cases)) "Every attempted tool is exported.")
               (loop for span in tools
                     for case in cases
                     do (test-assert
-                        (and (equal (test-telemetry--attribute span "autolith.tool.outcome") "error")
-                             (equal (test-telemetry--attribute span "autolith.tool.error_code") (fourth case))
-                             (equal (test-telemetry--attribute span "error.type") "tool"))
+                        (and (equal (test-telemetry/attribute span "autolith.tool.outcome") "error")
+                             (equal (test-telemetry/attribute span "autolith.tool.error_code") (fourth case))
+                             (equal (test-telemetry/attribute span "error.type") "tool"))
                         "Tool failures export fixed codes and categories.")
-                       (test-assert (not (test-telemetry--attribute span "autolith.issue.kind"))
+                       (test-assert (not (test-telemetry/attribute span "autolith.issue.kind"))
                                     "Ordinary failures do not acquire issue context."))
               (test-assert
-               (null (test-telemetry--attribute
-                      (first (test-telemetry-hooks--kind (first bodies) "run")) "error.type"))
+               (null (test-telemetry/attribute
+                      (first (test-telemetry-hooks/kind (first bodies) "run")) "error.type"))
                "A recovered tool failure does not mark the successful root as failed.")
               (dolist (private '("boom-custom" "two" "private-missing-file"))
                 (test-assert (not (search private (first bodies))) "Private tool data stays off the wire."))
-              (test-telemetry--collector-fixture "native-tool-failures.json" (json-decode (first bodies))))
+              (test-telemetry/collector-fixture "native-tool-failures.json" (json-decode (first bodies))))
          (task-orchestrator-close orchestrator)
          (sbcl-worker-pool-stop-all worker)))))
   nil)
@@ -135,7 +135,7 @@
 (-> test-telemetry-outside-resource-failures () null)
 (defun test-telemetry-outside-resource-failures ()
   "Export missing absolute resource failures after real out-of-root authorization."
-  (test-telemetry--call
+  (test-telemetry/call
    (lambda (configuration)
      (let* ((configuration (configuration-copy configuration :working-directory #P"/tmp/"))
             (paths         '("/definitely/missing/e2e-file.txt" "/tmp/e2e-no-such-file-123.txt"))
@@ -161,15 +161,15 @@
                               (declare (ignore directory))
                               (push command authorized)
                               ':full-access)))
-            (bodies        (test-telemetry-hooks--capture
+            (bodies        (test-telemetry-hooks/capture
                             configuration (lambda () (agent-run-user-turn agent "Read missing." :observer observer))))
-            (tools         (test-telemetry-hooks--kind (first bodies) "tool")))
+            (tools         (test-telemetry-hooks/kind (first bodies) "tool")))
        (test-assert authorized "The absolute path exercises out-of-root authorization.")
        (test-assert (= (length tools) 2) "Both resource attempts are exported.")
        (dolist (span tools)
-         (test-assert (equal (test-telemetry--attribute span "autolith.tool.outcome") "error")
+         (test-assert (equal (test-telemetry/attribute span "autolith.tool.outcome") "error")
                       "The missing path fails.")
-         (test-assert (equal (test-telemetry--attribute span "autolith.tool.error_code") "not-found")
+         (test-assert (equal (test-telemetry/attribute span "autolith.tool.error_code") "not-found")
                       "The missing absolute path exports not-found.")))))
   nil)
 
@@ -186,7 +186,7 @@
 (-> test-telemetry-tool-error-code-boundary () null)
 (defun test-telemetry-tool-error-code-boundary ()
   "Bound extension keyword codes at the real agent-to-export boundary."
-  (test-telemetry--call
+  (test-telemetry/call
    (lambda (configuration)
      (let* ((cases    (append '((:division-by-zero "division-by-zero")
                                 (:permission-denied "permission-denied")
@@ -226,21 +226,21 @@
                                          :namespace "fixture" :name (format nil "failure~D" index)
                                          :description                       "Emit a fixture failure."
                                          :parameters                        (tool-object-schema (json-object) nil))))
-       (let* ((bodies (test-telemetry-hooks--capture
+       (let* ((bodies (test-telemetry-hooks/capture
                        configuration (lambda () (agent-run-user-turn agent "Exercise error codes."))))
-              (tools  (test-telemetry-hooks--kind (first bodies) "tool")))
+              (tools  (test-telemetry-hooks/kind (first bodies) "tool")))
          (test-assert (= (length tools) (length cases)) "Every extension tool is executed and exported.")
          (loop for span in tools for (code expected) in cases
-               do (test-assert (equal (test-telemetry--attribute span "autolith.tool.error_code") expected)
+               do (test-assert (equal (test-telemetry/attribute span "autolith.tool.error_code") expected)
                                "Only bounded lowercase ASCII codes reach the wire.")
                   (test-assert
-                   (equal (test-telemetry--attribute span "autolith.tool.outcome")
+                   (equal (test-telemetry/attribute span "autolith.tool.outcome")
                           (if (member code '(:permission-denied :access-denied :authorization
                                              :not-authorized :capability-denied :authority))
                               "permission_denied" "error"))
                    "Authority codes are denials; OS and ordinary failures remain errors.")
                   (test-assert
-                   (equal (test-telemetry--attribute span "error.type")
+                   (equal (test-telemetry/attribute span "error.type")
                           (if (member code '(:permission-denied :access-denied :authorization
                                              :not-authorized :capability-denied :authority :os-permission-denied))
                               "permission" "tool"))
@@ -264,7 +264,7 @@
 (-> test-telemetry-parallel-tool-hooks () null)
 (defun test-telemetry-parallel-tool-hooks ()
   "Parallel workers share one run and export in wire order, independently of completion order."
-  (test-telemetry--call
+  (test-telemetry/call
    (lambda (configuration)
      (let* ((conversation (conversation-create configuration :identifier "telemetry-parallel"))
             (state        (make-instance 'agent-test-concurrency-state))
@@ -285,21 +285,21 @@
                                               (agent-test-result "parallel-done" (list (agent-test-message "done"))))))
             (agent        (agent-create :configuration configuration :conversation conversation
                                         :provider provider :tool-registry registry :worker :unused))
-            (bodies       (test-telemetry-hooks--capture
+            (bodies       (test-telemetry-hooks/capture
                            configuration (lambda () (agent-run-user-turn agent "parallel"))))
-            (spans        (test-telemetry-hooks--kind (first bodies) "tool"))
+            (spans        (test-telemetry-hooks/kind (first bodies) "tool"))
             (runs         (telemetry-test-concurrent-runs tool)))
        (test-assert (agent-test-concurrency-state-overlap-observed-p state) "The fixture executes concurrently.")
        (test-assert (and (= (length runs) 2) (first runs) (eq (first runs) (second runs)))
                     "Both real worker threads inherit the same telemetry run.")
        (test-assert (= (length bodies) 1) "One agent turn produces one root, including its providers.")
        (test-assert (= (length spans) 2) "Both parallel attempts are recorded.")
-       (test-assert (equal (mapcar (lambda (span) (test-telemetry--attribute span "autolith.tool.sequence")) spans)
+       (test-assert (equal (mapcar (lambda (span) (test-telemetry/attribute span "autolith.tool.sequence")) spans)
                            '("1" "2")) "Tool sequence follows provider order.")
-       (test-assert (equal (mapcar (lambda (span) (test-telemetry--attribute span "autolith.tool.outcome")) spans)
+       (test-assert (equal (mapcar (lambda (span) (test-telemetry/attribute span "autolith.tool.outcome")) spans)
                            '("error" "success")) "Reverse completion does not reorder outcomes.")
        (test-assert (>= (- (parse-integer (json-get (first spans) "endTimeUnixNano"))
                            (parse-integer (json-get (first spans) "startTimeUnixNano"))) 30000000)
                     "Parallel spans retain measured wall duration even without presentation timings.")
-       (test-telemetry-hooks--assert-attempts (first bodies) 2))))
+       (test-telemetry-hooks/assert-attempts (first bodies) 2))))
   nil)

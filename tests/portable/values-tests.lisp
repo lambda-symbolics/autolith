@@ -2,14 +2,14 @@
 
 ;;;; -- Portable Boundary Tests --
 
-(-> portable-tests--failure (function t) (option error))
-(defun portable-tests--failure (convert value)
+(-> portable-tests/failure (function t) (option error))
+(defun portable-tests/failure (convert value)
   "Return the typed boundary failure from converting VALUE, or NIL."
   (test-caught-error 'autolith-error
                      (lambda () (funcall convert value))))
 
-(-> portable-tests--nested (integer) t)
-(defun portable-tests--nested (depth)
+(-> portable-tests/nested (integer) t)
+(defun portable-tests/nested (depth)
   "Build a tree whose deepest CAR child has DEPTH."
   (loop with value = "leaf"
         repeat depth do (setf value (list value))
@@ -20,7 +20,7 @@
   "Exercise the local Lisp-to-JSON argument convention and fresh strings."
   (let* ((text   (copy-seq "text"))
          (input  (list t nil (json-false) :null text #P"file" #\a 12 1.5 :key 'name))
-         (result (application-operation--json-value input)))
+         (result (application-operation/json-value input)))
     (test-assert (vectorp result) "nonempty proper argument lists become arrays")
     (test-assert (eq t (aref result 0)) "true remains true")
     (dolist (index '(1 2))
@@ -30,13 +30,13 @@
                  "argument strings are copied")
     (test-assert (equalp #("file" "a" 12 1.5 "key" "name") (subseq result 5))
                  "paths, characters, numbers and symbols use the JSON convention")
-    (test-assert (equalp #() (application-operation--json-value #()))
+    (test-assert (equalp #() (application-operation/json-value #()))
                  "empty vectors remain arrays")
     (let* ((object (make-hash-table :test #'equal))
            (copy   nil))
       (setf (gethash :FILE-PATH object) text
             (gethash :|filePath| object) ':null
-            copy (application-operation--json-value object))
+            copy (application-operation/json-value object))
       (test-assert (equal text (gethash "file-path" copy)) "upcased member names normalize")
       (test-assert (and (nth-value 1 (gethash "filePath" copy))
                         (null (gethash "filePath" copy)))
@@ -51,7 +51,7 @@
          (hash   (make-hash-table))
          (opaque (make-condition 'simple-error))
          (input  (list* text vector hash opaque))
-         (copy   (task--character-strings input)))
+         (copy   (task/character-strings input)))
     (setf (gethash 'self hash) hash)
     (test-assert (and (equal text (first copy)) (not (eq text (first copy)))
                       (eq 'character (array-element-type (first copy))))
@@ -61,14 +61,14 @@
                  "task vectors, hashes and opaque dotted tails are leaves")
     (let ((*read-eval* nil))
       (test-assert (equal '("text" . :tail)
-                          (read-from-string (task--write-readable-sexp (cons text ':tail))))
+                          (read-from-string (task/write-readable-sexp (cons text ':tail))))
                    "task output retains portable readable dotted grammar")))
   nil)
 
 (-> test-portable-shared-subtrees () null)
 (defun test-portable-shared-subtrees ()
   "Accept repeated completed subtrees without preserving output aliases."
-  (dolist (convert (list #'application-operation--json-value #'task--character-strings))
+  (dolist (convert (list #'application-operation/json-value #'task/character-strings))
     (let* ((shared (list (copy-seq "leaf")))
            (input  (list shared shared))
            (result (funcall convert input))
@@ -78,7 +78,7 @@
                         (not (eq left right)) (not (eq (elt left 0) (elt right 0))))
                    "each completed shared cons subtree and its strings are copied independently")))
   (dolist (shared (list (vector (copy-seq "leaf")) (json-object "member" "leaf")))
-    (let ((operation-result (application-operation--json-value (vector shared shared))))
+    (let ((operation-result (application-operation/json-value (vector shared shared))))
       (test-assert (and (vectorp operation-result)
                         (not (eq (aref operation-result 0) (aref operation-result 1))))
                    "operation shared containers are independent")))
@@ -98,26 +98,26 @@
           (aref vector 0) vector
           (gethash "mixed" hash) mixed
           (gethash "self" self-hash) self-hash)
-    (dolist (convert (list #'application-operation--json-value #'task--character-strings))
+    (dolist (convert (list #'application-operation/json-value #'task/character-strings))
       (dolist (value (list car-cycle cdr-cycle))
-        (test-assert (portable-tests--failure convert value) "cons CAR and CDR cycles are rejected")))
+        (test-assert (portable-tests/failure convert value) "cons CAR and CDR cycles are rejected")))
     (dolist (value (list vector hash self-hash mixed))
-      (let ((failure (portable-tests--failure #'application-operation--json-value value)))
+      (let ((failure (portable-tests/failure #'application-operation/json-value value)))
         (test-assert (and (typep failure 'portable-value-error)
                           (eq ':cycle (portable-value-error-reason failure)))
                      "JSON traversal signals typed cycle failures")))
-    (test-assert (and (eq vector (task--character-strings vector))
-                      (eq hash (task--character-strings hash)))
+    (test-assert (and (eq vector (task/character-strings vector))
+                      (eq hash (task/character-strings hash)))
                  "task opaque containers are not traversed"))
   nil)
 
 (-> test-portable-structural-bounds () null)
 (defun test-portable-structural-bounds ()
   "Exercise exact depth and visit limits through every conversion boundary."
-  (dolist (convert (list #'application-operation--json-value #'task--character-strings))
-    (test-assert (funcall convert (portable-tests--nested 128)) "depth 128 is accepted")
-    (let ((failure (portable-tests--failure convert (portable-tests--nested 129))))
-      (test-assert (if (eq convert #'task--character-strings)
+  (dolist (convert (list #'application-operation/json-value #'task/character-strings))
+    (test-assert (funcall convert (portable-tests/nested 128)) "depth 128 is accepted")
+    (let ((failure (portable-tests/failure convert (portable-tests/nested 129))))
+      (test-assert (if (eq convert #'task/character-strings)
                        (typep failure 'task-error)
                        (and (typep failure 'portable-value-error)
                             (eq ':depth (portable-value-error-reason failure))))
@@ -126,11 +126,11 @@
     (test-assert (funcall convert (make-list 131071)) "exactly 262144 visits are accepted")
     (let ((over (make-list 131070)))
       (setf (first over) (list nil))
-      (test-assert (portable-tests--failure convert over)
+      (test-assert (portable-tests/failure convert over)
                    "262145 visits exceed the budget by exactly one")))
-  (test-assert (application-operation--json-value (make-array 262143 :initial-element nil))
+  (test-assert (application-operation/json-value (make-array 262143 :initial-element nil))
                "a vector may use exactly the remaining visit budget")
-  (let ((failure (portable-tests--failure #'application-operation--json-value
+  (let ((failure (portable-tests/failure #'application-operation/json-value
                                           (make-array 262144 :initial-element nil))))
     (test-assert (and (typep failure 'portable-value-error)
                       (eq ':nodes (portable-value-error-reason failure)))
@@ -142,7 +142,7 @@
                                    :maximum-nodes budget :list-node-policy policy)))
         (test-assert (equal '(nil) (copy-with-budget charges))
                      "list policies accept their exact node budgets")
-        (let ((failure (portable-tests--failure (lambda (ignored)
+        (let ((failure (portable-tests/failure (lambda (ignored)
                                                  (declare (ignore ignored))
                                                  (copy-with-budget (1- charges))) nil)))
           (test-assert (and (typep failure 'portable-value-error)
@@ -151,7 +151,7 @@
   (let ((object (json-object "a" nil "b" nil "c" nil "d" nil "e" nil)))
     (dolist (value (list (make-array 5 :initial-element nil) object))
       (let* ((entered-p nil)
-             (failure   (portable-tests--failure
+             (failure   (portable-tests/failure
                          (lambda (input)
                            (portable-value-map input (lambda (item child)
                                                        (declare (ignore item child))
@@ -167,13 +167,13 @@
 (defun test-portable-operation-rejections ()
   "Reject malformed argument lists, unsupported values/keys and normalized duplicates."
   (dolist (value (list (cons 1 2) 1/2 #C(1 2) (make-condition 'simple-error)))
-    (test-assert (typep (portable-tests--failure #'application-operation--json-value value)
+    (test-assert (typep (portable-tests/failure #'application-operation/json-value value)
                         'configuration-error)
                  "unsupported JSON argument values have configuration failures"))
   (dolist (key (list 12 #\a #P"file" (list 'key) ""))
     (let ((object (make-hash-table :test #'equal)))
       (setf (gethash key object) nil)
-      (test-assert (typep (portable-tests--failure #'application-operation--json-value object)
+      (test-assert (typep (portable-tests/failure #'application-operation/json-value object)
                           'configuration-error)
                    "invalid object keys have configuration failures")))
   (let ((object (make-hash-table :test #'equal)))
@@ -182,10 +182,10 @@
           (gethash "name" object) ':null)
     (test-assert (eq ':duplicate-key
                      (portable-value-error-reason
-                      (portable-tests--failure #'application-operation--json-value object)))
+                      (portable-tests/failure #'application-operation/json-value object)))
                  "normalization collisions reject a NIL-valued first member"))
   (dolist (arguments '((:name :null :name 2) (:name) (:name 1 . :tail)))
-    (test-assert (typep (portable-tests--failure #'application-operation--tool-arguments arguments)
+    (test-assert (typep (portable-tests/failure #'application-operation/tool-arguments arguments)
                         'configuration-error)
                  "top-level duplicate and malformed argument lists are rejected"))
   nil)

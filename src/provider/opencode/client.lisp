@@ -5,8 +5,8 @@
 (defparameter *opencode-model-prefix* "opencode/"
   "Prefix for OpenCode Go model names.")
 
-(-> opencode--model-name (string &optional keyword) non-empty-string)
-(defun opencode--model-name (wire-name &optional (family ':opencode))
+(-> opencode/model-name (string &optional keyword) non-empty-string)
+(defun opencode/model-name (wire-name &optional (family ':opencode))
   "Prefix WIRE-NAME with FAMILY's model namespace."
   (concatenate 'string (ecase family
                          (:opencode
@@ -15,10 +15,10 @@
                           "opencode-zen/"))
                wire-name))
 
-(-> opencode--wire-model-name (non-empty-string &optional keyword) non-empty-string)
-(defun opencode--wire-model-name (model &optional (family ':opencode))
+(-> opencode/wire-model-name (non-empty-string &optional keyword) non-empty-string)
+(defun opencode/wire-model-name (model &optional (family ':opencode))
   "Return MODEL without FAMILY's namespace prefix."
-  (let ((prefix (opencode--model-name "" family)))
+  (let ((prefix (opencode/model-name "" family)))
     (unless (and (uiop:string-prefix-p prefix model)
                  (< (length prefix) (length model)))
       (error 'configuration-error
@@ -26,13 +26,13 @@
                               prefix model)))
     (subseq model (length prefix))))
 
-(-> opencode--discover-models (configuration keyword) list)
-(defun opencode--discover-models (configuration family)
+(-> opencode/discover-models (configuration keyword) list)
+(defun opencode/discover-models (configuration family)
   "Discover models using FAMILY's endpoint, credentials and namespace."
   (let ((zen-p (eq family ':opencode-zen)))
     (mapcar (lambda (spec)
-              (model-spec-rename spec (opencode--model-name (model-spec-name spec) family)))
-            (openai-compatible--fetch-models
+              (model-spec-rename spec (opencode/model-name (model-spec-name spec) family)))
+            (openai-compatible/fetch-models
              configuration
              :provider-name      (if zen-p "opencode-zen" "opencode-go")
              :endpoint           (if zen-p (opencode-zen-models-endpoint) (opencode-models-endpoint))
@@ -40,15 +40,15 @@
                                      (opencode-zen-credential-manager-create configuration)
                                      (opencode-credential-manager-create configuration))))))
 
-(-> opencode--fetch-models (configuration) list)
-(defun opencode--fetch-models (configuration)
+(-> opencode/fetch-models (configuration) list)
+(defun opencode/fetch-models (configuration)
   "Discover OpenCode Go models in the opencode/ namespace."
-  (opencode--discover-models configuration ':opencode))
+  (opencode/discover-models configuration ':opencode))
 
-(-> opencode-zen--fetch-models (configuration) list)
-(defun opencode-zen--fetch-models (configuration)
+(-> opencode-zen/fetch-models (configuration) list)
+(defun opencode-zen/fetch-models (configuration)
   "Discover OpenCode Zen models in the opencode-zen/ namespace."
-  (opencode--discover-models configuration ':opencode-zen))
+  (opencode/discover-models configuration ':opencode-zen))
 
 (defclass opencode-chat-completions-provider (openai-compatible-provider)
   ()
@@ -98,7 +98,7 @@
                         :goal-context goal-context
                         :compaction-p compaction-p)
     (setf (gethash "model" request)
-          (opencode--wire-model-name (json-get request "model") (provider-family provider)))
+          (opencode/wire-model-name (json-get request "model") (provider-family provider)))
     (values request delivery)))
 
 (defmethod provider-authenticate ((provider opencode-chat-completions-provider)

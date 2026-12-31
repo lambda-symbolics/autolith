@@ -7,13 +7,13 @@
 (defparameter *kimi-code-oauth-client-id* "17e5f671-d194-4dfb-9706-5516cb48c098"
   "The public OAuth client identifier of the Kimi Code CLI.")
 
-(-> kimi-code--region-pathname (pathname) pathname)
-(defun kimi-code--region-pathname (directory)
+(-> kimi-code/region-pathname (pathname) pathname)
+(defun kimi-code/region-pathname (directory)
   "Return the pathname of the saved Kimi Code region file in DIRECTORY."
   (merge-pathnames "kimi-code-region.sexp" directory))
 
-(-> kimi-code--region-name ((option string)) (option (member :global :mainland-cn)))
-(defun kimi-code--region-name (text)
+(-> kimi-code/region-name ((option string)) (option (member :global :mainland-cn)))
+(defun kimi-code/region-name (text)
   "Return the region named by TEXT, or NIL if TEXT is invalid."
   (cond ((and text (string-equal text "mainland-cn"))
          ':mainland-cn)
@@ -25,11 +25,11 @@
 (-> kimi-code-region (&optional (option configuration)) (member :global :mainland-cn))
 (defun kimi-code-region (&optional configuration)
   "Return the explicit or last saved Kimi Code region preference, defaulting to global."
-  (or (kimi-code--region-name (uiop:getenv "KIMI_CODE_REGION"))
+  (or (kimi-code/region-name (uiop:getenv "KIMI_CODE_REGION"))
       (handler-case
           (multiple-value-bind (region complete-p)
               (snapshot-read
-               (kimi-code--region-pathname
+               (kimi-code/region-pathname
                 (if configuration
                     (config :state-root configuration)
                     (config :state-root)))
@@ -39,8 +39,8 @@
           nil))
       ':global))
 
-(-> kimi-code--oauth-host-for-region ((member :global :mainland-cn)) string)
-(defun kimi-code--oauth-host-for-region (region)
+(-> kimi-code/oauth-host-for-region ((member :global :mainland-cn)) string)
+(defun kimi-code/oauth-host-for-region (region)
   "Return the OAuth issuer for REGION."
   (if (eq region ':mainland-cn) "https://auth.kimi.com" "https://auth.kimi.ai"))
 
@@ -66,10 +66,10 @@
     :documentation "The region that issued the credentials for this manager."))
   (:documentation "The OAuth credential manager for the Kimi Code subscription."))
 
-(-> kimi-code--manager-region-pathname (kimi-code-credential-manager) pathname)
-(defun kimi-code--manager-region-pathname (manager)
+(-> kimi-code/manager-region-pathname (kimi-code-credential-manager) pathname)
+(defun kimi-code/manager-region-pathname (manager)
   "Return the path to the region preference beside the credential file for MANAGER."
-  (kimi-code--region-pathname
+  (kimi-code/region-pathname
    (uiop:pathname-directory-pathname
     (credential-source-pathname (credential-manager-primary-source manager)))))
 
@@ -86,7 +86,7 @@
 (defmethod credential-manager-token-endpoint ((manager kimi-code-credential-manager))
   "Return the regional Kimi Code OAuth token endpoint."
   (concatenate 'string
-               (kimi-code--oauth-host-for-region
+               (kimi-code/oauth-host-for-region
                 (kimi-code-credential-manager-region manager))
                "/api/oauth/token"))
 

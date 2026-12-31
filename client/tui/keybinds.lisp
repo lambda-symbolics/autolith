@@ -68,18 +68,18 @@
     table)
   "Default terminal action names with (KEYS . DESCRIPTION) entries.")
 
-(-> terminal-keybinds--labels (t) list)
-(defun terminal-keybinds--labels (keys)
+(-> terminal-keybinds/labels (t) list)
+(defun terminal-keybinds/labels (keys)
   "Return KEYS in list form."
   (if (stringp keys) (list keys) keys))
 
 (-> terminal-keybinds-labels (hash-table keyword) list)
 (defun terminal-keybinds-labels (bindings action)
   "Return the configured key labels for ACTION, in display order."
-  (terminal-keybinds--labels (first (gethash action bindings))))
+  (terminal-keybinds/labels (first (gethash action bindings))))
 
-(-> terminal-keybinds--event (t) t)
-(defun terminal-keybinds--event (label)
+(-> terminal-keybinds/event (t) t)
+(defun terminal-keybinds/event (label)
   "Return the decoded key corresponding to LABEL, or NIL if unknown."
   (and (stringp label) (gethash label *terminal-key-events*)))
 
@@ -92,12 +92,12 @@
      event)
     (event
      (loop for action being the hash-keys of bindings using (hash-value entry)
-           when (member event (terminal-keybinds--labels (first entry))
-                        :key #'terminal-keybinds--event :test #'equal)
+           when (member event (terminal-keybinds/labels (first entry))
+                        :key #'terminal-keybinds/event :test #'equal)
              return action))))
 
-(-> terminal-keybinds--configuration-problem (t configuration) (option string))
-(defun terminal-keybinds--configuration-problem (value configuration)
+(-> terminal-keybinds/configuration-problem (t configuration) (option string))
+(defun terminal-keybinds/configuration-problem (value configuration)
   "Return a message if VALUE is not a valid, unambiguous keybinding table."
   (declare (ignore configuration))
   (block nil
@@ -106,10 +106,10 @@
             do (unless (and (keywordp action)
                             (or (null entry)
                                 (and (consp entry) (typep (rest entry) '(or string null))
-                                     (proper-list-p (terminal-keybinds--labels (first entry))))))
+                                     (proper-list-p (terminal-keybinds/labels (first entry))))))
                  (return (format nil "Expected a keyword and (keys . description) for ~S." action)))
                (dolist (label (terminal-keybinds-labels value action))
-                 (let ((event (terminal-keybinds--event label)))
+                 (let ((event (terminal-keybinds/event label)))
                    (unless event
                      (return (format nil "Unknown key ~S." label)))
                    (let ((owner (gethash event owners)))
@@ -133,15 +133,15 @@ from their previous actions, leaving those actions' descriptions intact."
           for entry = (if (and (consp binding) (stringp (rest binding)))
                           binding
                           (cons binding (rest (gethash action table))))
-          for labels = (terminal-keybinds--labels (first entry))
+          for labels = (terminal-keybinds/labels (first entry))
           do (unless (and (keywordp action) (proper-list-p labels))
                (error 'configuration-error :message (format nil "Invalid binding for ~S." action)))
-             (let ((events (remove nil (mapcar #'terminal-keybinds--event labels))))
+             (let ((events (remove nil (mapcar #'terminal-keybinds/event labels))))
                (loop for other being the hash-keys of table using (hash-value previous)
                      unless (eq other action)
-                       do (let* ((labels (terminal-keybinds--labels (first previous)))
+                       do (let* ((labels (terminal-keybinds/labels (first previous)))
                                  (kept   (remove-if (lambda (label)
-                                                      (member (terminal-keybinds--event label) events :test #'equal))
+                                                      (member (terminal-keybinds/event label) events :test #'equal))
                                                     labels)))
                             (unless (equal kept labels)
                               (setf (gethash other table) (cons kept (rest previous)))))))
@@ -155,18 +155,18 @@ from their previous actions, leaving those actions' descriptions intact."
               collect (list action (first entry) (rest entry)))
         #'string< :key #'first))
 
-(-> application-help--keybinds-document (configuration) string)
-(defun application-help--keybinds-document (configuration)
+(-> application-help/keybinds-document (configuration) string)
+(defun application-help/keybinds-document (configuration)
   "Describe the terminal bindings in CONFIGURATION."
   (let ((bindings (config :keybinds configuration)))
     (with-output-to-string (stream)
       (format stream "## Terminal keybindings~%~%")
       (loop for (action keys description) in (terminal-keybinds-snapshot bindings)
-            for labels = (terminal-keybinds--labels keys)
+            for labels = (terminal-keybinds/labels keys)
             do (format stream "- ~A: ~A~@[. ~A~]~%"
-                       (application-help--inline-code (format nil ":~(~A~)" action))
+                       (application-help/inline-code (format nil ":~(~A~)" action))
                        (if labels
-                           (format nil "~{~A~^, ~}" (mapcar #'application-help--inline-code labels))
+                           (format nil "~{~A~^, ~}" (mapcar #'application-help/inline-code labels))
                            "Unbound")
                        description))
       (format stream "

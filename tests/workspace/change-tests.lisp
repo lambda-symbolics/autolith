@@ -2,16 +2,16 @@
 
 (in-package #:autolith)
 
-(-> workspace-change-tests--context (configuration tool-registry) tool-context)
-(defun workspace-change-tests--context (configuration registry)
+(-> workspace-change-tests/context (configuration tool-registry) tool-context)
+(defun workspace-change-tests/context (configuration registry)
   "Create a conversation with independent retained resource revisions."
   (make-instance 'tool-context :configuration configuration :registry registry
                  :worker nil :conversation (conversation-create configuration)))
 
-(-> workspace-change-tests--request
+(-> workspace-change-tests/request
     (tool-context string (option string)
      &key (:permission-donor (option workspace-file-observation))) cl-resources:resource-change)
-(defun workspace-change-tests--request (context uri content &key permission-donor)
+(defun workspace-change-tests/request (context uri content &key permission-donor)
   "Observe URI and construct a content request at its retained revision alias."
   (let* ((registry    (tool-context-registry context))
          (resource    (resource-registry-resolve
@@ -24,8 +24,8 @@
      :operations             (list (make-instance 'workspace-content-operation
                                                  :content content :permission-donor permission-donor)))))
 
-(-> workspace-change-tests--failure (function) (option condition))
-(defun workspace-change-tests--failure (thunk)
+(-> workspace-change-tests/failure (function) (option condition))
+(defun workspace-change-tests/failure (thunk)
   "Return the expected typed boundary failure from THUNK."
   (handler-case (progn (funcall thunk) nil)
                 (cl-resources:resource-error (condition) condition)
@@ -38,7 +38,7 @@
    (let* ((configuration
            (configuration-copy configuration :working-directory fixture-root))
           (registry    (make-default-tool-registry :configuration configuration))
-          (context     (workspace-change-tests--context configuration registry))
+          (context     (workspace-change-tests/context configuration registry))
           (root        (config :working-directory configuration))
           (replacement (merge-pathnames "replace.txt" root))
           (deleted     (merge-pathnames "delete.txt" root))
@@ -53,11 +53,11 @@
                   (platform-path-status *platform* replacement)))
                 (requests
                  (list
-                  (workspace-change-tests--request context
+                  (workspace-change-tests/request context
                    "workspace:replace.txt" "after😀")
-                  (workspace-change-tests--request context
+                  (workspace-change-tests/request context
                    "workspace:create.txt" "new")
-                  (workspace-change-tests--request context
+                  (workspace-change-tests/request context
                    "workspace:delete.txt" nil))))
             (test-assert
              (= 3 (length (workspace-change-set-apply context requests)))
@@ -74,7 +74,7 @@
                   (platform-path-status *platform* replacement)))
              "preserve replacement permissions")
             (test-assert
-             (workspace-change-tests--failure
+             (workspace-change-tests/failure
               (lambda () (workspace-change-set-apply context requests)))
              "reject already consumed revisions")))
        (tool-registry-close-runtime-state registry))))
@@ -87,8 +87,8 @@
    (let* ((configuration
            (configuration-copy configuration :working-directory fixture-root))
           (registry (make-default-tool-registry :configuration configuration))
-          (context  (workspace-change-tests--context configuration registry))
-          (other    (workspace-change-tests--context configuration registry))
+          (context  (workspace-change-tests/context configuration registry))
+          (other    (workspace-change-tests/context configuration registry))
           (root     (config :working-directory configuration))
           (first    (merge-pathnames "first.txt" root))
           (second   (merge-pathnames "second.txt" root)))
@@ -98,18 +98,18 @@
           (test-write-text second "second")
           (let ((requests
                  (list
-                  (workspace-change-tests--request context
+                  (workspace-change-tests/request context
                    "workspace:first.txt" "changed")
-                  (workspace-change-tests--request context
+                  (workspace-change-tests/request context
                    "workspace:second.txt" "changed"))))
             (test-assert
-             (workspace-change-tests--failure
+             (workspace-change-tests/failure
               (lambda () (workspace-change-set-apply other requests)))
              "reject another conversation's revisions")
             (test-write-text second "external")
             (test-assert
              (typep
-              (workspace-change-tests--failure
+              (workspace-change-tests/failure
                (lambda () (workspace-change-set-apply context requests)))
               'resource-revision-stale)
              "reject a stale batch member")
@@ -119,11 +119,11 @@
              (string= "external" (uiop/stream:read-file-string second))
              "preserve an external update"))
           (let ((request
-                 (workspace-change-tests--request context
+                 (workspace-change-tests/request context
                   "workspace:absent-parent/new.txt" "new")))
             (test-assert
              (typep
-              (workspace-change-tests--failure
+              (workspace-change-tests/failure
                (lambda () (workspace-change-set-apply context (list request))))
               'resource-operation-unsupported)
              "reject absent parent directories")))
@@ -140,7 +140,7 @@
                                  fixture-root))
             (registry
              (make-default-tool-registry :configuration configuration))
-            (context (workspace-change-tests--context configuration registry))
+            (context (workspace-change-tests/context configuration registry))
             (root    (config :working-directory configuration))
             (first   (merge-pathnames "first.txt" root))
             (second  (merge-pathnames "second.txt" root)))
@@ -151,9 +151,9 @@
             (platform-make-private *platform* first)
             (let* ((requests
                     (list
-                     (workspace-change-tests--request context
+                     (workspace-change-tests/request context
                       "workspace:first.txt" "changed-first")
-                     (workspace-change-tests--request context
+                     (workspace-change-tests/request context
                       "workspace:second.txt" "changed-second")))
                    (publish  *workspace-file-resource-publish-function*)
                    (failed-p nil)
@@ -168,7 +168,7 @@
                                   "injected publication failure"))
                           (funcall publish temporary target)))))
               (test-assert
-               (workspace-change-tests--failure
+               (workspace-change-tests/failure
                 (lambda () (workspace-change-set-apply context requests)))
                "propagate publication failure")
               (test-assert failed-p "exercise injected failure")
@@ -192,7 +192,7 @@
    (let* ((configuration
            (configuration-copy configuration :working-directory fixture-root))
           (registry (make-default-tool-registry :configuration configuration))
-          (context  (workspace-change-tests--context configuration registry))
+          (context  (workspace-change-tests/context configuration registry))
           (root     (config :working-directory configuration))
           (first    (merge-pathnames "first.txt" root))
           (second   (merge-pathnames "second.txt" root)))
@@ -202,9 +202,9 @@
           (test-write-text second "second")
           (let* ((requests
                   (list
-                   (workspace-change-tests--request context
+                   (workspace-change-tests/request context
                     "workspace:first.txt" "changed-first")
-                   (workspace-change-tests--request context
+                   (workspace-change-tests/request context
                     "workspace:second.txt" "changed-second")))
                  (publish *workspace-file-resource-publish-function*)
                  (failure
@@ -218,7 +218,7 @@
                                        :uri "workspace:second.txt" :reason
                                        "injected later failure"))
                                (funcall publish temporary target)))))
-                    (workspace-change-tests--failure
+                    (workspace-change-tests/failure
                      (lambda ()
                        (workspace-change-set-apply context requests))))))
             (test-assert (typep failure 'cl-resources:change-set-error)
@@ -250,12 +250,12 @@
   (with-test-configuration (configuration root)
     (let* ((configuration (configuration-copy configuration :working-directory root))
            (registry      (make-default-tool-registry :configuration configuration))
-           (context       (workspace-change-tests--context configuration registry))
+           (context       (workspace-change-tests/context configuration registry))
            (path          (merge-pathnames "original.txt" root)))
       (unwind-protect
            (progn
              (test-write-text path "original")
-             (let ((requests (list (workspace-change-tests--request
+             (let ((requests (list (workspace-change-tests/request
                                     context "workspace:original.txt" "replacement")))
                    (*workspace-file-resource-publish-function*
                      (lambda (temporary target)
@@ -263,7 +263,7 @@
                        (platform-delete-file *platform* target)
                        (error 'cl-resources:resource-protocol-error
                               :uri "workspace:original.txt" :reason "partial deletion"))))
-               (test-assert (workspace-change-tests--failure
+               (test-assert (workspace-change-tests/failure
                              (lambda () (workspace-change-set-apply context requests)))
                             "propagate the partial publisher failure")
                (test-assert (string= "original" (uiop:read-file-string path))
@@ -277,7 +277,7 @@
   (with-test-configuration (configuration root)
     (let* ((configuration (configuration-copy configuration :working-directory root))
            (registry      (make-default-tool-registry :configuration configuration))
-           (context       (workspace-change-tests--context configuration registry))
+           (context       (workspace-change-tests/context configuration registry))
            (target        (merge-pathnames "target.txt" root))
            (donor         (merge-pathnames "donor.txt" root))
            (later         (merge-pathnames "later.txt" root)))
@@ -292,10 +292,10 @@
                     (donor-resource       (resource-registry-resolve
                                            (tool-registry-resource-registry registry)
                                            "workspace:donor.txt" context))
-                    (requests             (list (workspace-change-tests--request
+                    (requests             (list (workspace-change-tests/request
                                                  context "workspace:target.txt" "same"
                                                  :permission-donor (resource-observe donor-resource context))
-                                                (workspace-change-tests--request
+                                                (workspace-change-tests/request
                                                  context "workspace:later.txt" "replacement")))
                     (publish              *workspace-file-resource-publish-function*)
                     (*workspace-file-resource-publish-function*
@@ -304,7 +304,7 @@
                             (error 'cl-resources:resource-protocol-error
                                    :uri "workspace:later.txt" :reason "later failure")
                             (funcall publish temporary path)))))
-               (test-assert (workspace-change-tests--failure
+               (test-assert (workspace-change-tests/failure
                              (lambda () (workspace-change-set-apply context requests)))
                             "exercise failure after a same-content move")
                (test-assert (equal original-permissions (platform-file-permissions *platform* target))
@@ -320,7 +320,7 @@
   (with-test-configuration (configuration root)
     (let* ((configuration  (configuration-copy configuration :working-directory root))
            (registry       (make-default-tool-registry :configuration configuration))
-           (context        (workspace-change-tests--context configuration registry))
+           (context        (workspace-change-tests/context configuration registry))
            (target         (merge-pathnames "target.txt" root))
            (later          (merge-pathnames "later.txt" root))
            (restore-source nil))
@@ -330,8 +330,8 @@
              (test-write-text later "later")
              (platform-make-read-only *platform* target)
              (let* ((original-permissions (platform-file-permissions *platform* target))
-                    (requests             (list (workspace-change-tests--request context "workspace:target.txt" nil)
-                                                (workspace-change-tests--request context "workspace:later.txt" "replacement")))
+                    (requests             (list (workspace-change-tests/request context "workspace:target.txt" nil)
+                                                (workspace-change-tests/request context "workspace:later.txt" "replacement")))
                     (failure
                       (let ((*workspace-file-resource-publish-function*
                               (lambda (temporary path)
@@ -344,7 +344,7 @@
                                 (platform-publish-new-file *platform* source path)
                                 (error 'cl-resources:resource-protocol-error
                                        :uri "workspace:target.txt" :reason "interrupted source release"))))
-                        (workspace-change-tests--failure
+                        (workspace-change-tests/failure
                          (lambda () (workspace-change-set-apply context requests))))))
                (test-assert (typep failure 'cl-resources:change-set-error)
                             "retain interrupted restoration for explicit recovery")

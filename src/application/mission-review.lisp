@@ -16,22 +16,22 @@
       (setf (gethash conversation *mission-review-conversations*) checkpoint)))
   nil)
 
-(-> mission-review--account (mission-context conversation &key (:function function) (:usage-function function)) t)
-(defun mission-review--account (context conversation &key function usage-function)
+(-> mission-review/account (mission-context conversation &key (:function function) (:usage-function function)) t)
+(defun mission-review/account (context conversation &key function usage-function)
   "Charge reviewer inference against both the review and mission budgets."
   (let ((checkpoint (with-lock-held (*mission-review-lock*)
                       (gethash conversation *mission-review-conversations*))))
-    (mission--account-inference context function usage-function
+    (mission/account-inference context function usage-function
                                 :allowance         (and checkpoint (getf checkpoint :policy))
                                 :originating-child (and (mission-context-child-p context conversation)
                                                         (conversation-identifier conversation)))))
 
-(-> mission-review--context (application) mission-context)
-(defun mission-review--context (application)
+(-> mission-review/context (application) mission-context)
+(defun mission-review/context (application)
   "Return APPLICATION's mission context, or reject the request if no mission is set."
   (or (and (mission-goal-p (application-goal application))
            (mission-context-find (application-conversation application)))
-      (mission--reject ':missing "No mission is set.")))
+      (mission/reject ':missing "No mission is set.")))
 
 (-> application-mission-review-configure (application list) list)
 (defun application-mission-review-configure (application specification)
@@ -39,7 +39,7 @@
 Each review ID may be used once per mission. INPUTS must list all relevant files;
 CONTEXT provides background for the independent review. Budget use accumulates
 across changed snapshots and is not reset by retries or restarts."
-  (let* ((context    (mission-review--context application))
+  (let* ((context    (mission-review/context application))
          (id         (getf specification :id))
          (phase      (getf specification :phase))
          (inputs     (getf specification :inputs))
@@ -56,14 +56,14 @@ across changed snapshots and is not reset by retries or restarts."
                  (typep runs '(integer 1 32))
                  (proper-list-p (getf specification :models))
                  (every #'non-empty-string-p (getf specification :models)))
-      (mission--reject ':invalid "Review policy requires an ID, a phase, explicit inputs and context, and positive, bounded limits for turns, tokens and runs."))
+      (mission/reject ':invalid "Review policy requires an ID, a phase, explicit inputs and context, and positive, bounded limits for turns, tokens and runs."))
     (with-recursive-lock-held ((mission-context-request-lock context))
       (with-recursive-lock-held ((mission-context-lock context))
-        (mission--admit context :inference-p nil)
+        (mission/admit context :inference-p nil)
         (let ((goal (mission-context-goal context)))
           (when (or (>= (length (getf goal :reviews)) 16)
                     (find id (getf goal :reviews) :key (lambda (policy) (getf policy :id)) :test #'equal))
-            (mission--reject ':invalid "Review IDs must be unique; at most sixteen policies are allowed."))
+            (mission/reject ':invalid "Review IDs must be unique; at most sixteen policies are allowed."))
           (let ((policy (list :id id :phase phase :inputs (copy-list inputs)
                               :context background :models (copy-list (getf specification :models))
                               :turn-limit turns :token-limit tokens :run-limit runs
@@ -73,19 +73,19 @@ across changed snapshots and is not reset by retries or restarts."
             (unless (member :reviews goal)
               (nconc goal (list :reviews nil)))
             (setf (getf goal :reviews) (append (getf goal :reviews) (list policy)))
-            (mission--evidence context ':review-configured id)
-            (mission--record context)
+            (mission/evidence context ':review-configured id)
+            (mission/record context)
             (copy-tree policy)))))))
 
-(-> mission-review--policy (mission-context string) list)
-(defun mission-review--policy (context id)
+(-> mission-review/policy (mission-context string) list)
+(defun mission-review/policy (context id)
   "Find one attached review policy by ID."
   (or (find id (getf (mission-context-goal context) :reviews)
             :key (lambda (policy) (getf policy :id)) :test #'equal)
-      (mission--reject ':missing "Unknown review checkpoint ID.")))
+      (mission/reject ':missing "Unknown review checkpoint ID.")))
 
-(-> mission-review--snapshot (list tool-context) (values list string))
-(defun mission-review--snapshot (policy context)
+(-> mission-review/snapshot (list tool-context) (values list string))
+(defun mission-review/snapshot (policy context)
   "Read bounded independent context with stable digests of declared inputs."
   (let ((fingerprint nil) (characters 0))
     (let ((background
@@ -93,27 +93,27 @@ across changed snapshots and is not reset by retries or restarts."
               (write-string (getf policy :context) stream)
               (dolist (input (getf policy :inputs))
                 (let* ((path   (workspace-tool-path context input))
-                       (before (mission--file-digest path)))
+                       (before (mission/file-digest path)))
                   (format stream "~2%Input ~A:~%" input)
                   (if (probe-file path)
                       (with-open-file (file path :external-format ':utf-8)
                         (loop for character = (read-char file nil nil)
                               while character
                               do (when (> (incf characters) 32768)
-                                   (mission--reject ':review-context "Reviewer inputs exceed the context bound."))
+                                   (mission/reject ':review-context "Reviewer inputs exceed the context bound."))
                                  (write-char character stream)))
                       (write-string "[missing]" stream))
-                  (unless (equal before (mission--file-digest path))
-                    (mission--reject ':review-context "Reviewer input changed while reading its snapshot."))
+                  (unless (equal before (mission/file-digest path))
+                    (mission/reject ':review-context "Reviewer input changed while reading its snapshot."))
                   (push (list input before) fingerprint))))))
       (values (nreverse fingerprint) background))))
 
-(-> mission-review--run-task (mission-context list &key (:run list) (:background string) (:tool-context tool-context)) list)
-(defun mission-review--run-task (context policy &key run background tool-context)
+(-> mission-review/run-task (mission-context list &key (:run list) (:background string) (:tool-context tool-context)) list)
+(defun mission-review/run-task (context policy &key run background tool-context)
   "Run one independent reviewer under the mission deadline and authorization."
   (let ((parent (tool-context-agent tool-context)))
     (unless (typep parent 'agent)
-      (mission--reject ':review-authority "Mission review requires an executing agent."))
+      (mission/reject ':review-authority "Mission review requires an executing agent."))
     (let* ((parent-configuration (agent-configuration parent))
            (model                (or (find-if (partial #'provider-registry-for-model *provider-registry*)
                                               (getf policy :models))
@@ -136,9 +136,9 @@ across changed snapshots and is not reset by retries or restarts."
       (mission-review-bind-checkpoint (list :policy policy :run run) conversation)
       (with-recursive-lock-held ((mission-context-lock context))
         (setf (getf run :job-id) (conversation-identifier conversation))
-        (mission--record context))
+        (mission/record context))
       (let* ((prompt   (format nil "Review only the supplied independent context. Identify concrete findings with stable unique IDs, severity, confidence and evidence. Findings are advice. Do not claim harness acceptance. Return a concise plain-text review with findings and summary.~2%~A" background))
-             (result   (mission--supervise context "Mission review"
+             (result   (mission/supervise context "Mission review"
                           (lambda ()
                             (agent-run-user-turn reviewer prompt :observer observer :automatic-p t))))
              (text     (provider-result-assistant-text result))
@@ -146,20 +146,20 @@ across changed snapshots and is not reset by retries or restarts."
         (list :status (if (agent-turn-complete-p reviewer result) ':success ':failed)
               :output (if (non-empty-string-p text) text streamed))))))
 
-(-> mission-review--findings (list) list)
-(defun mission-review--findings (result)
+(-> mission-review/findings (list) list)
+(defun mission-review/findings (result)
   "Convert an ordinary child result into one useful advisory finding."
   (when (member (getf result :status) '(:aborted :cancelled))
-    (mission--reject ':review-cancelled "Reviewer was cancelled before completing."))
+    (mission/reject ':review-cancelled "Reviewer was cancelled before completing."))
   (unless (eq (getf result :status) ':success)
-    (mission--reject ':review-failed "Reviewer did not complete successfully."))
+    (mission/reject ':review-failed "Reviewer did not complete successfully."))
   (let ((output (or (getf result :output) "")))
     (unless (non-empty-string-p output)
-      (mission--reject ':review-failed "Reviewer returned no findings."))
+      (mission/reject ':review-failed "Reviewer returned no findings."))
     (list (list :id         "review-summary"
                 :severity   "info"
                 :confidence "medium"
-                :summary    (mission--bounded-text output)
+                :summary    (mission/bounded-text output)
                 :evidence   nil
                 :decision ':pending :reason nil :decisions nil :decided-at nil))))
 
@@ -171,16 +171,16 @@ across changed snapshots and is not reset by retries or restarts."
   "Run checkpoint ID once per input snapshot; reuse existing runs.
 Before acceptance, every finding must be explicitly resolved or rejected by the
 primary agent or local user."
-  (let* ((context  (mission-review--context application))
+  (let* ((context  (mission-review/context application))
          (boundary (or tool-context (application-tool-context application)))
-         (policy   (mission-review--policy context id)))
+         (policy   (mission-review/policy context id)))
     (unless (eq (tool-context-agent boundary) (application-agent application))
-      (mission--reject ':review-authority "Only the primary agent may trigger a checkpoint."))
-    (multiple-value-bind (fingerprint background) (mission-review--snapshot policy boundary)
+      (mission/reject ':review-authority "Only the primary agent may trigger a checkpoint."))
+    (multiple-value-bind (fingerprint background) (mission-review/snapshot policy boundary)
       (let ((run nil))
         (with-recursive-lock-held ((mission-context-request-lock context))
           (with-recursive-lock-held ((mission-context-lock context))
-            (mission--admit context :inference-p nil)
+            (mission/admit context :inference-p nil)
             (when-let ((existing (find fingerprint (getf policy :runs)
                                        :key (lambda (entry) (getf entry :fingerprint)) :test #'equal)))
               (setf (getf policy :current-fingerprint) fingerprint)
@@ -188,28 +188,28 @@ primary agent or local user."
                          (not (with-lock-held (*mission-review-lock*)
                                 (gethash existing *mission-review-live-runs*))))
                 (setf (getf existing :status) ':interrupted))
-              (mission--record context)
+              (mission/record context)
               (return-from application-mission-review-trigger (copy-tree existing)))
             (when (>= (length (getf policy :runs)) (getf policy :run-limit))
-              (mission--reject ':review-budget "Reviewer checkpoint run allowance exhausted."))
+              (mission/reject ':review-budget "Reviewer checkpoint run allowance exhausted."))
             (setf run (list :fingerprint fingerprint :status ':running :created-at (get-universal-time)
                             :findings nil :job-id nil :error nil :summary nil)
                   (getf policy :runs) (append (getf policy :runs) (list run))
                   (getf policy :current-fingerprint) fingerprint)
             (with-lock-held (*mission-review-lock*)
               (setf (gethash run *mission-review-live-runs*) t))
-            (mission--record context)))
+            (mission/record context)))
         ;; Do not hold the request lock or state lock while waiting for the worker.
         (unwind-protect
              (handler-case
-               (let* ((result   (mission-review--run-task context policy
+               (let* ((result   (mission-review/run-task context policy
                                                         :run run :background background :tool-context boundary))
-                      (findings (mission-review--findings result)))
+                      (findings (mission-review/findings result)))
                  (with-recursive-lock-held ((mission-context-lock context))
                    (setf (getf run :findings) findings
                          (getf run :status) ':completed
                           (getf run :summary) (getf (first findings) :summary))
-                   (mission--evidence context ':review (list id findings))))
+                   (mission/evidence context ':review (list id findings))))
                (error (condition)
                  (with-recursive-lock-held ((mission-context-lock context))
                    (setf (getf run :status)
@@ -217,13 +217,13 @@ primary agent or local user."
                                  (and (typep condition 'mission-error)
                                       (member (mission-error-reason condition) '(:review-cancelled :cancelled :aborted))))
                              ':cancelled ':failed)
-                         (getf run :error) (mission--bounded-text (princ-to-string condition)))
-                   (mission--evidence context ':review-failed (list id condition)))))
+                         (getf run :error) (mission/bounded-text (princ-to-string condition)))
+                   (mission/evidence context ':review-failed (list id condition)))))
           (with-recursive-lock-held ((mission-context-lock context))
             (with-lock-held (*mission-review-lock*)
               (remhash run *mission-review-live-runs*))
             (when (eq (getf run :status) ':running) (setf (getf run :status) ':cancelled))
-            (mission--record context)))
+            (mission/record context)))
         (copy-tree run)))))
 
 (-> application-mission-review-decide (application string string &key (:decision keyword) (:reason string) (:agent t)) list)
@@ -231,29 +231,29 @@ primary agent or local user."
   "Record a resolve or reject decision from the primary agent or local user for a
 finding in the checkpoint's current run."
   (unless (or (null agent) (eq agent (application-agent application)))
-    (mission--reject ':review-authority "Review decisions require the primary agent or local user and an explicit resolve/reject reason."))
+    (mission/reject ':review-authority "Review decisions require the primary agent or local user and an explicit resolve/reject reason."))
   (unless (and (member decision '(:resolve :reject)) (non-empty-string-p reason))
-    (mission--reject ':invalid "Review decisions require an explicit resolve/reject reason."))
-  (let* ((context (mission-review--context application))
-         (policy  (mission-review--policy context checkpoint-id)))
+    (mission/reject ':invalid "Review decisions require an explicit resolve/reject reason."))
+  (let* ((context (mission-review/context application))
+         (policy  (mission-review/policy context checkpoint-id)))
     (with-recursive-lock-held ((mission-context-lock context))
       (let* ((run     (find (getf policy :current-fingerprint) (getf policy :runs)
                             :key (lambda (entry) (getf entry :fingerprint)) :test #'equal))
              (finding (find finding-id (getf run :findings)
                             :key (lambda (entry) (getf entry :id)) :test #'equal)))
         (unless (and (eq (getf run :status) ':completed) finding)
-          (mission--reject ':missing "No completed review finding has this ID."))
+          (mission/reject ':missing "No completed review finding has this ID."))
         (when (>= (length (getf finding :decisions)) 64)
-          (mission--reject ':review-budget "Finding decision history is full."))
+          (mission/reject ':review-budget "Finding decision history is full."))
         (setf (getf finding :decisions)
               (append (getf finding :decisions)
-                      (list (list :decision decision :reason (mission--bounded-text reason)
+                      (list (list :decision decision :reason (mission/bounded-text reason)
                                   :time (get-universal-time)))))
         (setf (getf finding :decision) decision
-              (getf finding :reason) (mission--bounded-text reason)
+              (getf finding :reason) (mission/bounded-text reason)
               (getf finding :decided-at) (get-universal-time))
-        (mission--evidence context ':review-decision (list checkpoint-id finding-id decision reason))
-        (mission--record context)
+        (mission/evidence context ':review-decision (list checkpoint-id finding-id decision reason))
+        (mission/record context)
         (copy-tree finding)))))
 
 (-> application-mission-review-checkpoint (application keyword) boolean)
@@ -262,7 +262,7 @@ finding in the checkpoint's current run."
 and every finding has been resolved or rejected.
 Pending findings and failed, interrupted or cancelled reviews block acceptance
 but do not count as failed harness checks. No configured reviews means no model call."
-  (let ((context (mission-review--context application)))
+  (let ((context (mission-review/context application)))
     (dolist (policy (getf (mission-context-goal context) :reviews)
                     (application-mission-review-current-p application phase))
       (when (eq (getf policy :phase) phase)
@@ -270,8 +270,8 @@ but do not count as failed harness checks. No configured reviews means no model 
           (unless (and (eq (getf run :status) ':completed)
                        (every (lambda (finding) (member (getf finding :decision) '(:resolve :reject)))
                               (getf run :findings)))
-            (mission--evidence context ':review-pending (list (getf policy :id) (getf run :status)))
-            (mission--record context)
+            (mission/evidence context ':review-pending (list (getf policy :id) (getf run :status)))
+            (mission/record context)
             (return nil)))))))
 
 (-> application-mission-review-current-p (application keyword) boolean)
@@ -280,7 +280,7 @@ but do not count as failed harness checks. No configured reviews means no model 
 No model call is made. Final acceptance holds the request lock from this check
 through its transition. Policy admission and fingerprint selection take the
 request lock before the state lock."
-  (let* ((context  (mission-review--context application))
+  (let* ((context  (mission-review/context application))
          (boundary (application-tool-context application)))
     (with-recursive-lock-held ((mission-context-request-lock context))
       (with-recursive-lock-held ((mission-context-lock context))
@@ -289,7 +289,7 @@ request lock before the state lock."
            (or (not (eq (getf policy :phase) phase))
                (let* ((fingerprint
                         (loop for input in (getf policy :inputs)
-                              collect (list input (mission--file-digest
+                              collect (list input (mission/file-digest
                                                    (workspace-tool-path boundary input)))))
                       (run (find fingerprint (getf policy :runs)
                                  :key  (lambda (entry) (getf entry :fingerprint))

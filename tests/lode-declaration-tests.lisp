@@ -2,28 +2,28 @@
 
 ;;;; -- Lode Declaration Tests --
 
-(-> lode-declaration-tests--call-with-empty-registry (function) t)
-(defun lode-declaration-tests--call-with-empty-registry (function)
+(-> lode-declaration-tests/call-with-empty-registry (function) t)
+(defun lode-declaration-tests/call-with-empty-registry (function)
   "Call FUNCTION with an empty declaration registry, restoring it on exit."
-  (let ((snapshot (lode--registry-snapshot)))
+  (let ((snapshot (lode/registry-snapshot)))
     (unwind-protect
          (progn
-           (lode--registry-restore nil)
+           (lode/registry-restore nil)
            (funcall function))
-      (lode--registry-restore snapshot))))
+      (lode/registry-restore snapshot))))
 
-(-> lode-declaration-tests--call-with-context (pathname function) t)
-(defun lode-declaration-tests--call-with-context (pathname function)
+(-> lode-declaration-tests/call-with-context (pathname function) t)
+(defun lode-declaration-tests/call-with-context (pathname function)
   "Call FUNCTION as one user initialization load from PATHNAME."
   (let ((*user-init-loading-p*           t)
         (*user-init-pathname*            pathname)
         (*extension-registration-source* ':user))
     (funcall function)))
 
-(-> lode-declaration-tests--signals-p
+(-> lode-declaration-tests/signals-p
     (function keyword (option string))
     boolean)
-(defun lode-declaration-tests--signals-p (thunk field system)
+(defun lode-declaration-tests/signals-p (thunk field system)
   "Return true when THUNK signals a declaration error at FIELD for SYSTEM."
   (handler-case
       (progn (funcall thunk) nil)
@@ -81,9 +81,9 @@
 (-> test-lode-declarations () null)
 (defun test-lode-declarations ()
   "Test valid declarations, retained hooks, and detached source specifications."
-  (lode-declaration-tests--call-with-empty-registry
+  (lode-declaration-tests/call-with-empty-registry
    (lambda ()
-     (lode-declaration-tests--call-with-context
+     (lode-declaration-tests/call-with-context
       #P"/tmp/opencode/init.lisp"
       (lambda ()
         (let* ((source (list :git  "github.com/example/autolith-planning"
@@ -132,14 +132,14 @@
 (-> test-lode-declaration-validation () null)
 (defun test-lode-declaration-validation ()
   "Test declaration field validation and structured failures."
-  (lode-declaration-tests--call-with-empty-registry
+  (lode-declaration-tests/call-with-empty-registry
    (lambda ()
-     (lode-declaration-tests--call-with-context
+     (lode-declaration-tests/call-with-context
       #P"/tmp/opencode/init.lisp"
       (lambda ()
         (dolist (system (list nil "" 42))
           (test-assert
-           (lode-declaration-tests--signals-p
+           (lode-declaration-tests/signals-p
             (lambda ()
               (declare-lode :system system :source '(:file "/absolute/path")))
             ':system
@@ -158,9 +158,9 @@
                   (equal (lode-declaration-error-pathname condition)
                          #P"/tmp/opencode/init.lisp"))))
          "a source failure names the system, field, and declaration file")
-        (dolist (config (list 42 "hook" 'lode-declaration-tests--unbound-hook))
+        (dolist (config (list 42 "hook" 'lode-declaration-tests/unbound-hook))
           (test-assert
-           (lode-declaration-tests--signals-p
+           (lode-declaration-tests/signals-p
             (lambda ()
               (declare-lode :system "invalid-config"
                             :source '(:file "/absolute/path")
@@ -175,7 +175,7 @@
 (-> test-lode-declaration-outside-initialization () null)
 (defun test-lode-declaration-outside-initialization ()
   "Test that declarations are rejected outside executable initialization."
-  (lode-declaration-tests--call-with-empty-registry
+  (lode-declaration-tests/call-with-empty-registry
    (lambda ()
      (let ((*user-init-loading-p* nil)
            (*user-init-pathname*  nil))
@@ -194,9 +194,9 @@
 (-> test-lode-declaration-duplicates () null)
 (defun test-lode-declaration-duplicates ()
   "Test that repeated declarations remain separate records."
-  (lode-declaration-tests--call-with-empty-registry
+  (lode-declaration-tests/call-with-empty-registry
    (lambda ()
-     (lode-declaration-tests--call-with-context
+     (lode-declaration-tests/call-with-context
       #P"/tmp/opencode/init.lisp"
       (lambda ()
         (declare-lode :system "repeated"
@@ -218,7 +218,7 @@
 (-> test-lode-declaration-reload-removal () null)
 (defun test-lode-declaration-reload-removal ()
   "Test that a declaration disappears when its initialization file is deleted."
-  (lode-declaration-tests--call-with-empty-registry
+  (lode-declaration-tests/call-with-empty-registry
    (lambda ()
      (with-test-configuration (configuration)
        (configuration-ensure-directories configuration)
@@ -242,7 +242,7 @@
 (-> test-lode-declaration-reload-rollback () null)
 (defun test-lode-declaration-reload-rollback ()
   "Test exact declaration and hook rollback after a failed reload."
-  (lode-declaration-tests--call-with-empty-registry
+  (lode-declaration-tests/call-with-empty-registry
    (lambda ()
      (with-test-configuration (configuration)
        (configuration-ensure-directories configuration)
@@ -281,9 +281,9 @@
 (-> test-lode-declaration-lifecycle-participant () null)
 (defun test-lode-declaration-lifecycle-participant ()
   "Test that the declaration participant resolves its current definitions."
-  (lode-declaration-tests--call-with-empty-registry
+  (lode-declaration-tests/call-with-empty-registry
    (lambda ()
-     (lode-declaration-tests--call-with-context
+     (lode-declaration-tests/call-with-context
       #P"/tmp/opencode/init.lisp"
       (lambda ()
         (let* ((declaration
@@ -294,9 +294,9 @@
                             (member declaration (registry-snapshot registry)
                                     :test #'eq))
                           *extension-registry-lifecycles*))
-               (names     '(lode--registry-snapshot
-                            lode--registry-restore
-                            lode--remove-registration-source))
+               (names     '(lode/registry-snapshot
+                            lode/registry-restore
+                            lode/remove-registration-source))
                (originals (mapcar #'symbol-function names))
                (events    nil))
           (test-assert participant

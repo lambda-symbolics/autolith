@@ -63,12 +63,12 @@ to a readable context object rather than truncated.")
            (error 'tool-error
                   :message "Conversation resource query must contain at least one term."))
          (tool-success
-          (conversation-resource--render-search
+          (conversation-resource/render-search
            resource terms
            (or maximum *conversation-resource-default-results*)))))
       (t
        (tool-success
-        (conversation-resource--render-window
+        (conversation-resource/render-window
          resource
          :start-sequence start-sequence
          :record-count   (or record-count
@@ -92,21 +92,21 @@ and signal a TOOL-ERROR naming TOOL-NAME rather than return partial history."
              (when (> bytes maximum-bytes)
                (error 'tool-error
                       :message (format nil "Conversation ~A exceeds the ~:D-byte whole-history limit for ~A. Read it in windows with resource.read instead."
-                                       (conversation-resource--label resource)
+                                       (conversation-resource/label resource)
                                        maximum-bytes
                                        tool-name)))
              (write-string text stream)))
       (with-output-to-string (stream)
         (write-part (format nil "Conversation ~A, complete history. ~A~%"
-                            (conversation-resource--label resource)
-                            (conversation-resource--compaction-note conversation))
+                            (conversation-resource/label resource)
+                            (conversation-resource/compaction-note conversation))
                     stream)
         (loop
           (multiple-value-bind (records more-p)
               (conversation-records-from conversation start
                                          *conversation-resource-maximum-record-count*)
             (dolist (record records)
-              (write-part (conversation-resource--render-record record nil) stream))
+              (write-part (conversation-resource/render-record record nil) stream))
             (unless (and more-p records)
               (return))
             (setf start (1+ (getf (rest (lastcar records)) :seq)))))))))
@@ -114,14 +114,14 @@ and signal a TOOL-ERROR naming TOOL-NAME rather than return partial history."
 
 ;;;; -- Read Arguments and Rendering --
 
-(-> conversation-resource--label (conversation-resource) string)
-(defun conversation-resource--label (resource)
+(-> conversation-resource/label (conversation-resource) string)
+(defun conversation-resource/label (resource)
   "Return the displayed identifier of RESOURCE's conversation."
   (conversation-identifier-display
    (conversation-identifier (conversation-resource-conversation resource))))
 
-(-> conversation-resource--record-heading (list) string)
-(defun conversation-resource--record-heading (record)
+(-> conversation-resource/record-heading (list) string)
+(defun conversation-resource/record-heading (record)
   "Return the bracketed sequence, time, and kind heading of projected RECORD."
   (let ((time (getf (rest record) :time)))
     (format nil "[sequence ~A | ~A | ~A]"
@@ -130,8 +130,8 @@ and signal a TOOL-ERROR naming TOOL-NAME rather than return partial history."
              (and (typep time '(integer 0)) time))
             (conversation-replay-record-kind record))))
 
-(-> conversation-resource--render-record (list (option (integer 1))) string)
-(defun conversation-resource--render-record (record maximum)
+(-> conversation-resource/render-record (list (option (integer 1))) string)
+(defun conversation-resource/render-record (record maximum)
   "Return projected RECORD's heading and body, bounded to MAXIMUM body characters.
 
 A NIL MAXIMUM shows the complete body."
@@ -139,7 +139,7 @@ A NIL MAXIMUM shows the complete body."
                         (conversation-replay-write-record-body record stream)))
          (truncated-p (and maximum (> (length body) maximum))))
     (format nil "~A~%~A~:[~;[record truncated after ~D of ~D characters; read it alone with start-sequence and record-count 1]~%~]"
-            (conversation-resource--record-heading record)
+            (conversation-resource/record-heading record)
             (if truncated-p
                 (format nil "~A~%" (subseq body 0 maximum))
                 body)
@@ -147,8 +147,8 @@ A NIL MAXIMUM shows the complete body."
             maximum
             (length body))))
 
-(-> conversation-resource--compaction-note (conversation) string)
-(defun conversation-resource--compaction-note (conversation)
+(-> conversation-resource/compaction-note (conversation) string)
+(defun conversation-resource/compaction-note (conversation)
   "Return CONVERSATION's compaction count and most recent compaction sequences."
   (let* ((sequences (conversation-compaction-sequences conversation))
          (latest    (reverse
@@ -159,8 +159,8 @@ A NIL MAXIMUM shows the complete body."
                 (length sequences) (length latest) latest)
         "Never compacted.")))
 
-(-> conversation-resource--fitting-count (list) (integer 0))
-(defun conversation-resource--fitting-count (texts)
+(-> conversation-resource/fitting-count (list) (integer 0))
+(defun conversation-resource/fitting-count (texts)
   "Return how many leading TEXTS fit the read character limit, at least one."
   (loop with total = 0
         for text in texts
@@ -171,11 +171,11 @@ A NIL MAXIMUM shows the complete body."
              (return count))
         finally (return (length texts))))
 
-(-> conversation-resource--render-window
+(-> conversation-resource/render-window
     (conversation-resource
      &key (:start-sequence (option (integer 1))) (:record-count (integer 1)))
     string)
-(defun conversation-resource--render-window
+(defun conversation-resource/render-window
     (resource &key start-sequence record-count)
   "Return RECORD-COUNT records of RESOURCE from START-SEQUENCE, or its newest.
 
@@ -192,10 +192,10 @@ its end."
     (let* ((record-limit (and (rest records)
                               *conversation-resource-record-characters*))
            (texts        (mapcar (lambda (record)
-                                   (conversation-resource--render-record
+                                   (conversation-resource/render-record
                                     record record-limit))
                                  records))
-           (shown-count  (conversation-resource--fitting-count
+           (shown-count  (conversation-resource/fitting-count
                           (if start-sequence texts (reverse texts))))
            (omitted-p    (< shown-count (length records)))
            (shown        (if start-sequence
@@ -208,17 +208,17 @@ its end."
       (with-output-to-string (stream)
         (if (null records)
             (format stream "Conversation ~A has no records~@[ from sequence ~D~]. ~A~%"
-                    (conversation-resource--label resource)
+                    (conversation-resource/label resource)
                     start-sequence
-                    (conversation-resource--compaction-note conversation))
+                    (conversation-resource/compaction-note conversation))
             (progn
               (format stream "Conversation ~A, ~:[newest ~;~]record~P ~A-~A. ~A~%"
-                      (conversation-resource--label resource)
+                      (conversation-resource/label resource)
                       start-sequence
                       shown-count
                       (getf (rest (first shown)) :seq)
                       newest
-                      (conversation-resource--compaction-note conversation))
+                      (conversation-resource/compaction-note conversation))
               (when (and omitted-p (not start-sequence))
                 (format stream "[earlier records omitted at the character limit]~%"))
               (dolist (text shown-texts)
@@ -227,8 +227,8 @@ its end."
                 (format stream "[more records follow; continue with start-sequence ~D]~%"
                         (1+ newest)))))))))
 
-(-> conversation-resource--excerpt (string list) string)
-(defun conversation-resource--excerpt (text terms)
+(-> conversation-resource/excerpt (string list) string)
+(defun conversation-resource/excerpt (text terms)
   "Return TEXT around its first occurrence of TERMS' first term, on one line."
   (let* ((position (or (conversation-search-text-position text (first terms)) 0))
          (radius   *conversation-resource-excerpt-characters*)
@@ -248,10 +248,10 @@ its end."
     (format nil "~:[~;...~]~A~:[~;...~]"
             (plusp start) (string-trim " " excerpt) (< end (length text)))))
 
-(-> conversation-resource--render-search
+(-> conversation-resource/render-search
     (conversation-resource list (integer 1))
     string)
-(defun conversation-resource--render-search (resource terms maximum)
+(defun conversation-resource/render-search (resource terms maximum)
   "Return the newest MAXIMUM records of RESOURCE matching every term in TERMS."
   (let ((matches (conversation-search (conversation-resource-conversation resource)
                                       terms
@@ -259,24 +259,24 @@ its end."
     (with-output-to-string (stream)
       (if (null matches)
           (format stream "No records of conversation ~A contain ~{~S~^ and ~}.~%"
-                  (conversation-resource--label resource) terms)
+                  (conversation-resource/label resource) terms)
           (progn
             (format stream "~D record~:P of conversation ~A contain~:[s~;~] ~{~S~^ and ~}, newest first~:[~;, limited to ~D~]. Read start-sequence with a match's sequence to see its context.~%"
                     (length matches)
-                    (conversation-resource--label resource)
+                    (conversation-resource/label resource)
                     (/= (length matches) 1)
                     terms
                     (= (length matches) maximum)
                     maximum)
             (let* ((lines (mapcar (lambda (match)
                                     (format nil "~A ~A~%"
-                                            (conversation-resource--record-heading
+                                            (conversation-resource/record-heading
                                              (conversation-search-match-record match))
-                                            (conversation-resource--excerpt
+                                            (conversation-resource/excerpt
                                              (conversation-search-match-text match)
                                              terms)))
                                   matches))
-                   (shown (conversation-resource--fitting-count lines)))
+                   (shown (conversation-resource/fitting-count lines)))
               (dolist (line (subseq lines 0 shown))
                 (write-string line stream))
               (when (< shown (length lines))

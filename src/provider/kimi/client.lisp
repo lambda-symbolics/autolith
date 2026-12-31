@@ -35,7 +35,7 @@
 (defmethod provider-device-authentication-client ((provider kimi-code-provider))
   "Return a device client for the credential region of PROVIDER."
   (make-instance 'kimi-code-device-authentication-client
-                 :issuer (kimi-code--oauth-host-for-region
+                 :issuer (kimi-code/oauth-host-for-region
                           (kimi-code-credential-manager-region (provider-credential-manager provider)))))
 
 (defmethod provider-authenticate ((provider kimi-code-provider) &key stream open-browser-p)
@@ -50,8 +50,8 @@
 
 ;;;; -- Model Discovery --
 
-(-> kimi-code--fetch-models (configuration) list)
-(defun kimi-code--fetch-models (configuration)
+(-> kimi-code/fetch-models (configuration) list)
+(defun kimi-code/fetch-models (configuration)
   "Discover Kimi Code models with the region and credentials of CONFIGURATION."
   (let ((manager (kimi-code-credential-manager-create configuration)))
     (call-with-credentials
@@ -76,13 +76,13 @@
                       :message "The Kimi Code models endpoint could not be reached."))
              (dexador.error:http-request-unauthorized (condition)
                (provider--error-body-text (response-body condition))
-               (openai-compatible--signal-model-discovery-status
+               (openai-compatible/signal-model-discovery-status
                 "Kimi Code" manager 401))
              (http-request-failed (condition)
                (provider--error-body-text (response-body condition))
                (let ((status (response-status condition)))
                  (if (integerp status)
-                     (openai-compatible--signal-model-discovery-status
+                     (openai-compatible/signal-model-discovery-status
                       "Kimi Code" manager status)
                      (error 'configuration-error
                             :message "The Kimi Code models endpoint could not be reached."))))
@@ -92,7 +92,7 @@
          (declare (ignore response-headers))
          (unless (and (integerp status) (<= 200 status 299))
            (if (integerp status)
-               (openai-compatible--signal-model-discovery-status "Kimi Code" manager status)
+               (openai-compatible/signal-model-discovery-status "Kimi Code" manager status)
                (error 'configuration-error
                       :message "The Kimi Code models endpoint returned no HTTP status.")))
          (handler-case

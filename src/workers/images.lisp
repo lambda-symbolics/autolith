@@ -18,8 +18,8 @@ handshake before reading requests.")
   "An immutable saved SBCL worker image managed by sbcl-workers."
   'sbcl-worker-image)
 
-(-> lisp-worker--source-commit (configuration) (option string))
-(defun lisp-worker--source-commit (configuration)
+(-> lisp-worker/source-commit (configuration) (option string))
+(defun lisp-worker/source-commit (configuration)
   "Return CONFIGURATION's tracked source revision, when available."
   (handler-case
       (let* ((output
@@ -37,8 +37,8 @@ handshake before reading requests.")
     (error ()
       nil)))
 
-(-> lisp-worker--environment (configuration) sbcl-worker-environment)
-(defun lisp-worker--environment (configuration)
+(-> lisp-worker/environment (configuration) sbcl-worker-environment)
+(defun lisp-worker/environment (configuration)
   "Convert Autolith CONFIGURATION into an sbcl-workers host environment.
 
 Each pristine start recomputes its command, so a worker boots the active core
@@ -54,7 +54,7 @@ only while that core still matches the source."
    :protocol-version                 *lisp-worker-protocol-version*
    :source-root-environment-variable "AUTOLITH_SBCL_SOURCE_ROOT"
    :source-revision-function         (lambda ()
-                                       (lisp-worker--source-commit configuration))
+                                       (lisp-worker/source-commit configuration))
    :context                          configuration))
 
 (-> lisp-image-compatible-p (lisp-image) boolean)
@@ -65,7 +65,7 @@ only while that core still matches the source."
 (-> lisp-image-scan (configuration) (values list list))
 (defun lisp-image-scan (configuration)
   "Return valid saved images and (PATHNAME . REPORT) failures."
-  (sbcl-worker-image-scan (lisp-worker--environment configuration)))
+  (sbcl-worker-image-scan (lisp-worker/environment configuration)))
 
 (-> lisp-image-render-inventory (configuration) string)
 (defun lisp-image-render-inventory (configuration)

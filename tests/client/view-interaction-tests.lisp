@@ -4,11 +4,11 @@
 (defun test-channel-view-interaction-form ()
   "Test that remote approvals preempt local fact drafts and that local overlays are cleaned up."
   (with-test-configuration (configuration)
-    (let* ((application (fact-manager-model-tests--application configuration))
+    (let* ((application (fact-manager-model-tests/application configuration))
            (ui          (terminal-ui-create :terminal (make-instance 'recording-terminal :columns 80 :rows 24)))
            (answers     nil)
            (controller  (channel-view-interactions-create ui (lambda (&rest answer) (push answer answers))))
-           (manager     (fact-manager-create ui (fact-manager-tests--request application ui)))
+           (manager     (fact-manager-create ui (fact-manager-tests/request application ui)))
            (approval    '(:id "approval" :revision 1 :kind :approval :title "Confirm"
                           :content (:kind :external-tool :fields ((:name "server" :value "rig"))
                                     :choices ((:id "allow" :label "Allow")))
@@ -21,12 +21,12 @@
         (channel-view-interactions-apply controller ':interaction-opened approval))
       (channel-view-interactions-dispatch controller ':submit)
       (test-assert (and (equal '("approval" 1 :choose "allow") (first answers))
-                        (equal "Draft" (first (fact-manager--form-values manager))))
+                        (equal "Draft" (first (fact-manager/form-values manager))))
                    "the remote approval receives input above the local draft")
       (with-terminal-ui-locked (ui)
         (channel-view-interactions-reset controller nil))
       (channel-view-interactions-dispatch controller '(:insert " continued"))
-      (test-assert (equal "Draft continued" (first (fact-manager--form-values manager)))
+      (test-assert (equal "Draft continued" (first (fact-manager/form-values manager)))
                    "input resumes in the local draft after a remote snapshot")
       (let ((view     (allocate-instance (find-class 'channel-view)))
             (failed-p nil))
@@ -36,7 +36,7 @@
          (list (list 'channel-subscription-call (lambda (target method &rest fields)
                                                  (declare (ignore target))
                                                  (application-client-dispatch application method fields)))
-               (list 'channel-view--step (lambda (target)
+               (list 'channel-view/step (lambda (target)
                                           (declare (ignore target))
                                           (error 'terminal-error :message "Fixture failure" :operation ':facts :cause nil))))
          (lambda ()
@@ -59,19 +59,19 @@
               (slot-value view 'interactions) dialogs
               (slot-value view 'exit) nil)
         (test-call-with-function-replacements
-         (list (list 'channel-view--step
+         (list (list 'channel-view/step
                      (lambda (target)
                        (let ((entry (channel-view-interactions-local-picker dialogs)))
                          (pushnew (channel-view-interaction-hidden-input entry) buffers)
                          (if (zerop steps)
-                             (channel-view--pick-event target (list ':paste secret))
+                             (channel-view/pick-event target (list ':paste secret))
                              (if (eq outcome ':disconnect)
                                  (setf (channel-view-exit target) ':detached)
-                                 (channel-view--pick-event target (if (eq outcome ':escape) ':escape ':submit))))
+                                 (channel-view/pick-event target (if (eq outcome ':escape) ':escape ':submit))))
                          (incf steps)))))
          (lambda ()
            (handler-case
-               (channel-view--sign-in-key
+               (channel-view/sign-in-key
                 view '(:name "fixture" :label "Fixture")
                 (lambda (method fields)
                   (test-assert (and (eq method ':auth-set-key) (string= secret (getf fields :key)))
@@ -114,8 +114,8 @@
               (channel-view-ui view) ui
               (channel-view-interactions view) (channel-view-interactions-create ui #'error))
         (test-call-with-function-replacements
-         (list (list 'channel-view--physical-id (constantly "fixture-connection"))
-               (list 'channel-view--physical-call
+         (list (list 'channel-view/physical-id (constantly "fixture-connection"))
+               (list 'channel-view/physical-call
                      (lambda (target method &key connection-id fields)
                        (declare (ignore target connection-id fields))
                        (ecase method
@@ -136,10 +136,10 @@
                           (setf saved fields))
                          (:invoke
                           (push fields invoked)))))
-               (list 'channel-view--step
+               (list 'channel-view/step
                      (lambda (target)
                        (assert event)
-                       (channel-view--pick-event target (shiftf event nil)))))
+                       (channel-view/pick-event target (shiftf event nil)))))
          (lambda ()
            (test-assert (eq outcome (channel-view-sign-in view :provider "fixture" :onboarding-p onboarding-p))
                         "Sign-in reports its outcome after any model picker interaction.")))
@@ -259,7 +259,7 @@
       (terminal-ui-set-input
        ui
        (user-message-input-create
-        :text            (terminal-ui--image-label 1)
+        :text            (terminal-ui/image-label 1)
         :image-pathnames (list (merge-pathnames "fixture.png" (uiop:temporary-directory)))))
       (let ((count (length answers)))
         (channel-view-interactions-dispatch view ':submit)
@@ -319,7 +319,7 @@
                                        :body '((:style :brand :text "Autolith" :action (:open-url "https://autolith.rocks")))))
                        (onboarding-client-index client) 1
                        (onboarding-client-introduction client) "")
-                 (onboarding-client--show client stage)
+                 (onboarding-client/show client stage)
                  client))
 
              (receive (topic descriptor)
@@ -331,7 +331,7 @@
                "Display CLIENT with an empty answer log."
                (setf answers nil)
                (with-terminal-ui-locked (ui)
-                 (setf (channel-view-interactions-tour view) (channel-view-interaction--make :onboarding client))
+                 (setf (channel-view-interactions-tour view) (channel-view-interaction/make :onboarding client))
                  (channel-view-interactions-paint view)))
 
              (send-events (&rest events)
@@ -339,7 +339,7 @@
                (dolist (event events)
                  (unless (channel-view-interactions-dispatch view event)
                    (let ((client (channel-view-interaction-onboarding (channel-view-interactions-tour view))))
-                     (when-let ((answer (onboarding-client--event client event)))
+                     (when-let ((answer (onboarding-client/event client event)))
                        (push answer answers))
                      (channel-view-interactions-paint view))))))
       (dolist (example '((:submit :demo) (:escape :refuse) (:interrupt :cancel)
@@ -371,7 +371,7 @@
                    "The nested selection is submitted above the updated onboarding result.")
       (receive ':interaction-settled '(:id "settings" :revision 1 :status :accepted))
       (multiple-value-bind (rows row column visible-p)
-          (channel-view-interaction--frame (channel-view-interactions-tour view) 60 12)
+          (channel-view-interaction/frame (channel-view-interactions-tour view) 60 12)
         (declare (ignore rows row column))
         (test-assert visible-p "The result prompt is visible after the nested selection."))
       (channel-view-interactions-close view)
@@ -397,7 +397,7 @@
                        ':up ':home ':end ':page-down)
           (test-assert (plusp (onboarding-client-top client)) "Page Down scrolls the lesson body.")
           (send-events '(:scroll -1) '(:resize 32 7))
-          (multiple-value-bind (rows row column visible-p) (channel-view-interaction--frame entry 32 7)
+          (multiple-value-bind (rows row column visible-p) (channel-view-interaction/frame entry 32 7)
             (test-assert (and visible-p (<= (length rows) 7) (<= 0 row 6) (<= 0 column 31))
                          "The exercise cursor is visible after editing, scrolling and resizing."))
           (with-terminal-ui-locked (ui) (channel-view-interactions-reset view nil))

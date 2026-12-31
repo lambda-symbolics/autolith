@@ -5,7 +5,7 @@
 (-> test-telemetry-os-permission-failure-hooks () null)
 (defun test-telemetry-os-permission-failure-hooks ()
   "Real OS-denied reads, path resolution, edit staging and parent creation retain permission codes."
-  (test-telemetry--call
+  (test-telemetry/call
    (lambda (configuration)
      (with-permission-denials ("telemetry OS permission refusals")
        (let* ((workspace (merge-pathnames "workspace/" (test-configuration-root configuration)))
@@ -43,7 +43,7 @@
                   (test-fixture-set-file-mode *platform* directory 0)
                   (test-fixture-set-file-mode *platform* read-only #o555)
                   (multiple-value-bind (spans outputs body)
-                      (test-telemetry-hooks--tool-attempts
+                      (test-telemetry-hooks/tool-attempts
                        configuration
                        (append
                         (loop for uri in '("workspace:unreadable.txt" "workspace:unreadable/" "workspace:unreadable/child.txt")
@@ -66,9 +66,9 @@
                     (test-assert (= (length spans) 5) "Read, resolution, staging and parent-directory OS refusals are exported.")
                     (dolist (span spans)
                       (test-assert
-                       (and (equal (test-telemetry--attribute span "autolith.tool.outcome") "error")
-                            (equal (test-telemetry--attribute span "autolith.tool.error_code") "os-permission-denied")
-                            (equal (test-telemetry--attribute span "error.type") "permission"))
+                       (and (equal (test-telemetry/attribute span "autolith.tool.outcome") "error")
+                            (equal (test-telemetry/attribute span "autolith.tool.error_code") "os-permission-denied")
+                            (equal (test-telemetry/attribute span "error.type") "permission"))
                        "EACCES is an OS failure, not a policy denial."))
                     (test-assert (and (= (length outputs) 5)
                                       (every (lambda (output) (search "failed:" output)) outputs))
@@ -77,7 +77,7 @@
              (test-fixture-set-file-mode *platform* file #o600)
              (test-fixture-set-file-mode *platform* directory #o700)
              (test-fixture-set-file-mode *platform* read-only #o700)))
-         (test-assert (equal "original" (workspace-file--read-content editable))
+         (test-assert (equal "original" (workspace-file/read-content editable))
                       "A refused staging write preserves the readable original file.")
          (test-assert (not (probe-file (merge-pathnames "new/" read-only)))
                       "Refused parent creation leaves no directory or staged file.")))))

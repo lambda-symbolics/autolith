@@ -30,7 +30,7 @@
                               :direction ':output :if-exists ':supersede)
         (write-string "(" stream))
       (test-call-with-function-replacements
-       (list (list 'conversation--map-storage-records
+       (list (list 'conversation/map-storage-records
                    (lambda (&rest arguments)
                      (declare (ignore arguments))
                      (error "Input history must not scan retired segments."))))
@@ -53,7 +53,7 @@
     (let* ((conversation   (conversation-create configuration))
            (identity       (conversation-pathname conversation))
            (sidecar        (conversation-input-history-pathname identity))
-           (original-map   (symbol-function 'conversation--map-storage-records))
+           (original-map   (symbol-function 'conversation/map-storage-records))
            (original-write (symbol-function 'log-write-streaming))
            (scans          0)
            (publications   0))
@@ -63,7 +63,7 @@
       (delete-file sidecar)
       (test-call-with-function-replacements
        (list
-        (list 'conversation--map-storage-records
+        (list 'conversation/map-storage-records
               (lambda (&rest arguments)
                 (incf scans)
                 (apply original-map arguments)))
@@ -278,7 +278,7 @@
              ':interrupted)
          "a nonlocal exit interrupts sidecar publication after its durable write")
         (test-call-with-function-replacements
-         (list (list 'conversation--map-storage-records
+         (list (list 'conversation/map-storage-records
                      (lambda (&rest arguments)
                        (declare (ignore arguments))
                        (error "Interrupted history must repair without rebuilding."))))
@@ -336,7 +336,7 @@
                                                    (funcall function record)))
                                          pathname :with-positions-p t options)
                                   (apply map function pathname options))))
-                     (list 'conversation--map-storage-records
+                     (list 'conversation/map-storage-records
                            (lambda (&rest arguments)
                              (declare (ignore arguments))
                              (error "Indexed pages must not traverse archives."))))
@@ -353,7 +353,7 @@
           (delete-file sidecar)
           (let ((loaded (conversation-load identity)))
             (test-call-with-function-replacements
-             (list (list 'conversation--map-storage-records
+             (list (list 'conversation/map-storage-records
                          (lambda (&rest arguments)
                            (declare (ignore arguments))
                            (error "Readiness must defer archival recovery."))))
@@ -383,7 +383,7 @@
   "Accept input while archival repair is paused and retry stale publication."
   (with-test-configuration (configuration)
     (let* ((conversation (conversation-create configuration))
-           (map          (symbol-function 'conversation--map-storage-records))
+           (map          (symbol-function 'conversation/map-storage-records))
            (entered      (sb-thread:make-semaphore))
            (release      (sb-thread:make-semaphore))
            (appended     (sb-thread:make-semaphore))
@@ -396,7 +396,7 @@
       (delete-file (conversation-input-history-pathname (conversation-pathname conversation)))
       (conversation-input-history-page conversation :limit 3)
       (test-call-with-function-replacements
-       (list (list 'conversation--map-storage-records
+       (list (list 'conversation/map-storage-records
                    (lambda (pathname function &rest options)
                      (apply map pathname
                             (lambda (record)

@@ -2,8 +2,8 @@
 
 ;;;; -- Nous Authentication Test Support --
 
-(-> nous-test--base64url (string) string)
-(defun nous-test--base64url (source)
+(-> nous-test/base64url (string) string)
+(defun nous-test/base64url (source)
   "Return SOURCE encoded as unpadded RFC 4648 Base64url text."
   (string-right-trim
    '(#\=)
@@ -13,10 +13,10 @@
                            #\+
                            (cl-base64:string-to-base64-string source)))))
 
-(-> nous-test--jwt
+(-> nous-test/jwt
     (&key (:subject string) (:scope t) (:expiration (option integer)))
     string)
-(defun nous-test--jwt
+(defun nous-test/jwt
     (&key (subject "nous-user-1")
           (scope *nous-oauth-scope*)
           expiration)
@@ -25,10 +25,10 @@
     (when expiration
       (setf (gethash "exp" payload) expiration))
     (format nil "~A.~A.signature"
-            (nous-test--base64url "{\"alg\":\"none\"}")
-            (nous-test--base64url (json-encode payload)))))
+            (nous-test/base64url "{\"alg\":\"none\"}")
+            (nous-test/base64url (json-encode payload)))))
 
-(-> nous-authentication-test--credentials
+(-> nous-authentication-test/credentials
     (pathname &key
               (:subject string)
               (:scope t)
@@ -36,7 +36,7 @@
               (:refresh-token string)
               (:account-id (option string)))
     oauth-credentials)
-(defun nous-authentication-test--credentials
+(defun nous-authentication-test/credentials
     (pathname &key
                 (subject "nous-user-1")
                 (scope *nous-oauth-scope*)
@@ -47,23 +47,23 @@
   (make-instance
    'oauth-credentials
    :access-token  (or access-token
-                      (nous-test--jwt :subject subject :scope scope))
+                      (nous-test/jwt :subject subject :scope scope))
    :refresh-token refresh-token
    :id-token      nil
    :account-id    (or account-id subject)
    :expires-at    nil
    :source-path   pathname))
 
-(-> nous-authentication-test--header-value (string list) (option string))
-(defun nous-authentication-test--header-value (name headers)
+(-> nous-authentication-test/header-value (string list) (option string))
+(defun nous-authentication-test/header-value (name headers)
   "Return NAME's case-insensitive value from HEADERS."
   (rest (assoc name headers :test #'string-equal)))
 
 
 ;;;; -- Nous Authentication Tests --
 
-(-> nous-authentication-test--manager-loading () null)
-(defun nous-authentication-test--manager-loading ()
+(-> nous-authentication-test/manager-loading () null)
+(defun nous-authentication-test/manager-loading ()
   "Test the dedicated Nous store, scope validation, and account continuity."
   (let* ((configuration (test-configuration))
          (root          (test-configuration-root configuration))
@@ -83,7 +83,7 @@
             "an empty Nous store points at browser authentication")
            (credential-source-save
             source
-            (nous-authentication-test--credentials
+            (nous-authentication-test/credentials
              pathname
              :refresh-token "nous-refresh-secret"))
            (let ((loaded (credential-manager-load manager)))
@@ -92,7 +92,7 @@
               "the Nous manager loads a scoped access JWT"))
            (credential-source-save
             source
-            (nous-authentication-test--credentials
+            (nous-authentication-test/credentials
              pathname
              :scope         "profile"
              :refresh-token "missing-scope-secret"))
@@ -109,7 +109,7 @@
             "stored Nous credentials require the inference scope without echoing secrets")
            (credential-source-save
             source
-            (nous-authentication-test--credentials
+            (nous-authentication-test/credentials
              pathname
              :account-id    "different-account"
              :refresh-token "account-mismatch-secret"))
@@ -128,8 +128,8 @@
                                       :if-does-not-exist ':ignore)))
   nil)
 
-(-> nous-authentication-test--refresh-validation () null)
-(defun nous-authentication-test--refresh-validation ()
+(-> nous-authentication-test/refresh-validation () null)
+(defun nous-authentication-test/refresh-validation ()
   "Test rotated refresh response fields, scopes, and account continuity."
   (let* ((configuration (test-configuration))
          (root          (test-configuration-root configuration))
@@ -138,7 +138,7 @@
            (credential-source-pathname
             (credential-manager-primary-source manager)))
          (old
-           (nous-authentication-test--credentials
+           (nous-authentication-test/credentials
             pathname
             :refresh-token "old-refresh")))
     (unwind-protect
@@ -149,7 +149,7 @@
                     old
                     (json-encode
                      (json-object
-                      "access_token" (nous-test--jwt)
+                      "access_token" (nous-test/jwt)
                       "refresh_token" "new-refresh"
                       "expires_in" 900)))))
              (test-assert
@@ -165,15 +165,15 @@
                     (list
                      (json-encode
                       (json-object
-                       "access_token" (nous-test--jwt :scope "profile")
+                       "access_token" (nous-test/jwt :scope "profile")
                        "refresh_token" "new-refresh"))
                      (json-encode
                       (json-object
-                       "access_token" (nous-test--jwt)
+                       "access_token" (nous-test/jwt)
                        "refresh_token" "old-refresh"))
                      (json-encode
                       (json-object
-                       "access_token" (nous-test--jwt :subject "nous-user-2")
+                       "access_token" (nous-test/jwt :subject "nous-user-2")
                        "refresh_token" "new-refresh"))))
              (test-assert
               (handler-case
@@ -188,8 +188,8 @@
                                       :if-does-not-exist ':ignore)))
   nil)
 
-(-> nous-authentication-test--serialized-refresh () null)
-(defun nous-authentication-test--serialized-refresh ()
+(-> nous-authentication-test/serialized-refresh () null)
+(defun nous-authentication-test/serialized-refresh ()
   "Test one network rotation across concurrent managers sharing a credential store."
   (let* ((configuration    (test-configuration))
          (root             (test-configuration-root configuration))
@@ -197,11 +197,11 @@
          (request-count    0)
          (request-lock     (make-lock "Nous refresh request test"))
          (captured-request nil)
-         (new-access       (nous-test--jwt))
+         (new-access       (nous-test/jwt))
          (old
-           (nous-authentication-test--credentials
+           (nous-authentication-test/credentials
             pathname
-            :access-token  (nous-test--jwt)
+            :access-token  (nous-test/jwt)
             :refresh-token "single-use-refresh")))
     (labels ((request (&key method url headers content)
                (with-lock-held (request-lock)
@@ -283,7 +283,7 @@
                       (getf captured-request :url)
                       "/api/oauth/token")
                      (string=
-                      (nous-authentication-test--header-value
+                      (nous-authentication-test/header-value
                        "x-nous-refresh-token"
                        (getf captured-request :headers))
                       "single-use-refresh")
@@ -299,16 +299,16 @@
                                           :if-does-not-exist ':ignore)))))
   nil)
 
-(-> nous-authentication-test--refresh-redaction () null)
-(defun nous-authentication-test--refresh-redaction ()
+(-> nous-authentication-test/refresh-redaction () null)
+(defun nous-authentication-test/refresh-redaction ()
   "Test that refresh failures cannot retain echoed Nous credential material."
   (let* ((configuration (test-configuration))
          (root          (test-configuration-root configuration))
          (pathname      (configuration-nous-auth-path configuration))
          (old
-           (nous-authentication-test--credentials
+           (nous-authentication-test/credentials
             pathname
-            :access-token  (nous-test--jwt)
+            :access-token  (nous-test/jwt)
             :refresh-token "echoed-refresh-secret"))
          (manager
            (nous-credential-manager-create

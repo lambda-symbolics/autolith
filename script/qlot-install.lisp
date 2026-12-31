@@ -5,7 +5,7 @@
   (asdf:initialize-source-registry '(:source-registry :ignore-inherited-configuration)))
 (load (merge-pathnames "roots.lisp" (uiop:pathname-directory-pathname *load-truename*)))
 
-(defun qlot-install--dist-broken-p (dist qlot-home)
+(defun qlot-install/dist-broken-p (dist qlot-home)
   "Return true when DIST lacks an index file or an installed release's directory.
 
 Before it installs anything, Qlot looks up systems in every installed dist,
@@ -21,11 +21,11 @@ directory's path relative to QLOT-HOME."
             thereis (not (uiop:directory-exists-p
                           (uiop:merge-pathnames* directory qlot-home))))))
 
-(defun qlot-install--remove-broken-dists (project-root)
+(defun qlot-install/remove-broken-dists (project-root)
   "Delete each broken dist under PROJECT-ROOT so Qlot installs it again."
   (let ((qlot-home (merge-pathnames ".qlot/" project-root)))
     (dolist (dist (uiop:subdirectories (merge-pathnames "dists/" qlot-home)))
-      (when (qlot-install--dist-broken-p dist qlot-home)
+      (when (qlot-install/dist-broken-p dist qlot-home)
         (format *error-output* "~&Reinstalling broken dist ~A.~%"
                 (first (last (pathname-directory dist))))
         (uiop:symbol-call '#:qlot/utils/tmp '#:delete-tmp-directory dist)))))
@@ -52,7 +52,7 @@ directory's path relative to QLOT-HOME."
         (list (uiop:symbol-call '#:ql '#:qmerge "local-projects/")))
   (autolith-script-configure-cffi)
   (uiop:symbol-call '#:ql '#:quickload :qlot :silent t)
-  (qlot-install--remove-broken-dists project-root)
+  (qlot-install/remove-broken-dists project-root)
   (let ((qlot-project-root (find-symbol "*PROJECT-ROOT*" "QLOT")))
     (unless qlot-project-root
       (error "The loaded Qlot does not expose its project root."))

@@ -1,6 +1,6 @@
 (in-package #:autolith)
 
-(define-application-command application--builtin-onboard-command
+(define-application-command application/builtin-onboard-command
     (:name              "onboard"
      :help-topic        :display
      :help-order        1

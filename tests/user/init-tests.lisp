@@ -61,7 +61,7 @@
               "configuration copies preserve their site root")
              (let ((command
                      (parse-command-line
-                      (main--top-level-command)
+                      (main/top-level-command)
                       (list "--site-config-root" (namestring site-root)))))
                (test-assert
                 (string= (getopt* command ':site-config-root)
@@ -163,8 +163,8 @@
 (defun test-user-init-registry-lifecycle ()
   "Test participant-wide clearing and rollback after loading or clearing fails."
   (let* ((registry  (first *extension-registry-lifecycles*))
-         (names     '(context--registry-snapshot context--registry-restore
-                      context--remove-registration-source))
+         (names     '(context/registry-snapshot context/registry-restore
+                      context/remove-registration-source))
          (originals (mapcar #'symbol-function names))
          (events    nil))
     (unwind-protect
@@ -218,7 +218,7 @@
        (every (lambda (name) (equal (gethash name states) '(:runtime)))
               '(:first :second))
        "clearing preserves unrelated registration sources")
-      (test-mcp-configuration--write
+      (test-mcp-configuration/write
        (configuration-user-init-path configuration)
        "(error \"broken registry initialization\")")
       (dolist (mode '(:load :remove))
@@ -254,9 +254,9 @@
   (let* ((configuration         (test-configuration))
          (root                  (test-configuration-root configuration))
          (pathname              (configuration-user-init-path configuration))
-         (context-registrations (context--registry-snapshot))
-         (command-registrations (application-command--registry-snapshot))
-         (mcp-registrations     (mcp--registry-snapshot)))
+         (context-registrations (context/registry-snapshot))
+         (command-registrations (application-command/registry-snapshot))
+         (mcp-registrations     (mcp/registry-snapshot)))
     (unwind-protect
          (progn
            (configuration-ensure-directories configuration)
@@ -273,14 +273,14 @@
                        (list *user-init-loading-p* *package*))
                  (register-context-contributor
                   \"user-init-test\"
-                  'context-tests--next-request)
-                 (define-context-contributor user-init-tests--contributor
+                  'context-tests/next-request)
+                 (define-context-contributor user-init-tests/contributor
                      (request)
                    (declare (ignore request))
                    (make-context-contribution
                     :identifier \"user-init-transaction\"
                     :instruction \"old contributor\"))
-                 (define-application-command user-init-tests--command
+                 (define-application-command user-init-tests/command
                      (:name \"user-init-test\"
                       :argument nil
                       :description \"exercise user command registration\"
@@ -310,7 +310,7 @@
             "contributors registered by user init retain their source")
            (test-assert
             (and (application-command-find "user-init-test")
-                 (application-command--registration-snapshot 'user-init-tests--command ':user))
+                 (application-command/registration-snapshot 'user-init-tests/command ':user))
             "commands registered by user init retain their source")
            (with-open-file (stream pathname
                                    :direction       ':output
@@ -318,7 +318,7 @@
                                    :external-format ':utf-8)
              (write-string
               "(progn
-                 (define-context-contributor user-init-tests--contributor
+                 (define-context-contributor user-init-tests/contributor
                      (request)
                    (declare (ignore request))
                    (make-context-contribution
@@ -345,7 +345,7 @@
             "a failed reload restores the previous contributor registry")
            (let* ((registration
                     (find
-                     "user-init-tests--contributor"
+                     "user-init-tests/contributor"
                      (context-contributor-registrations)
                      :test #'string=
                      :key  (lambda (candidate)
@@ -371,17 +371,17 @@
             "removing init.lisp removes its stale contributor registrations")
            (test-assert
             (null
-             (find ':user (application-command--registry-snapshot)
+             (find ':user (application-command/registry-snapshot)
                    :key #'application-command-registration-source))
             "removing init.lisp removes its stale command registrations"))
       (setf *user-init-test-value* nil)
-      (context--registry-restore context-registrations)
-      (application-command--registry-restore command-registrations)
-      (mcp--registry-restore mcp-registrations)
-      (when (fboundp 'user-init-tests--command)
-        (fmakunbound 'user-init-tests--command))
-      (when (fboundp 'user-init-tests--contributor)
-        (fmakunbound 'user-init-tests--contributor))
+      (context/registry-restore context-registrations)
+      (application-command/registry-restore command-registrations)
+      (mcp/registry-restore mcp-registrations)
+      (when (fboundp 'user-init-tests/command)
+        (fmakunbound 'user-init-tests/command))
+      (when (fboundp 'user-init-tests/contributor)
+        (fmakunbound 'user-init-tests/contributor))
       (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore)))
   nil)
 
@@ -411,7 +411,7 @@
                              "(asdf:defsystem #:autolith :version \"0.0.0\")")
            (let* ((version-before  (asdf:component-version
                                     (asdf:find-system "autolith")))
-                  (located         (main--locate-user-tree-system
+                  (located         (main/locate-user-tree-system
                                     "fresh-system" (list root)))
                   (expected        (merge-pathnames "fresh-system.asd" checkout))
                   (located-status  (and located
@@ -422,18 +422,18 @@
                                (platform-file-status-same-object-p
                                 located-status expected-status))
                           "user tree lookups find unregistered systems")
-            (test-assert (null (main--locate-user-tree-system
+            (test-assert (null (main/locate-user-tree-system
                                 "skipped-system" (list root)))
                          "user tree lookups skip build directories")
-            (test-assert (null (main--locate-user-tree-system
+            (test-assert (null (main/locate-user-tree-system
                                 "autolith" (list root)))
                          "user tree lookups never shadow registered systems")
-            (main--register-local-source-trees)
-            (test-assert (null (main--register-local-source-trees))
+            (main/register-local-source-trees)
+            (test-assert (null (main/register-local-source-trees))
                          "source tree registration is idempotent and quiet")
             (test-assert (eq (first
                               (last asdf:*system-definition-search-functions*))
-                             'main--locate-user-tree-system)
+                             'main/locate-user-tree-system)
                          "user tree lookups run after every other ASDF search")
             (test-assert (string= (asdf:component-version
                                    (asdf:find-system "autolith"))
@@ -465,19 +465,19 @@
          (site-init              (configuration-site-init-path base-configuration))
          (directory-init         (configuration-directory-init-path anchor))
          (global-init            (configuration-user-init-path base-configuration))
-         (context-registrations  (context--registry-snapshot))
-         (command-registrations  (application-command--registry-snapshot))
-         (mcp-registrations      (mcp--registry-snapshot))
-         (provider-registrations (provider--registry-snapshot)))
+         (context-registrations  (context/registry-snapshot))
+         (command-registrations  (application-command/registry-snapshot))
+         (mcp-registrations      (mcp/registry-snapshot))
+         (provider-registrations (provider/registry-snapshot)))
     (ensure-directories-exist workspace)
     (setf configuration
           (configuration-copy base-configuration :working-directory workspace))
-    (test-directory-configuration--write-manifest
+    (test-directory-configuration/write-manifest
      configuration
      (list (namestring anchor)))
     (unwind-protect
          (progn
-           (test-mcp-configuration--write
+           (test-mcp-configuration/write
             site-init
             "(progn
                (push (list :site *user-init-layer*
@@ -486,11 +486,11 @@
                      *directory-user-init-test-log*)
                (register-context-contributor
                 \"site-user-init-test\"
-                'context-tests--next-request)
+                'context-tests/next-request)
                (register-context-contributor
                 \"layered-user-init-test\"
-                'context-tests--next-request))")
-           (test-mcp-configuration--write
+                'context-tests/next-request))")
+           (test-mcp-configuration/write
             directory-init
             "(progn
                (push (list :directory *user-init-layer*
@@ -499,11 +499,11 @@
                             (config :working-directory
                                     *user-init-configuration*))
                      *directory-user-init-test-log*)
-               (defun directory-user-init-tests--definition () :loaded)
+               (defun directory-user-init-tests/definition () :loaded)
                (register-context-contributor
                 \"directory-user-init-test\"
-                'context-tests--next-request))")
-           (test-mcp-configuration--write
+                'context-tests/next-request))")
+           (test-mcp-configuration/write
             global-init
             "(progn
                (push (list :global *user-init-layer*
@@ -512,7 +512,7 @@
                      *directory-user-init-test-log*)
                (register-context-contributor
                 \"layered-user-init-test\"
-                'context-tests--next-request))")
+                'context-tests/next-request))")
            (setf *directory-user-init-test-log* nil)
            (test-assert
             (equal (user-init-load configuration) global-init)
@@ -552,14 +552,14 @@
                 ':user)
             "the final user init overrides a colliding site registration")
            (test-assert
-            (eq (funcall 'directory-user-init-tests--definition) :loaded)
+            (eq (funcall 'directory-user-init-tests/definition) :loaded)
             "trusted directory init may redefine the live Lisp image")
-           (test-mcp-configuration--write
+           (test-mcp-configuration/write
             site-init
             "(progn
                (register-context-contributor
                 \"site-user-init-test\"
-                'context-tests--next-request)
+                'context-tests/next-request)
                (error \"broken site init\"))")
            (test-assert
             (handler-case
@@ -580,15 +580,15 @@
                  :source)
                 ':user)
             "a failed site reload restores the prior layered registry")
-           (test-mcp-configuration--write
+           (test-mcp-configuration/write
             site-init
             "(progn
                (register-context-contributor
                 \"site-user-init-test\"
-                'context-tests--next-request)
+                'context-tests/next-request)
                (register-context-contributor
                 \"layered-user-init-test\"
-                'context-tests--next-request))")
+                'context-tests/next-request))")
            (delete-file global-init)
            (user-init-load base-configuration)
            (test-assert
@@ -619,15 +619,15 @@
                           (getf registration :source))))
             "removing site init removes its stale registrations")
            (test-assert
-            (eq (funcall 'directory-user-init-tests--definition) :loaded)
+            (eq (funcall 'directory-user-init-tests/definition) :loaded)
             "arbitrary directory init mutations remain sticky until reversed"))
       (setf *directory-user-init-test-log* nil)
-      (context--registry-restore context-registrations)
-      (application-command--registry-restore command-registrations)
-      (mcp--registry-restore mcp-registrations)
-      (provider--registry-restore provider-registrations)
-      (when (fboundp 'directory-user-init-tests--definition)
-        (fmakunbound 'directory-user-init-tests--definition))
+      (context/registry-restore context-registrations)
+      (application-command/registry-restore command-registrations)
+      (mcp/registry-restore mcp-registrations)
+      (provider/registry-restore provider-registrations)
+      (when (fboundp 'directory-user-init-tests/definition)
+        (fmakunbound 'directory-user-init-tests/definition))
       (platform-delete-directory-tree
        *platform* root :validate t :if-does-not-exist ':ignore)
       (platform-delete-directory-tree
@@ -663,33 +663,33 @@
 
 ;;;; -- Private Startup Replay --
 
-(-> user-init-tests--startup-definitions () list)
-(defun user-init-tests--startup-definitions ()
+(-> user-init-tests/startup-definitions () list)
+(defun user-init-tests/startup-definitions ()
   "Return private definitions for fresh-process startup and authentication checks."
-  '((defvar *user-init-tests--replay-count* 0
+  '((defvar *user-init-tests/replay-count* 0
       "Number of private replays in this fresh process.")
-    (defun openai-compatible--authenticate (provider &key stream open-browser-p)
+    (defun openai-compatible/authenticate (provider &key stream open-browser-p)
       "Intercept authentication before browser access or credential publication."
       (declare (ignore stream open-browser-p))
       (assert (string= (provider-account-label provider) "startup-private"))
-      (assert (= *user-init-tests--replay-count* 1))
+      (assert (= *user-init-tests/replay-count* 1))
       "PRIVATE-STARTUP-AUTHENTICATED")
-    (defparameter *user-init-tests--replay-lineage*
+    (defparameter *user-init-tests/replay-lineage*
       (progn
-        (incf *user-init-tests--replay-count*)
+        (incf *user-init-tests/replay-count*)
         (register-openai-compatible-provider
          :name     "startup-private"
          :endpoint "https://startup.invalid/v1/chat/completions"
          :models   '("startup-private/model"))
         *active-image-lineage-identifier*)
       "Lineage selected before private initializers ran.")
-    (defun user-init-tests--register-provider ()
+    (defun user-init-tests/register-provider ()
       "Register a provider through executable init after private replay."
       (register-openai-compatible-provider
        :name     "startup-init"
        :endpoint "https://startup.invalid/v1/chat/completions"
        :models   '("startup-init/model")))
-    (defun main--interactive-input-p ()
+    (defun main/interactive-input-p ()
       "Use the script continuation even when the test child's input is a console."
       nil)
     (defun world-startup-connect
@@ -703,15 +703,15 @@
       "Check that private replay is in effect when the script client runs."
       (declare (ignore input output directory conversation-id permission-mode launch latest-p))
       (assert (world-mux-connection-p connection))
-      (assert (= *user-init-tests--replay-count* 1))
-      (assert (equal *user-init-tests--replay-lineage*
+      (assert (= *user-init-tests/replay-count* 1))
+      (assert (equal *user-init-tests/replay-lineage*
                      *active-image-lineage-identifier*))
       (format t "PRIVATE-STARTUP-SESSION~%")
       nil)))
 
-(-> user-init-tests--run-startup (configuration list)
+(-> user-init-tests/run-startup (configuration list)
     (values integer string))
-(defun user-init-tests--run-startup (configuration arguments)
+(defun user-init-tests/run-startup (configuration arguments)
   "Run a real CLI with isolated user roots and return its status and output."
   (let ((root (test-configuration-root configuration)))
     (test-run-program-with-environment
@@ -750,7 +750,7 @@
       (image-commit-publish
        configuration :title "Exercise private CLI startup"
        :mutation-records
-       (loop for form in (user-init-tests--startup-definitions)
+       (loop for form in (user-init-tests/startup-definitions)
              collect (list :mutation :kind ':definition :id (make-identifier)
                            :target (definition-key form) :package "AUTOLITH"
                            :proposed (with-standard-io-syntax
@@ -759,11 +759,11 @@
       (with-open-file (stream (configuration-user-init-path configuration)
                               :direction ':output :if-exists ':supersede)
         (write-line "(write-line \"PRIVATE-STARTUP-INIT\")" stream)
-        (write-line "(user-init-tests--register-provider)" stream))
+        (write-line "(user-init-tests/register-provider)" stream))
       (flet ((run (arguments &key pristine-p failure-p)
                "Check CLI output from one fresh process."
                (multiple-value-bind (status output)
-                   (user-init-tests--run-startup configuration arguments)
+                   (user-init-tests/run-startup configuration arguments)
                  (test-assert
                   (= status (if (and pristine-p (member "auth" arguments
                                                         :test #'string=))
@@ -819,7 +819,7 @@
                                        (loop for key in '(:config-root :data-root :state-root :cache-root)
                                              append (list key (merge-pathnames "autolith/"
                                                                                (config key fixture))))))
-          (snapshot             (provider--registry-snapshot))
+          (snapshot             (provider/registry-snapshot))
           (*active-application* nil)
           (observed             nil))
       (unwind-protect
@@ -831,7 +831,7 @@
               :name            "cli-custom"
               :endpoint        "http://localhost:9999/v1/chat/completions"
               :models-endpoint "http://localhost:9999/v1/models")
-             (openai-compatible-provider-tests--save-key fixture "cli-custom" "synthetic-cli-key")
+             (openai-compatible-provider-tests/save-key fixture "cli-custom" "synthetic-cli-key")
              (test-call-with-function-replacements
               (list (list 'dexador:get
                           (lambda (url &rest arguments)
@@ -873,8 +873,8 @@
                            (lambda (&rest arguments)
                              (declare (ignore arguments))
                              (error "CLI startup must use the cached provider catalog.")))
-                     (list 'main--interactive-input-p (constantly t))
-                     (list 'main--run-world-client
+                     (list 'main/interactive-input-p (constantly t))
+                     (list 'main/run-world-client
                            (lambda (configuration &rest arguments)
                              (declare (ignore arguments))
                              (prepare configuration))))
@@ -894,14 +894,14 @@
                           (setf (conversation-model conversation) *default-model*
                                 (conversation-model-provider conversation) "chatgpt")
                           (test-assert
-                           (eq observed (application--configuration-for-conversation
+                           (eq observed (application/configuration-for-conversation
                                          observed conversation))
                            "the CLI selection beats the saved conversation model")
                           (test-assert (config :model-selection-override-p copied)
                                        "configuration copies retain the launch override"))
                         (let* ((handoff   (merge-pathnames "handoff.sexp" root))
-                               (arguments (world-startup--arguments observed handoff))
-                               (parsed    (parse-command-line (daemon--command)
+                               (arguments (world-startup/arguments observed handoff))
+                               (parsed    (parse-command-line (daemon/command)
                                                               (member "--permissions" arguments :test #'equal))))
                           (test-assert
                            (equal (getopt* parsed ':model) "hf:custom/model")
@@ -911,7 +911,7 @@
                (test-assert
                 (equal saved (uiop:read-file-string (configuration-preferences-path fixture)))
                 "launch overrides do not rewrite saved preferences")))
-        (provider--registry-restore snapshot))))
+        (provider/registry-restore snapshot))))
   nil)
 
 (-> test-cli-model-override-errors () null)
@@ -926,11 +926,11 @@
     (test-assert
      (handler-case
          (progn
-           (main--model-arguments (parse-command-line (main--top-level-command) arguments))
+           (main/model-arguments (parse-command-line (main/top-level-command) arguments))
            nil)
        (error () t))
      (format nil "invalid CLI selection ~S is rejected" arguments)))
-  (provider-selection-tests--with-providers
+  (provider-selection-tests/with-providers
    (lambda ()
      (with-test-configuration (fixture)
        (dolist (pair '(("missing" "selection-a") ("shared" "unknown")

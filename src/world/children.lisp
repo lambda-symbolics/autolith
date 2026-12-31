@@ -8,7 +8,7 @@
   (let* ((configuration (agent-configuration parent))
          (conversation  (agent-conversation parent))
          (identifier    (conversation-identifier conversation))
-         (maximum-depth (task--environment-integer "AUTOLITH_TASK_MAX_DEPTH"
+         (maximum-depth (task/environment-integer "AUTOLITH_TASK_MAX_DEPTH"
                                                     *channel-default-maximum-depth* :minimum 1)))
     (unless (< (task-conversation-depth configuration conversation) maximum-depth)
       (error 'task-error :code    ':authority

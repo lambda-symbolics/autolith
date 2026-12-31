@@ -16,8 +16,8 @@
 (defparameter *learn-tool-page-size* 16
   "The maximum number of full schemas to return in one discovery result.")
 
-(-> learn-tool--description (list boolean) string)
-(defun learn-tool--description (targets procedures-p)
+(-> learn-tool/description (list boolean) string)
+(defun learn-tool/description (targets procedures-p)
   "Return a text that contains the names in TARGETS, sorted by namespace.
 
 Stored procedures are also mentioned if PROCEDURES-P is true."
@@ -47,7 +47,7 @@ Stored procedures are also mentioned if PROCEDURES-P is true."
                    :name         "learn"
                    :targets      targets
                    :procedures-p procedures-p
-                   :description  (learn-tool--description targets procedures-p)
+                   :description  (learn-tool/description targets procedures-p)
                    :parameters
                    (tool-object-schema
                     (json-object "namespace" (tool-string-property "The namespace to inspect.")
@@ -68,8 +68,8 @@ Stored procedures are also mentioned if PROCEDURES-P is true."
                                      "arguments" (json-object "type" "object" "additionalProperties" (json-boolean t)))
                         '("name" "arguments")))))
 
-(-> learn-tool--schema (tool tool-context) json-object)
-(defun learn-tool--schema (tool context)
+(-> learn-tool/schema (tool tool-context) json-object)
+(defun learn-tool/schema (tool context)
   "Return the canonical name, documentation and argument schema for TOOL in CONTEXT."
   (let* ((agent       (tool-context-agent context))
          (declaration (tool-provider-schema tool))
@@ -89,11 +89,11 @@ Stored procedures are also mentioned if PROCEDURES-P is true."
       (return-from tool-execute
         (tool-mechanics "Pass a namespace, an optional query string and a nonnegative integer offset."
                         :code ':invalid-arguments)))
-    (learn-tool--page tool context :namespace namespace :query query :offset offset)))
+    (learn-tool/page tool context :namespace namespace :query query :offset offset)))
 
-(-> learn-tool--page (learn-tool tool-context &key (:namespace string) (:query (option string)) (:offset (integer 0)))
+(-> learn-tool/page (learn-tool tool-context &key (:namespace string) (:query (option string)) (:offset (integer 0)))
     tool-result)
-(defun learn-tool--page (tool context &key namespace query offset)
+(defun learn-tool/page (tool context &key namespace query offset)
   "Return the matching schemas for NAMESPACE and QUERY from OFFSET."
   (let* ((targets (append (when (and (learn-tool-procedures-p tool) (string= namespace "procedure"))
                             (procedure-tools (tool-context-configuration context)))
@@ -110,7 +110,7 @@ Stored procedures are also mentioned if PROCEDURES-P is true."
          (start   (min offset count))
          (end     (min count (+ start *learn-tool-page-size*)))
          (page    (json-object "total" count
-                               "tools" (map 'vector (lambda (target) (learn-tool--schema target context))
+                               "tools" (map 'vector (lambda (target) (learn-tool/schema target context))
                                             (subseq matches start end)))))
     (when (< end count)
       (setf (gethash "next_offset" page) end))

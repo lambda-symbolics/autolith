@@ -2,8 +2,8 @@
 
 ;;;; -- Provider Catalog Integration --
 
-(-> test-provider-catalog--fixture () string)
-(defun test-provider-catalog--fixture ()
+(-> test-provider-catalog/fixture () string)
+(defun test-provider-catalog/fixture ()
   "Provide a new public model plus a non-tool model that must not enter the picker."
   (json-encode
    (json-object
@@ -40,7 +40,7 @@
 (defun test-provider-catalog-picker ()
   "Refresh models.dev into the real registry, picker, wire route and offline startup."
   (with-test-configuration (configuration)
-    (let ((snapshot (provider--registry-snapshot))
+    (let ((snapshot (provider/registry-snapshot))
           (calls    0)
           (original (provider-registration-find "openrouter")))
       (unwind-protect
@@ -48,7 +48,7 @@
                    (lambda (context source)
                      (declare (ignore context source))
                      (incf calls)
-                     (test-provider-catalog--fixture))))
+                     (test-provider-catalog/fixture))))
              (test-assert (null (provider-refresh-models configuration :provider-name "openrouter"))
                           "Public discovery succeeds without account credentials.")
              (test-assert (= calls 1) "One explicit refresh fetches the public catalog once.")
@@ -58,7 +58,7 @@
                                  (= (provider-model-output-limit metadata) 4096)
                                  (equal (provider-model-reasoning-efforts metadata) '("low" "high")))
                             "Public context, output and reasoning metadata reach configuration validation.")
-               (test-assert (equal (openrouter--wire-model-name "openrouter/lab/new-agent") "lab/new-agent")
+               (test-assert (equal (openrouter/wire-model-name "openrouter/lab/new-agent") "lab/new-agent")
                             "Picker names preserve exact provider wire identifiers.")
                (test-assert (and (eq (provider-registration-factory registration)
                                      (provider-registration-factory original))
@@ -71,10 +71,10 @@
              (test-assert (null (provider-refresh-models configuration :provider-name "opencode-go"))
                           "An unrelated public ID with spaces cannot block OpenCode Go discovery.")
              (test-call-with-function-replacements
-              (list (list 'application--credentialed-provider-names
+              (list (list 'application/credentialed-provider-names
                           (lambda (application) (declare (ignore application)) '("openrouter" "opencode-go"))))
               (lambda ()
-                (let ((items (application--model-items
+                (let ((items (application/model-items
                               (make-instance 'application :configuration configuration))))
                   (test-assert (find "openrouter/lab/new-agent" items
                                      :key (lambda (item) (getf item :name)) :test #'equal)
@@ -85,7 +85,7 @@
                  (test-assert (not (find "openrouter/lab/image" items
                                          :key (lambda (item) (getf item :name)) :test #'equal))
                               "Non-tool image models are excluded."))))
-             (provider--registry-restore snapshot)
+             (provider/registry-restore snapshot)
              (let ((*model-catalog-fetch-function* (lambda (context source)
                                                       (declare (ignore context source))
                                                       (error "Startup must remain offline."))))
@@ -97,14 +97,14 @@
              (let ((*model-catalog-fetch-function* (lambda (context source) (declare (ignore context source)) nil)))
                (test-assert (null (provider-refresh-models configuration :provider-name "openrouter"))
                             "Warm offline refresh retains usable public metadata.")))
-        (provider--registry-restore snapshot))))
+        (provider/registry-restore snapshot))))
   nil)
 
 (-> test-provider-catalog-failures () null)
 (defun test-provider-catalog-failures ()
   "Cold and malformed sources preserve built-ins; extension providers retain their discovery."
   (with-test-configuration (configuration)
-    (let ((snapshot (provider--registry-snapshot))
+    (let ((snapshot (provider/registry-snapshot))
           (original (provider-registration-find "anthropic")))
       (unwind-protect
            (progn
@@ -125,7 +125,7 @@
                                            (provider-registration-models (provider-registration-find "anthropic")))
                                    '("extension/model"))
                             "The public mapping cannot replace a higher-precedence extension.")))
-        (provider--registry-restore snapshot))))
+        (provider/registry-restore snapshot))))
   nil)
 
 (-> test-provider-catalog-subscriptions () null)
@@ -134,7 +134,7 @@
   (with-test-configuration (configuration)
     (with-test-environment (("AUTOLITH_CONTEXT_WINDOW" nil)
                             ("AUTOLITH_PREFER_CODEX_CONTEXT_WINDOW" nil))
-      (let ((snapshot       (provider--registry-snapshot))
+      (let ((snapshot       (provider/registry-snapshot))
             (selected-model (config :model configuration)))
         (unwind-protect
              (multiple-value-bind (identifiers providers)
@@ -152,7 +152,7 @@
                                             "modalities" (json-object "output" #("text"))
                                             "limit" (json-object "context" 1050000))))
                        models)))))
-               (provider-catalog--install
+               (provider-catalog/install
                 (model-catalog-create :identifiers identifiers :providers providers)
                 (provider-registration-find "chatgpt"))
                (dolist (spec *codex-models*)
@@ -218,14 +218,14 @@
                            (configuration-copy configuration :prefer-codex-context-window-p t))
                    333333)
                 "User registrations override built-in Codex defaults."))
-          (provider--registry-restore snapshot)))))
+          (provider/registry-restore snapshot)))))
   nil)
 
 (-> test-provider-catalog-opencode-tiers () null)
 (defun test-provider-catalog-opencode-tiers ()
   "Keep Go and Zen metadata, picker selections and persisted routes independent."
   (with-test-configuration (configuration)
-    (let ((snapshot (provider--registry-snapshot))
+    (let ((snapshot (provider/registry-snapshot))
           (body     (json-object)))
       (dolist (tier '(("opencode-go" 1000000) ("opencode" 128000)))
         (setf (gethash (first tier) body)
@@ -263,11 +263,11 @@
                                          "The same raw ID belongs to independent registrations."))))))
                (check-selections)
                (test-call-with-function-replacements
-                (list (list 'application--credentialed-provider-names
+                (list (list 'application/credentialed-provider-names
                             (lambda (application)
                               (declare (ignore application)) '("opencode-go" "opencode-zen"))))
                 (lambda ()
-                  (let ((items (application--model-items
+                  (let ((items (application/model-items
                                 (make-instance 'application :configuration configuration))))
                     (dolist (model '("opencode/deepseek-v4.1-flash"
                                      "opencode-zen/deepseek-v4.1-flash"))
@@ -280,8 +280,8 @@
                                             (equal (getf item :provider)
                                                    (provider-registration-name registration)))
                                        "Picker selection preserves its tier.")))))))
-               (provider--registry-restore snapshot)
+               (provider/registry-restore snapshot)
                (provider-load-model-cache configuration)
                (check-selections)))
-        (provider--registry-restore snapshot))))
+        (provider/registry-restore snapshot))))
   nil)

@@ -2,15 +2,15 @@
 
 ;;;; -- Native Application Methods --
 
-(-> client-operation-tests--error-code (function) (option keyword))
-(defun client-operation-tests--error-code (function)
+(-> client-operation-tests/error-code (function) (option keyword))
+(defun client-operation-tests/error-code (function)
   "Return the public error code from FUNCTION, or NIL on success."
   (handler-case (progn (funcall function) nil)
     (world-mux-request-error (condition)
       (world-mux-request-error-code condition))))
 
-(-> client-operation-tests--native-queues () null)
-(defun client-operation-tests--native-queues ()
+(-> client-operation-tests/native-queues () null)
+(defun client-operation-tests/native-queues ()
   "Test that native results and presentations match on both queues."
   (with-test-configuration (configuration)
     (dolist (lane '(:idle :boundary :promoted))
@@ -32,8 +32,8 @@
                 (client-hub-routes hub) (list route)
                 (application-input-controller-active-p controller) (not (eq lane ':idle)))
           (test-call-with-function-replacements
-           (list (list 'application-input-controller--publish-counts (constantly nil))
-                 (list 'application-client--persist-queue-locked (constantly t))
+           (list (list 'application-input-controller/publish-counts (constantly nil))
+                 (list 'application-client/persist-queue-locked (constantly t))
                  (list 'application-world-before-turn (constantly nil))
                  (list 'application-present-document
                        (lambda (candidate document &key transcript-p)
@@ -79,9 +79,9 @@
                                     (application-input-controller-work-items controller)
                                     (application-input-controller-pending-apply-items controller)))
                     (work       (deque-ref queue 0)))
-               (test-assert (equal identifier (getf (application-input-controller--work-submission work) :id))
+               (test-assert (equal identifier (getf (application-input-controller/work-submission work) :id))
                             "The admitted submission identity is available on both paths.")
-               (test-assert (application-client--queued-submission controller identifier)
+               (test-assert (application-client/queued-submission controller identifier)
                             "Native queued work can be found for cancellation.")
                (setf presentations nil)
                (let ((*application-client-route*             nil)
@@ -90,12 +90,12 @@
                  (handler-case
                      (cond
                        ((eq mode ':cancelled)
-                        (application-client--cancel-submission application controller identifier))
+                        (application-client/cancel-submission application controller identifier))
                        ((eq lane ':boundary)
-                        (application-input-controller--apply-pending-commands controller))
+                        (application-input-controller/apply-pending-commands controller))
                        (t
                         (deque-pop-front queue)
-                        (application-input-controller--run-work controller work)))
+                        (application-input-controller/run-work controller work)))
                    (configuration-error ()
                      (setf escaped-p t))))
                (let* ((finished (remove-if-not (lambda (event) (eq (first event) ':work-finished)) events))
@@ -131,8 +131,8 @@
                             (format nil "The result, presentation and settlement are correct for ~A ~A." lane mode))))))))))
   nil)
 
-(-> client-operation-tests--with-queued-input (function) t)
-(defun client-operation-tests--with-queued-input (function)
+(-> client-operation-tests/with-queued-input (function) t)
+(defun client-operation-tests/with-queued-input (function)
   "Call FUNCTION with an application and controller containing three owned inputs."
   (with-test-configuration (configuration)
     (let* ((conversation (conversation-create configuration))
@@ -153,7 +153,7 @@
                                                    :submission (list :id identifier :client "queue-owner" :source ':prompt))))
         (setf (gethash identifier (client-hub-submissions hub))
               (list :scope "queue-owner" :operation-id identifier :source ':prompt :visible-p t)))
-      (application-input-controller--publish-counts controller)
+      (application-input-controller/publish-counts controller)
       (funcall function application controller))))
 
 (-> test-client-queue-removal-publication () null)
@@ -161,7 +161,7 @@
   "Test that recall and cancellation persist once and publish the committed generation.
 Test that active identities and editable entries are private to their writable scope.
 Test that aggregate counts include other scopes and exclude internal operation work."
-  (client-operation-tests--with-queued-input
+  (client-operation-tests/with-queued-input
    (lambda (application controller)
      (setf (application-input-controller-active-work controller)
            (deque-pop-front (application-input-controller-work-items controller)))
@@ -181,7 +181,7 @@ Test that aggregate counts include other scopes and exclude internal operation w
                  (list :scope scope :visible-p t)))))
      (deque-push-back (application-input-controller-work-items controller) (list ':operation-request nil))
      (test-assert (equal (with-lock-held ((application-input-controller-lock controller))
-                           (application-input-controller--pending-input-counts-locked controller))
+                           (application-input-controller/pending-input-counts-locked controller))
                          '(:queued 4 :steering 3 :applying 0))
                   "The controller counts internal operations as queued work.")
      (dolist (case '(("queue-owner" nil "target" ("competitor" "survivor" "owned-steer" "later-steer"))
@@ -204,7 +204,7 @@ Test that aggregate counts include other scopes and exclude internal operation w
        (dolist (case '((:conflict ("owned-steer"))
                        (:conflict ("owned-steer" "competitor"))
                        (:not-found ("owned-steer" "foreign-steer"))))
-         (test-assert (eq (first case) (client-operation-tests--error-code (lambda () (recall (second case)))))
+         (test-assert (eq (first case) (client-operation-tests/error-code (lambda () (recall (second case)))))
                       "An incomplete or mixed steering list cannot withdraw any input."))
        (let ((generation (application-input-controller-publication-generation controller))
              (hub        (application-client-hub application))
@@ -222,15 +222,15 @@ Test that aggregate counts include other scopes and exclude internal operation w
                   "Registered ownership is required even if the active work contains the submission identity.")))
   (dolist (operation '(:recall :cancel))
     (dolist (scenario '(nil :snapshot :vault :competing))
-      (client-operation-tests--with-queued-input
+      (client-operation-tests/with-queued-input
        (lambda (application controller)
          (let* ((configuration (application-configuration application))
                 (conversation  (application-conversation application))
                 (pathname      (configuration-pending-inputs-path configuration (conversation-pathname conversation)))
                 (writer        (symbol-function 'snapshot-write))
-                (sync          (symbol-function 'application-recovery-input-vault--sync-pending-locked))
+                (sync          (symbol-function 'application-recovery-input-vault/sync-pending-locked))
                 (note          (symbol-function 'application-client-note-pending-input))
-                (settle        (symbol-function 'application-client--settle-submission))
+                (settle        (symbol-function 'application-client/settle-submission))
                 (generation    (application-input-controller-publication-generation controller))
                 (failure-p     (not (null (member scenario '(:snapshot :vault)))))
                 (writes        0)
@@ -249,14 +249,14 @@ Test that aggregate counts include other scopes and exclude internal operation w
                          (setf fail-p nil)
                          (error 'configuration-error :message "Injected queue snapshot failure.")))
                      (apply writer target form arguments)))
-             (list 'application-recovery-input-vault--sync-pending-locked
+             (list 'application-recovery-input-vault/sync-pending-locked
                    (lambda (&rest arguments)
                      (incf syncs)
                      (when (eq fail-p ':vault)
                        (setf fail-p nil)
                        (error 'configuration-error :message "Injected queue vault failure."))
                      (apply sync arguments)))
-             (list 'application-client--settle-submission
+             (list 'application-client/settle-submission
                    (lambda (target identifier outcome &rest arguments)
                      (apply settle target identifier outcome arguments)
                      (when (and (eq scenario ':competing) (equal identifier "target"))
@@ -264,8 +264,8 @@ Test that aggregate counts include other scopes and exclude internal operation w
                              (with-lock-held ((application-input-controller-publication-lock controller))
                                (with-lock-held ((application-input-controller-lock controller))
                                  (multiple-value-list
-                                  (application-client--commit-queue-removal
-                                   controller (list (application-client--queued-submission controller "competitor")))))))
+                                  (application-client/commit-queue-removal
+                                   controller (list (application-client/queued-submission controller "competitor")))))))
                        (funcall settle target "competitor" ':cancelled))))
              (list 'application-client-note-pending-input
                    (lambda (&rest arguments)
@@ -287,13 +287,13 @@ Test that aggregate counts include other scopes and exclude internal operation w
                       "The queued input is returned to the draft."))
                     (:cancel
                      (test-assert
-                      (eq ':cancelled (application-client--cancel-submission application controller "target"))
+                      (eq ':cancelled (application-client/cancel-submission application controller "target"))
                       "The queued input is cancelled.")))
                 (configuration-error ()
                   (setf failed-p t)))
               (when receipt
                 (test-assert (= notes 0) "The old notification is rejected after a competing commit.")
-                (application-input-controller--publish-counts
+                (application-input-controller/publish-counts
                  controller :generation (first receipt) :notification (second receipt)))))
            (test-assert (eq failure-p failed-p) "Only the injected persistence failure escapes.")
            (test-assert (and (= writes (if scenario 2 1))
@@ -349,7 +349,7 @@ Test that aggregate counts include other scopes and exclude internal operation w
                         (:invalid-arguments (:operation "permissions" :arguments (:ask) :input "(permissions)"))
                         (:invalid-arguments (:input "(permissions :ask) (permissions :auto)"))))
           (destructuring-bind (code fields) case
-            (test-assert (eq code (client-operation-tests--error-code
+            (test-assert (eq code (client-operation-tests/error-code
                                    (lambda ()
                                      (application-client-dispatch application ':invoke fields
                                                                   :admit-function #'admit))))
@@ -362,7 +362,7 @@ Test that aggregate counts include other scopes and exclude internal operation w
         (flet ((invoke (operation invocation &key queue-p)
                  "Invoke the admitted command on behalf of the client."
                  (test-assert queue-p "clients can queue explicit model changes")
-                 (application-client-operation--invoke-presented operation application invocation)))
+                 (application-client-operation/invoke-presented operation application invocation)))
           (test-call-with-function-replacements
            (list (list 'application-interaction-available-p (constantly t))
                  (list 'application-set-model
@@ -397,13 +397,13 @@ Test that aggregate counts include other scopes and exclude internal operation w
                (setf (channel-view-ui view) ui
                      (channel-view-interactions view) (channel-view-interactions-create ui #'error))
                (test-call-with-function-replacements
-                (list (list 'channel-view--step
+                (list (list 'channel-view/step
                             (lambda (target)
                               (assert inputs)
                               (let ((event (pop inputs)))
                                 (if (eq event ':detach)
                                     (channel-view-interactions-close (channel-view-interactions target))
-                                    (channel-view--pick-event target event)))
+                                    (channel-view/pick-event target event)))
                               nil)))
                 (lambda ()
                   (test-assert (eq (channel-view-pick-model view) ':result) "Enter selects the current model.")
@@ -413,7 +413,7 @@ Test that aggregate counts include other scopes and exclude internal operation w
                   (test-assert (eq (channel-view-pick-model view) ':disconnected) "Detach closes the picker.")))))))
         (test-assert (equal events '("high" ("first" "other") ("example" "chatgpt")))
                      "The client applies the selected models and the requested effort in order."))))
-  (client-operation-tests--native-queues)
+  (client-operation-tests/native-queues)
   nil)
 
 (-> test-client-operation-catalog-authority () null)
@@ -471,7 +471,7 @@ Test that aggregate counts include other scopes and exclude internal operation w
 (defun test-client-image-content ()
   "Test that native image reads return retained bytes only in the owning conversation."
   (with-test-configuration (configuration root)
-    (let* ((source       (test-conversation--write-tiny-png (merge-pathnames "original-image.png" root)))
+    (let* ((source       (test-conversation/write-tiny-png (merge-pathnames "original-image.png" root)))
            (bytes        (base64-string-to-usb8-array *test-conversation-tiny-png*))
            (size         (length bytes))
            (user-channel (conversation-create configuration))
@@ -523,7 +523,7 @@ Test that aggregate counts include other scopes and exclude internal operation w
 
                  (assert-error (expected application channel-id &rest fields)
                    "Compare the native error code for one request."
-                   (test-assert (eq expected (client-operation-tests--error-code
+                   (test-assert (eq expected (client-operation-tests/error-code
                                               (lambda () (apply #'read-content application channel-id fields))))
                                 (format nil "Image content request ~S returns ~S." fields expected))))
           (dolist (owner (list (list user-app user-channel-id user-id tool-id)
@@ -562,7 +562,7 @@ Test that aggregate counts include other scopes and exclude internal operation w
            (split       12)
            (first-chunk (usb8-array-to-base64-string (subseq bytes 0 split)))
            (last-chunk  (usb8-array-to-base64-string (subseq bytes split)))
-           (spool       (application-client-upload--root configuration)))
+           (spool       (application-client-upload/root configuration)))
       (flet ((upload (&rest fields)
                "Stage one chunk through the native dispatch."
                (application-client-dispatch application ':upload fields :channel-id "owner" :upload-store owner)))
@@ -574,10 +574,10 @@ Test that aggregate counts include other scopes and exclude internal operation w
                (flet ((handoff (store channel identifiers)
                         "Attempt to accept the identified uploads without retaining them."
                         (application-client-upload-handoff store channel identifiers :function #'identity)))
-                 (test-assert (eq ':conflict (client-operation-tests--error-code
+                 (test-assert (eq ':conflict (client-operation-tests/error-code
                                               (lambda () (handoff owner "owner" (list id)))))
                               "partial images cannot be handed off")
-                 (test-assert (eq ':conflict (client-operation-tests--error-code
+                 (test-assert (eq ':conflict (client-operation-tests/error-code
                                               (lambda ()
                                                 (upload :resource-id id :offset (1+ split) :content last-chunk))))
                               "a wrong offset does not advance the upload")
@@ -588,10 +588,10 @@ Test that aggregate counts include other scopes and exclude internal operation w
                                      (not (getf ready :more-p)))
                                 "the final chunk completes the same image reference"))
                  (dolist (scope (list (list stranger "owner") (list owner "other")))
-                   (test-assert (eq ':not-found (client-operation-tests--error-code
+                   (test-assert (eq ':not-found (client-operation-tests/error-code
                                                  (lambda () (handoff (first scope) (second scope) (list id)))))
                                 "another connection or channel cannot use the reference"))
-                 (test-assert (eq ':invalid-arguments (client-operation-tests--error-code
+                 (test-assert (eq ':invalid-arguments (client-operation-tests/error-code
                                                        (lambda () (handoff owner "owner" (list id id)))))
                               "duplicate IDs are refused without consuming the reference")
                  (catch 'acceptance-failed
@@ -600,7 +600,7 @@ Test that aggregate counts include other scopes and exclude internal operation w
                      :function (lambda (entries)
                                  (application-client-upload-drop owner "owner" (list id))
                                  (test-assert (probe-file (application-client-upload-entry-pathname (first entries))) "drop cannot discard a reserved image")
-                                (test-assert (eq ':busy (client-operation-tests--error-code
+                                (test-assert (eq ':busy (client-operation-tests/error-code
                                                          (lambda () (handoff owner "owner" (list id)))))
                                              "a concurrent handoff cannot use a reserved reference")
                                 (throw 'acceptance-failed nil))))
@@ -615,7 +615,7 @@ Test that aggregate counts include other scopes and exclude internal operation w
                                   (read-sequence actual stream)
                                   (test-assert (equalp bytes actual) "retry receives the complete image bytes")))
                               (test-assert
-                               (eq ':not-found (client-operation-tests--error-code
+                               (eq ':not-found (client-operation-tests/error-code
                                                 (lambda ()
                                                   (application-client-upload-reinstate-pathnames
                                                    owner "owner" (list source (merge-pathnames "missing.png" root))))))
@@ -631,7 +631,7 @@ Test that aggregate counts include other scopes and exclude internal operation w
                                 (test-assert (= 1 (length (uiop:directory-files spool))) "rollback discards the copy"))
                               source)))))
                    (test-assert (not (probe-file source)) "acceptance removes the staged source")
-                   (test-assert (eq ':not-found (client-operation-tests--error-code
+                   (test-assert (eq ':not-found (client-operation-tests/error-code
                                                  (lambda () (handoff owner "owner" (list id)))))
                                 "an accepted reference cannot be reused")))
                (upload :name "partial.png" :content first-chunk :more-p t)
@@ -763,7 +763,7 @@ Test that aggregate counts include other scopes and exclude internal operation w
                      "A boolean setting offers both values.")
         (test-assert (equal (list path) (getf (change "extra-skill-roots" (vector path)) :value))
                      "An array of skill roots is accepted.")
-        (test-assert (eq ':permission-denied (client-operation-tests--error-code
+        (test-assert (eq ':permission-denied (client-operation-tests/error-code
                                               (lambda () (change "working-directory" "/"))))
                      "A fixed setting is refused.")
         (let ((model (getf (row "model") :value)))
@@ -776,7 +776,7 @@ Test that aggregate counts include other scopes and exclude internal operation w
 (-> test-client-model-credentials () null)
 (defun test-client-model-credentials ()
   "Test that model rows tell whether a credential is stored, without a refresh of the credential."
-  (provider-selection-tests--with-providers
+  (provider-selection-tests/with-providers
    (lambda ()
      (with-test-configuration (configuration)
        (let ((application (make-instance 'application :configuration configuration)))

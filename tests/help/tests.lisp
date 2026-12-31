@@ -7,14 +7,14 @@
   (let ((root (gensym "ROOT"))
         (tool (gensym "TOOL")))
     `(multiple-value-bind (,application ,root ,terminal ,tool)
-         (application-operation-tests--application)
+         (application-operation-tests/application)
        (declare (ignore ,tool) (ignorable ,terminal))
        (unwind-protect (locally ,@body)
          (platform-delete-directory-tree *platform* ,root
                                          :validate t :if-does-not-exist ':ignore)))))
 
-(-> help-tests--text (list) string)
-(defun help-tests--text (items)
+(-> help-tests/text (list) string)
+(defun help-tests/text (items)
   "Return the visible text of Markdown spans and copy widgets."
   (format nil "~{~A~}"
           (mapcar (lambda (item)
@@ -23,12 +23,12 @@
                         (terminal-span-text item)))
                   items)))
 
-(-> help-tests--command
+(-> help-tests/command
     (&key (:definition-name symbol) (:name string) (:aliases list)
           (:help-topic t) (:help-order t))
     application-command)
-(defun help-tests--command
-    (&key (definition-name 'help-tests--dynamic-command) (name "commands")
+(defun help-tests/command
+    (&key (definition-name 'help-tests/dynamic-command) (name "commands")
           aliases help-topic help-order)
   "Create a fixture command with explicit help metadata."
   (application-command-create
@@ -41,17 +41,17 @@
                   (declare (ignore application))
                   ':continue)))
 
-(-> help-tests--registration-help (application) null)
-(defun help-tests--registration-help (application)
+(-> help-tests/registration-help (application) null)
+(defun help-tests/registration-help (application)
   "Exercise extension ranking, aliases, replacements, and invalid metadata."
   (dolist (command
-           (list (help-tests--command :definition-name 'help-tests--zeta-command
-                                      :name            "help-zeta"
+           (list (help-tests/command :definition-name 'help-tests/zeta-command
+                                      :name           "help-zeta"
                                       :help-topic ':channels :help-order 0)
-                 (help-tests--command :definition-name 'help-tests--alpha-command
+                 (help-tests/command :definition-name 'help-tests/alpha-command
                                       :name "help-alpha" :aliases '("help-alias")
                                       :help-topic ':channels :help-order 0)
-                 (help-tests--command :definition-name 'help-tests--unranked-command
+                 (help-tests/command :definition-name 'help-tests/unranked-command
                                       :name "help-unranked" :help-topic ':channels)))
     (register-application-command command :source ':test))
   (let* ((section   (application-operation-help application ':channels))
@@ -64,7 +64,7 @@
                              (application-operation-help application 'help-alpha)))
                  "aliases resolve to their canonical command without another section listing"))
   (register-application-command
-   (help-tests--command :definition-name 'help-tests--replacement-command :name "open")
+   (help-tests/command :definition-name 'help-tests/replacement-command :name "open")
    :source ':test)
   (let* ((channels    (application-operation-help application ':channels))
          (commands    (application-operation-help application ':commands))
@@ -74,7 +74,7 @@
                       other replacement (< other replacement))
                  "a replacement without metadata belongs to Other commands instead of inheriting builtin metadata"))
   (register-application-command
-   (help-tests--command :definition-name 'help-tests--replacement-command :name "open"
+   (help-tests/command :definition-name 'help-tests/replacement-command :name "open"
                         :help-topic ':workspace :help-order -1)
    :source ':test)
   (let* ((workspace   (application-operation-help application ':workspace))
@@ -88,14 +88,14 @@
                       (:help-order "first")
                       (:help-order 1/2)))
     (test-assert
-     (handler-case (progn (apply #'help-tests--command metadata) nil)
+     (handler-case (progn (apply #'help-tests/command metadata) nil)
        (configuration-error () t))
      "constructors refuse invalid help metadata with a configuration condition")
     (test-assert
      (handler-case
          (progn
            (macroexpand-1
-            `(define-application-command help-tests--invalid-command
+            `(define-application-command help-tests/invalid-command
                  (:name "help-invalid" :argument nil
                   :description "Invalid help metadata fixture."
                   :tip         "Exercise definition refusal."
@@ -189,7 +189,7 @@
         (loop for expected in '(nil nil nil :left :toggle-sidebar :keybind-test (:insert "z") :stream-end)
               do (test-assert (equal expected (terminal-read-event direct))
                               (format nil "direct terminal reads ~S" expected))))
-      (let ((help (application-help--keybinds-document configuration)))
+      (let ((help (application-help/keybinds-document configuration)))
         (test-assert (and (search "` Ctrl-G `" help) (search description help)
                           (search "` :keybind-test `: ` Ctrl-T `. Insert a marker." help)
                           (not (search "` :submit `" help)))
@@ -208,10 +208,10 @@
 (defun test-help-dynamic-discovery-and-completion ()
   "Test unclassified live commands and contextual help-subject completions."
   (with-help-tests-application (application terminal)
-    (let ((snapshot (application-command--registry-snapshot)))
+    (let ((snapshot (application-command/registry-snapshot)))
       (unwind-protect
            (progn
-             (register-application-command (help-tests--command) :source ':test)
+             (register-application-command (help-tests/command) :source ':test)
              (let ((section (application-operation-help application ':commands))
                    (command (application-operation-help application 'commands)))
                (let ((other   (search "## Other commands" section))
@@ -223,7 +223,7 @@
                      (not (search "(new)" command))
                      (equal command (application-operation-help application "COMMANDS")))
                 "reserved keyword topics take precedence over live commands"))
-             (help-tests--registration-help application)
+             (help-tests/registration-help application)
              (let* ((ui     (terminal-ui-create :terminal terminal))
                     (editor (terminal-ui-editor ui)))
                (test-assert
@@ -236,21 +236,21 @@
                      (getf (application-client-operations application) :completions))
                (line-editor-set-text editor "(h")
                (test-assert
-                (not (find "(help :workspace)" (terminal-ui--matching-completions ui)
+                (not (find "(help :workspace)" (terminal-ui/matching-completions ui)
                            :test #'string= :key (lambda (entry) (getf entry :name))))
                 "help subjects are hidden until the command's argument position")
                (line-editor-set-text editor "(help ")
-               (let ((matches (terminal-ui--matching-completions ui)))
+               (let ((matches (terminal-ui/matching-completions ui)))
                  (dolist (name '("(help :workspace)" "(help \"commands\")"
                                  "(help \"test-operation.echo\")"))
                    (let ((entry (find name matches :test #'string=
                                                    :key  (lambda (entry) (getf entry :name)))))
                      (test-assert entry "help completion offers live subjects after the command")
                      (when entry
-                       (terminal-ui--accept-completion ui entry)
+                       (terminal-ui/accept-completion ui entry)
                        (test-assert (equal (line-editor-text editor) name)
                                     "accepting a help subject inserts its complete Lisp form")))))))
-        (application-command--registry-restore snapshot))))
+        (application-command/registry-restore snapshot))))
   nil)
 
 
@@ -288,8 +288,8 @@
                        "literal help may run during a turn, while computed arguments wait")))))
   nil)
 
-(-> help-tests--heading-rendering (terminal) null)
-(defun help-tests--heading-rendering (terminal)
+(-> help-tests/heading-rendering (terminal) null)
+(defun help-tests/heading-rendering (terminal)
   "Exercise heading styles through the shared Markdown and terminal boundaries."
   (setf (terminal-styled-p terminal) t)
   (dolist (theme *terminal-themes*)
@@ -308,14 +308,14 @@
                                  (member ':code styles))
                             "wrapped headings retain colored text, italic emphasis, and inline code")
                (test-assert
-                (equal (mapcar #'terminal--spans-text rows)
-                       (mapcar #'terminal--spans-text
+                (equal (mapcar #'terminal/spans-text rows)
+                       (mapcar #'terminal/spans-text
                                (termdown:markdown-render-line
                                 (termdown:markdown-renderer-create :width 24) source)))
                 "heading colors preserve hierarchy markers, text, and wrapping")
                (let* ((terminal-heading (find ':syntax-heading spans
                                               :key #'terminal-span-style))
-                      (display          (terminal--render-spans terminal (list terminal-heading))))
+                      (display          (terminal/render-spans terminal (list terminal-heading))))
                  (test-assert (search (terminal-style-sequence ':syntax-heading) display)
                               "styled terminals render heading colors from the current theme"))
                (test-assert
@@ -343,7 +343,7 @@
     (let* ((document  (application-operation-help application))
            (presenter (make-instance 'terminal-transcript-presenter
                                      :ui (terminal-ui-create :terminal terminal)))
-           (items     (application--markdown-body presenter document))
+           (items     (application/markdown-body presenter document))
            (styles    (mapcar #'terminal-span-style (remove-if #'termdown:widget-p items))))
       (test-assert (and (member ':brand styles) (member ':code styles)
                         (member ':syntax-heading styles))
@@ -354,15 +354,15 @@
                    "rendered examples include source-copy widgets")
       (dolist (width '(40 80))
         (setf (terminal-columns terminal) width)
-        (let* ((text  (help-tests--text (application--markdown-body presenter document)))
+        (let* ((text  (help-tests/text (application/markdown-body presenter document)))
                (lines (uiop:split-string text :separator '(#\Newline))))
           (test-assert (every (lambda (line) (<= (text-cell-width line) width)) lines)
                        "help prose and examples fit the current terminal width")))))
-  (help-tests--heading-rendering (make-instance 'recording-terminal :columns 100))
+  (help-tests/heading-rendering (make-instance 'recording-terminal :columns 100))
   nil)
 
-(-> help-tests--lodes-section () null)
-(defun help-tests--lodes-section ()
+(-> help-tests/lodes-section () null)
+(defun help-tests/lodes-section ()
   "Test that help explains lodes and names the active ones."
   (with-help-tests-application (application terminal)
     (let ((*lode-installations* (make-hash-table :test #'eq)))

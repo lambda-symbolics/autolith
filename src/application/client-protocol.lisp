@@ -12,8 +12,8 @@
 (define-condition application-client-invalid-argument (autolith-error) ()
   (:documentation "A client argument has an invalid data representation."))
 
-(-> application-client--json-scalar (t) t)
-(defun application-client--json-scalar (value)
+(-> application-client/json-scalar (t) t)
+(defun application-client/json-scalar (value)
   "Encode standalone JSON null and false with the native scalar conventions."
   (cond
     ((null value)
@@ -23,10 +23,10 @@
     (t
      value)))
 
-(-> application-client--json-data (t &key (:owned-p boolean)) t)
-(defun application-client--json-data (value &key owned-p)
+(-> application-client/json-data (t &key (:owned-p boolean)) t)
+(defun application-client/json-data (value &key owned-p)
   "Return native JSON values with cycle checks. Normalize owned collections in place."
-  (application-client--json-scalar
+  (application-client/json-scalar
    (portable-value-map
     value
     (lambda (item child)
@@ -65,8 +65,8 @@
     :maximum-depth nil :maximum-nodes nil
     :list-node-policy ':container)))
 
-(-> application-client--command-value (t) t)
-(defun application-client--command-value (value)
+(-> application-client/command-value (t) t)
+(defun application-client/command-value (value)
   "Return the native command value of VALUE. Decode the null marker as NIL and an array as a list."
   (cond
     ((eq value ':null)
@@ -79,8 +79,8 @@
 
 ;;;; -- Application Dispatch --
 
-(-> application-client--validate-fields (keyword list) null)
-(defun application-client--validate-fields (method fields)
+(-> application-client/validate-fields (keyword list) null)
+(defun application-client/validate-fields (method fields)
   "Check the declared fields of METHOD and common routing metadata in FIELDS."
   (let* ((declaration  (assoc method *application-client-methods*))
          (known-fields (append '(:operation-id :subscription-id)
@@ -147,8 +147,8 @@
                                                              (not (provider-registration-authenticator registration)))
                                                     (api-key-login-note manager))))))
 
-(-> application-client--authenticate (application string &key (:key (option string)) (:method (option keyword)) (:challenge (option function))) list)
-(defun application-client--authenticate (application name &key key method challenge)
+(-> application-client/authenticate (application string &key (:key (option string)) (:method (option keyword)) (:challenge (option function))) list)
+(defun application-client/authenticate (application name &key key method challenge)
   "Authenticate NAME privately and return the provider and default model on success."
   (let* ((configuration                                (application-configuration application))
          (input                                        (make-string-input-stream ""))
@@ -175,9 +175,9 @@
       (error ()
         (list :status ':failed)))))
 
-(-> client-sign-in--wait (&key (:hub client-hub) (:attempt client-sign-in) (:challenge list)
+(-> client-sign-in/wait (&key (:hub client-hub) (:attempt client-sign-in) (:challenge list)
                               (:wait function) (:exit symbol)) t)
-(defun client-sign-in--wait (&key hub attempt challenge wait exit)
+(defun client-sign-in/wait (&key hub attempt challenge wait exit)
   "Publish CHALLENGE privately. Resolve cancellation before returning the values of WAIT."
   (sb-sys:without-interrupts
     (let ((target    (current-thread))
@@ -201,9 +201,9 @@
           (when (client-sign-in-result attempt)
             (throw exit (client-sign-in-result attempt))))))))
 
-(-> client-sign-in--run (&key (:application application) (:attempt client-sign-in) (:name string)
+(-> client-sign-in/run (&key (:application application) (:attempt client-sign-in) (:name string)
                              (:method (option keyword))) null)
-(defun client-sign-in--run (&key application attempt name method)
+(defun client-sign-in/run (&key application attempt name method)
   "Authenticate NAME and wake the caller even if the provider fails before a challenge."
   (let* ((*active-application*        application)
          (*configuration*             (application-configuration application))
@@ -214,10 +214,10 @@
     (unwind-protect
          (setf result
                (catch exit
-                 (application-client--authenticate
+                 (application-client/authenticate
                   application name :method method
                   :challenge               (lambda (challenge wait)
-                                            (client-sign-in--wait :hub hub :attempt attempt :challenge challenge
+                                            (client-sign-in/wait :hub hub :attempt attempt :challenge challenge
                                                                   :wait wait :exit exit)))))
       (with-lock-held ((client-hub-lock hub))
         (setf (client-sign-in-result attempt) (or result (list :status ':failed)))
@@ -239,7 +239,7 @@
         (world-mux-reject ':conflict "The sign-in subscription has closed."))
       (make-thread
        (lambda ()
-         (client-sign-in--run :application application :attempt attempt
+         (client-sign-in/run :application application :attempt attempt
                               :name   (provider-registration-name registration)
                               :method (when (eq (provider-registration-family registration) ':codex) method)))
        :name "Autolith provider sign-in")
@@ -262,7 +262,7 @@
         (unless (and attempt (eq *application-client-route* (client-sign-in-route attempt)))
           (world-mux-reject ':not-found "No such sign-in on this subscription."))
         (when cancel-p
-          (client-sign-in--cancel-locked attempt))
+          (client-sign-in/cancel-locked attempt))
         (when (client-sign-in-result attempt)
           (remhash identifier (client-hub-sign-ins hub)))
         (or (client-sign-in-result attempt) (list :status ':pending))))))
@@ -274,7 +274,7 @@
     (unless (and registration (member ':api-key (provider-registration-sign-in-methods registration))
                  (non-empty-string-p key))
       (world-mux-reject ':invalid-arguments "Choose an API key provider and supply a key."))
-    (application-client--authenticate application (provider-registration-name registration) :key key)))
+    (application-client/authenticate application (provider-registration-name registration) :key key)))
 
 (-> application-client-dispatch
     (application keyword list &key (:channel-id (option string)) (:interactions list)
@@ -283,7 +283,7 @@
 (defun application-client-dispatch
     (application method fields &key channel-id interactions upload-store admit-function request-id)
   "Return the result of an admitted semantic channel method."
-  (application-client--validate-fields method fields)
+  (application-client/validate-fields method fields)
   (let* ((*active-application*        application)
          (*configuration*             (application-configuration application))
          (*default-pathname-defaults* (config :working-directory *configuration*))

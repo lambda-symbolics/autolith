@@ -8,8 +8,8 @@
 (defvar *client-site-init-tests-user-loaded-p* nil
   "Whether the personal initialization file of the client fixture ran.")
 
-(-> client-site-init-tests--write (pathname string) null)
-(defun client-site-init-tests--write (pathname content)
+(-> client-site-init-tests/write (pathname string) null)
+(defun client-site-init-tests/write (pathname content)
   "Write CONTENT to PATHNAME as UTF-8 text."
   (ensure-directories-exist pathname)
   (with-open-file (stream pathname
@@ -20,13 +20,13 @@
     (write-string content stream))
   nil)
 
-(defparameter *client-site-init-tests--site-source*
+(defparameter *client-site-init-tests/site-source*
   "(setf *client-site-init-tests-log*
       (list *user-init-layer*
             *user-init-pathname*
             *user-init-configuration*
             (eq *configuration* *user-init-configuration*)))
-(define-context-contributor client-site-init-tests--contributor
+(define-context-contributor client-site-init-tests/contributor
     (request)
   (declare (ignore request))
   (make-context-contribution
@@ -43,8 +43,8 @@
 "
   "The site initialization file the client fixtures load.")
 
-(defparameter *client-site-init-tests--failing-source*
-  "(define-context-contributor client-site-init-tests--failure
+(defparameter *client-site-init-tests/failing-source*
+  "(define-context-contributor client-site-init-tests/failure
     (request)
   (declare (ignore request))
   (make-context-contribution
@@ -54,8 +54,8 @@
 "
   "The site initialization file that must degrade the client.")
 
-(-> client-site-init-tests--site-configuration (configuration pathname) configuration)
-(defun client-site-init-tests--site-configuration (fixture site-root)
+(-> client-site-init-tests/site-configuration (configuration pathname) configuration)
+(defun client-site-init-tests/site-configuration (fixture site-root)
   "Return a copy of FIXTURE using the existing SITE-ROOT."
   (ensure-directories-exist site-root)
   (configuration-copy fixture
@@ -64,22 +64,22 @@
                        (platform-truename *platform* site-root))
                       :provider-validation-p nil))
 
-(-> client-site-init-tests--call-with-preserved-state (function) t)
-(defun client-site-init-tests--call-with-preserved-state (function)
+(-> client-site-init-tests/call-with-preserved-state (function) t)
+(defun client-site-init-tests/call-with-preserved-state (function)
   "Call FUNCTION with the theme and extension registries restored afterward."
-  (let ((context-snapshot  (context--registry-snapshot))
-        (command-snapshot  (application-command--registry-snapshot))
-        (mcp-snapshot      (mcp--registry-snapshot))
-        (provider-snapshot (provider--registry-snapshot))
+  (let ((context-snapshot  (context/registry-snapshot))
+        (command-snapshot  (application-command/registry-snapshot))
+        (mcp-snapshot      (mcp/registry-snapshot))
+        (provider-snapshot (provider/registry-snapshot))
         (themes            *terminal-themes*)
         (theme             *terminal-theme*)
         (style-table       *terminal-style-table*))
     (unwind-protect
          (funcall function)
-      (context--registry-restore context-snapshot)
-      (application-command--registry-restore command-snapshot)
-      (mcp--registry-restore mcp-snapshot)
-      (provider--registry-restore provider-snapshot)
+      (context/registry-restore context-snapshot)
+      (application-command/registry-restore command-snapshot)
+      (mcp/registry-restore mcp-snapshot)
+      (provider/registry-restore provider-snapshot)
       (setf *terminal-themes*      themes
             *terminal-theme*       theme
             *terminal-style-table* style-table))))
@@ -88,18 +88,18 @@
 (defun test-client-site-init-load ()
   "Test the terminal client loads only the site layer and replaces it on reload."
   (with-test-configuration (fixture root)
-    (client-site-init-tests--call-with-preserved-state
+    (client-site-init-tests/call-with-preserved-state
      (lambda ()
        (setf *client-site-init-tests-log*        nil
              *client-site-init-tests-user-loaded-p* nil)
        (let* ((site-root     (merge-pathnames "site/" root))
               (site-init     (merge-pathnames "init.lisp" site-root))
-              (configuration (client-site-init-tests--site-configuration
+              (configuration (client-site-init-tests/site-configuration
                               fixture site-root))
               (user-function nil))
-         (client-site-init-tests--write site-init
-                                        *client-site-init-tests--site-source*)
-         (client-site-init-tests--write
+         (client-site-init-tests/write site-init
+                                        *client-site-init-tests/site-source*)
+         (client-site-init-tests/write
           (configuration-user-init-path configuration)
           "(setf *client-site-init-tests-user-loaded-p* t)")
          (terminal-theme-install :autolith)
@@ -121,7 +121,7 @@
          (test-assert (null *client-site-init-tests-user-loaded-p*)
                       "the client does not load personal initialization")
          (let ((*extension-registration-source* :user))
-           (define-context-contributor client-site-init-tests--user-contributor
+           (define-context-contributor client-site-init-tests/user-contributor
                (request)
              (declare (ignore request))
              (make-context-contribution
@@ -129,7 +129,7 @@
               :instruction "user contributor")))
          (setf user-function
                (getf (test-context-registration
-                      "client-site-init-tests--user-contributor")
+                      "client-site-init-tests/user-contributor")
                      :function))
          (test-assert user-function
                       "the user registration exists before the site reload")
@@ -138,14 +138,14 @@
          (test-assert (= 1
                          (count :client-site-init-tests *terminal-themes* :key #'terminal-theme-name))
                       "a site reload replaces its theme instead of stacking it")
-         (test-assert (= 1 (count "client-site-init-tests--contributor"
+         (test-assert (= 1 (count "client-site-init-tests/contributor"
                                   (context-contributor-registrations)
                                   :test #'string=
                                   :key  (lambda (registration)
                                           (getf registration :identifier))))
                       "a site reload replaces its registrations")
          (test-assert (eq (getf (test-context-registration
-                                 "client-site-init-tests--user-contributor")
+                                 "client-site-init-tests/user-contributor")
                                 :function)
                           user-function)
                       "a site-only load keeps personal registrations")
@@ -157,21 +157,21 @@
 (defun test-client-terminal-init-load ()
   "Test that the terminal layer loads tui.lisp and not init.lisp, and that a failing file is reported."
   (with-test-configuration (configuration)
-    (client-site-init-tests--call-with-preserved-state
+    (client-site-init-tests/call-with-preserved-state
      (lambda ()
        (setf *client-site-init-tests-user-loaded-p* nil)
        (let ((pathname (configuration-terminal-init-path configuration))
              (output   (make-string-output-stream)))
-         (client-site-init-tests--write (configuration-user-init-path configuration)
-                                        "(setf *client-site-init-tests-user-loaded-p* t)")
-         (client-site-init-tests--write pathname "(setkey :escape \"Ctrl-G\")")
+         (client-site-init-tests/write (configuration-user-init-path configuration)
+                                       "(setf *client-site-init-tests-user-loaded-p* t)")
+         (client-site-init-tests/write pathname "(setkey :escape \"Ctrl-G\")")
          (test-assert (equal (user-init-load-client-layer configuration ':terminal) pathname)
                       "The terminal layer returns the pathname of tui.lisp.")
          (test-assert (equal (terminal-keybinds-labels (config :keybinds configuration) ':escape) '("Ctrl-G"))
                       "A binding of tui.lisp is in the configuration of the client.")
          (test-assert (null *client-site-init-tests-user-loaded-p*)
                       "The terminal layer does not load the personal init.lisp.")
-         (client-site-init-tests--write pathname "(error \"broken terminal initialization\")")
+         (client-site-init-tests/write pathname "(error \"broken terminal initialization\")")
          (test-assert (null (user-init-load-client-layer configuration ':terminal :stream output))
                       "A failing tui.lisp does not stop the client.")
          (test-assert (search (namestring pathname) (get-output-stream-string output))
@@ -182,17 +182,17 @@
 (defun test-client-site-init-failure ()
   "Test a failing site file reports once and leaves the stock presentation."
   (with-test-configuration (fixture root)
-    (client-site-init-tests--call-with-preserved-state
+    (client-site-init-tests/call-with-preserved-state
      (lambda ()
        (setf *client-site-init-tests-log*        nil
              *client-site-init-tests-user-loaded-p* nil)
        (let* ((site-root     (merge-pathnames "site/" root))
               (site-init     (merge-pathnames "init.lisp" site-root))
               (output        (make-string-output-stream))
-              (configuration (client-site-init-tests--site-configuration
+              (configuration (client-site-init-tests/site-configuration
                               fixture site-root)))
-         (client-site-init-tests--write site-init
-                                        *client-site-init-tests--failing-source*)
+         (client-site-init-tests/write site-init
+                                        *client-site-init-tests/failing-source*)
          (terminal-theme-install :autolith)
          (test-assert (null (user-init-load-site configuration :stream output))
                       "a failing site layer does not abort the client")
@@ -217,15 +217,15 @@
   "Test which processes load the site layer themselves."
   (with-test-configuration (fixture root)
     (let* ((site-root     (merge-pathnames "site/" root))
-           (configuration (client-site-init-tests--site-configuration
+           (configuration (client-site-init-tests/site-configuration
                            fixture site-root)))
-      (test-assert (main--client-site-init-p configuration)
+      (test-assert (main/client-site-init-p configuration)
                    "an ordinary terminal client with a site root loads the site layer")
-      (test-assert (not (main--client-site-init-p fixture))
+      (test-assert (not (main/client-site-init-p fixture))
                    "a client without a site root loads no site layer")
-      (test-assert (not (main--client-site-init-p configuration :pristine-p t))
+      (test-assert (not (main/client-site-init-p configuration :pristine-p t))
                    "a pristine recovery skips the site layer")
-      (test-assert (not (main--client-site-init-p configuration :server-p t))
+      (test-assert (not (main/client-site-init-p configuration :server-p t))
                    "a detached world server skips the client site layer")))
   nil)
 
@@ -249,7 +249,7 @@
                   :defer-provider-validation-p t))
                (expected  (uiop:ensure-directory-pathname
                            (platform-truename *platform* site-root)))
-               (arguments (world-startup--arguments
+               (arguments (world-startup/arguments
                            configuration handoff :permission-mode ':auto)))
           (test-assert (equal (config :site-config-root configuration) expected)
                        "the environment supplies the client site root")
@@ -264,31 +264,31 @@
 (defun test-client-site-init-start-session ()
   "Test client startup loads the site layer before the UI and skips it when not a client."
   (with-test-configuration (fixture root)
-    (client-site-init-tests--call-with-preserved-state
+    (client-site-init-tests/call-with-preserved-state
      (lambda ()
        (setf *client-site-init-tests-log*        nil
              *client-site-init-tests-user-loaded-p* nil)
        (let* ((site-root       (merge-pathnames "site/" root))
               (site-init       (merge-pathnames "init.lisp" site-root))
-              (configuration   (client-site-init-tests--site-configuration
+              (configuration   (client-site-init-tests/site-configuration
                                 fixture site-root))
               (handoff         (merge-pathnames "handoff.sexp" root))
               (observed        nil)
               (server-observed nil)
               (handoff-p       nil))
-         (client-site-init-tests--write site-init
-                                        *client-site-init-tests--site-source*)
+         (client-site-init-tests/write site-init
+                                        *client-site-init-tests/site-source*)
          (flet ((run (arguments)
                   (setf observed nil
                         server-observed nil)
                   (test-call-with-function-replacements
                    (list
-                    (list 'main--register-local-source-trees (lambda () nil))
+                    (list 'main/register-local-source-trees (lambda () nil))
                     (list 'configuration-create
                           (lambda (&rest arguments)
                             (declare (ignore arguments))
                             configuration))
-                    (list 'application--command-sandbox-available-p (lambda () t))
+                    (list 'application/command-sandbox-available-p (lambda () t))
                     (list 'world-startup-selection
                           (lambda (&rest arguments)
                             (declare (ignore arguments))
@@ -302,8 +302,8 @@
                             (declare (ignore arguments))
                             (setf server-observed *client-site-init-tests-log*)
                             nil))
-                    (list 'main--interactive-input-p (lambda () t))
-                    (list 'main--run-world-client
+                    (list 'main/interactive-input-p (lambda () t))
+                    (list 'main/run-world-client
                           (lambda (&rest arguments)
                             (declare (ignore arguments))
                             (setf observed
@@ -313,8 +313,8 @@
                    (lambda ()
                      (if handoff-p
                          (daemon-dispatch arguments)
-                         (main--start-session
-                          (parse-command-line (main--top-level-command) arguments)))))))
+                         (main/start-session
+                          (parse-command-line (main/top-level-command) arguments)))))))
            (run nil)
            (test-assert (eq (first (first observed)) ':site)
                         "bare startup loads the site layer before the UI")

@@ -2,12 +2,12 @@
 
 ;;;; -- OpenCode Chat Completions Provider Tests --
 
-(-> opencode-provider-test--configuration
+(-> opencode-provider-test/configuration
     (&key (:model non-empty-string) (:provider-endpoint non-empty-string))
     configuration)
-(defun opencode-provider-test--configuration
+(defun opencode-provider-test/configuration
     (&key
-       (model (opencode--model-name "gpt-5.6-luna"))
+       (model (opencode/model-name "gpt-5.6-luna"))
        (provider-endpoint *opencode-chat-completions-endpoint*))
   "Return an isolated test configuration for one namespaced OpenCode MODEL."
   (declare (ignore provider-endpoint))
@@ -18,20 +18,20 @@
           (config :reasoning-effort configuration) *default-reasoning-effort*)
     configuration))
 
-(-> opencode-provider-test--restore-environment
+(-> opencode-provider-test/restore-environment
     (string (option string))
     null)
-(defun opencode-provider-test--restore-environment (name value)
+(defun opencode-provider-test/restore-environment (name value)
   "Restore NAME to VALUE, preserving an originally absent variable."
   (if value
       (platform-setenv name value)
       (platform-unsetenv name))
   nil)
 
-(-> opencode-provider-test--selection () null)
-(defun opencode-provider-test--selection ()
+(-> opencode-provider-test/selection () null)
+(defun opencode-provider-test/selection ()
   "Test OpenCode endpoint defaults and independent environment overrides."
-  (let* ((registry-snapshot (provider--registry-snapshot))
+  (let* ((registry-snapshot (provider/registry-snapshot))
          (configuration     (test-configuration))
          (root              (test-configuration-root configuration))
          (saved-chat        (uiop:getenv "AUTOLITH_OPENCODE_PROVIDER_ENDPOINT"))
@@ -102,18 +102,18 @@
               (string= (opencode-models-endpoint)
                        "https://models.invalid/v1/models")
               "the models override remains independent of the chat endpoint")))
-      (opencode-provider-test--restore-environment
+      (opencode-provider-test/restore-environment
        "AUTOLITH_OPENCODE_PROVIDER_ENDPOINT" saved-chat)
-      (opencode-provider-test--restore-environment
+      (opencode-provider-test/restore-environment
        *opencode-models-environment-variable* saved-models)
-      (provider--registry-restore registry-snapshot)
+      (provider/registry-restore registry-snapshot)
       (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore)))
   nil)
 
-(-> opencode-provider-test--credential-source () null)
-(defun opencode-provider-test--credential-source ()
+(-> opencode-provider-test/credential-source () null)
+(defun opencode-provider-test/credential-source ()
   "Test the OpenCode environment credential source without network access."
-  (let* ((configuration (opencode-provider-test--configuration))
+  (let* ((configuration (opencode-provider-test/configuration))
          (root          (test-configuration-root configuration))
          (manager       (opencode-credential-manager-create configuration))
          (saved         (uiop:getenv "OPENCODE_API_KEY")))
@@ -149,14 +149,14 @@
             (string= (oauth-credentials-access-token (credential-manager-load manager))
                      "environment-key-b")
             "the same account can return from the saved key to the environment"))
-      (opencode-provider-test--restore-environment "OPENCODE_API_KEY" saved)
+      (opencode-provider-test/restore-environment "OPENCODE_API_KEY" saved)
       (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore)))
   nil)
 
-(-> opencode-provider-test--login () null)
-(defun opencode-provider-test--login ()
+(-> opencode-provider-test/login () null)
+(defun opencode-provider-test/login ()
   "Test hidden OpenCode key entry and private persistence."
-  (let* ((configuration       (opencode-provider-test--configuration))
+  (let* ((configuration       (opencode-provider-test/configuration))
          (root                (test-configuration-root configuration))
          (manager             (opencode-credential-manager-create configuration))
          (observed-provider   nil)
@@ -198,7 +198,7 @@
           (string= (oauth-credentials-access-token stored)
                    "opencode-test-key"))
      "OpenCode trims and persists the entered key"))
-  (let* ((configuration (opencode-provider-test--configuration))
+  (let* ((configuration (opencode-provider-test/configuration))
          (root          (test-configuration-root configuration)))
     (unwind-protect
          (test-call-with-function-replacements
@@ -224,10 +224,10 @@
       (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore)))
   nil)
 
-(-> opencode-provider-test--authentication-bootstrap () null)
-(defun opencode-provider-test--authentication-bootstrap ()
+(-> opencode-provider-test/authentication-bootstrap () null)
+(defun opencode-provider-test/authentication-bootstrap ()
   "Test named authentication bootstraps OpenCode and refreshes model discovery."
-  (let* ((registry-snapshot  (provider--registry-snapshot))
+  (let* ((registry-snapshot  (provider/registry-snapshot))
          (configuration      (test-configuration))
          (root               (test-configuration-root configuration))
          (discovery-called-p nil)
@@ -280,16 +280,16 @@
                          (provider-model-identifiers)
                          :test #'string=))
             "named OpenCode authentication immediately refreshes model discovery"))
-      (provider--registry-restore registry-snapshot)
+      (provider/registry-restore registry-snapshot)
       (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore)))
   nil)
 
-(-> opencode-provider-test--request-model () null)
-(defun opencode-provider-test--request-model ()
+(-> opencode-provider-test/request-model () null)
+(defun opencode-provider-test/request-model ()
   "Test namespaced model selection and raw OpenCode wire transmission."
   (let* ((configuration
-           (opencode-provider-test--configuration
-            :model (opencode--model-name "gpt-5.6-luna")))
+           (opencode-provider-test/configuration
+            :model (opencode/model-name "gpt-5.6-luna")))
          (root     (test-configuration-root configuration))
          (conversation
            (conversation-create configuration :identifier "opencode-wire-model"))
@@ -310,7 +310,7 @@
            (test-assert
             (handler-case
                 (progn
-                  (opencode--wire-model-name "gpt-5.6-luna")
+                  (opencode/wire-model-name "gpt-5.6-luna")
                   nil)
               (configuration-error ()
                 t))
@@ -318,15 +318,15 @@
       (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore)))
   nil)
 
-(-> opencode-provider-test--rejected-request-size () null)
-(defun opencode-provider-test--rejected-request-size ()
+(-> opencode-provider-test/rejected-request-size () null)
+(defun opencode-provider-test/rejected-request-size ()
   "Test that a rejected OpenCode request includes the full POST size in bytes."
   (with-test-environment (("OPENCODE_API_KEY" "fixture-opencode"))
-    (let* ((configuration (opencode-provider-test--configuration))
+    (let* ((configuration (opencode-provider-test/configuration))
            (root          (test-configuration-root configuration))
            (conversation  (conversation-create configuration))
            (provider      (opencode-provider-create configuration))
-           (source        (test-conversation--write-tiny-png (merge-pathnames "screen.png" root)))
+           (source        (test-conversation/write-tiny-png (merge-pathnames "screen.png" root)))
            (bytes         nil)
            (response      nil))
       (unwind-protect
@@ -364,11 +364,11 @@
         (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore))))
   nil)
 
-(-> opencode-provider-test--session-header () null)
-(defun opencode-provider-test--session-header ()
+(-> opencode-provider-test/session-header () null)
+(defun opencode-provider-test/session-header ()
   "Test that OpenCode transport sends its stable session caching header."
-  (let* ((registry-snapshot (provider--registry-snapshot))
-         (configuration     (opencode-provider-test--configuration))
+  (let* ((registry-snapshot (provider/registry-snapshot))
+         (configuration     (opencode-provider-test/configuration))
          (root              (test-configuration-root configuration))
          (conversation
            (conversation-create configuration :identifier "opencode-session"))
@@ -423,15 +423,15 @@
               (string= (provider-session-id reconfigured)
                        (provider-session-id provider))
               "OpenCode reconfiguration preserves the session identity")))
-      (provider--registry-restore registry-snapshot)
+      (provider/registry-restore registry-snapshot)
       (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore)))
   nil)
 
-(-> opencode-provider-test--discovery () null)
-(defun opencode-provider-test--discovery ()
+(-> opencode-provider-test/discovery () null)
+(defun opencode-provider-test/discovery ()
   "Test OpenCode discovery namespacing, collisions, caching, and failures."
-  (let* ((registry-snapshot (provider--registry-snapshot))
-         (configuration     (opencode-provider-test--configuration))
+  (let* ((registry-snapshot (provider/registry-snapshot))
+         (configuration     (opencode-provider-test/configuration))
          (root              (test-configuration-root configuration))
          (original-get      (symbol-function 'dexador:get))
          (saved-key         (uiop:getenv *opencode-environment-variable*))
@@ -487,7 +487,7 @@
                       "opencode-go"))
             "OpenCode discovery cannot steal colliding built-in model names")
            (let ((items
-                   (application--model-items
+                   (application/model-items
                     (make-instance 'application :configuration configuration))))
              (dolist (model '("opencode/gpt-5.6-luna" "opencode/grok-4.5"))
                (let ((item (find model items :key (lambda (item) (getf item :model))
@@ -501,7 +501,7 @@
                       (and (equal identifier model)
                            (equal (provider-registration-name registration) "opencode-go"))
                       "offered OpenCode selections retain the adapter's namespaced catalog ID"))))))
-           (let* ((cache   (provider--read-model-cache configuration))
+           (let* ((cache   (provider/read-model-cache configuration))
                   (entries (getf (rest cache) :providers))
                   (entry
                     (find "opencode-go" entries
@@ -524,7 +524,7 @@
             :protocol                          ':chat-completions
             :endpoint                          *opencode-chat-completions-endpoint*
             :factory                           (partial #'provider-family-create ':opencode)
-            :model-discovery                   #'opencode--fetch-models
+            :model-discovery                   #'opencode/fetch-models
             :model-discovery-endpoint          *opencode-models-endpoint*
             :model-discovery-endpoint-resolver #'opencode-models-endpoint
             :source                            ':builtin)
@@ -535,7 +535,7 @@
                                 (provider-model-identifiers)
                                 :test #'string=)))
               "re-registering resolver-backed OpenCode discards stale discoveries"))
-           (provider--registry-restore registry-snapshot)
+           (provider/registry-restore registry-snapshot)
            (platform-setenv *opencode-models-environment-variable*
                             "https://other-models.invalid/v1/models")
            (provider-load-model-cache configuration)
@@ -566,7 +566,7 @@
            (test-assert
             (handler-case
                 (progn
-                  (opencode--fetch-models configuration)
+                  (opencode/fetch-models configuration)
                   nil)
               (authentication-error (condition)
                 (let ((message (princ-to-string condition)))
@@ -587,7 +587,7 @@
            (test-assert
             (handler-case
                 (progn
-                  (opencode--fetch-models configuration)
+                  (opencode/fetch-models configuration)
                   nil)
               (configuration-error (condition)
                 (search "HTTP 503" (princ-to-string condition))))
@@ -599,22 +599,22 @@
            (test-assert
             (handler-case
                 (progn
-                  (opencode--fetch-models configuration)
+                  (opencode/fetch-models configuration)
                   nil)
               (configuration-error (condition)
                 (search "could not be reached" (princ-to-string condition))))
             "OpenCode discovery distinguishes transport failures from HTTP status"))
       (setf (symbol-function 'dexador:get) original-get)
-      (opencode-provider-test--restore-environment
+      (opencode-provider-test/restore-environment
        *opencode-environment-variable* saved-key)
-      (opencode-provider-test--restore-environment
+      (opencode-provider-test/restore-environment
        *opencode-models-environment-variable* saved-endpoint)
-      (provider--registry-restore registry-snapshot)
+      (provider/registry-restore registry-snapshot)
       (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore)))
   nil)
 
-(-> opencode-provider-test--builtin-registration () null)
-(defun opencode-provider-test--builtin-registration ()
+(-> opencode-provider-test/builtin-registration () null)
+(defun opencode-provider-test/builtin-registration ()
   "Test the built-in OpenCode external-boundary registration."
   (let ((registration (provider-registration-find "opencode-go")))
     (test-assert
@@ -628,11 +628,11 @@
      "OpenCode registers its family, endpoints, and discovery callback"))
   nil)
 
-(-> opencode-provider-test--tiers () null)
-(defun opencode-provider-test--tiers ()
+(-> opencode-provider-test/tiers () null)
+(defun opencode-provider-test/tiers ()
   "Exercise independent credentials, request namespaces and transports for both tiers."
   (with-test-configuration (configuration)
-    (let* ((snapshot  (provider--registry-snapshot))
+    (let* ((snapshot  (provider/registry-snapshot))
            (variables '("OPENCODE_API_KEY" "OPENCODE_ZEN_API_KEY"
                         "AUTOLITH_OPENCODE_PROVIDER_ENDPOINT"
                         "AUTOLITH_OPENCODE_ZEN_PROVIDER_ENDPOINT"))
@@ -684,7 +684,7 @@
                                   "Each transport sends requests to its selected tier.")
                      (test-assert
                       (handler-case
-                          (progn (opencode--wire-model-name
+                          (progn (opencode/wire-model-name
                                   (concatenate 'string (if (eq family ':opencode)
                                                            "opencode-zen/" "opencode/")
                                                "deepseek-v4.1-flash") family)
@@ -710,6 +710,6 @@
                              "saved-zen-key"))
                "Logging into either tier persists its own key without replacing the other.")))
         (loop for name in variables for value in saved
-              do (opencode-provider-test--restore-environment name value))
-        (provider--registry-restore snapshot))))
+              do (opencode-provider-test/restore-environment name value))
+        (provider/registry-restore snapshot))))
   nil)

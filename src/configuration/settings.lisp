@@ -256,8 +256,8 @@ Return NIL if MODEL is NIL or empty."
         (t
          ':codex))))
 
-(-> configuration--reasoning-efforts-for ((option string) &optional (option string)) list)
-(defun configuration--reasoning-efforts-for (model &optional provider)
+(-> configuration/reasoning-efforts-for ((option string) &optional (option string)) list)
+(defun configuration/reasoning-efforts-for (model &optional provider)
   "Return reasoning efforts for MODEL in PROVIDER, or the global defaults."
   (or (and (non-empty-string-p model)
            (fboundp 'provider-model-reasoning-efforts-for)
@@ -265,16 +265,16 @@ Return NIL if MODEL is NIL or empty."
             model :provider (and (non-empty-string-p provider) provider)))
       (copy-list *supported-reasoning-efforts*)))
 
-(-> configuration--model-provider-problem (string t) (option string))
-(defun configuration--model-provider-problem (provider configuration)
+(-> configuration/model-provider-problem (string t) (option string))
+(defun configuration/model-provider-problem (provider configuration)
   "Return why PROVIDER is unavailable after executable initialization."
   (declare (ignore configuration))
   (when (and (non-empty-string-p provider) (fboundp 'provider-registration-find)
-             (not (provider-registration-find (provider--canonical-name provider))))
+             (not (provider-registration-find (provider/canonical-name provider))))
     (format nil "Unknown provider ~S." provider)))
 
-(-> configuration--model-problem ((option non-empty-string) t) (option string))
-(defun configuration--model-problem (model configuration)
+(-> configuration/model-problem ((option non-empty-string) t) (option string))
+(defun configuration/model-problem (model configuration)
   "Return why MODEL is unavailable in CONFIGURATION's selected provider."
   (when (and (non-empty-string-p model) (fboundp 'provider-resolve-model))
     (handler-case
@@ -286,8 +286,8 @@ Return NIL if MODEL is NIL or empty."
       (model-selection-error (condition)
         (autolith-error-message condition)))))
 
-(-> configuration--purpose-model-problem (string t) (option string))
-(defun configuration--purpose-model-problem (model configuration)
+(-> configuration/purpose-model-problem (string t) (option string))
+(defun configuration/purpose-model-problem (model configuration)
   "Return why MODEL is unavailable, or NIL for an empty or registered selection."
   (declare (ignore configuration))
   (when (and (non-empty-string-p model) (fboundp 'provider-resolve-model))
@@ -297,18 +297,18 @@ Return NIL if MODEL is NIL or empty."
       (model-selection-error (condition)
         (autolith-error-message condition)))))
 
-(-> configuration--reasoning-effort-problem (string t) (option string))
-(defun configuration--reasoning-effort-problem (effort configuration)
+(-> configuration/reasoning-effort-problem (string t) (option string))
+(defun configuration/reasoning-effort-problem (effort configuration)
   "Return why CONFIGURATION's model/provider does not support EFFORT."
   (let* ((model   (config :model configuration))
-         (efforts (configuration--reasoning-efforts-for
+         (efforts (configuration/reasoning-efforts-for
                    model (config :model-provider configuration))))
     (unless (member effort efforts :test #'string=)
       (format nil "Unsupported reasoning effort ~S.~@[ Selected model: ~A.~] The choices are ~{~A~^, ~}."
               effort model efforts))))
 
-(-> configuration--model-prices-problem (t t) (option string))
-(defun configuration--model-prices-problem (value configuration)
+(-> configuration/model-prices-problem (t t) (option string))
+(defun configuration/model-prices-problem (value configuration)
   "Return why VALUE is not a JSON map of model names to token price objects."
   (declare (ignore configuration))
   (flet ((rate-p (rates name &key optional-p)
@@ -337,8 +337,8 @@ Return NIL if MODEL is NIL or empty."
          (json-error ()
            "Model prices must be valid JSON."))))))
 
-(-> configuration--openrouter-provider-routing-problem (t t) (option string))
-(defun configuration--openrouter-provider-routing-problem (value configuration)
+(-> configuration/openrouter-provider-routing-problem (t t) (option string))
+(defun configuration/openrouter-provider-routing-problem (value configuration)
   "Return why VALUE is not a JSON map of wire models to provider preference objects."
   (declare (ignore configuration))
   (cond
@@ -392,8 +392,8 @@ Return NIL if MODEL is NIL or empty."
                  :message (format nil "~A must be a positive integer." variable))))
       fallback))
 
-(-> configuration--default-grok-bootstrap-path () pathname)
-(defun configuration--default-grok-bootstrap-path ()
+(-> configuration/default-grok-bootstrap-path () pathname)
+(defun configuration/default-grok-bootstrap-path ()
   "Return the default Grok Build auth.json bootstrap pathname."
   (merge-pathnames
    "auth.json"
@@ -401,10 +401,10 @@ Return NIL if MODEL is NIL or empty."
                           (merge-pathnames ".grok/"
                                            (user-homedir-pathname)))))
 
-(-> configuration--provider-endpoint-for
+(-> configuration/provider-endpoint-for
     ((option string) &optional (option string) (option configuration))
     (option non-empty-string))
-(defun configuration--provider-endpoint-for (model &optional provider configuration)
+(defun configuration/provider-endpoint-for (model &optional provider configuration)
   "Return the streaming endpoint for MODEL and PROVIDER.
 
 Return NIL if MODEL is NIL or empty. Check the environment override first,
@@ -419,7 +419,7 @@ To override an endpoint, set the environment variable for the provider family:
 - OpenRouter: AUTOLITH_OPENROUTER_PROVIDER_ENDPOINT.
 - Mistral: AUTOLITH_MISTRAL_PROVIDER_ENDPOINT."
   (unless (non-empty-string-p model)
-    (return-from configuration--provider-endpoint-for nil))
+    (return-from configuration/provider-endpoint-for nil))
   (let* ((family (model-family model provider))
          (override
            (case family
@@ -476,16 +476,16 @@ To override an endpoint, set the environment variable for the provider family:
                               family)
                           model)))))))
 
-(-> configuration--context-window-for
+(-> configuration/context-window-for
     ((option string) &optional (option string) (option configuration)) integer)
-(defun configuration--context-window-for (model &optional provider configuration)
+(defun configuration/context-window-for (model &optional provider configuration)
   "Return the context window in tokens for MODEL.
 
 Use AUTOLITH_CONTEXT_WINDOW if set to a positive integer. Otherwise, use the
 Codex window for built-in ChatGPT models if enabled in CONFIGURATION, or the
 selected provider's registry window. Use the default if no window is known."
   (unless (non-empty-string-p model)
-    (return-from configuration--context-window-for
+    (return-from configuration/context-window-for
       (environment-positive-integer "AUTOLITH_CONTEXT_WINDOW" *default-context-window*)))
   (let* ((provider (and (non-empty-string-p provider) provider))
          (codex-window

@@ -29,8 +29,8 @@
              (autolith-error-message condition)
              (lode-git-error-detail condition)))))
 
-(-> lode-git--ref-name-p (t) boolean)
-(defun lode-git--ref-name-p (value)
+(-> lode-git/ref-name-p (t) boolean)
+(defun lode-git/ref-name-p (value)
   "Return true when VALUE is a nonempty ref name without whitespace or control characters."
   (and (stringp value)
        (plusp (length value))
@@ -47,47 +47,47 @@ A git specification keeps the generic source shape and accepts only :ref and
 :hash. A ref names a tag, branch, or commit; a hash is a commit prefix."
   (let ((checked (lode-source-spec-check specification)))
     (unless (eq (lode-source-kind checked) ':git)
-      (lode--source-spec-error
+      (lode/source-spec-error
        "A git source specification must have kind :git, not ~S."
        (lode-source-kind checked)))
     (let ((options (lode-source-options checked)))
       (loop for tail on options by #'(lambda (tail) (rest (rest tail)))
             for key = (first tail)
             do (unless (member key '(:ref :hash) :test #'eq)
-                 (lode--source-spec-error
+                 (lode/source-spec-error
                   "A git source specification does not accept the option ~S." key)))
       (when (member :ref options :test #'eq)
         (let ((ref (getf options :ref)))
           (unless (and (proper-list-p ref) (= (length ref) 2))
-            (lode--source-spec-error
+            (lode/source-spec-error
              "A git source :ref must be a proper list of a kind and a name, not ~S."
              ref))
           (let ((kind (first ref))
                 (name (second ref)))
             (unless (member kind '(:tag :branch :commit) :test #'eq)
-              (lode--source-spec-error
+              (lode/source-spec-error
                "A git source :ref kind must be :tag, :branch, or :commit, not ~S."
                kind))
             (ecase kind
               ((:tag :branch)
-               (unless (lode-git--ref-name-p name)
-                 (lode--source-spec-error
+               (unless (lode-git/ref-name-p name)
+                 (lode/source-spec-error
                   "A git source ~S name must be a nonempty string without whitespace or control characters, not ~S."
                   kind name)))
               (:commit
-               (unless (lode--hex-string-p name)
-                 (lode--source-spec-error
+               (unless (lode/hex-string-p name)
+                 (lode/source-spec-error
                   "A git source :commit must be a 4 to 64 character hexadecimal string, not ~S."
                   name)))))))
       (when (member :hash options :test #'eq)
-        (unless (lode--hex-string-p (getf options :hash))
-          (lode--source-spec-error
+        (unless (lode/hex-string-p (getf options :hash))
+          (lode/source-spec-error
            "A git source :hash must be a 4 to 64 character hexadecimal string, not ~S."
            (getf options :hash))))
       checked)))
 
-(-> lode-git--run (list &key (:directory (option pathname)) (:operation keyword)) string)
-(defun lode-git--run (arguments &key directory operation)
+(-> lode-git/run (list &key (:directory (option pathname)) (:operation keyword)) string)
+(defun lode-git/run (arguments &key directory operation)
   "Run git with ARGUMENTS from DIRECTORY and return its trimmed standard output.
 
 A process-start failure or a nonzero exit status signals LODE-GIT-ERROR carrying
@@ -117,8 +117,8 @@ OPERATION. The trimmed standard error becomes the condition detail."
                :detail    stderr))
       stdout)))
 
-(-> lode-git--refspec (list) (values string string))
-(defun lode-git--refspec (specification)
+(-> lode-git/refspec (list) (values string string))
+(defun lode-git/refspec (specification)
   "Return the fetch refspec and rev-parse target naming SPECIFICATION's commit.
 
 Tags and branches fetch their remote ref into a private local ref, so a ref
@@ -153,21 +153,21 @@ repository that is deleted on every exit."
          (pin      (and (member :hash options :test #'eq)
                         (getf options :hash))))
     (multiple-value-bind (refspec target)
-        (lode-git--refspec checked)
+        (lode-git/refspec checked)
       (let ((directory (platform-make-temporary-directory
                         *platform* (uiop:temporary-directory) "autolith-lode-git-")))
         (unwind-protect
              (let* ((path   (uiop:native-namestring directory))
                     (commit (progn
-                              (lode-git--run (list "init" "--quiet" "--bare" path)
-                                             :operation ':resolve)
-                              (lode-git--run (list "-C" path "remote" "add" "origin" location)
-                                             :operation ':resolve)
-                              (lode-git--run (list "-C" path "fetch" "--quiet" "--depth" "1"
+                              (lode-git/run (list "init" "--quiet" "--bare" path)
+                                            :operation ':resolve)
+                              (lode-git/run (list "-C" path "remote" "add" "origin" location)
+                                            :operation ':resolve)
+                              (lode-git/run (list "-C" path "fetch" "--quiet" "--depth" "1"
                                                    "origin" refspec)
-                                             :operation ':resolve)
-                              (lode-git--run (list "-C" path "rev-parse" "--verify" target)
-                                             :operation ':resolve))))
+                                            :operation ':resolve)
+                              (lode-git/run (list "-C" path "rev-parse" "--verify" target)
+                                            :operation ':resolve))))
                (when (and pin
                           (not (and (<= (length pin) (length commit))
                                     (string-equal pin commit :end2 (length pin)))))
@@ -181,8 +181,8 @@ repository that is deleted on every exit."
                                           :validate          t
                                           :if-does-not-exist ':ignore))))))
 
-(-> lode-git--populate-checkout (pathname list lode-identity) null)
-(defun lode-git--populate-checkout (directory specification identity)
+(-> lode-git/populate-checkout (pathname list lode-identity) null)
+(defun lode-git/populate-checkout (directory specification identity)
   "Fetch IDENTITY from SPECIFICATION into DIRECTORY and verify the checked-out commit.
 
 DIRECTORY is left as plain files without its git metadata."
@@ -190,17 +190,17 @@ DIRECTORY is left as plain files without its git metadata."
          (location (lode-source-location specification))
          (commit   (lode-identity-commit identity)))
     (multiple-value-bind (refspec)
-        (lode-git--refspec specification)
-      (lode-git--run (list "init" "--quiet" path)
-                     :operation ':fetch)
-      (lode-git--run (list "-C" path "remote" "add" "origin" location)
-                     :operation ':fetch)
-      (lode-git--run (list "-C" path "fetch" "--quiet" "--depth" "1" "origin" refspec)
-                     :operation ':fetch)
-      (lode-git--run (list "-C" path "checkout" "--quiet" "--detach" commit)
-                     :operation ':fetch)
-      (let ((head (lode-git--run (list "-C" path "rev-parse" "HEAD")
-                                 :operation ':fetch)))
+        (lode-git/refspec specification)
+      (lode-git/run (list "init" "--quiet" path)
+                    :operation ':fetch)
+      (lode-git/run (list "-C" path "remote" "add" "origin" location)
+                    :operation ':fetch)
+      (lode-git/run (list "-C" path "fetch" "--quiet" "--depth" "1" "origin" refspec)
+                    :operation ':fetch)
+      (lode-git/run (list "-C" path "checkout" "--quiet" "--detach" commit)
+                    :operation ':fetch)
+      (let ((head (lode-git/run (list "-C" path "rev-parse" "HEAD")
+                                :operation ':fetch)))
         (unless (string-equal head commit)
           (error 'lode-git-error
                  :message   (format nil "The checkout of ~A resolved to ~A, not ~A."
@@ -212,8 +212,8 @@ DIRECTORY is left as plain files without its git metadata."
                                     :if-does-not-exist ':ignore))
   nil)
 
-(-> lode-git--materialize-checkout (configuration list lode-identity) lode-checkout)
-(defun lode-git--materialize-checkout (configuration specification identity)
+(-> lode-git/materialize-checkout (configuration list lode-identity) lode-checkout)
+(defun lode-git/materialize-checkout (configuration specification identity)
   "Fetch IDENTITY from SPECIFICATION into a new checkout and publish it.
 
 Publication renames a fully prepared staging directory into place. A checkout
@@ -227,7 +227,7 @@ published concurrently at the same target is reused."
                     *platform* checkout-root "autolith-lode-checkout-")))
       (unwind-protect
            (progn
-             (lode-git--populate-checkout staging specification identity)
+             (lode-git/populate-checkout staging specification identity)
              (lode-store-write-checkout-marker staging specification commit)
              (handler-case
                  (rename-file staging target)
@@ -258,7 +258,7 @@ new directory, and a checkout published by another process is reused."
          (identity (lode-git-resolve checked))
          (existing (lode-store-read-checkout configuration identity checked)))
     (or existing
-        (lode-git--materialize-checkout configuration checked identity))))
+        (lode-git/materialize-checkout configuration checked identity))))
 
 
 ;;;; -- Git Fetcher --

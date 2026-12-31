@@ -38,8 +38,8 @@ outside them.")
 
 ;;;; -- Path Resolution --
 
-(-> workspace-tool--call-resolving (pathname function) t)
-(defun workspace-tool--call-resolving (path function)
+(-> workspace-tool/call-resolving (pathname function) t)
+(defun workspace-tool/call-resolving (path function)
   "Call FUNCTION, reporting a failure to resolve PATH as a resource tool error."
   (handler-case
       (funcall function)
@@ -49,19 +49,19 @@ outside them.")
                               path condition)
              :code    (tool-failure-code condition)))))
 
-(-> workspace-tool--canonical-path (pathname) pathname)
-(defun workspace-tool--canonical-path (path)
+(-> workspace-tool/canonical-path (pathname) pathname)
+(defun workspace-tool/canonical-path (path)
   "Resolve existing symlinks in PATH and its nearest existing ancestor.
 
 Signal when an existing path cannot be resolved instead of treating permission
 or filesystem failures as absence."
-  (workspace-tool--call-resolving
+  (workspace-tool/call-resolving
    path
    (lambda ()
      (canonical-pathname path))))
 
-(-> workspace-tool--relative-identifier (pathname pathname) string)
-(defun workspace-tool--relative-identifier (path root)
+(-> workspace-tool/relative-identifier (pathname pathname) string)
+(defun workspace-tool/relative-identifier (path root)
   "Return PATH below directory ROOT as a slash-separated identifier, or \".\" for ROOT.
 
 Pathname components retain their literal characters. Directory identifiers end
@@ -75,10 +75,10 @@ with a slash."
         "."
         (format nil "~{~A/~}~A" directories file))))
 
-(-> workspace-tool--read-path-allowed-p (pathname list) boolean)
-(defun workspace-tool--read-path-allowed-p (path roots)
+(-> workspace-tool/read-path-allowed-p (pathname list) boolean)
+(defun workspace-tool/read-path-allowed-p (path roots)
   "Return true when PATH resolves beneath one of the readable ROOTS."
-  (workspace-tool--call-resolving
+  (workspace-tool/call-resolving
    path
    (lambda ()
      (and (some (lambda (root)
@@ -96,7 +96,7 @@ with a slash."
                (merge-pathnames (uiop:parse-native-namestring path)
                                 working-directory)
                working-directory)))
-    (workspace-tool--call-resolving
+    (workspace-tool/call-resolving
      resolved
      (lambda ()
        (tool-path-blacklist-check resolved)))))
@@ -123,7 +123,7 @@ Only callers that cannot work elsewhere, such as the command sandbox, or that
 already authorized the path, use this instead of WORKSPACE-TOOL-PATH."
   (let* ((roots     (workspace-tool-readable-roots context))
          (canonical (workspace-tool-resolve-path context path)))
-    (unless (workspace-tool--read-path-allowed-p canonical roots)
+    (unless (workspace-tool/read-path-allowed-p canonical roots)
       (error 'tool-authority-denied
              :message
              (format nil "Path ~A is outside the allowed workspace roots."
@@ -159,7 +159,7 @@ is insufficient because the tool runs outside the sandbox."
 Paths inside the workspace or source roots need no additional approval.
 Other paths require full access through WORKSPACE-TOOL-AUTHORIZE-OUTSIDE-PATH."
   (let ((canonical (workspace-tool-resolve-path context path)))
-    (unless (or (workspace-tool--read-path-allowed-p
+    (unless (or (workspace-tool/read-path-allowed-p
                  canonical (workspace-tool-readable-roots context))
                 (workspace-tool-authorize-outside-path context canonical tool-name))
       (error 'tool-authority-denied

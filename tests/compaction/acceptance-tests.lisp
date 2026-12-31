@@ -72,7 +72,7 @@ it submits a checkpoint."
                              (list :handle "other" :kind ':message :label "Another record."))))
       (flet ((submission (items completion)
                "Return the checkpoint a response of ITEMS and COMPLETION submits, or NIL."
-               (agent--compaction-submission
+               (agent/compaction-submission
                 (agent-test-result "submission" items :turn-completion completion)
                 references nil)))
         (loop for (items completion accepted-p) in
@@ -148,7 +148,7 @@ it submits a checkpoint."
                 "candidate admission includes the actual cap and MCP context")))
             (test-assert (equal before (mapcar #'json-encode (conversation-input-items conversation)))
                          "oversized next-request context cannot replace the source")
-            (test-assert (equal '((1 :summary)) (agent-tests--request-numbers conversation))
+            (test-assert (equal '((1 :summary)) (agent-tests/request-numbers conversation))
                          "candidate rejection records the paid summary, not a phantom ordinary request")
             (test-assert (= 1 (length (compaction-admission-test-starts observer)))
                          "the next ordinary cap is selected once"))))))
@@ -184,7 +184,7 @@ it submits a checkpoint."
                                          :tool-restriction-p (oddp index)))
                   (setf conversation (conversation-load (conversation-pathname conversation))))))
       (test-assert (equal '((1 :summary) (2 nil) (1 :summary) (2 nil) (1 :summary) (2 nil))
-                          (agent-tests--request-numbers conversation))
+                          (agent-tests/request-numbers conversation))
                    "every checkpoint and continuation contributes one paid record")
       (test-assert (equal '(1000 1000 1000) (compaction-admission-test-caps provider))
                    "ordinary requests reuse the cap checked before publication")
@@ -204,8 +204,8 @@ it submits a checkpoint."
 (defvar *compaction-gap-test-contributions* nil
   "Dynamically bound contributor invocation counter for recovery fixtures.")
 
-(-> compaction-gap-test--contribute (request-context) context-contribution)
-(defun compaction-gap-test--contribute (context)
+(-> compaction-gap-test/contribute (request-context) context-contribution)
+(defun compaction-gap-test/contribute (context)
   "Record one invocation and deliver a real request-local instruction."
   (declare (ignore context))
   (incf (first *compaction-gap-test-contributions*))
@@ -265,12 +265,12 @@ it submits a checkpoint."
     (incf (compaction-gap-test-compactions observer)))
   nil)
 
-(-> compaction-gap-test--recover
+(-> compaction-gap-test/recover
     (boolean &key (:mode (option keyword)) (:proactive-p boolean)
                   (:failure-type symbol)
                   (:compactions (integer 0)) (:network-calls (integer 0)))
     null)
-(defun compaction-gap-test--recover
+(defun compaction-gap-test/recover
     (mission-p &key mode proactive-p (failure-type 'null)
                    (compactions 1) (network-calls 2))
   "Exercise local refusal and recovery, optionally under mission accounting."
@@ -284,7 +284,7 @@ it submits a checkpoint."
                               :results       (list (agent-test-result "summary" (list (agent-test-checkpoint-call)))
                                                    (agent-test-result "answer" (list (agent-test-message "OK"))))))
              (application
-               (when mission-p (mission-inference-test--application configuration provider)))
+               (when mission-p (mission-inference-test/application configuration provider)))
              (conversation
                (if application (application-conversation application) (conversation-create configuration)))
              (observer
@@ -302,9 +302,9 @@ it submits a checkpoint."
                (cl-llm-provider-api:make-context-resolver))
              (*compaction-gap-test-contributions*
                (list 0)))
-        (register-context-contributor "recovery" 'compaction-gap-test--contribute)
+        (register-context-contributor "recovery" 'compaction-gap-test/contribute)
         (when application
-          (application-mission-start application (mission-test--specification :turns 8 :tokens 100000)))
+          (application-mission-start application (mission-test/specification :turns 8 :tokens 100000)))
         (unwind-protect
              (progn
                (conversation-append-user-message conversation (make-string 12000 :initial-element #\h))
@@ -324,7 +324,7 @@ it submits a checkpoint."
                               proactive-p)))
                 (lambda ()
                   (let ((failure nil))
-                    (handler-case (agent--run-provider-loop agent observer :goal-context goal)
+                    (handler-case (agent/run-provider-loop agent observer :goal-context goal)
                       (error (condition) (setf failure condition)))
                     (format t "~&FINAL-ADMISSION-WITNESS mission=~S compactions=~D transport=~D error=~S~%"
                             mission-p (compaction-gap-test-compactions observer)
@@ -373,22 +373,22 @@ it submits a checkpoint."
 (-> test-compaction-final-admission-trigger () null)
 (defun test-compaction-final-admission-trigger ()
   "Recover a final request larger than the known-history projection."
-  (compaction-gap-test--recover nil))
+  (compaction-gap-test/recover nil))
 
 (-> test-compaction-mission-admission-trigger () null)
 (defun test-compaction-mission-admission-trigger ()
   "Recover outside mission ownership after a proven zero-usage refusal."
-  (compaction-gap-test--recover t))
+  (compaction-gap-test/recover t))
 
 (-> test-compaction-admission-recovery-bounds () null)
 (defun test-compaction-admission-recovery-bounds ()
   "Bound recovery, share the proactive opportunity and preserve unrelated errors."
   (dolist (mission-p '(nil t))
-    (compaction-gap-test--recover mission-p :mode ':second-refusal
+    (compaction-gap-test/recover mission-p :mode ':second-refusal
                                  :failure-type 'provider-context-budget-error :network-calls 1)
-    (compaction-gap-test--recover mission-p :mode ':refuse :proactive-p t
+    (compaction-gap-test/recover mission-p :mode ':refuse :proactive-p t
                                  :failure-type 'provider-context-budget-error :network-calls 1))
-  (compaction-gap-test--recover nil :mode ':generic :failure-type 'provider-protocol-error
+  (compaction-gap-test/recover nil :mode ':generic :failure-type 'provider-protocol-error
                                :compactions 0 :network-calls 0)
   nil)
 
@@ -439,18 +439,18 @@ it submits a checkpoint."
 (defvar *prepared-soft-test-invocations* nil
   "Ordinary contributor invocations counted by the prepared soft compaction fixture.")
 
-(-> prepared-soft-test--contribute (request-context) (option context-contribution))
-(defun prepared-soft-test--contribute (context)
+(-> prepared-soft-test/contribute (request-context) (option context-contribution))
+(defun prepared-soft-test/contribute (context)
   "Count one ordinary invocation and deliver a marker naming it."
   (unless (request-context-compaction-p context)
     (make-context-contribution
      :identifier  "prepared-soft-marker"
      :instruction (format nil "Context marker ~D." (incf (first *prepared-soft-test-invocations*))))))
 
-(-> prepared-soft-test--run
+(-> prepared-soft-test/run
     (&key (:measured-tool-characters (integer 0)) (:goal-characters (integer 0)))
     list)
-(defun prepared-soft-test--run
+(defun prepared-soft-test/run
     (&key (measured-tool-characters 0) (goal-characters 0))
   "Run one ordinary step after a measured Codex turn and report the delivered requests."
   ;; Allow for the change from direct tool schemas to the discovery tools.
@@ -489,7 +489,7 @@ it submits a checkpoint."
                      (lambda (configuration) (declare (ignore configuration)) "")))
          (lambda ()
            (conversation-append-user-message conversation "Measured request.")
-           (context-admission-test--measure
+           (context-admission-test/measure
             agent
             :tools           (tool-registry-provider-schemas registry)
             :envelope-length 100
@@ -498,10 +498,10 @@ it submits a checkpoint."
                                  (json-object "input_tokens" 50 "output_tokens" 10 "total_tokens" 60)))
            (setf (context-admission-test-provider-network-calls provider) 0)
            (conversation-append-user-message conversation "continue")
-           (register-context-contributor "prepared-soft-marker" 'prepared-soft-test--contribute)
+           (register-context-contributor "prepared-soft-marker" 'prepared-soft-test/contribute)
            (let ((goal    (and (plusp goal-characters) (make-string goal-characters :initial-element #\g)))
                  (failure nil))
-             (handler-case (agent--run-provider-loop agent observer :goal-context goal)
+             (handler-case (agent/run-provider-loop agent observer :goal-context goal)
                (error (condition) (setf failure condition)))
              (list :requests    (reverse (scripted-provider-compaction-flags provider))
                    :transport   (context-admission-test-provider-network-calls provider)
@@ -514,8 +514,8 @@ it submits a checkpoint."
   "Test that only the necessary requests are sent and that the ordinary request contains fresh context."
   (dolist (scenario '((12000 0 (nil)) (0 20000 (t nil))))
     (destructuring-bind (tool-characters goal-characters requests) scenario
-      (let* ((report (prepared-soft-test--run :measured-tool-characters tool-characters
-                                              :goal-characters          goal-characters))
+      (let* ((report (prepared-soft-test/run :measured-tool-characters tool-characters
+                                              :goal-characters         goal-characters))
              (count  (getf report :invocations))
              (sent   (getf report :sent)))
         (test-assert (null (getf report :failure)) "the step completes")
@@ -563,9 +563,9 @@ it submits a checkpoint."
         :conversation conversation))))
   (call-next-method))
 
-(-> compaction-ownership-test--run
+(-> compaction-ownership-test/run
     (&key (:mission-p boolean) (:mode keyword) (:turns (integer 1)) (:continued-p boolean)) null)
-(defun compaction-ownership-test--run (&key (mission-p t) (mode ':known) (turns 8) continued-p)
+(defun compaction-ownership-test/run (&key (mission-p t) (mode ':known) (turns 8) continued-p)
   "Verify actual usage, refusal, budget and cleanup on a private mission."
   (with-test-environment (("AUTOLITH_CONTEXT_WINDOW" "5000")
                           ("AUTOLITH_CONTEXT_OUTPUT_RESERVE" "256"))
@@ -581,7 +581,7 @@ it submits a checkpoint."
                                       (list (agent-test-result
                                              "summary" (list (agent-test-checkpoint-call))
                                              :usage usage)))))
-             (application  (when mission-p (mission-inference-test--application configuration provider)))
+             (application  (when mission-p (mission-inference-test/application configuration provider)))
              (conversation (if application (application-conversation application)
                                (conversation-create configuration)))
              (agent        (agent-create :configuration configuration :conversation conversation
@@ -589,13 +589,13 @@ it submits a checkpoint."
              (failure      nil)
              (context      nil))
         (when application
-          (application-mission-start application (mission-test--specification :turns turns :tokens 100000))
+          (application-mission-start application (mission-test/specification :turns turns :tokens 100000))
           (setf context (mission-context-find conversation)))
         (unwind-protect
              (progn
                (conversation-append-user-message conversation "Preserve this exact instruction.")
                (when (and application (= turns 1))
-                 (mission-inference-test--call
+                 (mission-inference-test/call
                   (make-instance 'scripted-provider
                                  :configuration configuration
                                  :results       (list (agent-test-result "prior" (list (agent-test-message "prior")))))
@@ -654,28 +654,28 @@ it submits a checkpoint."
 (-> test-compaction-summary-mission-ownership () null)
 (defun test-compaction-summary-mission-ownership ()
   "Charge known summaries and bound view ownership."
-  (compaction-ownership-test--run)
-  (compaction-ownership-test--run :continued-p t)
-  (compaction-ownership-test--run :mission-p nil))
+  (compaction-ownership-test/run)
+  (compaction-ownership-test/run :continued-p t)
+  (compaction-ownership-test/run :mission-p nil))
 
 (-> test-compaction-summary-mission-failures () null)
 (defun test-compaction-summary-mission-failures ()
   "Retain ordinary UNKNOWN and budget policies without invented usage."
   (dolist (mode '(:unknown :error :refuse))
-    (compaction-ownership-test--run :mode mode))
-  (compaction-ownership-test--run :turns 1))
+    (compaction-ownership-test/run :mode mode))
+  (compaction-ownership-test/run :turns 1))
 
 (-> test-compaction-request-view-isolation () null)
 (defun test-compaction-request-view-isolation ()
   "Bound exact mission aliases without clobbering nested or unrelated request owners."
   (with-test-configuration (configuration)
-    (let* ((first-application  (mission-test--application configuration))
-           (second-application (mission-test--application configuration))
+    (let* ((first-application  (mission-test/application configuration))
+           (second-application (mission-test/application configuration))
            (first-source       (application-conversation first-application))
            (second-source      (application-conversation second-application))
            (view               (conversation-create configuration)))
-      (application-mission-start first-application (mission-test--specification))
-      (application-mission-start second-application (mission-test--specification))
+      (application-mission-start first-application (mission-test/specification))
+      (application-mission-start second-application (mission-test/specification))
       (unwind-protect
            (let ((first-context  (mission-context-find first-source))
                  (second-context (mission-context-find second-source)))
@@ -723,23 +723,23 @@ it submits a checkpoint."
                                                                                 "approaches" "A bounded attempt."
                                                                                 "corrections" "" "outcomes" "Completed."
                                                                                 "uncertainty" "" "refs" #())))))
-                    (agent               (agent-tests--compaction-agent
+                    (agent               (agent-tests/compaction-agent
                                           child-configuration conversation
                                           (list (agent-test-result "no-checkpoint" nil)
                                                 (agent-test-result "checkpoint" (list (agent-test-checkpoint-call arguments))))))
-                    (tool-namespaces     (symbol-function 'agent--tool-namespaces))
-                    (request-checkpoint  (symbol-function 'agent--request-checkpoint))
+                    (tool-namespaces     (symbol-function 'agent/tool-namespaces))
+                    (request-checkpoint  (symbol-function 'agent/request-checkpoint))
                     (stream-turn         (symbol-function 'provider-stream-turn)))
                (application-apply-setting application ':annealing-p nil)
                (when enabled-p (application-apply-setting application ':annealing-p t))
                (conversation-append-user-message conversation "Complete the operation.")
                (test-call-with-function-replacements
-                (list (list 'agent--tool-namespaces
+                (list (list 'agent/tool-namespaces
                             (lambda (agent &rest options)
                               (when (and (eq transition ':schema) (getf options :compaction-p))
                                 (application-apply-setting application ':annealing-p final-enabled-p))
                               (apply tool-namespaces agent options)))
-                      (list 'agent--request-checkpoint
+                      (list 'agent/request-checkpoint
                             (lambda (agent observer view &rest options)
                               (when (eq transition ':prompt)
                                 (application-apply-setting application ':annealing-p final-enabled-p))
@@ -768,7 +768,7 @@ it submits a checkpoint."
                (let* ((records (test-conversation-records (conversation-pathname conversation)))
                       (summary (rest (find ':summary records :key #'first)))
                       (count   (hash-table-count (knowledge-base-experience-traces-table
-                                                  (knowledge-tests--reread configuration)))))
+                                                  (knowledge-tests/reread configuration)))))
                   (test-assert (and (eq captured-p (not (null (getf summary :experience-traces))))
                                    (eq captured-p (not (null (getf (getf summary :continuation) :experiences))))
                                    (= (if captured-p 1 0) count))
@@ -778,6 +778,6 @@ it submits a checkpoint."
                    (experience-recover-compactions configuration
                                                    (conversation-load (conversation-pathname conversation)))
                    (test-assert (zerop (hash-table-count (knowledge-base-experience-traces-table
-                                                          (knowledge-tests--reread configuration))))
+                                                          (knowledge-tests/reread configuration))))
                                "re-enabling does not recover traces discarded at disabled boundaries"))))))
   nil)

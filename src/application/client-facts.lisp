@@ -2,26 +2,26 @@
 
 ;;;; -- Client Fact Data --
 
-(-> application-client--fact-revision (fact-manager-item) string)
-(defun application-client--fact-revision (item)
+(-> application-client/fact-revision (fact-manager-item) string)
+(defun application-client/fact-revision (item)
   "Return a digest of the complete direct record, or the evaluated derived record."
   (fact-source-text-digest
    (with-standard-io-syntax
-     (prin1-to-string (or (fact-manager-item--version item) (fact--record (fact-manager-item-data item)))))))
+     (prin1-to-string (or (fact-manager-item/version item) (fact/record (fact-manager-item-data item)))))))
 
-(-> application-client--fact-summary (fact-manager-item) list)
-(defun application-client--fact-summary (item)
+(-> application-client/fact-summary (fact-manager-item) list)
+(defun application-client/fact-summary (item)
   "Return the identity, revision and searchable metadata of ITEM."
   (let ((fact (fact-manager-item-data item)))
     (list :id (fact-manager-item-identifier item) :uri (fact-manager-item-key item)
-          :revision    (application-client--fact-revision item)
+          :revision    (application-client/fact-revision item)
           :scope (fact-scope fact) :title (fact-manager-item-title item) :tags (copy-list (fact-tags fact))
           :updated-at (fact-updated-at fact) :status (fact-manager-item-status item)
           :editable-p  (application-fact-manager-editable-p item)
           :search-text (fact-manager-item-search-text item))))
 
-(-> application-client--fact-item (application string &key (:revision (option string))) fact-manager-item)
-(defun application-client--fact-item (application id &key revision)
+(-> application-client/fact-item (application string &key (:revision (option string))) fact-manager-item)
+(defun application-client/fact-item (application id &key revision)
   "Find an exact visible ID or URI and check REVISION if supplied."
   (let ((item (find-if (lambda (item)
                          (or (equal id (fact-manager-item-identifier item))
@@ -30,12 +30,12 @@
     (unless item
       (world-mux-reject (if revision ':conflict ':not-found) "The fact changed or disappeared."))
     (when (and revision (or (not (application-fact-manager-editable-p item))
-                            (not (equal revision (application-client--fact-revision item)))))
+                            (not (equal revision (application-client/fact-revision item)))))
       (world-mux-reject ':conflict "The fact changed or disappeared. Refresh before editing."))
     item))
 
-(-> application-client--fact-proof (list) list)
-(defun application-client--fact-proof (tree)
+(-> application-client/fact-proof (list) list)
+(defun application-client/fact-proof (tree)
   "Return TREE with rule bindings represented as named display values."
   (let ((copy (copy-list tree)))
     (dolist (kind '(:supports :justifications))
@@ -46,7 +46,7 @@
                               (setf (getf entry :bindings)
                                     (loop for binding in (getf proof :bindings)
                                           collect (list :name (first binding) :text (term-display (rest binding))))))
-                            (setf (getf entry :premises) (mapcar #'application-client--fact-proof (getf proof :premises)))
+                            (setf (getf entry :premises) (mapcar #'application-client/fact-proof (getf proof :premises)))
                             entry))))
     copy))
 
@@ -60,7 +60,7 @@
                (or (null limit) (plusp limit)))
     (world-mux-reject ':invalid-arguments "Use a visible scope, a nonnegative offset and a positive limit."))
   (let* ((items     (application-fact-manager-items application))
-         (terms     (when (non-empty-string-p query) (fact--search-terms query)))
+         (terms     (when (non-empty-string-p query) (fact/search-terms query)))
          (matches   (remove-if-not
                      (lambda (item)
                        (and (or (eq scope ':all) (eq scope (fact-manager-item-scope item)))
@@ -69,7 +69,7 @@
          (total     (length matches))
          (start     (min offset total))
          (end       (if limit (min total (+ start limit)) total))
-         (summaries (mapcar #'application-client--fact-summary (subseq matches start end)))
+         (summaries (mapcar #'application-client/fact-summary (subseq matches start end)))
          (count     (length summaries)))
     (labels ((page (size)
                (let ((next (+ start size)))
@@ -79,7 +79,7 @@
              (frame (reply)
                (list :reply :id (or request-id #xffffffffffffffff) :result reply)))
       (let ((reply (page count)))
-        (if (application-client-history--frame-size (frame reply))
+        (if (application-client-history/frame-size (frame reply))
             reply
             (let* ((low  1)
                    (high (1- count))
@@ -88,7 +88,7 @@
               (loop while (< low high)
                     for middle = (ceiling (+ low high) 2)
                     for candidate = (page middle)
-                    do (if (application-client-history--frame-size (frame candidate))
+                    do (if (application-client-history/frame-size (frame candidate))
                            (setf low middle best candidate)
                            (setf high (1- middle))))
               best))))))
@@ -96,14 +96,14 @@
 (-> application-client-fact-get (application &key (:fact-id string) &allow-other-keys) list)
 (defun application-client-fact-get (application &key fact-id &allow-other-keys)
   "Return a visible fact record with assessed provenance, proof and dependents."
-  (let* ((item       (application-client--fact-item application fact-id))
+  (let* ((item       (application-client/fact-item application fact-id))
          (fact       (fact-manager-item-data item))
          (assessor   (fact-assessor-create (application-configuration application)))
          (assessment (fact-assess assessor fact))
-         (record     (copy-list (rest (fact--record fact)))))
+         (record     (copy-list (rest (fact/record fact)))))
     (remf record :proposition)
     (setf (getf record :uri) (fact-manager-item-key item)
-          (getf record :revision) (application-client--fact-revision item)
+          (getf record :revision) (application-client/fact-revision item)
           (getf record :status) (fact-manager-item-status item)
           (getf record :editable-p) (application-fact-manager-editable-p item)
           (getf record :label) (fact-manager-item-title item)
@@ -114,10 +114,10 @@
                                          :sources  (copy-tree (fact-assessment-source-outcomes assessment))
                                          :premises (copy-tree (fact-assessment-premise-outcomes assessment)))
           (getf record :proof) (when (node-proposition fact)
-                                (application-client--fact-proof
+                                (application-client/fact-proof
                                  (first (knowledge-explain (fact-assessor-view assessor) (node-identifier fact)))))
           (getf record :dependents) (loop for dependent in (fact-assessor-dependents assessor (node-identifier fact))
-                                         collect (list :id (node-identifier dependent) :title (application-fact--title dependent))))
+                                         collect (list :id (node-identifier dependent) :title (application-fact/title dependent))))
     record))
 
 (-> application-client-fact-save
@@ -136,9 +136,9 @@
                                 (when content-p (list :content (and (non-empty-string-p content) content)))))
              (fact      (if fact-id
                             (apply #'application-fact-manager-save application
-                                   (application-client--fact-item application fact-id :revision revision) arguments)
+                                   (application-client/fact-item application fact-id :revision revision) arguments)
                             (apply #'application-fact-manager-create application arguments))))
-        (application-client--fact-summary (application-client--fact-item application (node-identifier fact))))
+        (application-client/fact-summary (application-client/fact-item application (node-identifier fact))))
     (fact-manager-conflict ()
       (world-mux-reject ':conflict "The fact changed or disappeared. Refresh before editing."))
     (fact-error (condition)
@@ -153,6 +153,6 @@
   (unless (non-empty-string-p revision)
     (world-mux-reject ':invalid-arguments "Supply the observed revision for a retraction."))
   (handler-case
-      (application-fact-manager-forget application (application-client--fact-item application fact-id :revision revision))
+      (application-fact-manager-forget application (application-client/fact-item application fact-id :revision revision))
     (fact-manager-conflict ()
       (world-mux-reject ':conflict "The fact changed or disappeared. Refresh before editing."))))

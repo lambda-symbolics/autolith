@@ -20,16 +20,16 @@
   (:report (lambda (condition stream)
              (write-string (backfill-error-message condition) stream))))
 
-(defun backfill--fail (control &rest arguments)
+(defun backfill/fail (control &rest arguments)
   "Signal a backfill failure formatted from CONTROL and ARGUMENTS."
   (error 'backfill-error :message (apply #'format nil control arguments)))
 
-(defun backfill--command (arguments)
+(defun backfill/command (arguments)
   "Run gh with ARGUMENTS without a shell and return its standard output."
   (uiop:run-program (cons "gh" arguments) :output ':string :error-output t
                                          :force-shell nil))
 
-(defun backfill--names (command endpoint field)
+(defun backfill/names (command endpoint field)
   "Query all pages of ENDPOINT through COMMAND and return their FIELD values."
   (let* ((filter (format nil
                          "if type == \"array\" and all(.[]; (.~A | type) == \"string\" and (.~A | length > 0)) then .[].~A else error(\"Invalid inventory response\") end"
@@ -41,10 +41,10 @@
                                     (uiop:split-string output :separator '(#\Newline)))
                          :test #'string=)))
     (unless names
-      (backfill--fail "The GitHub inventory was empty: ~A" endpoint))
+      (backfill/fail "The GitHub inventory was empty: ~A" endpoint))
     names))
 
-(defun backfill--check-permission (command)
+(defun backfill/check-permission (command)
   "Require repository write access so COMMAND can see draft releases."
   (let ((result (funcall command
                          (list "api" "--hostname" "github.com"
@@ -52,9 +52,9 @@
                                "--jq"
                                "if .permissions.push == true or .permissions.admin == true then \"ok\" else error(\"Repository write permission is required for draft visibility\") end"))))
     (unless (string= (string-trim '(#\Newline #\Return) result) "ok")
-      (backfill--fail "Could not verify repository write permission."))))
+      (backfill/fail "Could not verify repository write permission."))))
 
-(defun backfill-run (arguments &key (root *backfill-source-root*) (command #'backfill--command)
+(defun backfill-run (arguments &key (root *backfill-source-root*) (command #'backfill/command)
                                      (notes nil notes-supplied-p))
   "Preview or create releases for NOTES under ROOT through COMMAND.
 
@@ -66,15 +66,15 @@ it replaces the discovered release notes. Return the candidate tag names."
                        ((equal arguments '("--apply"))
                         t)
                        (t
-                        (backfill--fail "Usage: ./bin/autolith-runtime --script .github/backfill-releases.lisp [--apply]")))))
+                        (backfill/fail "Usage: ./bin/autolith-runtime --script .github/backfill-releases.lisp [--apply]")))))
     (let ((notes-directory (merge-pathnames "docs/releases/" root)))
       (unless (probe-file notes-directory)
-        (backfill--fail "Release notes directory is missing: ~A" notes-directory))
-      (backfill--check-permission command)
+        (backfill/fail "Release notes directory is missing: ~A" notes-directory))
+      (backfill/check-permission command)
       (let* ((repository (format nil "repos/~A" *backfill-repository*))
-             (releases   (backfill--names command (format nil "~A/releases?per_page=100" repository)
+             (releases   (backfill/names command (format nil "~A/releases?per_page=100" repository)
                                           "tag_name"))
-             (tags       (backfill--names command (format nil "~A/tags?per_page=100" repository)
+             (tags       (backfill/names command (format nil "~A/tags?per_page=100" repository)
                                           "name"))
              (notes      (sort (copy-list (if notes-supplied-p
                                               notes

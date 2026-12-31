@@ -5,14 +5,14 @@
 (defvar *application-client-setting-lock* (make-lock "Channel setting edits")
   "The lock used to check and apply native setting revisions.")
 
-(-> application-client--visible-setting-p (setting) boolean)
-(defun application-client--visible-setting-p (setting)
+(-> application-client/visible-setting-p (setting) boolean)
+(defun application-client/visible-setting-p (setting)
   "Return true if SETTING is visible and available through the channel settings methods."
   (and (setting-visible-p setting)
        (not (typep setting 'client-setting))))
 
-(-> application-client--setting-wire-value (t) t)
-(defun application-client--setting-wire-value (value)
+(-> application-client/setting-wire-value (t) t)
+(defun application-client/setting-wire-value (value)
   "Return a setting value without exposing internal symbols or path objects."
   (typecase value
     ((or null (eql t) string)
@@ -26,20 +26,20 @@
     (pathname
      (namestring value))
     (list
-     (mapcar #'application-client--setting-wire-value value))
+     (mapcar #'application-client/setting-wire-value value))
     (t
      nil)))
 
-(-> application-client--setting-revision (list) string)
-(defun application-client--setting-revision (item)
+(-> application-client/setting-revision (list) string)
+(defun application-client/setting-revision (item)
   "Return a revision for one observable setting record."
   (ironclad:byte-array-to-hex-string
    (ironclad:digest-sequence ':sha256
                             (utf8-string-to-octets
                              (with-standard-io-syntax (prin1-to-string item))))))
 
-(-> application-client--setting-type (setting list) string)
-(defun application-client--setting-type (setting options)
+(-> application-client/setting-type (setting list) string)
+(defun application-client/setting-type (setting options)
   "Return the wire type name for SETTING and OPTIONS."
   (let ((type (setting-type setting)))
     (cond
@@ -56,31 +56,31 @@
       (t
        "string"))))
 
-(-> application-client--setting-item (application setting) list)
-(defun application-client--setting-item (application setting)
+(-> application-client/setting-item (application setting) list)
+(defun application-client/setting-item (application setting)
   "Return the current value, revision and metadata of SETTING."
   (multiple-value-bind (value source options adjustable-p)
-      (application--setting-state application setting)
-    (let* ((wire-value    (application-client--setting-wire-value value))
+      (application/setting-state application setting)
+    (let* ((wire-value    (application-client/setting-wire-value value))
            (unavailable-p (and (realp value) (null wire-value)))
            (item          (list :name          (string-downcase (symbol-name (setting-name setting)))
                                 :label         (setting-label setting)
                                 :documentation (setting-documentation setting)
-                                :group         (application-client--setting-wire-value (setting-group setting))
-                                :type          (application-client--setting-type setting options)
-                                :options       (application-client--setting-wire-value options)
+                                :group         (application-client/setting-wire-value (setting-group setting))
+                                :type          (application-client/setting-type setting options)
+                                :options       (application-client/setting-wire-value options)
                                 :value         wire-value
-                                :source        (application-client--setting-wire-value source)
-                                :scope         (application-client--setting-wire-value (setting-scope setting))
+                                :source        (application-client/setting-wire-value source)
+                                :scope         (application-client/setting-wire-value (setting-scope setting))
                                 :adjustable-p  (and adjustable-p (not unavailable-p))
                                 :reason        (cond
                                                  (unavailable-p
                                                   "The current value cannot be represented in a native frame.")
-                                                 ((application--setting-do-not-track-p setting)
+                                                 ((application/setting-do-not-track-p setting)
                                                   "Disabled by DO_NOT_TRACK=1 for this process.")
                                                  ((not adjustable-p)
                                                   "The setting is fixed by process configuration.")))))
-      (list* :revision (application-client--setting-revision item) item))))
+      (list* :revision (application-client/setting-revision item) item))))
 
 (-> application-client-settings (application) list)
 (defun application-client-settings (application)
@@ -88,11 +88,11 @@
   (let ((configuration (application-configuration application)))
     (list :items
           (loop for setting in (configuration-setting-list configuration)
-                  when (application-client--visible-setting-p setting)
-                    collect (application-client--setting-item application setting)))))
+                  when (application-client/visible-setting-p setting)
+                    collect (application-client/setting-item application setting)))))
 
-(-> application-client--model-item (provider-registration provider-model &key (:stored-p boolean)) list)
-(defun application-client--model-item (registration model &key stored-p)
+(-> application-client/model-item (provider-registration provider-model &key (:stored-p boolean)) list)
+(defun application-client/model-item (registration model &key stored-p)
   "Return the metadata of MODEL. STORED-P tells whether a credential of REGISTRATION is stored."
   (list :id                  (provider-model-name model)
         :provider            (provider-registration-name registration)
@@ -113,19 +113,19 @@
                                    (eq (provider-credential-status configuration registration :refresh-p nil) ':available)
                                  (error () nil))
                 append (loop for model in (provider-registration-models registration)
-                             collect (application-client--model-item registration model
+                             collect (application-client/model-item registration model
                                                                     :stored-p stored-p))))))
 
-(-> application-client--setting-input (application setting t) t)
-(defun application-client--setting-input (application setting wire-value)
+(-> application-client/setting-input (application setting t) t)
+(defun application-client/setting-input (application setting wire-value)
   "Decode WIRE-VALUE using the admitted values of SETTING."
-  (let ((options (nth-value 2 (application--setting-state application setting)))
-        (value   (application-client--command-value wire-value)))
+  (let ((options (nth-value 2 (application/setting-state application setting)))
+        (value   (application-client/command-value wire-value)))
     (cond
       ((and (stringp value) (typep setting 'pathname-setting))
        (setting-parse setting value (application-configuration application)))
       ((and (stringp value) options)
-       (or (find value options :test #'equal :key #'application-client--setting-wire-value) value))
+       (or (find value options :test #'equal :key #'application-client/setting-wire-value) value))
       (t
        value))))
 
@@ -141,9 +141,9 @@ If given, REVISION must match the current setting record."
             (let* ((configuration (application-configuration application))
                    (setting       (find name (configuration-setting-list configuration) :test #'string-equal
                                                       :key                                    #'setting-name)))
-              (unless (and setting (application-client--visible-setting-p setting))
+              (unless (and setting (application-client/visible-setting-p setting))
                 (world-mux-reject ':not-found "No channel setting has that name."))
-              (let* ((item   (application-client--setting-item application setting))
+              (let* ((item   (application-client/setting-item application setting))
                      (actual (getf item :revision)))
                 (unless (getf item :adjustable-p)
                   (world-mux-reject ':permission-denied "The setting is not adjustable."))
@@ -151,9 +151,9 @@ If given, REVISION must match the current setting record."
                   (world-mux-reject ':conflict "The setting revision changed." (list :revision actual)))
                 (handler-case
                     (application-apply-setting application (setting-name setting)
-                                               (application-client--setting-input application setting value))
+                                               (application-client/setting-input application setting value))
                   (configuration-error ()
                     (world-mux-reject ':invalid-arguments "The setting value is invalid.")))
-                (application-client--setting-item application setting))))))
+                (application-client/setting-item application setting))))))
     (application-clients-publish-state application)
     result))

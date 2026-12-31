@@ -2,14 +2,14 @@
 
 ;;;; -- Mission Boundary Fixtures --
 
-(-> mission-test--write-file (pathname string) null)
-(defun mission-test--write-file (path text)
+(-> mission-test/write-file (pathname string) null)
+(defun mission-test/write-file (path text)
   "Write a complete relevant-state fixture file."
   (test-write-text path text :external-format ':default)
   nil)
 
-(-> mission-test--application (configuration &key (:results list) (:worker t)) application)
-(defun mission-test--application (configuration &key results worker)
+(-> mission-test/application (configuration &key (:results list) (:worker t)) application)
+(defun mission-test/application (configuration &key results worker)
   "Create a recorded application with an explicitly scripted provider."
   (let* ((conversation (conversation-create configuration))
          (provider     (make-instance 'scripted-provider :results results))
@@ -22,16 +22,16 @@
                    :provider provider :tool-registry registry :worker worker :agent agent
                    :world-server  (test-world-server configuration))))
 
-(-> mission-test--specification (&key (:gates list) (:turns integer) (:tokens integer)) list)
-(defun mission-test--specification (&key gates (turns 20) (tokens 1000))
+(-> mission-test/specification (&key (:gates list) (:turns integer) (:tokens integer)) list)
+(defun mission-test/specification (&key gates (turns 20) (tokens 1000))
   "Return one explicit acceptance policy with an optional executable criterion."
   (list :objective "Produce an accepted artifact" :turn-limit turns :token-limit tokens
         :wall-seconds 120 :gates gates
         :criteria (list (list :id "delivery" :description "The requested artifact is accepted"
                               :gates (mapcar (lambda (gate) (getf gate :id)) gates)))))
 
-(-> mission-test--context (application &key (:authorization keyword)) tool-context)
-(defun mission-test--context (application &key (authorization ':full-access))
+(-> mission-test/context (application &key (:authorization keyword)) tool-context)
+(defun mission-test/context (application &key (authorization ':full-access))
   "Create the ordinary gate tool boundary with a deterministic authorization decision."
   (make-instance 'tool-context :configuration (application-configuration application)
                  :conversation                (application-conversation application)
@@ -40,8 +40,8 @@
                  :command-authorization-function
                  (lambda (command directory) (declare (ignore command directory)) authorization)))
 
-(-> mission-test--result (string &key (:usage json-object)) provider-result)
-(defun mission-test--result (text &key (usage (json-object "input_tokens" 2 "output_tokens" 3)))
+(-> mission-test/result (string &key (:usage json-object)) provider-result)
+(defun mission-test/result (text &key (usage (json-object "input_tokens" 2 "output_tokens" 3)))
   "Return one final provider response with exact, configurable usage."
   (agent-test-result (make-identifier) (list (agent-test-message text)) :usage usage))
 
@@ -53,18 +53,18 @@
            (call         (agent-test-call :call-id "blocked-stop" :namespace "mission" :name "stop"
                                  :arguments (json-encode
                                              (json-object "status" "blocked" "evidence" decision))))
-           (unused       (mission-test--result "unexpected final response"))
-           (application  (mission-test--application
+           (unused       (mission-test/result "unexpected final response"))
+           (application  (mission-test/application
                           configuration :worker t
                           :results              (list (agent-test-result "stop-response" (list call)) unused)))
            (conversation (application-conversation application)))
-      (application-mission-start application (mission-test--specification))
-      (application--run-turn application "Stop on the requested decision; write no final prose.")
+      (application-mission-start application (mission-test/specification))
+      (application/run-turn application "Stop on the requested decision; write no final prose.")
       (test-assert (equal (list unused) (scripted-provider-results (application-provider application)))
                    "the terminal controller returns without requesting a final response")
       (test-assert (eq ':blocked (getf (application-goal application) :status))
                    "the production dispatcher executes the registered mission.stop")
-      (test-assert (= 1 (length (side-status-tests--records conversation)))
+      (test-assert (= 1 (length (side-status-tests/records conversation)))
                    "the tool-only controller turn persists one notice")))
   nil)
 
@@ -72,15 +72,15 @@
 (defun test-mission-terminal-notice-headless-exhaustion ()
   "Persist an automatic startup stop without a UI or a stop-tool result."
   (with-test-configuration (configuration)
-    (let* ((application  (mission-test--application configuration))
+    (let* ((application  (mission-test/application configuration))
            (conversation (application-conversation application)))
-      (application-mission-start application (mission-test--specification))
+      (application-mission-start application (mission-test/specification))
       (setf (getf (application-goal application) :deadline) (1- (get-universal-time)))
       (mission-restore application)
       (test-assert (eq ':exhausted (getf (application-goal application) :status))
                    "startup detects the elapsed deadline")
       (let* ((loaded  (conversation-load (conversation-pathname conversation)))
-             (records (side-status-tests--records loaded)))
+             (records (side-status-tests/records loaded)))
         (test-assert (= 1 (length records)) "automatic headless exhaustion persists a notice")
         (test-assert
          (not (find ':tool-result (conversation-records-newest loaded 100) :key #'first))
@@ -96,15 +96,15 @@
                          (concatenate 'string (make-string 4000 :initial-element #\x)
                                       " DECISION-END")))
     (with-test-configuration (configuration)
-      (let* ((application  (mission-test--application configuration))
+      (let* ((application  (mission-test/application configuration))
              (conversation (application-conversation application)))
-        (application-mission-start application (mission-test--specification))
-        (mission--transition (mission-context-find conversation) ':blocked evidence)
-        (let* ((record (first (side-status-tests--records conversation)))
+        (application-mission-start application (mission-test/specification))
+        (mission/transition (mission-context-find conversation) ':blocked evidence)
+        (let* ((record (first (side-status-tests/records conversation)))
                (text   (and record (document-text (getf (rest record) :document)))))
           (test-assert record "bounded evidence produces a dedicated notice")
           (when record
-            (application-side-status--validate-record conversation (rest record))
+            (application-side-status/validate-record conversation (rest record))
             (test-assert (<= (length text) 16384)
                          "the persisted document is bounded")
             (when (and (stringp evidence) (search "DECISION-END" evidence))
@@ -119,17 +119,17 @@
 (defun test-mission-terminal-notice-status-scope ()
   "Announce terminal blockers without adding notices for cancellation or resume."
   (with-test-configuration (configuration)
-    (let* ((application  (mission-test--application configuration))
+    (let* ((application  (mission-test/application configuration))
            (conversation (application-conversation application)))
-      (application-mission-start application (mission-test--specification))
+      (application-mission-start application (mission-test/specification))
       (application-mission-stop application ':cancelled "User cancelled.")
-      (application-mission-start application (mission-test--specification))
-      (application-mission-start application (mission-test--specification))
-      (test-assert (null (side-status-tests--records conversation))
+      (application-mission-start application (mission-test/specification))
+      (application-mission-start application (mission-test/specification))
+      (test-assert (null (side-status-tests/records conversation))
                    "explicit cancellation and replacement need no blocker notice")
       (application-mission-stop application ':blocked "Choose an output format.")
       (application-mission-resume application)
-      (test-assert (= 1 (length (side-status-tests--records conversation)))
+      (test-assert (= 1 (length (side-status-tests/records conversation)))
                    "resuming does not add a terminal notice")))
   nil)
 
@@ -137,11 +137,11 @@
 (defun test-mission-terminal-notice-replacement-timeout ()
   "Do not publish an exhausted notice for an admitted mission replaced mid-call."
   (with-test-configuration (configuration)
-    (let* ((application (mission-test--application configuration))
+    (let* ((application (mission-test/application configuration))
            (old-context nil)
-           (replacement (mission-test--specification)))
+           (replacement (mission-test/specification)))
       (setf (getf replacement :objective) "Replacement mission")
-      (application-mission-start application (mission-test--specification))
+      (application-mission-start application (mission-test/specification))
       (setf old-context (mission-context-find (application-conversation application)))
       (test-call-with-function-replacements
        (list (list 'job-await
@@ -152,14 +152,14 @@
        (lambda ()
          (test-assert
           (handler-case
-              (progn (mission--supervise old-context "delayed mission call"
+              (progn (mission/supervise old-context "delayed mission call"
                                          (lambda () :unreachable)) nil)
             (mission-error (condition) (eq ':exhausted (mission-error-reason condition))))
           "a delayed call still reports its original timeout to its caller")))
       (test-assert (equal (getf replacement :objective)
                           (getf (application-goal application) :objective))
                    "a delayed old call cannot overwrite the replacement mission")
-      (test-assert (null (side-status-tests--records (application-conversation application)))
+      (test-assert (null (side-status-tests/records (application-conversation application)))
                    "a delayed old timeout publishes no stale exhausted notice")))
   nil)
 
@@ -167,7 +167,7 @@
 (defun test-mission-terminal-notice-cancellation-ordering ()
   "Suppress resumed notices and cancel jobs before a presentation failure."
   (with-test-configuration (configuration)
-    (let* ((application  (mission-test--application configuration))
+    (let* ((application  (mission-test/application configuration))
            (conversation (application-conversation application))
            (pool         (make-job-pool :name "mission-notice-race" :maximum-concurrency 1
                                         :maximum-batch-size 1 :maximum-live-jobs 1
@@ -175,7 +175,7 @@
            (cancelled    0))
       (unwind-protect
            (progn
-             (application-mission-start application (mission-test--specification))
+             (application-mission-start application (mission-test/specification))
              (let* ((context (mission-context-find conversation))
                     (job     (first (job-pool-submit-batch
                                      pool (list (list :name "admitted" :inline-only-p t
@@ -188,11 +188,11 @@
                               (declare (ignore ignored reason cascade-p))
                               (incf cancelled)
                               (application-mission-resume application))))
-                (lambda () (mission--transition context ':blocked "resume during cancellation")))
+                (lambda () (mission/transition context ':blocked "resume during cancellation")))
                (test-assert (= 1 cancelled) "terminal transition cancels the admitted job")
                (test-assert (eq ':active (getf (application-goal application) :status))
                             "resume during cancellation restores the active mission")
-               (test-assert (null (side-status-tests--records conversation))
+               (test-assert (null (side-status-tests/records conversation))
                             "resume during cancellation suppresses the stale blocked notice")
                (setf cancelled 0)
                (test-assert
@@ -207,7 +207,7 @@
                                    (lambda (&rest arguments)
                                      (declare (ignore arguments))
                                      (error "intentional notice rendering failure"))))
-                       (lambda () (mission--transition context ':blocked "render failure")))
+                       (lambda () (mission/transition context ':blocked "render failure")))
                       nil)
                   (error () t))
                 "notice rendering failures remain observable")
@@ -220,7 +220,7 @@
 (defun test-mission-terminal-notice-aba-ordering ()
   "Publish only the newest terminal evidence when cancellation resumes and blocks again."
   (with-test-configuration (configuration)
-    (let* ((application  (mission-test--application configuration))
+    (let* ((application  (mission-test/application configuration))
            (conversation (application-conversation application))
            (pool         (make-job-pool :name "mission-notice-aba" :maximum-concurrency 1
                                         :maximum-batch-size 1 :maximum-live-jobs 1
@@ -228,7 +228,7 @@
            (cancelled    0))
       (unwind-protect
            (progn
-             (application-mission-start application (mission-test--specification))
+             (application-mission-start application (mission-test/specification))
              (let* ((context (mission-context-find conversation))
                     (job     (first (job-pool-submit-batch
                                      pool (list (list :name "aba" :inline-only-p t
@@ -241,10 +241,10 @@
                               (declare (ignore ignored reason cascade-p))
                               (incf cancelled)
                               (application-mission-resume application)
-                              (mission--transition context ':blocked "new blocked evidence"
+                              (mission/transition context ':blocked "new blocked evidence"
                                                     :cancel-p nil))))
-                (lambda () (mission--transition context ':blocked "old blocked evidence")))
-               (let* ((records (side-status-tests--records conversation))
+                (lambda () (mission/transition context ':blocked "old blocked evidence")))
+               (let* ((records (side-status-tests/records conversation))
                       (text    (and records
                                     (document-text
                                      (getf (rest (first records)) :document)))))
@@ -270,13 +270,13 @@
                   ("private-state" "private-usage" nil :mission-stopped "UNKNOWN")))
     (destructuring-bind (state unknown replaced-p code label) case
       (with-test-configuration (configuration)
-        (let* ((application (mission-test--application configuration))
+        (let* ((application (mission-test/application configuration))
                (agent       (application-agent application))
                (dispatch    0)
                (sentinel    "private-goal-evidence")
                (call        (json-object "type" "function_call" "call_id" "stopped-tool"
                                          "namespace" "resource" "name" "read" "arguments" "{}")))
-          (application-mission-start application (mission-test--specification))
+          (application-mission-start application (mission-test/specification))
           (mission-context-inherit (application-conversation application) agent)
           (let* ((context (mission-context-find agent))
                  (goal    (mission-context-goal context)))
@@ -294,7 +294,7 @@
                                          (lambda (&rest arguments)
                                            (declare (ignore arguments))
                                            (incf dispatch))))
-                             (lambda () (agent--execute-tool-plan agent (list :call call)))))
+                             (lambda () (agent/execute-tool-plan agent (list :call call)))))
                    (result  (getf outcome :result))
                    (text    (tool-result-content result)))
               (test-assert (and (null (getf outcome :condition)) (zerop dispatch)
@@ -311,15 +311,15 @@
                                 (not (search "private-usage" text)))
                            "allowlisted reports exclude arbitrary identity, state, usage and evidence text")))))))
   (with-test-configuration (configuration)
-    (let* ((application (mission-test--application configuration))
-           (replacement (mission-test--application configuration))
+    (let* ((application (mission-test/application configuration))
+           (replacement (mission-test/application configuration))
            (agent       (application-agent application))
            (guard       (symbol-function 'mission-agent-terminal-p))
            (dispatch    0)
            (call        (json-object "type" "function_call" "call_id" "rebound-tool"
                                      "namespace" "resource" "name" "read" "arguments" "{}")))
-      (application-mission-start application (mission-test--specification))
-      (application-mission-start replacement (mission-test--specification))
+      (application-mission-start application (mission-test/specification))
+      (application-mission-start replacement (mission-test/specification))
       (mission-context-inherit (application-conversation application) agent)
       (let ((goal (application-goal application)))
         (setf (getf goal :status) ':blocked
@@ -336,7 +336,7 @@
                               (lambda (&rest arguments)
                                 (declare (ignore arguments))
                                 (incf dispatch))))
-                  (lambda () (agent--execute-tool-plan agent (list :call call)))))
+                  (lambda () (agent/execute-tool-plan agent (list :call call)))))
                (result (getf outcome :result)))
           (test-assert (and (null (getf outcome :condition)) (zerop dispatch)
                             (equal before goal)
@@ -353,12 +353,12 @@
 (defun test-mission-tool-result-presentation ()
   "Retain mission gate and outcome details across the tool and durable UI boundary."
   (with-test-configuration (configuration)
-    (let* ((application  (mission-test--application configuration))
+    (let* ((application  (mission-test/application configuration))
            (conversation (application-conversation application))
-           (context      (mission-test--context application))
+           (context      (mission-test/context application))
            (registry     (application-tool-registry application)))
       (application-mission-start
-       application (mission-test--specification
+       application (mission-test/specification
                     :gates '((:id "build" :kind :command :command "exit 0"))))
       (let* ((result  (tool-execute (tool-registry-find registry "mission" "stop")
                                     context (json-object "status" "failed" "evidence" "compiler rejected")))
@@ -373,22 +373,22 @@
                (record (first (conversation-records-newest loaded 1)))
                (kept   (getf (rest record) :details)))
           (test-assert (and (equal kept details)
-                            (null (conversation-record-entry (application-tests--presenter :columns 100) record)))
+                            (null (conversation-record-entry (application-tests/presenter :columns 100) record)))
                        "the durable successful result retains mission details without a transcript body"))))))
 
-(-> mission-test--hosted-child-admission () null)
-(defun mission-test--hosted-child-admission ()
+(-> mission-test/hosted-child-admission () null)
+(defun mission-test/hosted-child-admission ()
   "Check hosted child pending state and refusal of a later turn."
   (with-test-configuration (configuration)
-    (let* ((application (mission-test--application configuration))
+    (let* ((application (mission-test/application configuration))
            (parent      (application-conversation application))
            (child       (conversation-create configuration :parent-identifier (conversation-identifier parent)))
-           (child-app   (mission-test--application configuration))
+           (child-app   (mission-test/application configuration))
            (server      (make-instance 'world-server :configuration configuration))
            (host        (make-instance 'world-host :application child-app)))
       (setf (application-conversation child-app) child
             (slot-value application 'world-server) server)
-      (application-mission-start application (mission-test--specification))
+      (application-mission-start application (mission-test/specification))
       (mission-context-bind-child parent child)
       (let* ((context  (mission-context-find parent))
              (child-id (conversation-identifier child))
@@ -397,34 +397,34 @@
                                                       :sender "sender" :sender-name "sender"
                                                       :sender-kind ':agent :source (conversation-identifier parent)
                                                       :target child-id :text "pending" :kind ':post)))
-        (test-assert (and (null (world-server--find-host server child-id))
+        (test-assert (and (null (world-server/find-host server child-id))
                           (null (world-inbox-deliveries configuration child-id)))
                      "the outbox check has no host or inbox work to mask it")
         (world-outbox-write configuration "pending1" (list (cons other-id delivery)))
-        (test-assert (not (mission--children-pending-p context))
+        (test-assert (not (mission/children-pending-p context))
                      "an unrelated pending copy does not block this mission")
         (test-call-with-function-replacements
          (list (list 'world-outbox-pending (lambda (&rest arguments)
                                              (declare (ignore arguments))
                                              (error "Synthetic observation failure"))))
          (lambda ()
-           (test-assert (mission--children-pending-p context)
+           (test-assert (mission/children-pending-p context)
                         "an outbox observation failure blocks verification")))
         (world-outbox-write configuration "pending1" (list (cons child-id delivery)))
-        (test-assert (mission--children-pending-p context)
+        (test-assert (mission/children-pending-p context)
                      "a pending copy for the exact bound child blocks verification")
         (application-mission-accept application "delivery" "Accepted for the test")
         (test-call-with-function-replacements
-         (list (list 'application-tool-context (lambda (app) (mission-test--context app))))
+         (list (list 'application-tool-context (lambda (app) (mission-test/context app))))
          (lambda () (application-mission-verify application)))
         (test-assert (eq ':active (getf (application-goal application) :status))
                      "verification waits for the bound child's pending copy"))
       (uiop:delete-file-if-exists (world-outbox-pathname configuration "pending1"))
       (setf (world-server-hosts server) (list host))
-      (test-assert (mission--children-pending-p (mission-context-find parent))
+      (test-assert (mission/children-pending-p (mission-context-find parent))
                    "a starting bound child prevents verification")
       (setf (world-host-failure host) (make-condition 'simple-error :format-control "failed"))
-      (test-assert (mission--children-pending-p (mission-context-find parent))
+      (test-assert (mission/children-pending-p (mission-context-find parent))
                    "an observed failed child prevents verification")
       (application-mission-stop application ':cancelled "Stopped before late child work")
       (let ((agent (make-instance 'agent :configuration configuration :conversation child
@@ -439,11 +439,11 @@
 (defun test-mission-accounting ()
   "Exercise exact shared accounting across primary, inherited and nested inference."
   (with-test-configuration (configuration)
-    (let* ((application  (mission-test--application
-                          configuration :results (loop repeat 4 collect (mission-test--result "done"))))
+    (let* ((application  (mission-test/application
+                          configuration :results (loop repeat 4 collect (mission-test/result "done"))))
            (conversation (application-conversation application))
            (provider     (application-provider application)))
-      (application-mission-start application (mission-test--specification :turns 4))
+      (application-mission-start application (mission-test/specification :turns 4))
       (provider-stream-turn provider conversation :tool-namespaces #() :event-callback #'identity)
       (let ((child (conversation-create configuration :parent-identifier (conversation-identifier conversation))))
         (mission-context-bind-child conversation child)
@@ -469,16 +469,16 @@
                        (mission-error (condition) (eq (mission-error-reason condition) ':exhausted)))
                      "exhaustion rejects the next inference before invoking the provider")
         (test-assert (eq ':exhausted (getf goal :status)) "exhaustion is a durable terminal transition"))))
-  (mission-test--hosted-child-admission)
+  (mission-test/hosted-child-admission)
   nil)
 
 (-> test-mission-unknown-usage-and-recovery () null)
 (defun test-mission-unknown-usage-and-recovery ()
   "Keep unavailable usage unknown and recover interruption conservatively."
   (with-test-configuration (configuration)
-    (let ((application (mission-test--application
-                        configuration :results (list (mission-test--result "done" :usage (json-object))))))
-      (application-mission-start application (mission-test--specification))
+    (let ((application (mission-test/application
+                        configuration :results (list (mission-test/result "done" :usage (json-object))))))
+      (application-mission-start application (mission-test/specification))
       (provider-stream-turn (application-provider application) (application-conversation application)
                             :tool-namespaces #() :event-callback #'identity)
       (test-assert (eq ':blocked (getf (application-goal application) :status)) "unknown usage blocks admission")
@@ -486,15 +486,15 @@
       (test-assert (zerop (getf (application-goal application) :tokens-used)) "unknown usage is not guessed into known spend")
       (test-assert (handler-case (progn (application-mission-resume application) nil)
                      (mission-error () t)) "resume cannot pretend unknown spend is available")
-      (application-mission-start application (mission-test--specification))
+      (application-mission-start application (mission-test/specification))
       (setf (getf (application-goal application) :requests-outstanding) 1)
-      (application--record-goal application)
-      (application--load-goal application)
+      (application/record-goal application)
+      (application/load-goal application)
       (test-assert (eq ':blocked (getf (application-goal application) :status)) "restore blocks interrupted inference")
       (test-assert (= 1 (getf (application-goal application) :unknown-usage)) "restore retains the missing usage evidence")
-      (application-mission-start application (mission-test--specification))
+      (application-mission-start application (mission-test/specification))
       (application-mission-stop application ':cancelled "Operator stopped the mission")
-      (application--load-goal application)
+      (application/load-goal application)
       (test-assert (eq ':cancelled (getf (application-goal application) :status)) "terminal cancellation restores")
       (test-assert (getf (application-goal application) :evidence) "terminal evidence is persisted independently of messages"))))
 
@@ -504,15 +504,15 @@
   (with-test-configuration (configuration root)
     (setf configuration (configuration-copy configuration :working-directory root))
     (let* ((input       (merge-pathnames "gate-input" root))
-           (application (mission-test--application configuration))
+           (application (mission-test/application configuration))
            (calls       nil)
            (gates       '((:id "first" :kind :artifact :path "first" :inputs ("gate-input") :deterministic-p t)
                           (:id "second" :kind :artifact :path "second" :inputs ("gate-input")
                            :deterministic-p t :attempt-limit 2))))
-      (mission-test--write-file input "first state")
-      (application-mission-start application (mission-test--specification :gates gates))
+      (mission-test/write-file input "first state")
+      (application-mission-start application (mission-test/specification :gates gates))
       (test-call-with-function-replacements
-       (list (list 'application-tool-context (lambda (app) (mission-test--context app)))
+       (list (list 'application-tool-context (lambda (app) (mission-test/context app)))
              (list 'mission-gate-execute
                    (lambda (gate context)
                      (declare (ignore context))
@@ -529,13 +529,13 @@
          (test-assert (= 3 (length calls)) "gate-specific invalidation reruns only the invalidated gate")
          (test-assert (eq ':exhausted (getf (application-goal application) :status)) "separate gate attempts terminate exhausted")
          (test-assert (zerop (getf (application-goal application) :turns-used)) "gate retries do not consume model turns")))
-      (application-mission-start application (mission-test--specification :gates (list (first gates))))
+      (application-mission-start application (mission-test/specification :gates (list (first gates))))
       (test-call-with-function-replacements
-       (list (list 'application-tool-context (lambda (app) (mission-test--context app)))
+       (list (list 'application-tool-context (lambda (app) (mission-test/context app)))
              (list 'mission-gate-execute (lambda (gate context) (declare (ignore gate context)) (values nil "failed"))))
        (lambda ()
          (application-mission-verify application)
-         (mission-test--write-file input "changed state")
+         (mission-test/write-file input "changed state")
          (application-mission-verify application)
          (test-assert (= 2 (getf (first (getf (application-goal application) :gates)) :attempts))
                       "changed relevant file content invalidates a deterministic failure"))))))
@@ -544,19 +544,19 @@
 (defun test-mission-acceptance-proof ()
   "Separate model completion, gate success and explicit user acceptance."
   (with-test-configuration (configuration)
-    (let ((application (mission-test--application configuration)))
-      (application-mission-start application (mission-test--specification))
+    (let ((application (mission-test/application configuration)))
+      (application-mission-start application (mission-test/specification))
       (test-call-with-function-replacements
-       (list (list 'application-tool-context (lambda (app) (mission-test--context app))))
+       (list (list 'application-tool-context (lambda (app) (mission-test/context app))))
        (lambda ()
-         (application--note-goal-turn application (mission-test--result "[GOAL-COMPLETE]"))
+         (application/note-goal-turn application (mission-test/result "[GOAL-COMPLETE]"))
          (test-assert (getf (application-goal application) :model-complete-p) "completion requests verification")
          (test-assert (eq ':blocked (getf (application-goal application) :status)) "unproven user criteria block verification")
          (application-mission-accept application "delivery" "Operator inspected the final artifact")
          (application-mission-resume application)
          (application-mission-verify application)
          (test-assert (eq ':verified (getf (application-goal application) :status)) "explicit acceptance proves the criterion")
-         (application--load-goal application)
+         (application/load-goal application)
          (test-assert (eq ':verified (getf (application-goal application) :status)) "verified proof restores")
          (test-assert (getf (first (getf (application-goal application) :criteria)) :evidence)
                       "criterion evidence restores with mission state"))))))
@@ -567,11 +567,11 @@
   (with-test-configuration (configuration root)
     (setf configuration (configuration-copy configuration :working-directory root))
     (let* ((worker      (lisp-worker-pool-create configuration))
-           (application (mission-test--application configuration :worker worker))
-           (context     (mission-test--context application)))
+           (application (mission-test/application configuration :worker worker))
+           (context     (mission-test/context application)))
       (unwind-protect
            (progn
-             (mission-test--write-file (merge-pathnames "accepted" root) "accepted artifact")
+             (mission-test/write-file (merge-pathnames "accepted" root) "accepted artifact")
              (dolist (specification '((:id "command" :kind :command :command "exit 0")
                                       (:id "artifact" :kind :artifact :path "accepted")
                                       (:id "lisp" :kind :lisp :predicate "(= (+ 2 2) 4)")))
@@ -588,7 +588,7 @@
                           "a nonzero exit is not acceptance")
              (test-assert (not (mission-gate-execute
                                 (mission-gate-normalize '(:id "denied" :kind :command :command "exit 0"))
-                                (mission-test--context application :authorization ':deny)))
+                                (mission-test/context application :authorization ':deny)))
                           "command gates honor denied authorization"))
         (sbcl-worker-pool-stop-all worker)))))
 
@@ -596,16 +596,16 @@
 (defun test-mission-wall-budget ()
   "Enforce the wall budget through cl-jobpond and preserve it on restore."
   (with-test-configuration (configuration)
-    (let ((application (mission-test--application configuration)))
-      (application-mission-start application (mission-test--specification))
+    (let ((application (mission-test/application configuration)))
+      (application-mission-start application (mission-test/specification))
       (setf (getf (application-goal application) :deadline) (1+ (get-universal-time)))
       (let ((context (mission-context-find (application-conversation application))))
         (test-assert (handler-case
-                         (progn (mission--supervise context "Wall budget test" (lambda () (sleep 3))) nil)
+                         (progn (mission/supervise context "Wall budget test" (lambda () (sleep 3))) nil)
                        (mission-error (condition) (eq (mission-error-reason condition) ':exhausted)))
                      "cl-jobpond stops work at the mission deadline"))
       (test-assert (eq ':exhausted (getf (application-goal application) :status)) "deadline exhaustion is terminal")
-      (application--load-goal application)
+      (application/load-goal application)
       (test-assert (eq ':exhausted (getf (application-goal application) :status)) "exhaustion survives restoration"))))
 
 (-> test-mission-gate-freshness-after-mutation () null)
@@ -614,20 +614,20 @@
   (with-test-configuration (configuration root)
     (setf configuration (configuration-copy configuration :working-directory root))
     (let* ((input       (merge-pathnames "gate-input" root))
-           (application (mission-test--application configuration))
+           (application (mission-test/application configuration))
            (gates       '((:id "first" :kind :artifact :path "first" :inputs ("gate-input")
                            :deterministic-p t)
                           (:id "second" :kind :artifact :path "second" :inputs ("gate-input")
                            :deterministic-p t))))
-      (mission-test--write-file input "before")
-      (application-mission-start application (mission-test--specification :gates gates))
+      (mission-test/write-file input "before")
+      (application-mission-start application (mission-test/specification :gates gates))
       (test-call-with-function-replacements
-       (list (list 'application-tool-context (lambda (app) (mission-test--context app)))
+       (list (list 'application-tool-context (lambda (app) (mission-test/context app)))
              (list 'mission-gate-execute
                    (lambda (gate context)
                      (declare (ignore context))
                      (when (equal (getf gate :id) "second")
-                       (mission-test--write-file input "after"))
+                       (mission-test/write-file input "after"))
                      (values t "gate passed"))))
        (lambda ()
          (application-mission-verify application)
@@ -653,19 +653,19 @@
                   ("printf changed > gate-input.txt" ("gate-input.txt"))))
     (with-test-configuration (configuration root)
       (setf configuration (configuration-copy configuration :working-directory root))
-      (let* ((application (mission-test--application configuration))
+      (let* ((application (mission-test/application configuration))
              (artifact    (list :id "artifact" :kind ':artifact :path "result.txt")))
         (when (second case)
           (setf (getf artifact :inputs) (second case)))
-        (mission-test--write-file (merge-pathnames "result.txt" root) "before")
-        (mission-test--write-file (merge-pathnames "gate-input.txt" root) "before")
+        (mission-test/write-file (merge-pathnames "result.txt" root) "before")
+        (mission-test/write-file (merge-pathnames "gate-input.txt" root) "before")
         (application-mission-start
          application
-         (mission-test--specification
+         (mission-test/specification
           :gates (list artifact
                        (list :id "mutation" :kind ':command :command (first case)))))
         (test-call-with-function-replacements
-         (list (list 'application-tool-context (lambda (app) (mission-test--context app))))
+         (list (list 'application-tool-context (lambda (app) (mission-test/context app))))
          (lambda ()
            (application-mission-verify application)
            (let* ((goal  (application-goal application))
@@ -684,7 +684,7 @@
 (defun test-mission-invalidation-verification-race ()
   "Serialize gate invalidation against the final verified transition."
   (with-test-configuration (configuration)
-    (let* ((application         (mission-test--application configuration))
+    (let* ((application         (mission-test/application configuration))
            (gate                '(:id "gate" :kind :artifact :path "missing" :inputs nil))
            (entered             (bordeaux-threads:make-semaphore))
            (release             (bordeaux-threads:make-semaphore))
@@ -693,14 +693,14 @@
            (verification-error  nil)
            (verification-thread nil)
            (invalidation-thread nil))
-      (application-mission-start application (mission-test--specification :gates (list gate)))
+      (application-mission-start application (mission-test/specification :gates (list gate)))
       (test-call-with-function-replacements
-       (list (list 'application-tool-context (lambda (app) (mission-test--context app)))
+       (list (list 'application-tool-context (lambda (app) (mission-test/context app)))
              (list 'mission-gate-execute
                    (lambda (gate context)
                      (declare (ignore gate context))
                      (values t "gate passed")))
-             (list 'mission--revalidate-gates
+             (list 'mission/revalidate-gates
                    (lambda (context goal tool-context)
                      (declare (ignore context goal tool-context))
                      (bordeaux-threads:signal-semaphore entered)
@@ -743,15 +743,15 @@
 (defun test-mission-verification-live-operation ()
   "Withhold acceptance when tool work begins during gate execution."
   (with-test-configuration (configuration)
-    (let* ((application (mission-test--application configuration))
+    (let* ((application (mission-test/application configuration))
            (gate        '(:id "gate" :kind :artifact :path "missing" :inputs ("absent") :deterministic-p t))
            (entered     (bordeaux-threads:make-semaphore))
            (release     (bordeaux-threads:make-semaphore))
            (thread      nil)
            (failure     nil))
-      (application-mission-start application (mission-test--specification :gates (list gate)))
+      (application-mission-start application (mission-test/specification :gates (list gate)))
       (test-call-with-function-replacements
-       (list (list 'application-tool-context (lambda (app) (mission-test--context app)))
+       (list (list 'application-tool-context (lambda (app) (mission-test/context app)))
              (list 'mission-gate-execute
                    (lambda (gate tool-context)
                      (declare (ignore gate tool-context))
@@ -759,7 +759,7 @@
                            (make-thread
                             (lambda ()
                               (handler-case
-                                  (mission--supervise
+                                  (mission/supervise
                                    (mission-context-find (application-conversation application))
                                    "Concurrent tool operation"
                                    (lambda ()
@@ -788,10 +788,10 @@
 (defun test-mission-command-and-compaction ()
   "Invoke user/model operations and restore terminal proof after durable compaction."
   (with-test-configuration (configuration)
-    (let* ((application (mission-test--application configuration))
+    (let* ((application (mission-test/application configuration))
            (registry    (application-tool-registry application)))
       (test-assert (application-command-find "mission") "mission command participates in operation lookup")
-      (let ((specification (mission-test--specification)))
+      (let ((specification (mission-test/specification)))
         (setf (getf specification :objective) "Keep Case, quotes \" and  spaces")
         (application-operation-call application "mission" ':start specification)
         (test-assert (equal (getf specification :objective)
@@ -811,13 +811,13 @@
                              (application-lisp-evaluate "(mission :status)" :application application)))
                    "mission keyword control is callable from the Lisp prompt")
       (test-call-with-function-replacements
-       (list (list 'application-tool-context (lambda (app) (mission-test--context app))))
+       (list (list 'application-tool-context (lambda (app) (mission-test/context app))))
        (lambda ()
          (test-assert
           (tool-result-success-p
            (tool-registry-execute-call registry
                                        (agent-test-direct-call :namespace "mission" :name "verify")
-                                       (mission-test--context application)))
+                                       (mission-test/context application)))
           "model verification uses the registered tool boundary")
          (test-assert (eq ':blocked (getf (application-goal application) :status))
                       "the model cannot prove a human acceptance criterion")
@@ -832,7 +832,7 @@
              (identifier   (conversation-identifier conversation)))
         (conversation-append-summary conversation (make-continuation :intent "Unrelated compacted transcript"))
         (setf (application-conversation application) (conversation-load-by-id configuration identifier))
-        (application--load-goal application)
+        (application/load-goal application)
         (test-assert (eq ':verified (getf (application-goal application) :status)) "verification survives compaction and disk replay")
         (test-assert (getf (first (getf (application-goal application) :criteria)) :evidence)
                      "terminal proof is not reconstructed from the model summary")))))
@@ -841,23 +841,23 @@
 (defun test-mission-queued-child-authority ()
   "Refuse old primary and child authority after mission replacement."
   (with-test-configuration (configuration)
-    (let* ((application (mission-test--application configuration))
+    (let* ((application (mission-test/application configuration))
            (parent      (application-conversation application))
            (child       (conversation-create configuration :parent-identifier (conversation-identifier parent)))
            (agent       (make-instance 'agent :configuration configuration :conversation child
                                              :provider      (application-provider application)
                                              :tool-registry (application-tool-registry application))))
-      (application-mission-start application (mission-test--specification))
+      (application-mission-start application (mission-test/specification))
       (let ((context (mission-context-find parent)))
         (mission-context-bind-child parent child)
         (mission-context-bind context (application-agent application))
-        (application-mission-start application (mission-test--specification))
+        (application-mission-start application (mission-test/specification))
         (test-assert (handler-case (progn (agent-run-user-turn agent "old child") nil)
                        (mission-error (condition) (eq ':replaced (mission-error-reason condition))))
                      "a child admitted under a replaced mission cannot start")
         (test-assert (mission-agent-terminal-p (application-agent application))
                      "the replaced primary turn stops under its admitted mission")
-        (test-assert (eq context (mission--agent-context (application-agent application)))
+        (test-assert (eq context (mission/agent-context (application-agent application)))
                      "old delegated work cannot acquire replacement authority")
         (test-assert (handler-case
                          (progn (provider-stream-turn (application-provider application) parent
@@ -879,14 +879,14 @@
 (defun test-mission-inline-parent-cancellation ()
   "Interrupt a blocked inline mission through its explicit cross-pool parent link."
   (with-test-configuration (configuration)
-    (let* ((application (mission-test--application configuration))
+    (let* ((application (mission-test/application configuration))
            (pool        (make-job-pool :name "inline mission parent test" :maximum-concurrency 1))
            (lock        (make-lock "inline mission test"))
            (entered-p   nil)
            (unwound-p   nil))
       (unwind-protect
            (progn
-             (application-mission-start application (mission-test--specification))
+             (application-mission-start application (mission-test/specification))
              (let* ((context (mission-context-find (application-conversation application)))
                     (outer
                       (first
@@ -896,7 +896,7 @@
                          (list :function
                                (lambda (job)
                                  (declare (ignore job))
-                                 (mission--supervise
+                                 (mission/supervise
                                   context "blocked inline operation"
                                   (lambda ()
                                     (unwind-protect
@@ -904,7 +904,7 @@
                                            (with-lock-held (lock) (setf entered-p t))
                                            (loop (sleep 0.01)))
                                       (with-lock-held (lock) (setf unwound-p t))))))))))))
-               (test-assert (task-tests--wait-until
+               (test-assert (task-tests/wait-until
                              (lambda () (with-lock-held (lock) entered-p)) 2)
                             "the inline mission reaches a blocking operation")
                (job-cancel outer :reason ':test-cancel :cascade-p t)

@@ -14,31 +14,31 @@
   (:documentation
    "A private persistent credential source for one API-key provider."))
 
-(-> api-key--canonical-provider-name (string) string)
-(defun api-key--canonical-provider-name (provider-name)
+(-> api-key/canonical-provider-name (string) string)
+(defun api-key/canonical-provider-name (provider-name)
   "Return the case-insensitive store key for PROVIDER-NAME."
   (string-downcase provider-name))
 
-(-> api-key--invalid-store (pathname) null)
-(defun api-key--invalid-store (pathname)
+(-> api-key/invalid-store (pathname) null)
+(defun api-key/invalid-store (pathname)
   "Signal that PATHNAME is not a valid private API-key store."
   (error 'authentication-error
          :message (format nil "Invalid Autolith API-key store at ~A." pathname)))
 
-(-> api-key--entry-provider-name (list) (option string))
-(defun api-key--entry-provider-name (entry)
+(-> api-key/entry-provider-name (list) (option string))
+(defun api-key/entry-provider-name (entry)
   "Return the provider name from one validated or unvalidated ENTRY."
   (and (listp entry)
        (getf (rest entry) :provider-name)))
 
-(-> api-key--entry-key (list) (option string))
-(defun api-key--entry-key (entry)
+(-> api-key/entry-key (list) (option string))
+(defun api-key/entry-key (entry)
   "Return the secret key from one validated or unvalidated ENTRY."
   (and (listp entry)
        (getf (rest entry) :api-key)))
 
-(-> api-key--valid-store-p (t) boolean)
-(defun api-key--valid-store-p (record)
+(-> api-key/valid-store-p (t) boolean)
+(defun api-key/valid-store-p (record)
   "Check the credential record and provider-name uniqueness before exposing entries."
   (and (sexp-store:record-check record
                                :tag                  ':api-keys
@@ -52,36 +52,36 @@
                     always (and (sexp-store:record-check entry
                                                          :tag                  ':provider
                                                          :allow-duplicate-keys t)
-                                (non-empty-string-p (api-key--entry-provider-name entry))
-                                (non-empty-string-p (api-key--entry-key entry))
-                                (let ((name (api-key--canonical-provider-name
-                                             (api-key--entry-provider-name entry))))
+                                (non-empty-string-p (api-key/entry-provider-name entry))
+                                (non-empty-string-p (api-key/entry-key entry))
+                                (let ((name (api-key/canonical-provider-name
+                                             (api-key/entry-provider-name entry))))
                                   (unless (gethash name seen)
                                     (setf (gethash name seen) t)))))))))
 
-(-> api-key--store (pathname) sexp-store:snapshot-store)
-(defun api-key--store (pathname)
+(-> api-key/store (pathname) sexp-store:snapshot-store)
+(defun api-key/store (pathname)
   "Build an uncached snapshot store using the stable API-key lock pathname."
   (make-instance 'sexp-store:snapshot-store
                  :pathname       pathname
                  :lock-pathname  (merge-pathnames "api-keys.lock"
                                                   (uiop:pathname-directory-pathname pathname))
                  :initial-state  (constantly nil)
-                 :validator      #'api-key--valid-store-p
+                 :validator      #'api-key/valid-store-p
                  :duplicate-keys ':first
                  :decoder        (lambda (record) (getf (rest record) :providers))
                  :encoder        (lambda (entries)
                                    (sexp-store:make-record ':api-keys *api-key-store-version*
                                                            :providers entries))))
 
-(-> api-key--entry-for (string list) (option list))
-(defun api-key--entry-for (provider-name entries)
+(-> api-key/entry-for (string list) (option list))
+(defun api-key/entry-for (provider-name entries)
   "Find the API-key entry for PROVIDER-NAME in ENTRIES."
-  (find (api-key--canonical-provider-name provider-name)
+  (find (api-key/canonical-provider-name provider-name)
         entries
         :key  (lambda (entry)
-                (api-key--canonical-provider-name
-                 (api-key--entry-provider-name entry)))
+                (api-key/canonical-provider-name
+                 (api-key/entry-provider-name entry)))
         :test #'string=))
 
 (defmethod credential-source-label ((source api-key-credential-source))
@@ -91,11 +91,11 @@
 (defmethod credential-source-load ((source api-key-credential-source))
   "Load SOURCE's API key into request scope, without retaining it in the image."
   (let* ((pathname     (credential-source-pathname source))
-         (entries      (handler-case (sexp-store:store-read (api-key--store pathname))
+         (entries      (handler-case (sexp-store:store-read (api-key/store pathname))
                          (sexp-store:store-error ()
-                           (api-key--invalid-store pathname))))
-         (entry        (api-key--entry-for (api-key-credential-source-provider-name source) entries))
-         (access-token (and entry (api-key--entry-key entry))))
+                           (api-key/invalid-store pathname))))
+         (entry        (api-key/entry-for (api-key-credential-source-provider-name source) entries))
+         (access-token (and entry (api-key/entry-key entry))))
     (when (non-empty-string-p access-token)
       (make-instance
        'oauth-credentials
@@ -103,7 +103,7 @@
        :refresh-token nil
        :id-token      nil
        :account-id    (format nil "api-key/~A"
-                              (api-key--canonical-provider-name
+                              (api-key/canonical-provider-name
                                (api-key-credential-source-provider-name source)))
        :expires-at    nil
        :source-path   pathname))))
@@ -118,18 +118,18 @@
                               (credential-source-label source))))
     (let* ((pathname (credential-source-pathname source))
            (provider-name
-             (api-key--canonical-provider-name
+             (api-key/canonical-provider-name
               (api-key-credential-source-provider-name source))))
        (handler-case
            (sexp-store:store-transact
-            (api-key--store pathname)
+            (api-key/store pathname)
             (lambda (entries)
-              (let ((previous (api-key--entry-for provider-name entries))
+              (let ((previous (api-key/entry-for provider-name entries))
                     (current  (list :provider :provider-name provider-name :api-key api-key)))
                 (values (append (remove previous entries :test #'eq) (list current))
                         nil t))))
          (sexp-store:store-error ()
-           (api-key--invalid-store pathname))))
+           (api-key/invalid-store pathname))))
     credentials))
 
 (-> api-key-credential-source-forget (api-key-credential-source) boolean)
@@ -139,14 +139,14 @@
     (and (probe-file pathname)
          (handler-case
              (sexp-store:store-transact
-              (api-key--store pathname)
+              (api-key/store pathname)
               (lambda (entries)
-                (let ((entry (api-key--entry-for (api-key-credential-source-provider-name source) entries)))
+                (let ((entry (api-key/entry-for (api-key-credential-source-provider-name source) entries)))
                   (if entry
                       (values (remove entry entries :test #'eq) t t)
                       (values entries nil nil)))))
            (sexp-store:store-error ()
-             (api-key--invalid-store pathname))))))
+             (api-key/invalid-store pathname))))))
 
 
 ;;;; -- Interactive API-Key Input --
@@ -236,7 +236,7 @@ the stored key and the store remains the fallback."
                 :environment-variable environment-variable
                 :account-id
                 (format nil "api-key/~A"
-                        (api-key--canonical-provider-name provider-name)))
+                        (api-key/canonical-provider-name provider-name)))
                source)))
     (make-instance (if environment-source-p
                        'static-api-key-credential-manager
@@ -258,7 +258,7 @@ the stored key and the store remains the fallback."
             :id-token      nil
             :account-id
             (format nil "api-key/~A"
-                    (api-key--canonical-provider-name
+                    (api-key/canonical-provider-name
                      (api-key-credential-source-provider-name source)))
             :expires-at    nil
             :source-path   (credential-source-pathname source))))
@@ -273,8 +273,8 @@ the stored key and the store remains the fallback."
   (:documentation
    "A read-only adapter loading one static provider API key from the environment."))
 
-(-> environment-api-key-credential-source--pathname (string) pathname)
-(defun environment-api-key-credential-source--pathname (account-id)
+(-> environment-api-key-credential-source/pathname (string) pathname)
+(defun environment-api-key-credential-source/pathname (account-id)
   "Return the conventional reporting path for ACCOUNT-ID's environment source."
   (merge-pathnames
    (format nil "~A-auth.sexp"
@@ -290,7 +290,7 @@ the stored key and the store remains the fallback."
 (defmethod credential-source-pathname
     ((source environment-api-key-credential-source))
   "Report a conventional key path because the environment has no pathname."
-  (environment-api-key-credential-source--pathname
+  (environment-api-key-credential-source/pathname
    (cl-rfc8628:environment-credential-source-account-id source)))
 
 

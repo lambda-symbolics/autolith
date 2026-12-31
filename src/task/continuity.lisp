@@ -6,23 +6,23 @@
   ()
   (:documentation "A continuity decision lacks authority or a safe recovery path."))
 
-(-> task-continuity--fail (string &key (:code (option keyword))) nil)
-(defun task-continuity--fail (message &key code)
+(-> task-continuity/fail (string &key (:code (option keyword))) nil)
+(defun task-continuity/fail (message &key code)
   "Signal a typed continuity refusal with MESSAGE."
   (error 'task-continuity-error :message message :code code))
 
-(-> task-continuity--read (pathname) list)
-(defun task-continuity--read (path)
+(-> task-continuity/read (pathname) list)
+(defun task-continuity/read (path)
   "Return the property record that is stored at PATH without reader evaluation."
   (sexp-store:snapshot-read-record
-   path :grammar (task--result-grammar)
+   path :grammar (task/result-grammar)
    :properties-p t :keyword-keys-p t :maximum-length 128))
 
-(-> task-continuity--write (pathname list &key (:require-absent boolean)) pathname)
-(defun task-continuity--write (path record &key require-absent)
+(-> task-continuity/write (pathname list &key (:require-absent boolean)) pathname)
+(defun task-continuity/write (path record &key require-absent)
   "Atomically write RECORD to PATH and return the pathname.
 If REQUIRE-ABSENT is true, an existing file is an error."
-  (snapshot-write-text path (format nil "~A~%" (task--write-readable-sexp record))
+  (snapshot-write-text path (format nil "~A~%" (task/write-readable-sexp record))
                        :require-absent require-absent))
 
 (-> task-continuity-record-job (session-job agent) pathname)
@@ -31,7 +31,7 @@ If REQUIRE-ABSENT is true, an existing file is an error."
 
 Tool closures are not serialized and cannot be replayed."
   (let* ((configuration (agent-configuration parent))
-         (root          (task--artifact-group-root
+         (root          (task/artifact-group-root
                          configuration (session-job-completion-owner-conversation job)))
          (path          (merge-pathnames
                          (format nil "~A/continuity.sexp"
@@ -43,7 +43,7 @@ Tool closures are not serialized and cannot be replayed."
         (when (session-job-detached-p job)
           (task-completion-index-note job configuration))
         (task-unfinished-work-index-note job configuration)
-        (task-continuity--write
+        (task-continuity/write
          path
          (list :version 1 :job-id (session-job-identifier job)
                :execution-id           (session-job-execution-identifier job)
@@ -61,8 +61,8 @@ Tool closures are not serialized and cannot be replayed."
          :require-absent t)))
     path))
 
-(-> task-continuity--visible-p (list agent) boolean)
-(defun task-continuity--visible-p (record viewer)
+(-> task-continuity/visible-p (list agent) boolean)
+(defun task-continuity/visible-p (record viewer)
   "Require RECORD's exact recorded completion owner to match VIEWER's channel."
   (and (equal (getf record :completion-owner-conversation)
               (conversation-identifier (agent-conversation viewer)))
@@ -73,7 +73,7 @@ Tool closures are not serialized and cannot be replayed."
   "Call FUNCTION for owned records in the channel of VIEWER.
 
 If EXECUTION-IDS is supplied, only the listed executions are scanned. Return NIL."
-  (let* ((root        (task--artifact-group-root
+  (let* ((root        (task/artifact-group-root
                        (agent-configuration viewer)
                        (conversation-identifier (agent-conversation viewer))))
          (directories (if indexed-p
@@ -95,7 +95,7 @@ The result is a list of at most one entry, so callers can append scans."
   (let ((path (merge-pathnames "continuity.sexp" directory)))
     (when (probe-file path)
       (handler-case
-          (let ((record (task-continuity--read path)))
+          (let ((record (task-continuity/read path)))
             (unless (and (eql 1 (getf record :version))
                          (member (getf record :kind) '(:task :tool))
                          (every #'non-empty-string-p
@@ -106,25 +106,25 @@ The result is a list of at most one entry, so callers can append scans."
                                 (first (last (pathname-directory directory))))
                          (listp (getf record :owners))
                          (every #'non-empty-string-p (getf record :owners)))
-              (task-continuity--fail "Invalid persisted continuity identity."))
+              (task-continuity/fail "Invalid persisted continuity identity."))
             (let ((specification (getf record :specification))
                   (checkpoint    (getf record :checkpoint)))
               (when specification
                 (unless (and (eq (getf record :kind) :task)
                              (non-empty-string-p (getf specification :task)))
-                  (task-continuity--fail "Invalid persisted task specification.")))
+                  (task-continuity/fail "Invalid persisted task specification.")))
               (when checkpoint
                 (unless (and (non-empty-string-p (getf checkpoint :image))
                              (non-empty-string-p (getf checkpoint :repl)))
-                  (task-continuity--fail "Invalid persisted worker checkpoint."))))
-            (when (task-continuity--visible-p record viewer)
+                  (task-continuity/fail "Invalid persisted worker checkpoint."))))
+            (when (task-continuity/visible-p record viewer)
               (list (list :record record :path (namestring path)))))
         (error ()
           ;; A malformed record has no authenticated owner, even in an ancestor.
           nil)))))
 
-(-> task-continuity--find (agent string) list)
-(defun task-continuity--find (viewer identifier)
+(-> task-continuity/find (agent string) list)
+(defun task-continuity/find (viewer identifier)
   "Return the owned entry of IDENTIFIER. Reject ambiguous job or execution IDs."
   (let ((match nil))
     (task-continuity-map-records
@@ -135,15 +135,15 @@ The result is a list of at most one entry, so callers can append scans."
                     (or (equal identifier (getf record :job-id))
                         (equal identifier (getf record :execution-id))))
            (when match
-             (task-continuity--fail
+             (task-continuity/fail
               "No unique owned continuity record exists. Use an execution ID."))
            (setf match entry)))))
     (or match
-        (task-continuity--fail
+        (task-continuity/fail
          "No unique owned continuity record exists. Use an execution ID."))))
 
-(-> task-continuity--checkpoint-image (list configuration) (option lisp-image))
-(defun task-continuity--checkpoint-image (record configuration)
+(-> task-continuity/checkpoint-image (list configuration) (option lisp-image))
+(defun task-continuity/checkpoint-image (record configuration)
   "Return RECORD's compatible saved worker image with its core still present."
   (let* ((checkpoint (getf record :checkpoint))
          (image      (and checkpoint
@@ -154,17 +154,17 @@ The result is a list of at most one entry, so callers can append scans."
                 (probe-file (sbcl-worker-image-core-pathname image)))
       image)))
 
-(-> task-continuity--progress-summary (list) list)
-(defun task-continuity--progress-summary (progress)
+(-> task-continuity/progress-summary (list) list)
+(defun task-continuity/progress-summary (progress)
   "Project bounded supervisory progress without copying transcript output."
   (when progress
     (append
      (loop for key in '(:status :current-tool :recent-tools :request-count :duration-ms :model)
-           append (list key (task--compact-native-value (getf progress key) 256)))
-     (list :usage (task-progress--usage-summary (getf progress :usage))))))
+           append (list key (task/compact-native-value (getf progress key) 256)))
+     (list :usage (task-progress/usage-summary (getf progress :usage))))))
 
-(-> task--shell-log-reference-summary (list) list)
-(defun task--shell-log-reference-summary (logs)
+(-> task/shell-log-reference-summary (list) list)
+(defun task/shell-log-reference-summary (logs)
   "Project at most four latest stable log references from portable LOGS metadata."
   (let* ((references
            (remove-duplicates
@@ -180,15 +180,15 @@ The result is a list of at most one entry, so callers can append scans."
     (list :shell-log-references    retained
           :shell-log-omitted-count (- total (length retained)))))
 
-(-> task-continuity--result-summary (list (option pathname)) list)
-(defun task-continuity--result-summary (result path)
+(-> task-continuity/result-summary (list (option pathname)) list)
+(defun task-continuity/result-summary (result path)
   "Project timing, reported usage and artifact locations without result bodies."
   (when result
     (append
      (loop for key in '(:status :label :error :request-count :duration-ms :conversation-file :worktree-artifact-path)
-           append (list key (task--compact-native-value (getf result key) 1000)))
-     (task--shell-log-reference-summary (getf result :shell-logs))
-     (list :usage       (task-progress--usage-summary (getf result :usage))
+           append (list key (task/compact-native-value (getf result key) 1000)))
+     (task/shell-log-reference-summary (getf result :shell-logs))
+     (list :usage       (task-progress/usage-summary (getf result :usage))
            :output-path (and path (namestring path))))))
 
 (-> task-continuity-classify (list agent task-orchestrator) list)
@@ -208,24 +208,24 @@ The result is a list of at most one entry, so callers can append scans."
          (activity-path  (and directory (merge-pathnames "activity.sexp" directory)))
          (artifact-error (getf entry :error))
          (result         (and result-path (probe-file result-path)
-                              (handler-case (task--read-result-artifact result-path)
+                              (handler-case (task/read-result-artifact result-path)
                                 (error () (setf artifact-error "The terminal artifact is unreadable.") nil))))
          (terminal       (and terminal-path (probe-file terminal-path)
-                              (handler-case (task-continuity--read terminal-path)
+                              (handler-case (task-continuity/read terminal-path)
                                 (error () (setf artifact-error "The terminal metadata is unreadable.") nil))))
          (activity       (and activity-path (probe-file activity-path)
-                              (handler-case (task-continuity--read activity-path)
+                              (handler-case (task-continuity/read activity-path)
                                 (error () nil))))
          (decision-path  (and directory
                               (find-if #'probe-file
                                        (list abandoned claim
                                              (merge-pathnames "reattach.sexp" directory)))))
          (decision       (and decision-path
-                              (handler-case (task-continuity--read decision-path)
+                              (handler-case (task-continuity/read decision-path)
                                 (error () (setf artifact-error "The recovery decision is unreadable.") nil))))
          (recovery-path  (and directory (merge-pathnames "revive-result.sexp" directory)))
          (recovery       (and recovery-path (probe-file recovery-path)
-                              (handler-case (task-continuity--read recovery-path)
+                              (handler-case (task-continuity/read recovery-path)
                                 (error () (setf artifact-error "The recovery result is unreadable.") nil)))))
     (append
      (list :classification
@@ -240,7 +240,7 @@ The result is a list of at most one entry, so callers can append scans."
               ':abandoned)
              ((and claim (probe-file claim))
               ':dead-needing-decision)
-             ((task-continuity--checkpoint-image record (agent-configuration viewer))
+             ((task-continuity/checkpoint-image record (agent-configuration viewer))
               ':reconstructible-checkpoint)
              (t
               ':dead-needing-decision))
@@ -258,8 +258,8 @@ The result is a list of at most one entry, so callers can append scans."
            :path (getf entry :path) :tool-count (getf activity :tool-count)
            :latest-activity               (getf activity :latest-activity)
            :updated-at                    (getf activity :updated-at)
-           :progress                      (task-continuity--progress-summary (getf activity :progress))
-           :result                        (task-continuity--result-summary
+           :progress                      (task-continuity/progress-summary (getf activity :progress))
+           :result                        (task-continuity/result-summary
                                            (or result (getf terminal :result)) (if result result-path terminal-path))
            :assignment                    (bounded-string (or (getf (getf record :specification) :task) "")
                                                           :limit 1000)
@@ -284,9 +284,9 @@ The result is a list of at most one entry, so callers can append scans."
            :revive-claim-p                (and claim (probe-file claim) t))
      (when live
        (let* ((snapshot (session-job-snapshot live))
-              (summary  (task-continuity--result-summary (getf snapshot :result) nil)))
+              (summary  (task-continuity/result-summary (getf snapshot :result) nil)))
          (list :live (list :state   (getf snapshot :state)
-                          :progress (task-continuity--progress-summary (getf snapshot :progress))
+                          :progress (task-continuity/progress-summary (getf snapshot :progress))
                           :result   summary))))
      (when artifact-error (list :error artifact-error)))))
 
@@ -302,23 +302,23 @@ The result is a list of at most one entry, so callers can append scans."
 (defun task-continuity-declare (viewer orchestrator identifier &key image repl)
   "Associate a compatible worker checkpoint with the owned job."
   (when (conversation-parent-identifier (agent-conversation viewer))
-    (task-continuity--fail "Only the primary owner may grant recovery authority." :code ':authority))
+    (task-continuity/fail "Only the primary owner may grant recovery authority." :code ':authority))
   (unless (and (non-empty-string-p image) (non-empty-string-p repl))
-    (task-continuity--fail "Supply both image and REPL."))
-  (let* ((entry      (task-continuity--find viewer identifier))
+    (task-continuity/fail "Supply both image and REPL."))
+  (let* ((entry      (task-continuity/find viewer identifier))
          (path       (pathname (getf entry :path)))
          (record     (copy-tree (getf entry :record)))
          (checkpoint (list :image image :repl repl)))
     (setf (getf record :checkpoint) checkpoint)
-    (unless (task-continuity--checkpoint-image record (agent-configuration viewer))
-      (task-continuity--fail "The saved worker image is missing or incompatible."))
+    (unless (task-continuity/checkpoint-image record (agent-configuration viewer))
+      (task-continuity/fail "The saved worker image is missing or incompatible."))
     (with-lock-held ((task-orchestrator-artifact-lock orchestrator))
       (when (probe-file (merge-pathnames "revive.sexp"
                                         (uiop:pathname-directory-pathname path)))
-        (task-continuity--fail "A consumed recovery declaration cannot be changed."))
-      (setf record (task-continuity--read path)
+        (task-continuity/fail "A consumed recovery declaration cannot be changed."))
+      (setf record (task-continuity/read path)
             (getf record :checkpoint) checkpoint)
-      (task-continuity--write path record))
+      (task-continuity/write path record))
     (task-continuity-classify (list :record record :path (namestring path))
                               viewer orchestrator)))
 
@@ -335,13 +335,13 @@ The result is a list of at most one entry, so callers can append scans."
          (call         (json-object "namespace" namespace "name" name
                                     "call_id" call-id "arguments" arguments)))
     (unless tool
-      (task-continuity--fail "The requested recovery operation is not registered."))
+      (task-continuity/fail "The requested recovery operation is not registered."))
     (let ((policy (and (boundp '*worker-host-tool-policy*)
                        (symbol-value '*worker-host-tool-policy*))))
       (when (and (getf policy :restricted-p)
                  (not (member (tool-canonical-name tool) (getf policy :allowlist)
                               :test #'equal)))
-        (task-continuity--fail "The originating capability scope withholds this action."
+        (task-continuity/fail "The originating capability scope withholds this action."
                                :code ':authority)))
     (conversation-append-record
      conversation (list :task-inspector-call :call-id call-id
@@ -379,15 +379,15 @@ The result is a list of at most one entry, so callers can append scans."
 A failed or interrupted dispatch consumes the claim. Its unknown side effects
 require a new human decision rather than an automatic second attempt."
   (let* ((viewer         (tool-context-agent context))
-         (entry          (task-continuity--find viewer identifier))
+         (entry          (task-continuity/find viewer identifier))
          (record         (getf entry :record))
          (directory      (uiop:pathname-directory-pathname (getf entry :path)))
          (classification (getf (task-continuity-classify entry viewer orchestrator)
                                :classification)))
     (unless (and authorized-p (not (resource-context-child-agent-p context)))
-      (task-continuity--fail "Recovery requires explicit primary-owner authority." :code ':authority))
+      (task-continuity/fail "Recovery requires explicit primary-owner authority." :code ':authority))
     (when (eq classification :live-owned-detached)
-      (task-continuity--write
+      (task-continuity/write
        (merge-pathnames "reattach.sexp" directory)
        (list :decision ':reattach :at (get-universal-time)
              :execution-id      (getf record :execution-id)
@@ -396,9 +396,9 @@ require a new human decision rather than an automatic second attempt."
         (task-continuity-dispatch context "job" "get"
                                   :arguments (json-object "id" (getf record :job-id)))))
     (unless (eq classification :reconstructible-checkpoint)
-      (task-continuity--fail "This job has no unconsumed safe recovery pathway."))
+      (task-continuity/fail "This job has no unconsumed safe recovery pathway."))
     (with-lock-held ((task-orchestrator-artifact-lock orchestrator))
-      (task-continuity--write
+      (task-continuity/write
        (merge-pathnames "revive.sexp" directory)
        (list :decision         ':reconstruct
             :at (get-universal-time) :execution-id (getf record :execution-id)
@@ -409,7 +409,7 @@ require a new human decision rather than an automatic second attempt."
           (task-continuity-dispatch
            context "lisp" "start"
            :arguments (json-object "image" (getf checkpoint :image) "repl" (getf checkpoint :repl)))
-        (task-continuity--write
+        (task-continuity/write
          (merge-pathnames "revive-result.sexp" directory)
          (list :success-p         (tool-result-success-p result)
                :execution-id      (getf record :execution-id)
@@ -430,12 +430,12 @@ require a new human decision rather than an automatic second attempt."
 (defun task-continuity-abandon (viewer orchestrator identifier)
   "Record an explicit abandon decision for dead owned work."
   (when (conversation-parent-identifier (agent-conversation viewer))
-    (task-continuity--fail "Only the primary owner may abandon durable work." :code ':authority))
-  (let* ((entry          (task-continuity--find viewer identifier))
+    (task-continuity/fail "Only the primary owner may abandon durable work." :code ':authority))
+  (let* ((entry          (task-continuity/find viewer identifier))
          (classification (task-continuity-classify entry viewer orchestrator)))
     (when (eq (getf classification :classification) :live-owned-detached)
-      (task-continuity--fail "Cancel live work through job.cancel before abandonment."))
-    (task-continuity--write
+      (task-continuity/fail "Cancel live work through job.cancel before abandonment."))
+    (task-continuity/write
      (merge-pathnames "abandon.sexp"
                       (uiop:pathname-directory-pathname (getf entry :path)))
      (list :decision ':abandon :at (get-universal-time)) :require-absent t)
@@ -452,7 +452,7 @@ require a new human decision rather than an automatic second attempt."
           (setf result (copy-list result)
                 (getf result :shell-logs) (getf metadata :shell-logs)
                 (getf result :shell-logs-omitted) (getf metadata :shell-logs-omitted)))))
-    (task-continuity--write target (list :state state :result result
+    (task-continuity/write target (list :state state :result result
                                     :ended-at (get-universal-time)) :require-absent t))
   nil)
 

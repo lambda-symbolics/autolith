@@ -7,7 +7,7 @@
   "Return the document of the context contributors and the payload-free delivery diagnostics."
   (let ((registrations (context-contributor-registrations)))
     (multiple-value-bind (identifier delivery)
-        (context--diagnostic-delivery (application-conversation application))
+        (context/diagnostic-delivery (application-conversation application))
       (document
        (append
         (list (document-heading "context contributors")
@@ -18,7 +18,7 @@
                     (lambda (registration)
                       (list (document-span ':code (princ-to-string (getf registration :identifier)))
                             (format nil "~(~A~)" (getf registration :source))
-                            (context--function-label
+                            (context/function-label
                              (or (getf registration :definition-name)
                                  (getf registration :function)))))
                     registrations))
@@ -39,9 +39,9 @@
            (list (document-paragraph (document-span ':detail "none active"))))
           (t
            (append
-            (application-context--contribution-blocks
+            (application-context/contribution-blocks
              "active" (context-delivery-diagnostic-contributions delivery))
-            (application-context--contribution-blocks
+            (application-context/contribution-blocks
              "omitted by budget" (context-delivery-diagnostic-omitted delivery))
             (when (context-delivery-diagnostic-failures delivery)
               (list (document-paragraph (document-span ':failure "contributor failures"))
@@ -52,8 +52,8 @@
                                      (princ-to-string (rest failure))))
                              (context-delivery-diagnostic-failures delivery)))))))))))))
 
-(-> application-context--contribution-blocks (string list) list)
-(defun application-context--contribution-blocks (heading contributions)
+(-> application-context/contribution-blocks (string list) list)
+(defun application-context/contribution-blocks (heading contributions)
   "Return the blocks of the sizes and the policies of CONTRIBUTIONS under HEADING.
 
 Returns NIL if CONTRIBUTIONS is empty."

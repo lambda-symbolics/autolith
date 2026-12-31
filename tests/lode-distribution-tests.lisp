@@ -2,8 +2,8 @@
 
 ;;;; -- Lode Distribution Tests --
 
-(-> lode-distribution-tests--write-file (pathname string) pathname)
-(defun lode-distribution-tests--write-file (pathname content)
+(-> lode-distribution-tests/write-file (pathname string) pathname)
+(defun lode-distribution-tests/write-file (pathname content)
   "Write CONTENT to PATHNAME and return PATHNAME."
   (ensure-directories-exist pathname)
   (with-open-file (stream pathname
@@ -20,7 +20,7 @@
     (declare (ignore configuration))
     (let* ((directory (merge-pathnames "live-lode/" root))
            (manifest  (merge-pathnames "live-lode.asd" directory)))
-      (lode-distribution-tests--write-file manifest "(defsystem \"live-lode\")\n")
+      (lode-distribution-tests/write-file manifest "(defsystem \"live-lode\")\n")
       (let* ((specification (list :file (namestring directory)))
              (source        (lode-source-fetch specification)))
         (test-assert (lode-source-record-live-p source)
@@ -36,7 +36,7 @@
                                      (ironclad:digest-file ':sha256 manifest))))
                           (= (length (lode-file-digest manifest)) 64))
                      "the file digest is the SHA-256 of the manifest bytes")
-        (lode-distribution-tests--write-file
+        (lode-distribution-tests/write-file
          manifest "(defsystem \"live-lode\" :version \"2\")\n")
         (let ((updated (lode-source-fetch specification)))
           (test-assert (not (string= (lode-source-record-digest source)

@@ -2,10 +2,10 @@
 
 ;;;; -- Ollama Cloud Web Tests --
 
-(-> ollama-web-tests--call
+(-> ollama-web-tests/call
     (tool-registry tool-context &key (:url (option string)) (:commands (option json-object)))
     tool-result)
-(defun ollama-web-tests--call (registry context &key url commands)
+(defun ollama-web-tests/call (registry context &key url commands)
   "Invoke web_extra.gist for URL or web.run with COMMANDS through the tool registry."
   (tool-registry-execute-call
    registry
@@ -15,8 +15,8 @@
                 "arguments" (json-encode (if url (json-object "url" url) commands)))
    context))
 
-(-> ollama-web-tests--with-provider (configuration function function) *)
-(defun ollama-web-tests--with-provider (configuration transport function)
+(-> ollama-web-tests/with-provider (configuration function function) *)
+(defun ollama-web-tests/with-provider (configuration transport function)
   "Invoke FUNCTION with an Ollama Cloud provider, registry and no-agent tool context."
   (with-test-environment (("OLLAMA_API_KEY" "fixture-not-a-real-key"))
     (let* ((provider (make-instance 'ollama-cloud-provider
@@ -34,8 +34,8 @@
              (list 'provider-create (constantly provider)))
        (lambda () (funcall function provider registry context))))))
 
-(-> ollama-web-tests--retrievals (tool-context) list)
-(defun ollama-web-tests--retrievals (context)
+(-> ollama-web-tests/retrievals (tool-context) list)
+(defun ollama-web-tests/retrievals (context)
   "Return the durable gist observations in the test conversation."
   (let ((records nil))
     (conversation-map-records-reverse
@@ -52,7 +52,7 @@
     (setf (config :web-search-mode configuration) ':live)
     (let ((requests nil)
           (page     "https://example.test/article"))
-      (ollama-web-tests--with-provider
+      (ollama-web-tests/with-provider
        configuration
        (lambda (url &key method headers content want-stream)
          (test-assert (and (eq method ':post) (not want-stream)
@@ -68,7 +68,7 @@
          (test-assert (equal (provider-standalone-web-search-endpoint provider)
                              "https://ollama.com/api/web_search")
                       "search uses the native API base")
-         (let* ((result (ollama-web-tests--call
+         (let* ((result (ollama-web-tests/call
                          registry context
                          :commands (json-object
                                     "search_query" (vector (json-object "q" "first")
@@ -100,7 +100,7 @@
           (url      "https://example.test/article"))
       (setf (config :web-search-mode configuration) ':live
             (config :knowledge-mode configuration)   ':passive)
-      (ollama-web-tests--with-provider
+      (ollama-web-tests/with-provider
        configuration
        (lambda (endpoint &key method headers content want-stream)
          (declare (ignore endpoint method headers content want-stream))
@@ -119,7 +119,7 @@
              (setf (config :web-search-mode configuration) mode)
              (test-assert (and (not (member web (learn-tool-targets (make-learn-tool registry provider))))
                                (not (tool-result-success-p
-                                      (ollama-web-tests--call registry context :commands query))))
+                                      (ollama-web-tests/call registry context :commands query))))
                           "modes that do not authorize live search omit web.run and reject native web calls")))
          (setf (config :web-search-mode configuration) ':live)
          (dolist (commands
@@ -132,17 +132,17 @@
                         (json-object "search_query" (json-get query "search_query")
                                      "open" (vector (json-object "ref_id" "turn0search0")))
                         (json-object "open" (vector (json-object "ref_id" url "lineno" 1)))))
-           (test-assert (not (tool-result-success-p (ollama-web-tests--call registry context :commands commands)))
+           (test-assert (not (tool-result-success-p (ollama-web-tests/call registry context :commands commands)))
                         "unsupported or malformed commands fail before any part of the batch is sent"))
          (dolist (invalid (list "file:///page" "https://user@example.test/page"
                                 (format nil "~A~C" url (code-char 127))))
            (test-assert (not (tool-result-success-p
-                              (ollama-web-tests--call
+                              (ollama-web-tests/call
                                registry context :commands (json-object "open" (vector (json-object "ref_id" invalid))))))
                         "open rejects unsupported schemes, embedded credentials and controls"))
          (test-assert (zerop requests) "policy failures issue no HTTP requests")
          (let* ((open   (json-object "open" (vector (json-object "ref_id" url))))
-                (result (ollama-web-tests--call registry context :commands query))
+                (result (ollama-web-tests/call registry context :commands query))
                 (output (tool-result-content result)))
            (test-assert (and (not (tool-result-success-p result)) (search "HTTP 403" output)
                              (not (search "private response body" output)))
@@ -151,7 +151,7 @@
            (dolist (invalid '("{}" "{\"error\":\"private response body\"}"))
              (setf body invalid)
              (dolist (commands (list query open))
-               (test-assert (not (tool-result-success-p (ollama-web-tests--call registry context :commands commands)))
+               (test-assert (not (tool-result-success-p (ollama-web-tests/call registry context :commands commands)))
                             "invalid successful HTTP responses fail at tool dispatch"))))
          (let ((direct-requests 0)
                (native-requests requests))
@@ -162,9 +162,9 @@
                           (test-assert (equal requested url) "gist requests the supplied URL directly")
                           (values "{}" 200 (json-object "content-type" "application/json") nil))))
             (lambda ()
-              (test-assert (not (tool-result-success-p (ollama-web-tests--call registry context :url url)))
+              (test-assert (not (tool-result-success-p (ollama-web-tests/call registry context :url url)))
                            "direct gist refuses JSON even with Ollama Cloud selected")))
            (test-assert (and (= 1 direct-requests) (= native-requests requests)
-                             (null (ollama-web-tests--retrievals context)))
+                             (null (ollama-web-tests/retrievals context)))
                         "failed web calls do not write gist observations or send a native gist request"))))))
   nil)

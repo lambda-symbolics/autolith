@@ -2,11 +2,11 @@
 
 ;;;; -- Mission Schedule Product Boundaries --
 
-(-> mission-schedule-tests--fixture (function) null)
-(defun mission-schedule-tests--fixture (function)
+(-> mission-schedule-tests/fixture (function) null)
+(defun mission-schedule-tests/fixture (function)
   "Call FUNCTION with a real mission, durable scheduler and observable ordinary admission."
   (with-test-configuration (configuration root)
-    (let* ((application (mission-test--application configuration))
+    (let* ((application (mission-test/application configuration))
            (path        (merge-pathnames "mission-wakeups.sexp" root))
            (now 100) (commands nil) (executions nil)
            (service     (mission-schedule-service-create
@@ -18,7 +18,7 @@
                                     (test-assert (eq owner application) "execution retains the owning primary")
                                     (push content executions)
                                     (make-mission-schedule-outcome :state ':completed :reason ':executed)))))
-      (application-mission-start application (mission-test--specification))
+      (application-mission-start application (mission-test/specification))
       (setf (gethash application *mission-schedule-services*) service)
       (unwind-protect
            (funcall function application service path
@@ -27,11 +27,11 @@
         (remhash application *mission-schedule-services*))))
   nil)
 
-(-> mission-schedule-tests--call-with-host (application function) null)
-(defun mission-schedule-tests--call-with-host (application function)
+(-> mission-schedule-tests/call-with-host (application function) null)
+(defun mission-schedule-tests/call-with-host (application function)
   "Run FUNCTION on the test thread while the world server handles its schedule deadlines."
   (unwind-protect
-       (world-server-tests--call-with-server
+       (world-server-tests/call-with-server
         (application-configuration application)
         (lambda (server)
           (let ((host (make-instance 'world-host :application application)))
@@ -54,17 +54,17 @@
 
 (defmacro with-mission-schedule-test-host ((application) &body body)
   "Evaluate APPLICATION once and run BODY while the world server handles its schedules."
-  `(mission-schedule-tests--call-with-host ,application (lambda () ,@body)))
+  `(mission-schedule-tests/call-with-host ,application (lambda () ,@body)))
 
-(-> mission-schedule-tests--ticket (list) list)
-(defun mission-schedule-tests--ticket (wakeup)
+(-> mission-schedule-tests/ticket (list) list)
+(defun mission-schedule-tests/ticket (wakeup)
   "Copy only the occurrence identity and current claim token into an ordinary queue ticket."
   (list :id (getf wakeup :id) :token (getf wakeup :token)))
 
 (-> test-mission-schedule-missed-and-dedup () null)
 (defun test-mission-schedule-missed-and-dedup ()
   "Exercise missed interval policy and persistent duplicate admission through product authority."
-  (mission-schedule-tests--fixture
+  (mission-schedule-tests/fixture
    (lambda (application service path clock commands executions)
      (declare (ignore path))
      (dolist (policy '(:latest :skip :all))
@@ -82,7 +82,7 @@
                     "occurrence history retains duplicate proof")
        (let* ((scheduler (mission-schedule-scheduler service))
               (before    (cl-jobpond:scheduler-snapshot scheduler))
-              (ticket    (mission-schedule-tests--ticket (first wakeups))))
+              (ticket    (mission-schedule-tests/ticket (first wakeups))))
          (dolist (invalid (list nil "(:id (1) :token 1)" '(:id (1) :token "1")
                                '(:id (1) :token 1 :extra t)))
            (test-assert
@@ -97,7 +97,7 @@
           (handler-case (progn (application-operation-call application "mission-wakeup" ticket) nil)
             (mission-error () t))
           "a consumed native ticket cannot replay")
-         (let ((source (format nil "(mission-wakeup '~S)" (mission-schedule-tests--ticket (second wakeups)))))
+         (let ((source (format nil "(mission-wakeup '~S)" (mission-schedule-tests/ticket (second wakeups)))))
            (test-assert (eq ':ok (application-lisp-evaluation-status
                                   (application-lisp-evaluate source :application application)))
                         "the next scheduler ticket is callable from the Lisp prompt"))
@@ -106,22 +106,22 @@
 (-> test-mission-schedule-version-and-cancel () null)
 (defun test-mission-schedule-version-and-cancel ()
   "Recheck mission/version and cancellation when queued tickets are consumed."
-  (mission-schedule-tests--fixture
+  (mission-schedule-tests/fixture
    (lambda (application service path clock commands executions)
      (declare (ignore service path clock commands))
      (application-mission-schedule-add application :id "first" :content "First mission" :at 100)
-     (let ((ticket (mission-schedule-tests--ticket (first (application-mission-schedules-wake application)))))
-       (application-mission-start application (mission-test--specification))
+     (let ((ticket (mission-schedule-tests/ticket (first (application-mission-schedules-wake application)))))
+       (application-mission-start application (mission-test/specification))
        (test-assert (eq ':cancelled (getf (application-mission-schedule-execute application ticket) :state))
                     "a queued wakeup cannot admit a replacement mission")
        (test-assert (null (funcall executions)) "stale mission wakeup has no provider effect"))
      (application-mission-schedule-add application :id "version" :content "Versioned mission" :at 100)
-     (let ((ticket (mission-schedule-tests--ticket (first (application-mission-schedules-wake application)))))
+     (let ((ticket (mission-schedule-tests/ticket (first (application-mission-schedules-wake application)))))
        (setf (getf (application-goal application) :schedule-version) (make-identifier))
        (test-assert (eq ':cancelled (getf (application-mission-schedule-execute application ticket) :state))
                     "same mission with a newer version rejects the stale ticket"))
      (application-mission-schedule-add application :id "cancel" :content "Cancelled mission" :at 100)
-     (let ((ticket (mission-schedule-tests--ticket (first (application-mission-schedules-wake application)))))
+     (let ((ticket (mission-schedule-tests/ticket (first (application-mission-schedules-wake application)))))
        (application-mission-schedule-cancel application "cancel")
        (test-assert (eq ':cancelled (getf (application-mission-schedule-execute application ticket) :state))
                     "cancellation remains effective after queue admission")
@@ -130,7 +130,7 @@
 (-> test-mission-schedule-recovery () null)
 (defun test-mission-schedule-recovery ()
   "Restore claims as uncertain, require an explicit decision, then execute exactly once."
-  (mission-schedule-tests--fixture
+  (mission-schedule-tests/fixture
    (lambda (application service path clock commands executions)
      (declare (ignore service clock commands executions))
      (application-mission-schedule-add application :id "recover" :content "Recover safely" :at 100)
@@ -148,10 +148,10 @@
                     "restart never implies repeated admission")
        (test-assert (null (application-mission-schedules-wake application)) "unknown claims are not automatically replayed")
        (test-assert (handler-case
-                        (progn (application-mission-schedule-execute application (mission-schedule-tests--ticket original)) nil)
+                        (progn (application-mission-schedule-execute application (mission-schedule-tests/ticket original)) nil)
                       (mission-error () t)) "a pre-restart queued ticket is refused")
        (application-mission-schedule-resolve application (getf original :id) :token (getf original :token) :action ':retry)
-       (let ((ticket (mission-schedule-tests--ticket (first (application-mission-schedules-wake application)))))
+       (let ((ticket (mission-schedule-tests/ticket (first (application-mission-schedules-wake application)))))
          (test-assert (eq ':completed (getf (application-mission-schedule-execute application ticket) :state))
                       "explicit recovery admits current work")
          (test-assert (= 1 effects) "one execution after explicit recovery")
@@ -161,11 +161,11 @@
 (-> test-mission-schedule-events-and-authority () null)
 (defun test-mission-schedule-events-and-authority ()
   "Exercise ordinary tool denial and stable external event identities."
-  (mission-schedule-tests--fixture
+  (mission-schedule-tests/fixture
    (lambda (application service path clock commands executions)
      (declare (ignore path clock))
      (let* ((registry (application-tool-registry application))
-            (context  (mission-test--context application))
+            (context  (mission-test/context application))
             (other    (agent-create :configuration (application-configuration application)
                                     :conversation  (application-conversation application)
                                     :provider (make-instance 'model-provider) :tool-registry registry :worker nil)))
@@ -183,9 +183,9 @@
                                                                         :arguments "{\"id\":\"ci\",\"content\":\"Inspect CI\",\"event\":\"ci\"}") context))
                     "the owning primary uses the normal tool registry")
        (let* ((wakeup (first (application-mission-schedule-event application "ci" "build-17")))
-              (ticket (mission-schedule-tests--ticket wakeup))
+              (ticket (mission-schedule-tests/ticket wakeup))
               (before (cl-jobpond:scheduler-snapshot (mission-schedule-scheduler service)))
-              (caller (mission-test--application (application-configuration application))))
+              (caller (mission-test/application (application-configuration application))))
          (test-assert wakeup "observable event admits work")
          (progn
                 (setf (application-agent caller) other
@@ -210,7 +210,7 @@
 (-> test-mission-schedule-live-retry-exclusion () null)
 (defun test-mission-schedule-live-retry-exclusion ()
   "Exclude retry decisions during a live operation while permitting normal schedule tools."
-  (mission-schedule-tests--fixture
+  (mission-schedule-tests/fixture
    (lambda (application service path clock commands executions)
      (declare (ignore service clock commands executions))
      (let ((wakeup nil) (rejected nil) (recovery-rejected nil))
@@ -234,7 +234,7 @@
          (setf (gethash application *mission-schedule-services*) replacement)
          (application-mission-schedule-add application :id "live" :content "Live work" :at 100)
          (setf wakeup (first (application-mission-schedules-wake application)))
-         (application-mission-schedule-execute application (mission-schedule-tests--ticket wakeup))
+         (application-mission-schedule-execute application (mission-schedule-tests/ticket wakeup))
          (test-assert rejected "a live uncertain reservation cannot be retried concurrently")
          (test-assert recovery-rejected "reconstruction cannot discard a live retry reservation")
          (test-assert (eq replacement (application-mission-schedules application))
@@ -246,19 +246,19 @@
 (defun test-mission-schedule-hosted-admission ()
   "Test that a world server deadline admits work through the ordinary input controller."
   (with-test-configuration (configuration)
-    (let* ((application (mission-test--application configuration
-                                                   :results (list (mission-test--result "Hosted wakeup observed."))))
+    (let* ((application (mission-test/application configuration
+                                                   :results (list (mission-test/result "Hosted wakeup observed."))))
            (controller  (application-input-controller-create application :load-pending-p                 nil
                                                                           :pending-persistence-enabled-p t)))
       (unwind-protect
            (with-mission-schedule-test-host (application)
-             (application-mission-start application (mission-test--specification :turns 1))
+             (application-mission-start application (mission-test/specification :turns 1))
              (let ((previous (application-mission-schedules application)))
                (application-mission-schedules-recover application)
                (test-assert
                 (handler-case
                     (with-recursive-lock-held ((mission-schedule-lock previous))
-                      (mission-schedule--admit previous)
+                      (mission-schedule/admit previous)
                       nil)
                   (mission-error (condition)
                     (eq ':schedule-retired (mission-error-reason condition))))
@@ -271,10 +271,10 @@
                      do (when (> (get-internal-real-time) deadline)
                           (error "The hosted scheduler did not enqueue its deadline."))
                         (sleep 0.01)))
-             (let ((work (application-input-controller--next-work controller)))
+             (let ((work (application-input-controller/next-work controller)))
                (test-assert (eq (first work) ':native-lisp)
                             "timer work uses the noninteractive durable Lisp queue")
-               (application-input-controller--run-work controller work))
+               (application-input-controller/run-work controller work))
              (test-assert (= 1 (getf (application-goal application) :turns-used))
                           "the scheduled command enters ordinary mission provider admission")
              (test-assert (test-object-contains-string-p
@@ -293,13 +293,13 @@
   "Leave a recurring mission active after its occurrence without re-prompting the provider."
   (with-test-configuration (configuration)
     (let* ((idle        "Idle until the next native hourly occurrence.")
-           (application (mission-test--application configuration
-                                                   :results (loop repeat 5 collect (mission-test--result idle))))
+           (application (mission-test/application configuration
+                                                   :results (loop repeat 5 collect (mission-test/result idle))))
            (controller  (application-input-controller-create application :load-pending-p                 nil
                                                                           :pending-persistence-enabled-p t)))
       (unwind-protect
            (with-mission-schedule-test-host (application)
-             (application-mission-start application (mission-test--specification :turns 5))
+             (application-mission-start application (mission-test/specification :turns 5))
              (application-mission-schedule-add application :id "hourly" :content "Port the next package."
                                               :at (1+ (get-universal-time)) :interval 3600)
              (let ((deadline (+ (get-internal-real-time) (* 4 internal-time-units-per-second))))
@@ -308,7 +308,7 @@
                      do (when (> (get-internal-real-time) deadline)
                           (error "The hosted scheduler did not enqueue its deadline."))
                         (sleep 0.01)))
-             (mission-schedule-test--run-finished-work controller (application-input-controller--next-work controller))
+             (mission-schedule-test/run-finished-work controller (application-input-controller/next-work controller))
              (let ((goal     (application-goal application))
                    (schedule (first (getf (cl-jobpond:scheduler-snapshot
                                            (mission-schedule-scheduler (application-mission-schedules application)))
@@ -337,7 +337,7 @@
                  (:cancelled-interval :hosted-p t   :continues-p t)
                  (:stale-version      :hosted-p t   :continues-p t)))
     (destructuring-bind (name &key hosted-p continues-p) row
-      (mission-schedule-tests--fixture
+      (mission-schedule-tests/fixture
        (lambda (application service path clock commands executions)
          (declare (ignore path clock commands executions))
          (let ((calls 0))
@@ -354,7 +354,7 @@
              (:executed-at
               (application-mission-schedule-add application :id "now" :content "Port" :at 100)
               (application-mission-schedule-execute
-               application (mission-schedule-tests--ticket (first (application-mission-schedules-wake application)))))
+               application (mission-schedule-tests/ticket (first (application-mission-schedules-wake application)))))
              (:event
               (application-mission-schedule-add application :id "ci" :content "Inspect CI" :event "ci"))
              (:cancelled-interval
@@ -364,13 +364,13 @@
               (application-mission-schedule-add application :id "hourly" :content "Port" :at 200 :interval 3600)
               (setf (getf (application-goal application) :schedule-version) (make-identifier))))
            (test-call-with-function-replacements
-            (list (list 'application--run-turn
+            (list (list 'application/run-turn
                         (lambda (candidate &rest arguments)
                           (declare (ignore arguments))
                           (incf calls)
                           (setf (getf (application-goal candidate) :status) ':paused)
                           nil)))
-            (lambda () (application--run-goal-continuations application)))
+            (lambda () (application/run-goal-continuations application)))
            (test-assert (= (if continues-p 1 0) calls)
                         (format nil "~(~A~) ~:[defers to the scheduled wakeup~;keeps ordinary continuations~]"
                                 name continues-p)))))))
@@ -379,27 +379,27 @@
 
 ;;;; -- Noninteractive Scheduled Wakeups --
 
-(-> mission-schedule-test--run-finished-work (application-input-controller list) t)
-(defun mission-schedule-test--run-finished-work (controller work)
+(-> mission-schedule-test/run-finished-work (application-input-controller list) t)
+(defun mission-schedule-test/run-finished-work (controller work)
   "Dispatch work and reset the prompt even when dispatch unwinds."
   (unwind-protect
-       (application-input-controller--run-work controller work)
-    (application-input-controller--finish-work controller)))
+       (application-input-controller/run-work controller work)
+    (application-input-controller/finish-work controller)))
 
 (-> test-mission-schedule-native-wakeup-stale-claim-process () null)
 (defun test-mission-schedule-native-wakeup-stale-claim-process ()
   "Contain a recovered hosted wakeup and accept subsequent input in a real worker."
   ;; Finish cold-cache presentation setup before bounding controller dispatch.
-  (application-lisp--source-entry "(+ 1 2)")
+  (application-lisp/source-entry "(+ 1 2)")
   (with-test-configuration (configuration)
-    (let* ((application (mission-test--application configuration))
+    (let* ((application (mission-test/application configuration))
            (controller  (application-input-controller-create
                          application :load-pending-p    nil
                          :pending-persistence-enabled-p t))
            (count       0))
       (unwind-protect
            (with-mission-schedule-test-host (application)
-             (application-mission-start application (mission-test--specification))
+             (application-mission-start application (mission-test/specification))
              (application-mission-schedule-add
               application :id "stale-wakeup" :content "Must not reach provider."
               :at (+ (get-universal-time) 1))
@@ -414,15 +414,15 @@
              ;; Recovery retires the claim while the controller still owns the ticket.
              (application-mission-schedules-recover application)
              (test-call-with-function-replacements
-              (list (list 'application-lisp--select-restart
+              (list (list 'application-lisp/select-restart
                           (lambda (&rest arguments)
                             (declare (ignore arguments))
                             (incf count)
                             nil)))
               (lambda ()
                 (sb-ext:with-timeout 10
-                  (mission-schedule-test--run-finished-work
-                   controller (application-input-controller--next-work controller)))))
+                  (mission-schedule-test/run-finished-work
+                   controller (application-input-controller/next-work controller)))))
              (test-assert (zerop count) "stale wakeups never select an interactive restart")
              (let ((record (rest (first (last (conversation-user-operation-snapshot
                                                (application-conversation application)))))))
@@ -430,10 +430,10 @@
                             "the stale wakeup records a durable failure")
                (test-assert (search "stale or requires explicit recovery" (getf record :result))
                             "the stale claim retains its recovery condition"))
-             (application-input-controller--enqueue controller ':lisp "(+ 1 2)")
+             (application-input-controller/enqueue controller ':lisp "(+ 1 2)")
              (sb-ext:with-timeout 10
-               (mission-schedule-test--run-finished-work
-                controller (application-input-controller--next-work controller)))
+               (mission-schedule-test/run-finished-work
+                controller (application-input-controller/next-work controller)))
              (test-assert (eq (getf (rest (first (last (conversation-user-operation-snapshot
                                                         (application-conversation application)))))
                                     :status)
@@ -450,7 +450,7 @@
 (defun test-mission-schedule-lisp-restart-policy ()
   "Keep the selector for interactive failures only."
   ;; Finish cold-cache presentation setup before bounding controller dispatch.
-  (application-lisp--source-entry "(+ 1 2)")
+  (application-lisp/source-entry "(+ 1 2)")
   (dolist (kind '(:lisp :native-lisp))
     (dolist (entry '((:ok "(+ 1 2)")
                      (:stale "(mission-wakeup '(:id (1) :token 1))")
@@ -458,22 +458,22 @@
       (destructuring-bind (outcome source) entry
         (with-test-configuration (configuration root)
           (declare (ignore root))
-          (let* ((application (mission-test--application configuration))
+          (let* ((application (mission-test/application configuration))
                  (controller  (application-input-controller-create
                                application :load-pending-p nil))
                  (count       0))
             (unwind-protect
                  (progn
-                   (application-mission-start application (mission-test--specification))
+                   (application-mission-start application (mission-test/specification))
                    (test-call-with-function-replacements
-                    (list (list 'application-lisp--select-restart
+                    (list (list 'application-lisp/select-restart
                                 (lambda (&rest arguments)
                                   (declare (ignore arguments))
                                   (incf count)
                                   nil)))
                     (lambda ()
                       (sb-ext:with-timeout 10
-                        (mission-schedule-test--run-finished-work controller (list kind source)))))
+                        (mission-schedule-test/run-finished-work controller (list kind source)))))
                    (test-assert (= count (if (and (eq kind ':lisp) (not (eq outcome ':ok))) 1 0))
                                 "only interactive failures select restarts"))
               (remhash application *mission-schedule-services*)))))))
@@ -484,7 +484,7 @@
   "Accept native work durably while rejecting unknown work kinds before publication."
   (with-test-configuration (configuration root)
     (declare (ignore root))
-    (let* ((application          (mission-test--application configuration))
+    (let* ((application          (mission-test/application configuration))
            (controller           (application-input-controller-create
                                   application :load-pending-p    nil
                                   :pending-persistence-enabled-p t))
@@ -510,27 +510,27 @@
         (application-input-controller-stop controller))))
   nil)
 
-(-> mission-schedule-tests--suspend (application keyword) null)
-(defun mission-schedule-tests--suspend (application status)
+(-> mission-schedule-tests/suspend (application keyword) null)
+(defun mission-schedule-tests/suspend (application status)
   "Exercise the same pause and block transitions as ordinary mission commands."
   (if (eq status ':blocked)
       (application-mission-stop application ':blocked "Waiting for evidence")
       (setf (getf (application-goal application) :status) status))
   nil)
 
-(-> mission-schedule-tests--inspect (application) list)
-(defun mission-schedule-tests--inspect (application)
+(-> mission-schedule-tests/inspect (application) list)
+(defun mission-schedule-tests/inspect (application)
   "Read the public primary-owned inspection result."
   (task-tool-result-details
    (tool-execute (make-instance 'mission-schedule-tool :namespace "mission-schedule" :name "inspect")
-                 (mission-test--context application)
+                 (mission-test/context application)
                  (make-hash-table :test #'equal))))
 
-(-> mission-schedule-tests--notices (application) list)
-(defun mission-schedule-tests--notices (application)
+(-> mission-schedule-tests/notices (application) list)
+(defun mission-schedule-tests/notices (application)
   "Read persisted schedule outcomes independently of ordinary mission status notices."
   (remove-if-not (lambda (record) (equal (getf (rest record) :source) "mission schedule"))
-                 (side-status-tests--records (application-conversation application))))
+                 (side-status-tests/records (application-conversation application))))
 
 (-> test-mission-schedule-suspension-resume () null)
 (defun test-mission-schedule-suspension-resume ()
@@ -538,14 +538,14 @@
   (dolist (status '(:paused :blocked))
     (dolist (policy '(:latest :all :skip))
       (dolist (due '(120 125))
-        (mission-schedule-tests--fixture
+        (mission-schedule-tests/fixture
          (lambda (application service path clock commands executions)
            (declare (ignore path))
            (application-mission-schedule-add application :id "hourly" :content "Continue"
                                             :at 100 :interval 10 :missed-policy policy)
            (let ((first (first (application-mission-schedules-wake application))))
-             (application-mission-schedule-execute application (mission-schedule-tests--ticket first)))
-           (mission-schedule-tests--suspend application status)
+             (application-mission-schedule-execute application (mission-schedule-tests/ticket first)))
+           (mission-schedule-tests/suspend application status)
            (funcall clock due)
            (let* ((wakeups  (application-mission-schedules-wake application))
                   (count    (cond ((eq policy ':all)
@@ -554,7 +554,7 @@
                                    0)
                                   (t
                                    1)))
-                  (snapshot (mission-schedule-tests--inspect application)))
+                  (snapshot (mission-schedule-tests/inspect application)))
              (format t "~&SUSPENSION ~S ~S due=~D results=~S cancelled=~S~%"
                      status policy due (mapcar (lambda (entry) (getf entry :result)) wakeups)
                      (getf (first (getf snapshot :schedules)) :cancelled))
@@ -567,7 +567,7 @@
                           "suspension must not cancel the interval schedule")
              (test-assert (= 130 (getf (first (getf snapshot :schedules)) :next))
                           "the next interval advances even when due work is skipped")
-             (test-assert (= count (length (mission-schedule-tests--notices application)))
+             (test-assert (= count (length (mission-schedule-tests/notices application)))
                           "each skipped occurrence has a persisted user notice")
              (test-assert (= 1 (length (funcall commands))) "suspended work never enters the input queue")
              (test-assert (null (application-mission-schedules-wake application)) "settled skips do not busy-loop"))
@@ -577,7 +577,7 @@
              (format t "~&RESUMED ~S ~S due=~D admitted=~D~%" status policy due (length wakeups))
              (test-assert (= 1 (length wakeups)) "the first due occurrence after resume must run")
              (when wakeups
-               (application-mission-schedule-execute application (mission-schedule-tests--ticket (first wakeups)))))
+               (application-mission-schedule-execute application (mission-schedule-tests/ticket (first wakeups)))))
            (test-assert (= 2 (length (funcall executions))) "execution continues after resume without schedule recreation")
            (test-assert (= 140 (or (cl-jobpond:scheduler-next-time (mission-schedule-scheduler service)) 0))
                         "resumed interval retains a future deadline"))))))
@@ -587,19 +587,19 @@
 (defun test-mission-schedule-suspension-execute-race ()
   "Settle queued work once when a mission is suspended between admission and execution."
   (dolist (status '(:paused :blocked))
-    (mission-schedule-tests--fixture
+    (mission-schedule-tests/fixture
      (lambda (application service path clock commands executions)
        (declare (ignore service path commands))
        (application-mission-schedule-add application :id "race" :content "Continue" :at 100 :interval 10)
        (let* ((wakeup (first (application-mission-schedules-wake application)))
-              (ticket (mission-schedule-tests--ticket wakeup)))
-         (mission-schedule-tests--suspend application status)
+              (ticket (mission-schedule-tests/ticket wakeup)))
+         (mission-schedule-tests/suspend application status)
          (let ((result (application-mission-schedule-execute application ticket)))
            (test-assert (equal (getf result :result) (list :skipped status)) "execute-time suspension is skipped"))
          (test-assert (null (funcall executions)) "suspended queued work never runs")
-         (test-assert (not (getf (first (getf (mission-schedule-tests--inspect application) :schedules)) :cancelled))
+         (test-assert (not (getf (first (getf (mission-schedule-tests/inspect application) :schedules)) :cancelled))
                       "execute-time suspension retains the interval")
-         (test-assert (= 1 (length (mission-schedule-tests--notices application)))
+         (test-assert (= 1 (length (mission-schedule-tests/notices application)))
                       "execute-time skip is durably presented")
          (test-assert (handler-case (progn (application-mission-schedule-execute application ticket) nil)
                         (mission-error () t)) "skipped tickets cannot replay")
@@ -607,7 +607,7 @@
          (funcall clock 110)
          (let ((next (first (application-mission-schedules-wake application))))
            (test-assert next "next occurrence is admitted after race and resume")
-           (when next (application-mission-schedule-execute application (mission-schedule-tests--ticket next))))
+           (when next (application-mission-schedule-execute application (mission-schedule-tests/ticket next))))
          (test-assert (= 1 (length (funcall executions))) "only the resumed occurrence executes")))))
   nil)
 
@@ -616,16 +616,16 @@
   "Cancel obsolete or terminal authority at both rechecks, including catch-up siblings."
   (dolist (reason '(:verified :exhausted :cancelled :failed :complete :replacement :version :non-mission))
     (dolist (execute-p '(nil t))
-      (mission-schedule-tests--fixture
+      (mission-schedule-tests/fixture
        (lambda (application service path clock commands executions)
          (declare (ignore service path commands))
          (application-mission-schedule-add application :id "stale" :content "Continue"
                                           :at 100 :interval 10 :missed-policy ':all)
          (let ((ticket (when execute-p
-                         (mission-schedule-tests--ticket (first (application-mission-schedules-wake application))))))
+                         (mission-schedule-tests/ticket (first (application-mission-schedules-wake application))))))
            (case reason
              (:replacement
-              (application-mission-start application (mission-test--specification)))
+              (application-mission-start application (mission-test/specification)))
              (:version
               (setf (getf (application-goal application) :schedule-version) "new-version"))
              (:non-mission
@@ -636,11 +636,11 @@
            (let ((result (if execute-p (application-mission-schedule-execute application ticket)
                              (first (application-mission-schedules-wake application)))))
              (test-assert (eq (getf result :result) ':stale-mission) "obsolete authority is cancelled, not skipped"))
-           (let ((snapshot (mission-schedule-tests--inspect application)))
+           (let ((snapshot (mission-schedule-tests/inspect application)))
              (test-assert (getf (first (getf snapshot :schedules)) :cancelled) "terminal or mismatched mission cancels schedule")
              (test-assert (notany (lambda (entry) (eq (getf entry :state) ':pending)) (getf snapshot :wakeups))
                           "catch-up siblings do not remain pending after schedule cancellation"))
-           (test-assert (= 1 (length (mission-schedule-tests--notices application)))
+           (test-assert (= 1 (length (mission-schedule-tests/notices application)))
                         "automatic cancellation has a persisted user notice")
            (test-assert (null (application-mission-schedules-next-time application)) "cancelled schedules have no deadline")
            (test-assert (null (funcall executions)) "terminal or mismatched mission never executes"))))))
@@ -649,12 +649,12 @@
 (-> test-mission-schedule-suspension-events-and-recovery () null)
 (defun test-mission-schedule-suspension-events-and-recovery ()
   "Retain skip evidence, event deduplication and unknown-usage admission after restoration."
-  (mission-schedule-tests--fixture
+  (mission-schedule-tests/fixture
    (lambda (application service path clock commands executions)
      (declare (ignore commands executions))
      (application-mission-schedule-add application :id "event" :content "Inspect" :event "ci")
      (application-mission-schedule-add application :id "once" :content "Inspect once" :at 100)
-     (mission-schedule-tests--suspend application ':blocked)
+     (mission-schedule-tests/suspend application ':blocked)
      (setf (getf (application-goal application) :unknown-usage) 1)
      (application-mission-schedules-wake application)
      (application-mission-schedule-event application "ci" "event-1")
@@ -664,7 +664,7 @@
                       application :path path :clock clock
                       :enqueue (mission-schedule-enqueue service) :run (mission-schedule-run service))))
        (setf (gethash application *mission-schedule-services*) restored)
-       (let ((snapshot (mission-schedule-tests--inspect application)))
+       (let ((snapshot (mission-schedule-tests/inspect application)))
          (test-assert (every (lambda (entry) (equal (getf entry :result) '(:skipped :blocked)))
                              (getf snapshot :wakeups)) "skipped evidence survives scheduler restoration")
          (test-assert (notany (lambda (entry) (getf entry :cancelled)) (getf snapshot :schedules))
@@ -681,11 +681,11 @@
 (defun test-mission-schedule-paused-and-blocked-baseline ()
   "Demonstrate the full lost-schedule lifecycle against unmodified admission APIs."
   (dolist (status '(:paused :blocked))
-    (mission-schedule-tests--fixture
+    (mission-schedule-tests/fixture
      (lambda (application service path clock commands executions)
        (declare (ignore path commands))
        (application-mission-schedule-add application :id "hourly" :content "Continue" :at 100 :interval 10)
-       (mission-schedule-tests--suspend application status)
+       (mission-schedule-tests/suspend application status)
        (let ((due (application-mission-schedules-wake application)))
          (format t "~&BASELINE ~S result=~S schedule-cancelled=~S~%"
                  status (getf (first due) :result)
@@ -696,14 +696,14 @@
          (format t "~&AFTER RESUME ~S admitted=~D~%" status (length resumed))
          (test-assert (= 1 (length resumed)) "a due occurrence must run after pause/block and resume")
          (when resumed
-           (application-mission-schedule-execute application (mission-schedule-tests--ticket (first resumed)))))
+           (application-mission-schedule-execute application (mission-schedule-tests/ticket (first resumed)))))
        (test-assert (= 1 (length (funcall executions))) "resumed interval must execute without schedule recreation"))))
   nil)
 
 (-> test-mission-schedule-unrecognized-status () null)
 (defun test-mission-schedule-unrecognized-status ()
   "Withhold unfamiliar non-active states without declaring the mission terminal."
-  (mission-schedule-tests--fixture
+  (mission-schedule-tests/fixture
    (lambda (application service path clock commands executions)
      (declare (ignore service path executions))
      (application-mission-schedule-add application :id "future-state" :content "Continue" :at 100 :interval 10)
@@ -712,7 +712,7 @@
        (test-assert (equal (getf wakeup :result) '(:skipped :waiting-for-review))
                     "unrecognized non-active status is skipped, not terminal"))
      (test-assert (null (funcall commands)) "unrecognized status does not run work")
-     (test-assert (not (getf (first (getf (mission-schedule-tests--inspect application) :schedules)) :cancelled))
+     (test-assert (not (getf (first (getf (mission-schedule-tests/inspect application) :schedules)) :cancelled))
                   "unrecognized status retains mission authority")
      (funcall clock 110)
      (setf (getf (application-goal application) :status) ':active)
@@ -726,11 +726,11 @@
   (with-test-configuration (configuration)
     (let* ((failure     (make-condition 'provider-error :message "fixture_private_schedule_failure"
                                                       :code      "fixture_private_schedule_failure"))
-           (application (mission-test--application configuration :results (list failure)))
+           (application (mission-test/application configuration :results (list failure)))
            (controller  (application-input-controller-create
                          application :load-pending-p nil :pending-persistence-enabled-p t))
            (escaped     nil)
-           (runner      (symbol-function 'mission-schedule--run)))
+           (runner      (symbol-function 'mission-schedule/run)))
       (labels ((wakeups ()
                  (getf (cl-jobpond:scheduler-snapshot
                         (mission-schedule-scheduler (application-mission-schedules application))) :wakeups))
@@ -744,7 +744,7 @@
                   (test-conversation-records (conversation-pathname (application-conversation application))))))
         (unwind-protect
              (with-mission-schedule-test-host (application)
-               (application-mission-start application (mission-test--specification))
+               (application-mission-start application (mission-test/specification))
                (application-mission-schedule-add application :id "failure" :content "Observe scheduled failure."
                                                 :at (1+ (get-universal-time)))
                (let ((deadline (+ (get-internal-real-time) (* 4 internal-time-units-per-second))))
@@ -761,8 +761,8 @@
                            (format t "~&SCHEDULE RUNNER ESCAPED ~S SAME-PROVIDER ~S~%"
                                    (type-of condition) (eq failure condition))
                            (error condition)))))
-               (mission-schedule-test--run-finished-work
-                controller (application-input-controller--next-work controller))
+               (mission-schedule-test/run-finished-work
+                controller (application-input-controller/next-work controller))
                (let* ((wakeup (first (wakeups))) (id (getf wakeup :id)))
                  (format t "~&SCHEDULE BASE/RESULT STATE ~S NOTICE-COUNT ~D ESCAPED-TYPE ~S~%"
                          (getf wakeup :state) (length (notices id)) (type-of escaped))
@@ -782,8 +782,8 @@
           (remhash application *mission-schedule-services*)))))
   nil)
 
-(-> mission-schedule-test--notices (application) list)
-(defun mission-schedule-test--notices (application)
+(-> mission-schedule-test/notices (application) list)
+(defun mission-schedule-test/notices (application)
   "Read occurrence notices from authoritative conversation history."
   (remove-if-not
    (lambda (record) (and (eq (first record) ':side-status)
@@ -795,7 +795,7 @@
 (defun test-mission-schedule-typed-outcomes ()
   "Consume normal failed/unknown returns and preserve later recurring execution."
   (dolist (state '(:failed :unknown :completed))
-    (mission-schedule-tests--fixture
+    (mission-schedule-tests/fixture
      (lambda (application service path clock commands executions)
        (declare (ignore path commands executions))
        (setf (slot-value service 'run)
@@ -803,12 +803,12 @@
                (declare (ignore owner content))
                (make-mission-schedule-outcome :state state :reason ':runner-failed)))
        (application-mission-schedule-add application :id "typed" :content "Typed outcome" :at 100 :interval 10)
-       (let ((ticket (mission-schedule-tests--ticket (first (application-mission-schedules-wake application)))))
+       (let ((ticket (mission-schedule-tests/ticket (first (application-mission-schedules-wake application)))))
          (application-mission-schedule-execute application ticket)
          (test-assert (eq state (getf (first (getf (cl-jobpond:scheduler-snapshot
                                                     (mission-schedule-scheduler service)) :wakeups)) :state))
                       "the explicit runner state controls acknowledgement")
-         (test-assert (= (if (eq state ':completed) 0 1) (length (mission-schedule-test--notices application)))
+         (test-assert (= (if (eq state ':completed) 0 1) (length (mission-schedule-test/notices application)))
                       "failed and unknown outcomes get a notice, completed work does not")
          (test-assert (null (application-mission-schedules-wake application)) "no automatic retry")
          (setf (slot-value service 'run)
@@ -819,7 +819,7 @@
            (test-assert next "future recurring occurrence is admitted")
            (test-assert (not (equal (getf ticket :id) (getf next :id))) "recurrence has a distinct occurrence identity")
            (test-assert (eq ':completed (getf (application-mission-schedule-execute
-                                               application (mission-schedule-tests--ticket next)) :state))
+                                               application (mission-schedule-tests/ticket next)) :state))
                         "future recurring work completes normally"))))))
   nil)
 
@@ -827,7 +827,7 @@
 (defun test-mission-schedule-terminal-classification ()
   "Classify terminal exits, not recovered provider signals, and preserve control identity."
   (dolist (kind '(:recovered :provider :ambiguous :cancel :fatal))
-    (mission-schedule-tests--fixture
+    (mission-schedule-tests/fixture
      (lambda (application service path clock commands executions)
        (declare (ignore path clock commands executions))
        (let* ((condition (case kind
@@ -844,15 +844,15 @@
          (setf (slot-value service 'run)
                (lambda (owner content)
                  (declare (ignore owner content))
-                 (mission-schedule--announce service)
-                 (test-assert (null (mission-schedule-test--notices application))
+                 (mission-schedule/announce service)
+                 (test-assert (null (mission-schedule-test/notices application))
                               "actively executing UNKNOWN is excluded")
                  (if (eq kind ':recovered)
                      (progn (handler-case (error condition) (provider-error () nil))
                             (make-mission-schedule-outcome :state ':completed :reason ':executed))
                      (error condition))))
          (application-mission-schedule-add application :id "terminal" :content "Terminal" :at 100)
-         (let ((ticket (mission-schedule-tests--ticket (first (application-mission-schedules-wake application)))))
+         (let ((ticket (mission-schedule-tests/ticket (first (application-mission-schedules-wake application)))))
            (handler-case (application-mission-schedule-execute application ticket)
              (serious-condition (failure) (setf caught failure)))
            (test-assert (if (eq kind ':recovered) (null caught) (eq caught condition))
@@ -866,10 +866,10 @@
                             (getf (first (getf (cl-jobpond:scheduler-snapshot (mission-schedule-scheduler service))
                                               :wakeups)) :state))
                         "only a proven terminal provider failure becomes FAILED")
-           (mission-schedule--announce service)
-           (test-assert (= (if (eq kind ':recovered) 0 1) (length (mission-schedule-test--notices application)))
+           (mission-schedule/announce service)
+           (test-assert (= (if (eq kind ':recovered) 0 1) (length (mission-schedule-test/notices application)))
                         "uncertain exits are recoverably announced once")
-           (test-assert (not (test-object-contains-string-p (mission-schedule-test--notices application) "private-fixture"))
+           (test-assert (not (test-object-contains-string-p (mission-schedule-test/notices application) "private-fixture"))
                         "failure reports never enter new notices"))))))
   nil)
 
@@ -877,19 +877,19 @@
 (defun test-mission-schedule-notice-recovery-windows ()
   "Recover failure-before-append and presentation-after-append with durable concurrent dedup."
   (dolist (append-first-p '(nil t))
-    (mission-schedule-tests--fixture
+    (mission-schedule-tests/fixture
      (lambda (application service path clock commands executions)
        (declare (ignore commands executions))
-       (let ((present             (symbol-function 'mission-schedule--append-notice))
+       (let ((present             (symbol-function 'mission-schedule/append-notice))
              (publication-failure (make-condition 'simple-error :format-control "injected publication failure"))
              (caught              nil))
          (setf (slot-value service 'run)
                (lambda (owner content) (declare (ignore owner content))
                  (make-mission-schedule-outcome :state ':failed :reason ':provider-failed)))
          (application-mission-schedule-add application :id "window" :content "Failure window" :at 100)
-         (let ((ticket (mission-schedule-tests--ticket (first (application-mission-schedules-wake application)))))
+         (let ((ticket (mission-schedule-tests/ticket (first (application-mission-schedules-wake application)))))
            (test-call-with-function-replacements
-            (list (list 'mission-schedule--append-notice
+            (list (list 'mission-schedule/append-notice
                         (lambda (owner source document)
                           (when append-first-p (funcall present owner source document))
                           (error publication-failure))))
@@ -897,7 +897,7 @@
               (handler-case (application-mission-schedule-execute application ticket)
                 (serious-condition (condition) (setf caught condition)))))
            (test-assert (eq caught publication-failure) "publication errors propagate instead of being swallowed")
-           (test-assert (= (if append-first-p 1 0) (length (mission-schedule-test--notices application)))
+           (test-assert (= (if append-first-p 1 0) (length (mission-schedule-test/notices application)))
                         "the injected boundary distinguishes absent append from durable append")
            (let* ((restored (mission-schedule-service-create application :path path :clock clock))
                   (record   (first (getf (cl-jobpond:scheduler-snapshot (mission-schedule-scheduler restored)) :wakeups))))
@@ -905,17 +905,17 @@
                           "the pinned dependency retains terminal state and result across reopen")
              (setf (gethash application *mission-schedule-services*) restored)
              (let ((threads (loop repeat 4 collect
-                                  (make-thread (lambda () (mission-schedule--announce restored))
+                                  (make-thread (lambda () (mission-schedule/announce restored))
                                                :name "Occurrence notice publisher"))))
                (dolist (thread threads) (join-thread thread)))
-             (test-assert (= 1 (length (mission-schedule-test--notices application)))
+             (test-assert (= 1 (length (mission-schedule-test/notices application)))
                           "concurrent recovery appends exactly one durable occurrence notice")
              (let ((original (application-conversation application)))
                (unwind-protect
                     (progn
                       (setf (application-conversation application) (conversation-load (conversation-pathname original)))
-                      (mission-schedule--announce restored)
-                      (test-assert (= 1 (length (mission-schedule-test--notices application)))
+                      (mission-schedule/announce restored)
+                      (test-assert (= 1 (length (mission-schedule-test/notices application)))
                                    "reopened conversation history deduplicates independently of memory"))
                  (setf (application-conversation application) original)))))))))
   nil)
@@ -923,7 +923,7 @@
 (-> test-mission-schedule-restored-failure-notices () null)
 (defun test-mission-schedule-restored-failure-notices ()
   "Include admission refusals and persisted failed/claimed records without result metadata."
-  (mission-schedule-tests--fixture
+  (mission-schedule-tests/fixture
    (lambda (application service path clock commands executions)
      (declare (ignore commands executions))
      (setf (slot-value service 'enqueue) (lambda (owner command) (declare (ignore owner command)) nil))
@@ -931,7 +931,7 @@
      (let ((refused (first (application-mission-schedules-wake application))))
        (test-assert (and (eq ':failed (getf refused :state)) (eq ':admission-refused (getf refused :result)))
                     "admission semantics are preserved")
-       (test-assert (= 1 (length (mission-schedule-test--notices application))) "admission refusal has a keyed notice"))
+       (test-assert (= 1 (length (mission-schedule-test/notices application))) "admission refusal has a keyed notice"))
      (setf (slot-value service 'enqueue) (lambda (owner command) (declare (ignore owner command)) t))
      (application-mission-schedule-add application :id "old-failed" :content "Old failure" :at 100)
      (let ((wakeup (first (application-mission-schedules-wake application))))
@@ -940,28 +940,28 @@
      (application-mission-schedule-add application :id "interrupted" :content "Interrupted" :at 100)
      (application-mission-schedules-wake application)
      (let ((restored (mission-schedule-service-create application :path path :clock clock)))
-       (mission-schedule--announce restored)
-       (let ((window (symbol-function 'conversation--map-record-window))
+       (mission-schedule/announce restored)
+       (let ((window (symbol-function 'conversation/map-record-window))
              (scans  0)
              (last   nil))
          (test-call-with-function-replacements
-          (list (list 'conversation--map-record-window
+          (list (list 'conversation/map-record-window
                       (lambda (conversation visit &rest options)
                         (incf scans)
                         (apply window conversation
                                (lambda (record) (funcall visit (setf last record))) options))))
-          (lambda () (mission-schedule--announce restored)))
-         (test-assert (and (= scans 1) (equal last (first (mission-schedule-test--notices application))))
+          (lambda () (mission-schedule/announce restored)))
+         (test-assert (and (= scans 1) (equal last (first (mission-schedule-test/notices application))))
                       "one reverse scan stops at the oldest pending notice"))
-       (test-assert (= 3 (length (mission-schedule-test--notices application)))
+       (test-assert (= 3 (length (mission-schedule-test/notices application)))
                     "restored FAILED without result and CLAIMED-to-UNKNOWN each receive exactly one notice"))))
   nil)
 
 (-> test-mission-schedule-notice-conversation-switch () null)
 (defun test-mission-schedule-notice-conversation-switch ()
   "Switch at both publication boundaries and inspect both durable histories."
-  (dolist (boundary '(mission-schedule--publish-notices mission-schedule--append-notice))
-    (mission-schedule-tests--fixture
+  (dolist (boundary '(mission-schedule/publish-notices mission-schedule/append-notice))
+    (mission-schedule-tests/fixture
      (lambda (application service path clock commands executions)
        (declare (ignore path clock commands executions))
        (let* ((original (application-conversation application))
@@ -972,7 +972,7 @@
                  (declare (ignore owner content))
                  (make-mission-schedule-outcome :state ':failed :reason ':provider-failed)))
          (application-mission-schedule-add application :id "switch" :content "Switch" :at 100)
-         (let ((ticket (mission-schedule-tests--ticket (first (application-mission-schedules-wake application)))))
+         (let ((ticket (mission-schedule-tests/ticket (first (application-mission-schedules-wake application)))))
            (unwind-protect
                 (progn
                   (test-call-with-function-replacements
@@ -981,13 +981,13 @@
                                  (setf (application-conversation application) other)
                                  (apply publish arguments))))
                    (lambda () (application-mission-schedule-execute application ticket)))
-                  (test-assert (null (mission-schedule-test--notices application))
+                  (test-assert (null (mission-schedule-test/notices application))
                                "the replacement conversation receives no old occurrence")
                   (setf (application-conversation application) original)
-                  (test-assert (= 1 (length (mission-schedule-test--notices application)))
+                  (test-assert (= 1 (length (mission-schedule-test/notices application)))
                                "the captured owner receives its occurrence notice")
-                  (mission-schedule--announce service)
-                  (test-assert (= 1 (length (mission-schedule-test--notices application)))
+                  (mission-schedule/announce service)
+                  (test-assert (= 1 (length (mission-schedule-test/notices application)))
                                "reconciliation deduplicates against the captured owner"))
              (setf (application-conversation application) original)))))))
   nil)
@@ -996,7 +996,7 @@
 (defun test-mission-schedule-pending-exits ()
   "Preserve every pending exit when occurrence publication would fail."
   (dolist (kind '(:ordinary :provider :cancel :fatal :throw))
-    (mission-schedule-tests--fixture
+    (mission-schedule-tests/fixture
      (lambda (application service path clock commands executions)
        (declare (ignore commands executions))
        (let* ((failure     (case kind
@@ -1016,9 +1016,9 @@
                  (declare (ignore owner content))
                  (if (eq kind ':throw) (throw 'runner-exit ':escaped) (error failure))))
          (application-mission-schedule-add application :id "pending" :content "Exit" :at 100)
-         (let ((ticket (mission-schedule-tests--ticket (first (application-mission-schedules-wake application)))))
+         (let ((ticket (mission-schedule-tests/ticket (first (application-mission-schedules-wake application)))))
            (test-call-with-function-replacements
-            (list (list 'mission-schedule--publish-notices
+            (list (list 'mission-schedule/publish-notices
                         (lambda (&rest arguments)
                           (declare (ignore arguments))
                           (setf published-p t)
@@ -1037,9 +1037,9 @@
                   (record   (first (getf (cl-jobpond:scheduler-snapshot (mission-schedule-scheduler restored)) :wakeups))))
              (test-assert (eq (if (eq kind ':provider) ':failed ':unknown) (getf record :state))
                           "the durable outcome survives the failed turn")
-             (mission-schedule--announce restored)
-             (mission-schedule--announce restored)
-             (test-assert (= 1 (length (mission-schedule-test--notices application)))
+             (mission-schedule/announce restored)
+             (mission-schedule/announce restored)
+             (test-assert (= 1 (length (mission-schedule-test/notices application)))
                           "recovery publishes the retained outcome exactly once")))))))
   nil)
 
@@ -1047,7 +1047,7 @@
 (defun test-mission-schedule-retry-failure-notices ()
   "A prior interruption notice cannot suppress a later explicit failure or retry."
   (dolist (action '(:failed :retry))
-    (mission-schedule-tests--fixture
+    (mission-schedule-tests/fixture
      (lambda (application service path clock commands executions)
        (declare (ignore commands executions))
        (setf (slot-value service 'run)
@@ -1056,9 +1056,9 @@
                (make-mission-schedule-outcome)))
        (application-mission-schedule-add application :id "retry-notice" :content "Retry" :at 100)
        (let* ((wakeup (first (application-mission-schedules-wake application)))
-              (ticket (mission-schedule-tests--ticket wakeup)))
+              (ticket (mission-schedule-tests/ticket wakeup)))
          (application-mission-schedule-execute application ticket)
-         (test-assert (= 1 (length (mission-schedule-test--notices application)))
+         (test-assert (= 1 (length (mission-schedule-test/notices application)))
                       "the interrupted attempt was announced")
          (application-mission-schedule-resolve application (getf ticket :id)
                                                :token (getf ticket :token) :action action)
@@ -1068,20 +1068,20 @@
                    (declare (ignore owner content))
                    (make-mission-schedule-outcome :state ':failed :reason ':provider-failed)))
            (application-mission-schedule-execute
-            application (mission-schedule-tests--ticket (first (application-mission-schedules-wake application)))))
-         (mission-schedule--announce service)
-         (test-assert (= 2 (length (mission-schedule-test--notices application)))
+            application (mission-schedule-tests/ticket (first (application-mission-schedules-wake application)))))
+         (mission-schedule/announce service)
+         (test-assert (= 2 (length (mission-schedule-test/notices application)))
                       "a later terminal failure has its own durable notice")
          (let ((restored (mission-schedule-service-create application :path path :clock clock)))
-           (mission-schedule--announce restored)
-           (test-assert (= 2 (length (mission-schedule-test--notices application)))
+           (mission-schedule/announce restored)
+           (test-assert (= 2 (length (mission-schedule-test/notices application)))
                         "reopening deduplicates both announcement identities"))))))
   nil)
 
 (-> test-mission-schedule-hosted-notice-resolution () null)
 (defun test-mission-schedule-hosted-notice-resolution ()
   "Test that a world server deadline cannot publish a stale notice after primary recovery."
-  (mission-schedule-tests--fixture
+  (mission-schedule-tests/fixture
    (lambda (application service path clock commands executions)
      (declare (ignore path commands executions))
      (let* ((now          (get-universal-time))
@@ -1090,7 +1090,7 @@
             (finished     (sb-thread:make-semaphore))
             (primary      sb-thread:*current-thread*)
             (timer-thread nil)
-            (publisher    (symbol-function 'mission-schedule--publish-notices))
+            (publisher    (symbol-function 'mission-schedule/publish-notices))
             (controller   (application-input-controller-create
                            application :load-pending-p nil)))
        (unwind-protect
@@ -1103,12 +1103,12 @@
               (application-mission-schedule-add application :id "timer-resolution" :content "Timer"
                                                :at (- now 3590) :interval 3600)
               (application-mission-schedules-wake application)
-              (let ((ticket (mission-schedule-tests--ticket
+              (let ((ticket (mission-schedule-tests/ticket
                              (first (getf (cl-jobpond:scheduler-snapshot
                                            (mission-schedule-scheduler service)) :wakeups)))))
                 (catch 'interrupted (application-mission-schedule-execute application ticket))
                 (test-call-with-function-replacements
-                 (list (list 'mission-schedule--publish-notices
+                 (list (list 'mission-schedule/publish-notices
                              (lambda (owner pending)
                                (when (find ':interrupted pending :key #'rest)
                                  (setf timer-thread sb-thread:*current-thread*)
@@ -1126,9 +1126,9 @@
                               (error "World server did not reach occurrence publication."))
                             (test-assert (and timer-thread (not (eq primary timer-thread)))
                                          "the world server handles deadlines independently of primary recovery")
-                            (let ((notify (symbol-function 'mission-schedule--notify)))
+                            (let ((notify (symbol-function 'mission-schedule/notify)))
                               (test-call-with-function-replacements
-                               (list (list 'mission-schedule--notify
+                               (list (list 'mission-schedule/notify
                                            (lambda (owner)
                                              (sb-thread:signal-semaphore release)
                                              (funcall notify owner))))
@@ -1137,7 +1137,7 @@
                                                                        :token (getf ticket :token) :action ':completed))))
                             (unless (sb-thread:wait-on-semaphore finished :timeout 8)
                               (error "World server did not finish occurrence publication."))
-                            (test-assert (null (mission-schedule-test--notices application))
+                            (test-assert (null (mission-schedule-test/notices application))
                                          "a resolved outcome cannot publish a stale interruption notice"))
                        (sb-thread:signal-semaphore release)))))))
          (application-input-controller-stop controller)))))

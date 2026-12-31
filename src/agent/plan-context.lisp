@@ -6,17 +6,17 @@
 ;;; the revision, step metadata and dependencies. It excerpts the explanation
 ;;; and completed step text. Use plan.list for the full text.
 
-(-> plan-context--state-form (workspace-plan) list)
-(defun plan-context--state-form (plan)
+(-> plan-context/state-form (workspace-plan) list)
+(defun plan-context/state-form (plan)
   "Return the portable form of PLAN with excerpts for the explanation and completed step text."
   (let* ((form       (plan->form plan))
          (properties (rest form)))
     (when-let ((explanation (getf properties :explanation)))
-      (setf (getf properties :explanation) (text--bounded-ellipsis explanation 100)))
+      (setf (getf properties :explanation) (text/bounded-ellipsis explanation 100)))
     (dolist (step (getf properties :steps))
       (let ((fields (rest step)))
         (when (eq (getf fields :status) ':done)
-          (setf (getf fields :text) (text--bounded-ellipsis (getf fields :text) 100)))))
+          (setf (getf fields :text) (text/bounded-ellipsis (getf fields :text) 100)))))
     form))
 
 (-> plan-state-context (request-context) (option context-contribution))
@@ -30,9 +30,9 @@
        :instruction
        (format nil
                "<active_plan_state resource=~S revision=~D>~%~S~%</active_plan_state>~%Use plan.list for full text."
-               (namestring (plan--pathname configuration))
+               (namestring (plan/pathname configuration))
                (workspace-plan-updated-at plan)
-               (plan-context--state-form plan))
+               (plan-context/state-form plan))
        :priority          1000
        :lifetime          ':while-relevant
        :class             ':mandatory
@@ -61,8 +61,8 @@
 
 (context-register-conversation-table *plan-context-turn-changes*)
 
-(-> plan-context--viewer (conversation) string)
-(defun plan-context--viewer (conversation)
+(-> plan-context/viewer (conversation) string)
+(defun plan-context/viewer (conversation)
   "Return the viewer name recording which plan state CONVERSATION last saw."
   (format nil "plan:~A" (conversation-identifier conversation)))
 
@@ -72,7 +72,7 @@
 (defun plan-context-note-delivered (configuration conversation &key plan view)
   "Record that CONVERSATION's model just saw PLAN as checked against VIEW."
   (when (and plan view)
-    (knowledge-viewer-update configuration (plan-context--viewer conversation)
+    (knowledge-viewer-update configuration (plan-context/viewer conversation)
                              (knowledge-view-workspace view)
                              :time     (knowledge-view-now view)
                              :function (lambda (previous time first-p)
@@ -88,16 +88,16 @@
     (when (and (not (request-context-compaction-p request))
                (knowledge-active-p configuration))
       (let* ((identifier (conversation-identifier conversation))
-             (turn       (fact-context--turn-key conversation))
+             (turn       (fact-context/turn-key conversation))
              (cached     (gethash identifier *plan-context-turn-changes*)))
         (if (and cached (eql (first cached) turn))
             (rest cached)
             (let* ((plan (plan-load configuration))
                    (advice
-                     (when (plan-tool--structured-p plan)
+                     (when (plan-tool/structured-p plan)
                        (let ((view (knowledge-view-current configuration)))
                          (knowledge-viewer-update
-                          configuration (plan-context--viewer conversation)
+                          configuration (plan-context/viewer conversation)
                           (knowledge-view-workspace view)
                           :time     (knowledge-view-now view)
                           :function (lambda (previous time first-p)

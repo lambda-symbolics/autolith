@@ -2,13 +2,13 @@
 
 ;;;; -- Agenda Resource Test Support --
 
-(-> agenda-resource-tests--operation (string &rest t) json-object)
-(defun agenda-resource-tests--operation (name &rest fields)
+(-> agenda-resource-tests/operation (string &rest t) json-object)
+(defun agenda-resource-tests/operation (name &rest fields)
   "Return one JSON agenda resource operation named NAME with FIELDS."
   (apply #'json-object "op" name fields))
 
-(-> agenda-resource-tests--current-item (configuration) agenda-item)
-(defun agenda-resource-tests--current-item (configuration)
+(-> agenda-resource-tests/current-item (configuration) agenda-item)
+(defun agenda-resource-tests/current-item (configuration)
   "Return CONFIGURATION's sole current workspace agenda item."
   (with-recursive-lock-held (*agenda-lock*)
     (let* ((record (agenda-current configuration (agenda-load configuration)))
@@ -46,12 +46,12 @@
             (let* ((read      (call "read" "uri" "agenda:current"))
                    (revision  (test-resource-field (tool-result-content read) "Revision: "))
                    (operation (if identifier
-                                  (agenda-resource-tests--operation
+                                  (agenda-resource-tests/operation
                                    "agenda-update" "id" identifier "text" text)
-                                  (agenda-resource-tests--operation "agenda-add" "text" text)))
+                                  (agenda-resource-tests/operation "agenda-add" "text" text)))
                    (edited    (call "edit" "uri" "agenda:current" "base-revision" revision
                                    "operations" (vector operation)))
-                   (item      (agenda-resource-tests--current-item configuration))
+                   (item      (agenda-resource-tests/current-item configuration))
                    (reread    (call "read" "uri" "agenda:current")))
               (test-assert (tool-result-success-p edited)
                            "long agenda additions and replacements succeed through resource.edit")
@@ -147,13 +147,13 @@
                       (add-result
                         (edit-agenda
                          first-context empty-revision
-                         (agenda-resource-tests--operation
+                         (agenda-resource-tests/operation
                           "agenda-add"
                           "text" "Implement agenda resources"
                           "status" "doing"
                           "fact-ids" (json-array fact-id))))
                       (add-revision (revision add-result))
-                      (item         (agenda-resource-tests--current-item configuration)))
+                      (item         (agenda-resource-tests/current-item configuration)))
                  (test-assert (tool-result-success-p add-result)
                               "agenda-add applies against an observed empty revision")
                  (test-assert
@@ -171,7 +171,7 @@
                   (not (tool-result-success-p
                         (edit-agenda
                          second-context add-revision
-                         (agenda-resource-tests--operation
+                         (agenda-resource-tests/operation
                           "agenda-update"
                           "id" (agenda-item-identifier item)
                           "status" "done"))))
@@ -180,7 +180,7 @@
                   (not (tool-result-success-p
                         (edit-agenda
                          moved-context add-revision
-                         (agenda-resource-tests--operation
+                         (agenda-resource-tests/operation
                           "agenda-update"
                           "id" (agenda-item-identifier item)
                           "status" "done"))))
@@ -188,14 +188,14 @@
                  (let* ((update-result
                           (edit-agenda
                            first-context add-revision
-                           (agenda-resource-tests--operation
+                           (agenda-resource-tests/operation
                             "agenda-update"
                             "id" (agenda-item-identifier item)
                             "text" "Finish agenda resource integration"
                             "status" "blocked"
                             "fact-ids" (json-array))))
                         (update-revision (revision update-result))
-                        (updated         (agenda-resource-tests--current-item configuration)))
+                        (updated         (agenda-resource-tests/current-item configuration)))
                    (test-assert (tool-result-success-p update-result)
                                 "agenda-update applies one validated field set")
                    (test-assert
@@ -208,7 +208,7 @@
                     (not (tool-result-success-p
                           (edit-agenda
                            first-context update-revision
-                           (agenda-resource-tests--operation
+                           (agenda-resource-tests/operation
                             "agenda-update"
                             "id" (agenda-item-identifier updated)))))
                     "agenda-update requires at least one changed field")
@@ -216,7 +216,7 @@
                     (not (tool-result-success-p
                           (edit-agenda
                            first-context update-revision
-                           (agenda-resource-tests--operation
+                           (agenda-resource-tests/operation
                             "agenda-remove"
                             "id" (agenda-item-identifier updated)
                             "text" "unexpected"))))
@@ -225,7 +225,7 @@
                     (not (tool-result-success-p
                           (edit-agenda
                            first-context update-revision
-                           (agenda-resource-tests--operation
+                           (agenda-resource-tests/operation
                             "replace-lines"
                             "start-line" 1
                             "end-line" 1
@@ -235,17 +235,17 @@
                     (not (tool-result-success-p
                           (edit-agenda
                            first-context update-revision
-                           (agenda-resource-tests--operation
+                           (agenda-resource-tests/operation
                             "agenda-remove"
                             "id" (agenda-item-identifier updated))
-                           (agenda-resource-tests--operation
+                           (agenda-resource-tests/operation
                             "agenda-remove"
                             "id" (agenda-item-identifier updated)))))
                     "agenda resources accept exactly one operation per call")
                    (let ((remove-result
                            (edit-agenda
                             first-context update-revision
-                            (agenda-resource-tests--operation
+                            (agenda-resource-tests/operation
                              "agenda-remove"
                              "id" (agenda-item-identifier updated)))))
                      (test-assert (tool-result-success-p remove-result)
@@ -268,7 +268,7 @@
                   (not (tool-result-success-p
                         (edit-agenda
                          first-context empty-alias
-                         (agenda-resource-tests--operation
+                         (agenda-resource-tests/operation
                           "agenda-add" "text" "stale resource mutation"))))
                   "an agenda alias is stale while the exact snapshot differs")
                  (with-recursive-lock-held (*agenda-lock*)
@@ -282,18 +282,18 @@
                  (let ((aba-edit
                          (edit-agenda
                           first-context empty-alias
-                          (agenda-resource-tests--operation
+                          (agenda-resource-tests/operation
                            "agenda-add" "text" "content-addressed ABA"))))
                    (test-assert
                     (tool-result-success-p aba-edit)
                     "an old alias is valid again when the exact agenda snapshot returns")
                    (let ((aba-item
-                           (agenda-resource-tests--current-item configuration)))
+                           (agenda-resource-tests/current-item configuration)))
                      (test-assert
                       (tool-result-success-p
                        (edit-agenda
                         first-context (revision aba-edit)
-                        (agenda-resource-tests--operation
+                        (agenda-resource-tests/operation
                          "agenda-remove" "id"
                          (agenda-item-identifier aba-item))))
                       "the ABA regression cleans up through its refreshed revision"))))

@@ -2,16 +2,16 @@
 
 ;;;; -- Mechanical Precompaction Tests --
 
-(-> precompaction-tests--call (string) json-object)
-(defun precompaction-tests--call (call-id)
+(-> precompaction-tests/call (string) json-object)
+(defun precompaction-tests/call (call-id)
   "Return a completed shell call named CALL-ID."
   (json-object "type" "function_call" "status" "completed" "arguments" "{}"
                "call_id" call-id "name" "run" "namespace" "shell"))
 
-(-> precompaction-tests--exchange (conversation string &key (:success-p boolean)) null)
-(defun precompaction-tests--exchange (conversation call-id &key success-p)
+(-> precompaction-tests/exchange (conversation string &key (:success-p boolean)) null)
+(defun precompaction-tests/exchange (conversation call-id &key success-p)
   "Append a call named CALL-ID and its result, failed unless SUCCESS-P, to CONVERSATION."
-  (conversation-append-provider-item conversation (precompaction-tests--call call-id))
+  (conversation-append-provider-item conversation (precompaction-tests/call call-id))
   (conversation-append-tool-result conversation call-id
                                    :tool-name "shell.run"
                                    :output    (if success-p
@@ -20,8 +20,8 @@
                                    :success-p success-p)
   nil)
 
-(-> precompaction-tests--call-ids (conversation) list)
-(defun precompaction-tests--call-ids (conversation)
+(-> precompaction-tests/call-ids (conversation) list)
+(defun precompaction-tests/call-ids (conversation)
   "Return the call identifiers of CONVERSATION's projected calls, in order."
   (loop for item in (coerce (conversation-input-items conversation) 'list)
         when (clinker-transcript:function-call-item-p item)
@@ -36,19 +36,19 @@
                                      "summary" (json-array))))
       (conversation-append-user-message conversation "start")
       (conversation-append-provider-item conversation reasoning)
-      (precompaction-tests--exchange conversation "failed-early")
-      (precompaction-tests--exchange conversation "succeeded" :success-p t)
-      (conversation-append-provider-item conversation (precompaction-tests--call "steered"))
+      (precompaction-tests/exchange conversation "failed-early")
+      (precompaction-tests/exchange conversation "succeeded" :success-p t)
+      (conversation-append-provider-item conversation (precompaction-tests/call "steered"))
       (conversation-append-user-message conversation "next")
       (conversation-append-tool-result conversation "steered"
                                        :tool-name "shell.run" :output "denied"
                                        :success-p nil)
-      (precompaction-tests--exchange conversation "failed-current")
+      (precompaction-tests/exchange conversation "failed-current")
       (let ((records (length (test-conversation-records
                               (conversation-pathname conversation)))))
           (test-assert (zerop (conversation-precompact conversation))
                        "distinct earlier failure evidence is retained")
-          (test-assert (equal (precompaction-tests--call-ids conversation)
+          (test-assert (equal (precompaction-tests/call-ids conversation)
                               '("failed-early" "succeeded" "steered" "failed-current"))
                        "successful calls, split exchanges and distinct failures stay")
           (test-assert (member reasoning (coerce (conversation-input-items conversation) 'list))
@@ -57,13 +57,13 @@
                                          (conversation-pathname conversation))))
                      "the durable log keeps every record")
         (let ((loaded (conversation-load-by-id configuration "precompaction")))
-          (test-assert (member "failed-early" (precompaction-tests--call-ids loaded)
+          (test-assert (member "failed-early" (precompaction-tests/call-ids loaded)
                                :test #'equal)
                        "loading alone keeps the durable projection")
           (test-assert (zerop (conversation-prepare-provider-request
                                loaded :identity (list ':codex "model-a")))
                        "a resumed request retains distinct failures")
-          (test-assert (equal (precompaction-tests--call-ids loaded)
+          (test-assert (equal (precompaction-tests/call-ids loaded)
                               '("failed-early" "succeeded" "steered" "failed-current"))
                        "the resumed projection preserves failure evidence")))))
   nil)
@@ -82,7 +82,7 @@
 
              (fail-turn (call-id)
                "Append a failed exchange followed by a new user message."
-               (precompaction-tests--exchange conversation call-id)
+               (precompaction-tests/exchange conversation call-id)
                (conversation-append-user-message conversation "again")))
         (conversation-append-user-message conversation "start")
         (fail-turn "first")
@@ -98,7 +98,7 @@
         (test-assert (zerop (prepare (list ':codex "model-b") 1330))
                      "an idled-out cache precompacts without deleting evidence")
         (test-assert (equal '("first" "second")
-                            (precompaction-tests--call-ids conversation))
+                            (precompaction-tests/call-ids conversation))
                      "distinct earlier failures remain after cold preparation")
         (fail-turn "third")
         ;; The request at 1330 spent 400 seconds failing and retrying.
@@ -117,7 +117,7 @@
                (conversation (conversation-create configuration :identifier "precompaction-resume"))
                (large        (make-string 10000 :initial-element #\x)))
           (conversation-append-user-message conversation "start")
-          (conversation-append-provider-item conversation (precompaction-tests--call "early"))
+          (conversation-append-provider-item conversation (precompaction-tests/call "early"))
           (conversation-append-tool-result conversation "early" :tool-name "shell.run"
                                            :output large :success-p nil)
           (conversation-append-user-message conversation "next")
@@ -126,7 +126,7 @@
                        "a model switch records one bounded output")
           (conversation-append-provider-metadata
            conversation (list :request-number 1 :request-identity identity))
-          (conversation-append-provider-item conversation (precompaction-tests--call "later"))
+          (conversation-append-provider-item conversation (precompaction-tests/call "later"))
           (conversation-append-tool-result conversation "later" :tool-name "shell.run"
                                            :output large :success-p nil)
           (conversation-append-user-message conversation "again")
@@ -139,7 +139,7 @@
                           loaded :identity (if switch-p '(:codex "other") identity)
                           :now (+ (get-universal-time) age) :idle-seconds retention))
              "only a cold resumed prefix bounds new old output")
-            (test-assert (equal '("early" "later") (precompaction-tests--call-ids loaded))
+            (test-assert (equal '("early" "later") (precompaction-tests/call-ids loaded))
                          "every failed attempt survives cold preparation")
             (test-assert
              (equal (mapcar #'json-encode (conversation-input-items loaded))
@@ -156,13 +156,13 @@
     (let ((conversation (conversation-create configuration :identifier "precompaction-repeated")))
       (conversation-append-user-message conversation "start")
       (dolist (call-id '("repeat-1" "repeat-2" "repeat-3"))
-        (conversation-append-provider-item conversation (precompaction-tests--call call-id))
+        (conversation-append-provider-item conversation (precompaction-tests/call call-id))
         (conversation-append-tool-result conversation call-id
                                          :tool-name "shell.run"
                                          :output    "test failed: same assertion"
                                          :success-p nil))
       (dolist (failure '("denied" "read-only" "unsuperseded-effect"))
-        (conversation-append-provider-item conversation (precompaction-tests--call failure))
+        (conversation-append-provider-item conversation (precompaction-tests/call failure))
         (conversation-append-tool-result conversation failure
                                          :tool-name "shell.run"
                                          :output    (format nil "failure: ~A" failure)
@@ -173,7 +173,7 @@
       (test-assert (equal '(
                             "repeat-1" "repeat-2" "repeat-3"
                             "denied" "read-only" "unsuperseded-effect")
-                         (precompaction-tests--call-ids conversation))
+                         (precompaction-tests/call-ids conversation))
                    "every failed attempt and distinct effect remains")
      nil)))
 
@@ -186,7 +186,7 @@
                                      (make-string 10000 :initial-element #\x)
                                      "end-evidence")))
       (conversation-append-user-message conversation "start")
-      (conversation-append-provider-item conversation (precompaction-tests--call "large"))
+      (conversation-append-provider-item conversation (precompaction-tests/call "large"))
       (conversation-append-tool-result conversation "large" :tool-name "shell.run"
                                        :output output :success-p nil)
       (conversation-append-user-message conversation "next")
@@ -230,12 +230,12 @@
                       :configuration configuration
                       :results       (list (agent-test-result "summary" (list (agent-test-checkpoint-call))
                                                               :turn-completion ':end)
-                                          (mission-test--result "Done.")))))
+                                          (mission-test/result "Done.")))))
       (conversation-append-user-message original "start")
-      (precompaction-tests--large-exchange original "failed-earlier" nil)
-      (precompaction-tests--large-exchange original "succeeded" t)
+      (precompaction-tests/large-exchange original "failed-earlier" nil)
+      (precompaction-tests/large-exchange original "succeeded" t)
       (conversation-append-user-message original "continue")
-      (precompaction-tests--exchange original "failed-current")
+      (precompaction-tests/exchange original "failed-current")
       (conversation-append-provider-metadata
        original (list :request-number   1
                       :request-identity (list (provider-family provider) (config :model configuration))))
@@ -246,7 +246,7 @@
                                          :conversation  conversation
                                          :tool-registry (agent-test-registry)
                                          :worker        nil)))
-        (test-assert (zerop (agent--prepare-provider-request agent))
+        (test-assert (zerop (agent/prepare-provider-request agent))
                      "a served unknown-lifetime prefix stays unbounded before threshold compaction")
         (test-call-with-function-replacements
          (list (list 'agent-should-compact-p
@@ -287,21 +287,21 @@
                                          :tool-registry (agent-test-registry)
                                          :worker        nil)))
         (conversation-append-user-message conversation "start")
-        (agent--prepare-provider-request agent)
-        (precompaction-tests--large-exchange conversation "failed" nil)
+        (agent/prepare-provider-request agent)
+        (precompaction-tests/large-exchange conversation "failed" nil)
         (conversation-append-user-message conversation "again")
-        (agent--prepare-provider-request agent)
+        (agent/prepare-provider-request agent)
         (let ((items (mapcar #'json-encode (conversation-input-items conversation))))
           (setf (conversation-prompt-processed-at conversation) (- (get-universal-time) 2000))
-          (agent--prepare-provider-request agent)
+          (agent/prepare-provider-request agent)
           (test-assert (equal items (mapcar #'json-encode (conversation-input-items conversation)))
                        "the scheduling override does not shorten served output")))))
   nil)
 
-(-> precompaction-tests--large-exchange (conversation string boolean) null)
-(defun precompaction-tests--large-exchange (conversation call-id success-p)
+(-> precompaction-tests/large-exchange (conversation string boolean) null)
+(defun precompaction-tests/large-exchange (conversation call-id success-p)
   "Append oversized durable evidence named CALL-ID with SUCCESS-P to CONVERSATION."
-  (conversation-append-provider-item conversation (precompaction-tests--call call-id))
+  (conversation-append-provider-item conversation (precompaction-tests/call call-id))
   (conversation-append-tool-result conversation call-id :tool-name "shell.run"
                                    :output                         (make-string 10000 :initial-element #\x)
                                    :success-p                      success-p)
@@ -318,15 +318,15 @@
                                          :conversation  conversation
                                          :tool-registry (agent-test-registry) :worker nil)))
         (conversation-append-user-message conversation "start")
-        (agent--prepare-provider-request agent)
-        (precompaction-tests--large-exchange conversation "success" t)
-        (precompaction-tests--large-exchange conversation "failure" nil)
+        (agent/prepare-provider-request agent)
+        (precompaction-tests/large-exchange conversation "success" t)
+        (precompaction-tests/large-exchange conversation "failure" nil)
         (conversation-append-user-message conversation "next")
-        (agent--prepare-provider-request agent)
+        (agent/prepare-provider-request agent)
         (let ((items   (mapcar #'json-encode (conversation-input-items conversation)))
               (records (test-conversation-records (conversation-pathname conversation))))
           (setf (conversation-prompt-processed-at conversation) (- (get-universal-time) age))
-          (test-assert (zerop (agent--prepare-provider-request agent))
+          (test-assert (zerop (agent/prepare-provider-request agent))
                        "an estimate alone cannot bound two served outputs")
           (test-assert (equal items (mapcar #'json-encode (conversation-input-items conversation)))
                        "served successful and failed output stays byte-stable")
@@ -369,19 +369,19 @@
                                            :conversation conversation
                                            :tool-registry (agent-test-registry) :worker nil)))
           (conversation-append-user-message conversation "start")
-          (agent--prepare-provider-request agent)
-          (precompaction-tests--large-exchange conversation "large" nil)
+          (agent/prepare-provider-request agent)
+          (precompaction-tests/large-exchange conversation "large" nil)
           (conversation-append-user-message conversation "next")
-          (agent--prepare-provider-request agent)
+          (agent/prepare-provider-request agent)
           (let ((records (test-conversation-records (conversation-pathname conversation))))
             (setf (conversation-prompt-processed-at conversation)
                   (- (get-universal-time) (if lifetime (- lifetime 30) 10000)))
-            (test-assert (zerop (agent--prepare-provider-request agent))
+            (test-assert (zerop (agent/prepare-provider-request agent))
                          "preparation preserves output before declared expiry or without a declaration")
             (when lifetime
               (setf (conversation-prompt-processed-at conversation)
                     (- (get-universal-time) (1+ lifetime)))
-              (test-assert (= 1 (agent--prepare-provider-request agent))
+              (test-assert (= 1 (agent/prepare-provider-request agent))
                            "declared lifetime expiry bounds one oversized output")
               (let* ((item   (find "large" (conversation-input-items conversation)
                                    :key  (lambda (item)
@@ -404,7 +404,7 @@
       (let* ((conversation (conversation-create configuration))
              (identity     '(:scripted "test")))
         (conversation-append-user-message conversation "start")
-        (precompaction-tests--large-exchange conversation "large" nil)
+        (precompaction-tests/large-exchange conversation "large" nil)
         (conversation-append-user-message conversation "next")
         (when record-identity-p
           (conversation-append-provider-metadata

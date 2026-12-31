@@ -113,8 +113,8 @@
   (merge-pathnames (make-pathname :name channel-identifier :type "sexp")
                    (merge-pathnames "world/inbox/" (config :data-root configuration))))
 
-(-> world-delivery--copy-submission (list) list)
-(defun world-delivery--copy-submission (submission)
+(-> world-delivery/copy-submission (list) list)
+(defun world-delivery/copy-submission (submission)
   "Return a detached portable copy of SUBMISSION, or NIL."
   (when submission
     (list :id     (world-portable-string (getf submission :id))
@@ -132,7 +132,7 @@
             :initarg ':identifier :encode 'world-portable-string)
      (field ':time 'world-delivery-time (lambda (value) (typep value 'timestamp)))
      (field ':sender 'world-delivery-sender 'non-empty-string-p :encode 'world-portable-string)
-     (field ':sender-name 'world-delivery-sender-name 'world--name-p :encode 'world-portable-string)
+     (field ':sender-name 'world-delivery-sender-name 'world/name-p :encode 'world-portable-string)
      (field ':sender-kind 'world-delivery-sender-kind
             (lambda (value) (typep value 'participant-kind)))
      (field ':source 'world-delivery-source 'non-empty-string-p :encode 'world-portable-string)
@@ -143,7 +143,7 @@
      (field ':images 'world-delivery-images
             (lambda (value) (and (proper-list-p value) (every #'stringp value)))
             :required nil :encode 'copy-list :decode 'copy-list)
-     (field ':mentions 'world-delivery-mentions 'world--identifier-list-p
+     (field ':mentions 'world-delivery-mentions 'world/identifier-list-p
             :encode (lambda (value) (mapcar #'world-portable-string value)) :decode 'copy-list)
      (field ':kind 'world-delivery-kind (lambda (value) (typep value 'world-delivery-kind)))
      (field ':event 'world-delivery-event
@@ -152,11 +152,11 @@
             (lambda (value) (typep value '(member nil :queue :steering))) :required nil)
      (field ':submission 'world-delivery-submission
             (lambda (value) (or (null value) (user-message-submission-p value))) :required nil
-            :encode 'world-delivery--copy-submission :decode 'world-delivery--copy-submission)))
+            :encode 'world-delivery/copy-submission :decode 'world-delivery/copy-submission)))
   "Ordered delivery field schema and explicit wire codecs; the class defines the domain object.")
 
-(-> world-delivery--record (world-delivery) list)
-(defun world-delivery--record (delivery)
+(-> world-delivery/record (world-delivery) list)
+(defun world-delivery/record (delivery)
   "Return DELIVERY as one portable readable record."
   (cons ':delivery
         (loop for field in *world-delivery-fields*
@@ -165,8 +165,8 @@
               unless (and (null value) (member indicator '(:event :intent :submission)))
                 append (list indicator (funcall (getf field :encode) value)))))
 
-(-> world-delivery--record-p (t) boolean)
-(defun world-delivery--record-p (form)
+(-> world-delivery/record-p (t) boolean)
+(defun world-delivery/record-p (form)
   "Return true when FORM is one valid delivery record."
   (and (sexp-store:record-check form :tag ':delivery :fields *world-delivery-fields*
                                      :keyword-keys-p t)
@@ -175,8 +175,8 @@
               (or (and (not (getf fields :intent)) (not (getf fields :submission)))
                   (and (eq (getf fields :kind) ':post) (eq (getf fields :sender-kind) ':human)))))))
 
-(-> world-delivery--record->delivery (list) world-delivery)
-(defun world-delivery--record->delivery (record)
+(-> world-delivery/record->delivery (list) world-delivery)
+(defun world-delivery/record->delivery (record)
   "Return the delivery validated RECORD describes."
   (apply #'make-instance 'world-delivery
          (loop for field in *world-delivery-fields*
@@ -184,8 +184,8 @@
                             (funcall (getf field :decode)
                                      (getf (rest record) (getf field :indicator)))))))
 
-(-> world-inbox--form-p (t) boolean)
-(defun world-inbox--form-p (form)
+(-> world-inbox/form-p (t) boolean)
+(defun world-inbox/form-p (form)
   "Return true when FORM is a complete inbox snapshot."
   (and (listp form)
        (eq (first form) ':inbox)
@@ -196,11 +196,11 @@
        (eql (getf (rest form) :version) *world-inbox-version*)
        (let ((deliveries (getf (rest form) :deliveries)))
          (and (proper-list-p deliveries)
-              (every #'world-delivery--record-p deliveries)
+              (every #'world-delivery/record-p deliveries)
               t))))
 
-(-> world-inbox--store (configuration string) sexp-store:snapshot-store)
-(defun world-inbox--store (configuration channel-identifier)
+(-> world-inbox/store (configuration string) sexp-store:snapshot-store)
+(defun world-inbox/store (configuration channel-identifier)
   "Describe channel CHANNEL-IDENTIFIER's inbox snapshot and its paths."
   (let ((pathname (world-inbox-pathname configuration channel-identifier)))
     (ensure-directories-exist pathname)
@@ -210,17 +210,17 @@
      :lock-pathname (readable-state-lock-pathname
                      pathname (format nil "~A.lock" channel-identifier))
      :initial-state (lambda () nil)
-     :validator     #'world-inbox--form-p
+     :validator     #'world-inbox/form-p
      :decoder       (lambda (form)
-                      (mapcar #'world-delivery--record->delivery
+                      (mapcar #'world-delivery/record->delivery
                               (getf (rest form) :deliveries)))
      :encoder       (lambda (deliveries)
                       (list :inbox
                             :version    *world-inbox-version*
-                            :deliveries (mapcar #'world-delivery--record deliveries))))))
+                            :deliveries (mapcar #'world-delivery/record deliveries))))))
 
-(-> world-inbox--transact (configuration string function) t)
-(defun world-inbox--transact (configuration channel-identifier update)
+(-> world-inbox/transact (configuration string function) t)
+(defun world-inbox/transact (configuration channel-identifier update)
   "Apply UPDATE to CHANNEL-IDENTIFIER's fresh inbox and return its result.
 
 UPDATE receives the deliveries and returns the replacement list, a result and
@@ -229,13 +229,13 @@ whether to write."
     (multiple-value-prog1
         (handler-case
             (sexp-store:store-transact
-             (world-inbox--store configuration channel-identifier)
+             (world-inbox/store configuration channel-identifier)
              (lambda (deliveries)
                (multiple-value-bind (replacement result write-p) (funcall update deliveries)
                  (setf changed-p (not (null write-p)))
                  (values replacement result write-p))))
           (sexp-store:store-error (cause)
-            (world--store-error cause)))
+            (world/store-error cause)))
       (when changed-p
         (world-change-notify configuration :domains '(:inbox :status) :channel-id channel-identifier)))))
 
@@ -243,9 +243,9 @@ whether to write."
 (defun world-inbox-deliveries (configuration channel-identifier)
   "Return the undelivered messages of channel CHANNEL-IDENTIFIER, oldest first."
   (handler-case
-      (sexp-store:store-read (world-inbox--store configuration channel-identifier))
+      (sexp-store:store-read (world-inbox/store configuration channel-identifier))
     (sexp-store:store-error (cause)
-      (world--store-error cause))))
+      (world/store-error cause))))
 
 (-> world-person-unread (configuration) (integer 0))
 (defun world-person-unread (configuration)
@@ -257,7 +257,7 @@ whether to write."
 (-> world-inbox-append (configuration string list) null)
 (defun world-inbox-append (configuration channel-identifier deliveries)
   "Add DELIVERIES to channel CHANNEL-IDENTIFIER's inbox, ignoring identifiers already present in that inbox."
-  (world-inbox--transact
+  (world-inbox/transact
    configuration channel-identifier
    (lambda (current)
      (let ((added (remove-if (lambda (delivery)
@@ -279,7 +279,7 @@ whether to write."
 (defun world-inbox-settle (configuration channel-identifier identifiers)
   "Remove the deliveries named by IDENTIFIERS from channel CHANNEL-IDENTIFIER's inbox."
   (when identifiers
-    (world-inbox--transact
+    (world-inbox/transact
      configuration channel-identifier
      (lambda (current)
        (let ((kept (remove-if (lambda (delivery)
@@ -348,8 +348,8 @@ whether to write."
   (merge-pathnames (make-pathname :name identifier :type "sexp")
                    (merge-pathnames "world/outbox/" (config :data-root configuration))))
 
-(-> world-outbox--form-p (t) boolean)
-(defun world-outbox--form-p (form)
+(-> world-outbox/form-p (t) boolean)
+(defun world-outbox/form-p (form)
   "Return true when FORM is a complete outbox snapshot: a send's copies not yet in their inboxes."
   (and (listp form)
        (eq (first form) ':outbox)
@@ -364,12 +364,12 @@ whether to write."
               (every (lambda (entry)
                        (and (consp entry)
                             (non-empty-string-p (first entry))
-                            (world-delivery--record-p (rest entry))))
+                            (world-delivery/record-p (rest entry))))
                      pending)
               t))))
 
-(-> world-outbox--store (configuration string) sexp-store:snapshot-store)
-(defun world-outbox--store (configuration identifier)
+(-> world-outbox/store (configuration string) sexp-store:snapshot-store)
+(defun world-outbox/store (configuration identifier)
   "Describe the outbox snapshot of the send IDENTIFIER and its paths."
   (let ((pathname (world-outbox-pathname configuration identifier)))
     (ensure-directories-exist pathname)
@@ -378,11 +378,11 @@ whether to write."
      :pathname      pathname
      :lock-pathname (readable-state-lock-pathname pathname (format nil "~A.lock" identifier))
      :initial-state (lambda () nil)
-     :validator     #'world-outbox--form-p
+     :validator     #'world-outbox/form-p
      :decoder       (lambda (form)
                       (mapcar (lambda (entry)
                                 (cons (first entry)
-                                      (world-delivery--record->delivery (rest entry))))
+                                      (world-delivery/record->delivery (rest entry))))
                               (getf (rest form) :pending)))
      :encoder       (lambda (pairs)
                       (list :outbox
@@ -390,23 +390,23 @@ whether to write."
                             :id      identifier
                             :pending (mapcar (lambda (pair)
                                                (cons (first pair)
-                                                     (world-delivery--record (rest pair))))
+                                                     (world-delivery/record (rest pair))))
                                              pairs))))))
 
-(-> world-outbox--transact
+(-> world-outbox/transact
     (configuration string function &key (:publish (option function))) t)
-(defun world-outbox--transact (configuration identifier update &key publish)
+(defun world-outbox/transact (configuration identifier update &key publish)
   "Apply UPDATE to send IDENTIFIER's fresh pending copies, then PUBLISH under the same lock."
   (handler-case
-      (sexp-store:store-transact (world-outbox--store configuration identifier) update
+      (sexp-store:store-transact (world-outbox/store configuration identifier) update
                                  :publish publish)
     (sexp-store:store-error (cause)
-      (world--store-error cause))))
+      (world/store-error cause))))
 
 (-> world-outbox-write (configuration string list) null)
 (defun world-outbox-write (configuration identifier pairs)
   "Record the send IDENTIFIER with PAIRS, its (CHANNEL-ID . DELIVERY) copies still to deliver."
-  (world-outbox--transact configuration identifier
+  (world-outbox/transact configuration identifier
                           (lambda (current)
                             (declare (ignore current))
                             (values pairs nil t)))
@@ -416,9 +416,9 @@ whether to write."
 (defun world-outbox-pending (configuration identifier)
   "Return the (CHANNEL-ID . DELIVERY) copies of send IDENTIFIER not yet in their inboxes."
   (handler-case
-      (values (sexp-store:store-read (world-outbox--store configuration identifier)))
+      (values (sexp-store:store-read (world-outbox/store configuration identifier)))
     (sexp-store:store-error (cause)
-      (world--store-error cause))))
+      (world/store-error cause))))
 
 (-> world-outbox-identifiers (configuration) list)
 (defun world-outbox-identifiers (configuration)
@@ -428,8 +428,8 @@ whether to write."
         (mapcar #'pathname-name (uiop:directory-files directory "*.sexp"))
         nil)))
 
-(-> world-message--deliver (configuration string) (values list list))
-(defun world-message--deliver (configuration identifier)
+(-> world-message/deliver (configuration string) (values list list))
+(defun world-message/deliver (configuration identifier)
   "Deliver send IDENTIFIER's pending copies under its outbox lock.
 
 Return the reached channels and (CHANNEL-ID . CONDITION) pairs for refused
@@ -438,7 +438,7 @@ under the lock, so a stale resumer cannot repeat a completed send.
 The lock order is outbox then inbox; receipt handlers release the inbox
 lock before resuming sends."
   (destructuring-bind (delivered refused)
-      (world-outbox--transact
+      (world-outbox/transact
        configuration identifier
        (lambda (pending)
          (let ((delivered nil)
@@ -466,7 +466,7 @@ lock before resuming sends."
 
 With NOTIFY-P, notify their hosts except LOCAL-CHANNEL, which the caller serves."
   (let ((reached (loop for identifier in (world-outbox-identifiers configuration)
-                       append (world-message--deliver configuration identifier))))
+                       append (world-message/deliver configuration identifier))))
     (when (and notify-p reached)
       (world-message-notify configuration (remove local-channel reached :test #'equal)))
     reached))
@@ -559,11 +559,11 @@ NAME-INDEX optionally contains active participants grouped by case-insensitive n
     (or (and sender
              (world-handle-reserved-p designator)
              (world-message-parent-recipient world sender))
-        (and name-first-p (world--participant-name-target world designator :name-index name-index))
+        (and name-first-p (world/participant-name-target world designator :name-index name-index))
         (let ((participant (or (world-participant-find world designator)
                                (and canonical (world-participant-find world canonical)))))
           (and participant (participant-residence participant) participant))
-        (and (not name-first-p) (world--participant-name-target world designator :name-index name-index)))))
+        (and (not name-first-p) (world/participant-name-target world designator :name-index name-index)))))
 
 (-> world-message-parent-recipient (world participant) (option participant))
 (defun world-message-parent-recipient (world sender)
@@ -600,8 +600,8 @@ For example, alice@bob.com is not a mention."
                        text :start (1+ at))
       (length text)))
 
-(-> world-message--to-child-p (world participant string) boolean)
-(defun world-message--to-child-p (world sender channel-identifier)
+(-> world-message/to-child-p (world participant string) boolean)
+(defun world-message/to-child-p (world sender channel-identifier)
   "Return true when a child of SENDER resides in CHANNEL-IDENTIFIER."
   (not (null (find (participant-identifier sender)
                    (world-channel-residents world channel-identifier)
@@ -619,7 +619,7 @@ mentions nobody: the child reads it as SENDER's own name, as in an instruction
 to report to @parent, so it must not reach SENDER's parent or the person."
   (let ((mentions   nil)
         (start      0)
-        (to-child-p (and sender channel (world-message--to-child-p world sender channel))))
+        (to-child-p (and sender channel (world-message/to-child-p world sender channel))))
     (loop
       (let ((at (position #\@ text :start start)))
         (unless at (return))
@@ -639,8 +639,8 @@ to report to @parent, so it must not reach SENDER's parent or the person."
 
 ;;;; -- Sending --
 
-(-> world-message--text (t &key (:images-p boolean)) string)
-(defun world-message--text (text &key images-p)
+(-> world-message/text (t &key (:images-p boolean)) string)
+(defun world-message/text (text &key images-p)
   "Return bounded TEXT, allowing an empty body when the message has images."
   (unless (and (stringp text) (<= (length text) *world-message-text-limit*)
                (or images-p (non-empty-string-p text)))
@@ -709,7 +709,7 @@ provenance and steering intent."
 (defun world-message-notify (configuration channel-identifiers)
   "Notify the destination hosts after the inbox writes. Return the channels already served."
   (let ((server   (world-server-local configuration))
-        (person-p (world-message--person-inbox-among-p configuration channel-identifiers))
+        (person-p (world-message/person-inbox-among-p configuration channel-identifiers))
         (reached  nil))
     (if server
         (progn
@@ -736,8 +736,8 @@ provenance and steering intent."
             nil)))
     (nreverse reached)))
 
-(-> world-message--person-inbox-among-p (configuration list) boolean)
-(defun world-message--person-inbox-among-p (configuration channel-identifiers)
+(-> world-message/person-inbox-among-p (configuration list) boolean)
+(defun world-message/person-inbox-among-p (configuration channel-identifiers)
   "Return true when the person's inbox is one of CHANNEL-IDENTIFIERS, false when the world cannot be read."
   (let ((inbox (handler-case (world-inbox-channel (world-load configuration))
                  (autolith-error ()
@@ -764,9 +764,9 @@ With DELIVER-P NIL, return the committed ID and pending destinations without
 delivering or notifying for this send."
   (world-message-resume configuration :notify-p notify-p :local-channel local-channel)
   (let* ((world       (world-load configuration))
-         (participant (world--require-active-participant world sender ':send))
+         (participant (world/require-active-participant world sender ':send))
          (target      (world-channel-designated world channel))
-         (text        (world-message--text
+         (text        (world-message/text
                        (if (and images (not (eq (participant-kind participant) ':human)))
                            (format nil "~{[Image #~D] ~}~A"
                                    (loop for n from 1 to (length images) collect n) text)
@@ -815,7 +815,7 @@ delivering or notifying for this send."
                (setf published-p t))
              (if deliver-p
                  (multiple-value-bind (delivered refused)
-                     (world-message--deliver configuration identifier)
+                     (world-message/deliver configuration identifier)
                    (list :id       identifier
                          :channels delivered
                          :pending  (mapcar #'first refused)
@@ -823,7 +823,7 @@ delivering or notifying for this send."
                                                   configuration (remove local-channel delivered :test #'equal)))))
                  (list :id identifier :channels nil :pending (mapcar #'first pairs) :notified nil))))
       (unless published-p
-        (conversation--delete-image-attachments attachments)))))
+        (conversation/delete-image-attachments attachments)))))
 
 (-> world-message-send-human
     (configuration &key (:channel string) (:input (or string user-message-input)) (:mentions list)
@@ -877,7 +877,7 @@ With DELIVER-P NIL, defer delivery of the committed post to the caller."
                     pairs))))
         (when pairs
           (world-outbox-write configuration identifier pairs)
-          (world-message-notify configuration (world-message--deliver configuration identifier))))))
+          (world-message-notify configuration (world-message/deliver configuration identifier))))))
   nil)
 
 

@@ -2,17 +2,17 @@
 
 ;;;; -- Sourced Fact Tests --
 
-(-> fact-source-tests--workspace (configuration pathname)
+(-> fact-source-tests/workspace (configuration pathname)
     (values configuration pathname))
-(defun fact-source-tests--workspace (configuration root)
+(defun fact-source-tests/workspace (configuration root)
   "Return CONFIGURATION working in a fresh workspace below ROOT, and that workspace."
   (let ((workspace (merge-pathnames "workspace/" root)))
     (ensure-directories-exist workspace)
-    (values (fact-tests--configuration-in-workspace configuration workspace)
+    (values (fact-tests/configuration-in-workspace configuration workspace)
             workspace)))
 
-(-> fact-source-tests--error-p (function) boolean)
-(defun fact-source-tests--error-p (function)
+(-> fact-source-tests/error-p (function) boolean)
+(defun fact-source-tests/error-p (function)
   "Return true when FUNCTION signals a fact validation error."
   (handler-case
       (progn
@@ -26,7 +26,7 @@
   "Test durable sources: observation, placement, replay, replacement, and validation."
   (with-test-configuration (base root)
     (multiple-value-bind (configuration workspace)
-        (fact-source-tests--workspace base root)
+        (fact-source-tests/workspace base root)
       (let* ((notes    (test-write-text
                         (merge-pathnames "docs/notes.txt" workspace)
                         (format nil "Deploy with~%    make release-prod~%after tagging.")))
@@ -77,7 +77,7 @@
                                         :sources    nil)))
           (test-assert (null (fact-sources dropped))
                        "an explicit empty source list removes the sources"))
-        (test-assert (fact-source-tests--error-p
+        (test-assert (fact-source-tests/error-p
                       (lambda ()
                         (fact-source-observe-file notes
                                                     :quote "make release-staging"
@@ -86,7 +86,7 @@
         (let ((short (fact-source-observe-file notes :quote "make" :time (get-universal-time))))
           (test-assert (equal (getf (rest short) :quote) "make")
                        "a short exact quote is retained as file evidence"))
-        (test-assert (fact-source-tests--error-p
+        (test-assert (fact-source-tests/error-p
                       (lambda ()
                         (fact-source-observe-file
                          (merge-pathnames "missing.txt" workspace)
@@ -99,9 +99,9 @@
   "Test derived facts: premise digests, rebinding, scope, and cycles."
   (with-test-configuration (base root)
     (multiple-value-bind (configuration workspace)
-        (fact-source-tests--workspace base root)
+        (fact-source-tests/workspace base root)
       (declare (ignore workspace))
-      (let* ((other     (fact-tests--configuration-in-workspace
+      (let* ((other     (fact-tests/configuration-in-workspace
                          base (merge-pathnames "other/" root)))
              (meeting   (fact-remember configuration
                                          :title   "Meeting time"
@@ -184,12 +184,12 @@
                                            :title "Mixed" :content "Wrong workspace."
                                            :premises (list (node-identifier foreign)))))))
           (destructuring-bind (label function) case
-            (test-assert (fact-source-tests--error-p function)
+            (test-assert (fact-source-tests/error-p function)
                          (format nil "~A is rejected" label)))))))
   nil)
 
-(-> fact-source-tests--status (configuration fact) (values keyword list))
-(defun fact-source-tests--status (configuration fact)
+(-> fact-source-tests/status (configuration fact) (values keyword list))
+(defun fact-source-tests/status (configuration fact)
   "Return FACT's status and evidence states from a fresh assessment pass."
   (let ((assessment (fact-assess (fact-assessor-create configuration)
                                  (fact-find configuration
@@ -199,9 +199,9 @@
                       (getf reason :state))
                     (fact-assessment-reasons assessment)))))
 
-(-> fact-source-tests--cite (configuration pathname &key (:quote (option string)) (:title string))
+(-> fact-source-tests/cite (configuration pathname &key (:quote (option string)) (:title string))
     fact)
-(defun fact-source-tests--cite (configuration pathname &key quote title)
+(defun fact-source-tests/cite (configuration pathname &key quote title)
   "Remember a fact titled TITLE that cites PATHNAME, optionally by QUOTE."
   (fact-remember configuration
                    :title   title
@@ -211,12 +211,12 @@
                                    :quote quote
                                    :time  (get-universal-time)))))
 
-(-> fact-source-tests--shared-observations () null)
-(defun fact-source-tests--shared-observations ()
+(-> fact-source-tests/shared-observations () null)
+(defun fact-source-tests/shared-observations ()
   "Test that evidence shares reads within a pass and checks for changes on a fresh pass."
   (with-test-configuration (base root)
     (multiple-value-bind (configuration workspace)
-        (fact-source-tests--workspace base root)
+        (fact-source-tests/workspace base root)
       (let* ((path     (test-write-text
                         (merge-pathnames "shared.txt" workspace) "The server listens on port 8080."))
              (source   (fact-source-observe-file path :quote "listens on port 8080" :time 1))
@@ -262,7 +262,7 @@
                          (declare (ignore pathname))
                          (values nil failure))))
            (lambda ()
-             (test-assert (eq (fact-source-tests--status configuration fact)
+             (test-assert (eq (fact-source-tests/status configuration fact)
                               (if (eq failure ':missing) ':stale ':unverified))
                           "fact assessment distinguishes absent and unreadable files")))))))
   nil)
@@ -270,19 +270,19 @@
 (-> test-fact-source-status () null)
 (defun test-fact-source-status ()
   "Test that cited files keep, lose, or cannot confirm their facts' support."
-  (fact-source-tests--shared-observations)
+  (fact-source-tests/shared-observations)
   (with-test-configuration (base root)
     (multiple-value-bind (configuration workspace)
-        (fact-source-tests--workspace base root)
+        (fact-source-tests/workspace base root)
       (let* ((config-file (test-write-text
                            (merge-pathnames "config.toml" workspace)
                            (format nil "[server]~%port = 8080~%host = \"local\"~%")))
              (readme      (test-write-text
                            (merge-pathnames "README" workspace)
                            (format nil "The server listens on port 8080.~%")))
-             (quoted      (fact-source-tests--cite configuration config-file
+             (quoted      (fact-source-tests/cite configuration config-file
                                                      :title "Port" :quote "port = 8080"))
-             (whole       (fact-source-tests--cite configuration config-file
+             (whole       (fact-source-tests/cite configuration config-file
                                                      :title "Whole file"))
              (alternatives
                (fact-remember
@@ -314,18 +314,18 @@
              (plain       (fact-remember configuration
                                            :title "Plain" :content "Nothing cited.")))
         (dolist (fact (list quoted whole alternatives statement mixed plain))
-          (test-assert (eq (fact-source-tests--status configuration fact) ':current)
+          (test-assert (eq (fact-source-tests/status configuration fact) ':current)
                        (format nil "~A starts current" (fact-title fact))))
         (test-write-text config-file (format nil "# edited~%[server]~%port = 8080~%"))
         (dolist (fact (list quoted whole))
-          (test-assert (eq (fact-source-tests--status configuration fact) ':stale)
+          (test-assert (eq (fact-source-tests/status configuration fact) ':stale)
                        "a file digest change makes both whole-file and quoted evidence stale"))
         (fact-remember configuration :identifier (node-identifier whole) :tags '("config"))
-        (test-assert (eq (fact-source-tests--status configuration whole) ':stale)
+        (test-assert (eq (fact-source-tests/status configuration whole) ':stale)
                      "retagging does not reobserve a changed source")
-        (test-assert (eq (fact-source-tests--status configuration mixed) ':current)
+        (test-assert (eq (fact-source-tests/status configuration mixed) ':current)
                      "a holding user source can still support a fact when its file source changes")
-        (test-assert (eq (fact-source-tests--status configuration alternatives) ':current)
+        (test-assert (eq (fact-source-tests/status configuration alternatives) ':current)
                      "a second holding file source keeps a fact current")
         (delete-file readme)
         (let ((assessment (fact-assess (fact-assessor-create configuration) alternatives)))
@@ -337,7 +337,7 @@
                                             :element-type '(unsigned-byte 8))
           (write-sequence (make-array 3 :element-type '(unsigned-byte 8) :initial-contents '(#xff #xfe #x00))
                           stream))
-        (test-assert (eq (fact-source-tests--status configuration quoted) ':unverified)
+        (test-assert (eq (fact-source-tests/status configuration quoted) ':unverified)
                      "an unreadable cited file leaves its fact unverified"))))
   nil)
 
@@ -346,11 +346,11 @@
   "Test that derived facts follow their premises' changes and staleness."
   (with-test-configuration (base root)
     (multiple-value-bind (configuration workspace)
-        (fact-source-tests--workspace base root)
+        (fact-source-tests/workspace base root)
       (let* ((schedule  (test-write-text
                          (merge-pathnames "schedule.txt" workspace)
                          (format nil "Review at 13:00 in room 4.~%")))
-             (meeting   (fact-source-tests--cite configuration schedule
+             (meeting   (fact-source-tests/cite configuration schedule
                                                    :title "Meeting" :quote "Review at 13:00"))
              (travel    (fact-remember configuration
                                          :title "Travel" :content "30 minutes to the office."))
@@ -361,20 +361,20 @@
              (reminder  (fact-remember configuration
                                          :title "Reminder" :content "Set an alarm for 12:10."
                                          :premises (list (node-identifier departure)))))
-        (test-assert (eq (fact-source-tests--status configuration reminder) ':current)
+        (test-assert (eq (fact-source-tests/status configuration reminder) ':current)
                      "a chain of derived facts starts current")
         (test-write-text schedule (format nil "Review at 14:00 in room 4.~%"))
         (dolist (fact (list departure reminder))
-          (test-assert (eq (fact-source-tests--status configuration fact) ':stale)
+          (test-assert (eq (fact-source-tests/status configuration fact) ':stale)
                        "staleness propagates through the premise chain"))
         (test-write-text schedule (format nil "Review at 13:00 in room 4.~%"))
-        (test-assert (eq (fact-source-tests--status configuration reminder) ':current)
+        (test-assert (eq (fact-source-tests/status configuration reminder) ':current)
                      "restoring the cited file revision restores the chain")
         (fact-remember configuration
                          :identifier (node-identifier travel)
                          :title "Travel" :content "45 minutes to the office.")
         (test-assert (equal (multiple-value-list
-                             (fact-source-tests--status configuration departure))
+                             (fact-source-tests/status configuration departure))
                             '(:stale (:changed)))
                      "a replaced premise makes the derived fact stale")
         (fact-remember configuration
@@ -382,7 +382,7 @@
                          :title "Departure" :content "Leave at 12:20."
                          :tags       '("travel"))
         (test-assert (equal (multiple-value-list
-                             (fact-source-tests--status configuration departure))
+                             (fact-source-tests/status configuration departure))
                             '(:stale (:changed)))
                      "retagging a stale derived fact does not make it current")
         (fact-remember configuration
@@ -390,11 +390,11 @@
                          :title "Departure" :content "Leave at 12:05."
                          :premises   (list (node-identifier meeting)
                                            (node-identifier travel)))
-        (test-assert (eq (fact-source-tests--status configuration departure) ':current)
+        (test-assert (eq (fact-source-tests/status configuration departure) ':current)
                      "rebinding the premises after recomputing makes it current")
         (fact-forget configuration (node-identifier meeting))
         (test-assert (equal (multiple-value-list
-                             (fact-source-tests--status configuration departure))
+                             (fact-source-tests/status configuration departure))
                             '(:stale (:missing)))
                      "a forgotten premise makes the derived fact stale")
         (let ((assessor (fact-assessor-create configuration)))
@@ -405,9 +405,9 @@
                        "dependents are the facts derived directly from a fact")))))
   nil)
 
-(-> fact-source-tests--recall (configuration conversation)
+(-> fact-source-tests/recall (configuration conversation)
     (values (option context-contribution) list))
-(defun fact-source-tests--recall (configuration conversation)
+(defun fact-source-tests/recall (configuration conversation)
   "Resolve one request for CONVERSATION and return its fact advice and events."
   (let* ((*context-contributors*        nil)
          (*context-resolver*            (cl-llm-provider-api:make-context-resolver))
@@ -428,7 +428,7 @@
   "Test stale recalled facts and their delivered identifiers."
   (with-test-configuration (base root)
     (multiple-value-bind (configuration workspace)
-        (fact-source-tests--workspace base root)
+        (fact-source-tests/workspace base root)
       (let* ((conversation (conversation-create configuration))
              (notes        (test-write-text
                             (merge-pathnames "NOTES.md" workspace)
@@ -438,7 +438,7 @@
                          :content "Deploys need one approval.")
         (conversation-append-user-message conversation "how do I deploy?")
         (multiple-value-bind (plain events)
-            (fact-source-tests--recall configuration conversation)
+            (fact-source-tests/recall configuration conversation)
           (test-assert (and plain
                             (not (search "\"status\"" (context-contribution-evidence plain)))
                             (not (search "Entries with a status"
@@ -452,7 +452,7 @@
                                          notes :quote "make release-prod" :time 1)))
         (test-write-text notes (format nil "Deploy with make ship.~%"))
         (multiple-value-bind (advice events)
-            (fact-source-tests--recall configuration conversation)
+            (fact-source-tests/recall configuration conversation)
           (let ((text (context-contribution-evidence advice)))
             (test-assert (and (search "\"status\":\"stale\"" text) (search "NOTES.md" text))
                          "a stale recalled fact names its changed source"))
@@ -461,13 +461,13 @@
                             (zerop (fact-context-event-unverified-count (first events))))
                        "the presentation event counts the stale fact"))
         (multiple-value-bind (advice events)
-            (fact-source-tests--recall configuration conversation)
+            (fact-source-tests/recall configuration conversation)
           (let* ((event  (first events))
                  (ids    (fact-context-event-identifiers event))
                  (details
                    (let ((received nil))
                      (funcall
-                      (agent--provider-event-callback
+                      (agent/provider-event-callback
                        (make-instance 'callback-agent-observer
                                       :status-callback
                                       (lambda (status data)
@@ -477,18 +477,18 @@
                      received))
                  (notice (terminal-document-entry
                           (make-instance 'transcript-presenter)
-                          (application--related-facts-notice (getf details :count) :ids (getf details :ids)))))
+                          (application/related-facts-notice (getf details :count) :ids (getf details :ids)))))
             (test-assert (equal ids (getf details :ids))
                          "the observer forwards delivered fact references")
             (test-assert (eq event (context-contribution-provider-event
-                                    (context--copy-contribution advice "fixture" ':runtime)))
+                                    (context/copy-contribution advice "fixture" ':runtime)))
                          "Provenance copying preserves the immutable recall event.")
             (test-assert (= (length ids) (fact-context-event-count event))
                          "each delivered fact has a visible reference")
             (dolist (id ids)
               (multiple-value-bind (resolved status)
                   (fact-resolve configuration id)
-                (test-assert (and (search id (terminal--spans-text notice)) resolved (eq status ':found))
+                (test-assert (and (search id (terminal/spans-text notice)) resolved (eq status ':found))
                              "each reference in the notice resolves to a recalled fact")
                 (test-assert
                   (find (list ':insert (format nil "(fact ~S)" id)) notice
@@ -504,7 +504,7 @@
   "Test (facts), (fact), and (forget) as a person uses them."
   (with-test-configuration (base root)
     (multiple-value-bind (configuration workspace)
-        (fact-source-tests--workspace base root)
+        (fact-source-tests/workspace base root)
       (let* ((conversation (conversation-create configuration))
              (application  (make-instance 'application
                                           :configuration configuration
@@ -519,7 +519,7 @@
                (deploy      nil)
                (style       nil))
           (test-call-with-function-replacements
-           (list (list 'fact--generate-identifier
+           (list (list 'fact/generate-identifier
                        (lambda (configuration active)
                          (declare (ignore configuration active))
                          (pop identifiers))))

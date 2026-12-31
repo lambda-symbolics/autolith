@@ -54,8 +54,8 @@
   "Return canonical IDENTIFIER unchanged for case-sensitive private paths."
   (and (identifier-p identifier) identifier))
 
-(-> task--artifact-group-root (configuration string) pathname)
-(defun task--artifact-group-root (configuration identifier)
+(-> task/artifact-group-root (configuration string) pathname)
+(defun task/artifact-group-root (configuration identifier)
   "Return the directory for tasks owned by the primary conversation IDENTIFIER."
   (merge-pathnames (make-pathname :directory (list :relative "tasks"
                                                   (conversation-identifier-storage-component identifier)))
@@ -175,17 +175,17 @@ conversation directory."
 
 ;;;; -- Conversation Identifier Allocation --
 
-(-> conversation-identifier--pathname (pathname string) pathname)
-(defun conversation-identifier--pathname (storage-root identifier)
+(-> conversation-identifier/pathname (pathname string) pathname)
+(defun conversation-identifier/pathname (storage-root identifier)
   "Return IDENTIFIER's stable conversation identity beneath STORAGE-ROOT."
   (merge-pathnames (make-pathname :name identifier :type "sexp")
                    storage-root))
 
-(-> conversation-identifier--occupied-p (pathname string) boolean)
-(defun conversation-identifier--occupied-p (storage-root identifier)
+(-> conversation-identifier/occupied-p (pathname string) boolean)
+(defun conversation-identifier/occupied-p (storage-root identifier)
   "Return true when IDENTIFIER has a chunk directory."
   (conversation-storage-occupied-p
-   (conversation-identifier--pathname storage-root identifier)))
+   (conversation-identifier/pathname storage-root identifier)))
 
 (-> conversation-identifier-generate
     (pathname &key (:timestamp timestamp) (:reserved-identifiers list))
@@ -204,7 +204,7 @@ would let a second allocation in the same second choose the same identifier."
          :namespace            (namestring root)
          :reserved-identifiers reserved-identifiers
          :occupied-p           (lambda (candidate)
-                                 (conversation-identifier--occupied-p root candidate)))
+                                 (conversation-identifier/occupied-p root candidate)))
       (identifier-space-exhausted ()
         (error 'conversation-identifier-space-exhausted
                :message
@@ -228,8 +228,8 @@ would let a second allocation in the same second choose the same identifier."
 (defvar *conversation-cache-roots-lock* (make-lock "Conversation cache roots")
   "Protect the pathname-only cache directory registry.")
 
-(-> conversation-cache--root-key (pathname) string)
-(defun conversation-cache--root-key (root)
+(-> conversation-cache/root-key (pathname) string)
+(defun conversation-cache/root-key (root)
   "Return the absolute directory identity used to namespace ROOT's caches."
   (namestring (uiop:ensure-absolute-pathname
                (uiop:ensure-directory-pathname root))))
@@ -242,16 +242,16 @@ Different storage directories receive distinct namespaces even when their
 conversation identifiers coincide. Reconfiguring a source's cache directory
 only changes replaceable output; its source lock and anchors never move."
   (with-lock-held (*conversation-cache-roots-lock*)
-    (setf (gethash (conversation-cache--root-key storage-root)
+    (setf (gethash (conversation-cache/root-key storage-root)
                    *conversation-cache-roots*)
           (uiop:ensure-directory-pathname cache-root)))
   storage-root)
 
-(-> conversation-cache--directory (pathname) pathname)
-(defun conversation-cache--directory (conversation-pathname)
+(-> conversation-cache/directory (pathname) pathname)
+(defun conversation-cache/directory (conversation-pathname)
   "Return the namespaced cache directory for CONVERSATION-PATHNAME's source root."
   (let* ((identity  (conversation-storage-identity-pathname conversation-pathname))
-         (key       (conversation-cache--root-key
+         (key       (conversation-cache/root-key
                      (uiop:pathname-directory-pathname identity)))
          (cache-root
            (or (with-lock-held (*conversation-cache-roots-lock*)
@@ -279,7 +279,7 @@ only changes replaceable output; its source lock and anchors never move."
   (let ((identity (conversation-storage-identity-pathname conversation-pathname)))
     (merge-pathnames
      (make-pathname :name (pathname-name identity) :type "sexp")
-     (conversation-cache--directory conversation-pathname))))
+     (conversation-cache/directory conversation-pathname))))
 
 (-> conversation-input-history-pathname (pathname) pathname)
 (defun conversation-input-history-pathname (conversation-pathname)

@@ -94,10 +94,10 @@ Replays and fixtures bind it to evaluate expiry deterministically.")
       (setf (gethash (node-identifier fact) table) fact))
     (make-instance 'evidence-check :now now :facts table :sources sources)))
 
-(-> evidence-check--file-source
+(-> evidence-check/file-source
     (evidence-check list &key (:workspace (option string)) (:digest (option string)))
     (values keyword (option keyword)))
-(defun evidence-check--file-source (check source &key workspace digest)
+(defun evidence-check/file-source (check source &key workspace digest)
   "Return whether file SOURCE still has the observed DIGEST and quoted passage."
   (let* ((pathname (fact-source-file-pathname source workspace))
          (entry    (source-observation-context-file (evidence-check-sources check) pathname))
@@ -117,8 +117,8 @@ Replays and fixtures bind it to evaluate expiry deterministically.")
         (t
          (values ':unverified failure))))))
 
-(-> evidence-check--fact (evidence-check list) (values keyword (option keyword)))
-(defun evidence-check--fact (check source)
+(-> evidence-check/fact (evidence-check list) (values keyword (option keyword)))
+(defun evidence-check/fact (check source)
   "Check the cited revision and all prerequisites of the fact in SOURCE."
   (let* ((identifier (getf (rest source) :id))
          (view       (evidence-check-view check))
@@ -169,11 +169,11 @@ Replays and fixtures bind it to evaluate expiry deterministically.")
                   ((and valid-until (> (evidence-check-now check) valid-until))
                    (values ':expired nil))
                   ((eq (first source) ':file)
-                   (evidence-check--file-source check source
+                   (evidence-check/file-source check source
                                                 :workspace (getf evidence :workspace)
                                                 :digest    (getf evidence :digest)))
                   ((eq (first source) ':fact)
-                   (evidence-check--fact check source))
+                   (evidence-check/fact check source))
                   (t
                    (values ':current nil))))
             (setf (gethash identifier results) (list state reason))

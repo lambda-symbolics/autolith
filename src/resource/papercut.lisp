@@ -113,10 +113,10 @@
 
 ;;;; -- URI Resolution --
 
-(-> papercut-resource--make-item
+(-> papercut-resource/make-item
     (non-empty-string non-empty-string)
     papercut-item-resource)
-(defun papercut-resource--make-item (identifier workspace)
+(defun papercut-resource/make-item (identifier workspace)
   "Return one exact item resource with canonical URI and WORKSPACE identity."
   (make-instance 'papercut-item-resource
                  :uri        (resource-item-uri "papercut" identifier)
@@ -155,7 +155,7 @@
   "Resolve CURRENT or one canonical exact active-report identifier."
   (declare (ignore resolver))
   (let ((workspace
-          (papercut--workspace (tool-context-configuration context))))
+          (papercut/workspace (tool-context-configuration context))))
     (cond
       ((string= identifier "current")
        (make-instance 'papercut-collection-resource
@@ -163,7 +163,7 @@
                       :identifier "current"
                       :workspace  workspace))
       ((uiop:string-prefix-p "id/" identifier)
-       (papercut-resource--make-item
+       (papercut-resource/make-item
         (resource-item-decode-identifier
          "papercut" "papercut"
          (subseq identifier (length "id/")))
@@ -176,15 +176,15 @@
     ((resource papercut-resource) (context tool-context))
   "Expose read and edit only while RESOURCE matches CONTEXT's current workspace."
   (if (string= (papercut-resource-workspace resource)
-               (papercut--workspace (tool-context-configuration context)))
+               (papercut/workspace (tool-context-configuration context)))
       (if (typep resource 'papercut-item-resource) '(:read :edit) '(:read))
       nil))
 
 
 ;;;; -- Presentation and Snapshots --
 
-(-> papercut-resource--render-assessment (papercut integer) non-empty-string)
-(defun papercut-resource--render-assessment (papercut note-limit)
+(-> papercut-resource/render-assessment (papercut integer) non-empty-string)
+(defun papercut-resource/render-assessment (papercut note-limit)
   "Return the latest PAPERCUT assessment with NOTE-LIMIT applied to its note."
   (if (papercut-assessment-verdict papercut)
       (format nil
@@ -194,34 +194,34 @@
               (single-line-excerpt (papercut-assessment-note papercut) note-limit))
       "assessment: unassessed"))
 
-(-> papercut-resource--render-summary (papercut) non-empty-string)
-(defun papercut-resource--render-summary (papercut)
+(-> papercut-resource/render-summary (papercut) non-empty-string)
+(defun papercut-resource/render-summary (papercut)
   "Return one complete collection-summary entry for PAPERCUT."
   (format nil
           "id: ~A~%uri: ~A~%reported: ~A~%~A~%title: ~A~%excerpt: ~A"
           (papercut-identifier papercut)
           (resource-item-uri "papercut" (papercut-identifier papercut))
           (format-utc-timestamp (papercut-reported-at papercut))
-          (papercut-resource--render-assessment
+          (papercut-resource/render-assessment
            papercut *papercut-resource-excerpt-limit*)
           (papercut-title papercut)
           (single-line-excerpt
            (papercut-content papercut)
            *papercut-resource-excerpt-limit*)))
 
-(-> papercut-resource--render-collection (non-empty-string list) non-empty-string)
-(defun papercut-resource--render-collection (workspace papercuts)
+(-> papercut-resource/render-collection (non-empty-string list) non-empty-string)
+(defun papercut-resource/render-collection (workspace papercuts)
   "Return the active WORKSPACE PAPERCUTS as complete summary entries."
   (if papercuts
       (format nil "workspace: ~A~%active papercuts: ~D~2%~{~A~^~2%~}"
               workspace
               (length papercuts)
-              (mapcar #'papercut-resource--render-summary papercuts))
+              (mapcar #'papercut-resource/render-summary papercuts))
       (format nil "workspace: ~A~%active papercuts: 0~%No active papercuts."
               workspace)))
 
-(-> papercut-resource--render-item (papercut) non-empty-string)
-(defun papercut-resource--render-item (papercut)
+(-> papercut-resource/render-item (papercut) non-empty-string)
+(defun papercut-resource/render-item (papercut)
   "Return complete model-visible data for one active PAPERCUT."
   (format nil
           "id: ~A~%uri: ~A~%reported: ~A~%workspace: ~A~%source conversation: ~A~%~A~%title: ~A~2%~A~@[~2%diagnostic (optional redacted export):~%~A~]"
@@ -230,21 +230,21 @@
           (format-utc-timestamp (papercut-reported-at papercut))
           (papercut-workspace papercut)
           (or (papercut-source-conversation papercut) "unknown")
-          (papercut-resource--render-assessment
+          (papercut-resource/render-assessment
            papercut *papercut-assessment-note-limit*)
           (papercut-title papercut)
           (papercut-content papercut)
           (papercut-diagnostic papercut)))
 
-(-> papercut-resource--assessment-snapshot (papercut) list)
-(defun papercut-resource--assessment-snapshot (papercut)
+(-> papercut-resource/assessment-snapshot (papercut) list)
+(defun papercut-resource/assessment-snapshot (papercut)
   "Return PAPERCUT's detached latest-assessment snapshot."
   (list :verdict     (papercut-assessment-verdict papercut)
         :note        (papercut-assessment-note papercut)
         :assessed-at (papercut-assessed-at papercut)))
 
-(-> papercut-resource--collection-snapshot (non-empty-string list) list)
-(defun papercut-resource--collection-snapshot (workspace papercuts)
+(-> papercut-resource/collection-snapshot (non-empty-string list) list)
+(defun papercut-resource/collection-snapshot (workspace papercuts)
   "Return an exact snapshot of active reports and assessments in WORKSPACE."
   (list :kind        ':collection
         :workspace   workspace
@@ -252,67 +252,67 @@
         :assessments
         (mapcar (lambda (papercut)
                   (list (papercut-identifier papercut)
-                        (papercut-resource--assessment-snapshot papercut)))
+                        (papercut-resource/assessment-snapshot papercut)))
                 papercuts)))
 
-(-> papercut-resource--item-snapshot (papercut) list)
-(defun papercut-resource--item-snapshot (papercut)
+(-> papercut-resource/item-snapshot (papercut) list)
+(defun papercut-resource/item-snapshot (papercut)
   "Return an exact detached snapshot of one active PAPERCUT."
   (list :kind       ':item
-        :record     (papercut--record papercut)
-        :assessment (papercut-resource--assessment-snapshot papercut)))
+        :record     (papercut/record papercut)
+        :assessment (papercut-resource/assessment-snapshot papercut)))
 
-(-> papercut-resource--collection-observation-unlocked
+(-> papercut-resource/collection-observation-unlocked
     (papercut-collection-resource tool-context list)
     papercut-observation)
-(defun papercut-resource--collection-observation-unlocked (resource context active)
+(defun papercut-resource/collection-observation-unlocked (resource context active)
   "Observe RESOURCE from private ACTIVE transaction state."
   (let* ((configuration (tool-context-configuration context))
-         (workspace     (papercut--workspace configuration)))
+         (workspace     (papercut/workspace configuration)))
     (unless (string= workspace (papercut-resource-workspace resource))
       (error 'resource-revision-stale
              :uri               (resource-uri resource)
              :expected-revision "workspace-context"
              :actual-revision   nil))
-    (let* ((papercuts (papercut--workspace-reports configuration active))
+    (let* ((papercuts (papercut/workspace-reports configuration active))
            (snapshot
-             (papercut-resource--collection-snapshot workspace papercuts)))
+             (papercut-resource/collection-snapshot workspace papercuts)))
       (make-instance 'papercut-observation
                      :uri        (resource-uri resource)
                      :revision   (resource-readable-snapshot-digest
                                   *papercut-resource-digest-key*
                                   snapshot)
-                     :content    (papercut-resource--render-collection
+                     :content    (papercut-resource/render-collection
                                   workspace papercuts)
                      :identifier "current"
                      :workspace  workspace
                      :kind       ':collection
                      :snapshot   snapshot))))
 
-(-> papercut-resource--item-observation-from-report
+(-> papercut-resource/item-observation-from-report
     (papercut-item-resource papercut)
     papercut-observation)
-(defun papercut-resource--item-observation-from-report (resource papercut)
+(defun papercut-resource/item-observation-from-report (resource papercut)
   "Return RESOURCE's complete exact observation from active PAPERCUT."
-  (let ((snapshot (papercut-resource--item-snapshot papercut)))
+  (let ((snapshot (papercut-resource/item-snapshot papercut)))
     (make-instance 'papercut-observation
                    :uri        (resource-uri resource)
                    :revision   (resource-readable-snapshot-digest
                                 *papercut-resource-digest-key*
                                 snapshot)
-                   :content    (papercut-resource--render-item papercut)
+                   :content    (papercut-resource/render-item papercut)
                    :identifier (papercut-identifier papercut)
                    :workspace  (papercut-workspace papercut)
                    :kind       ':item
                    :snapshot   snapshot)))
 
-(-> papercut-resource--item-observation-unlocked
+(-> papercut-resource/item-observation-unlocked
     (papercut-item-resource tool-context list)
     papercut-observation)
-(defun papercut-resource--item-observation-unlocked (resource context active)
+(defun papercut-resource/item-observation-unlocked (resource context active)
   "Observe one exact RESOURCE from private ACTIVE transaction state."
   (let* ((configuration (tool-context-configuration context))
-         (workspace     (papercut--workspace configuration)))
+         (workspace     (papercut/workspace configuration)))
     (unless (string= workspace (papercut-resource-workspace resource))
       (error 'resource-revision-stale
              :uri               (resource-uri resource)
@@ -320,34 +320,34 @@
              :actual-revision   nil))
     (let ((papercut
             (find (papercut-resource-identifier resource)
-                  (papercut--workspace-reports configuration active)
+                  (papercut/workspace-reports configuration active)
                   :test #'string=
                   :key  #'papercut-identifier)))
       (unless papercut
         (error 'papercut-resource-not-found
                :identifier (papercut-resource-identifier resource)))
-      (papercut-resource--item-observation-from-report resource papercut))))
+      (papercut-resource/item-observation-from-report resource papercut))))
 
-(-> papercut-resource--current-observation-unlocked
+(-> papercut-resource/current-observation-unlocked
     (papercut-resource tool-context list)
     papercut-observation)
-(defun papercut-resource--current-observation-unlocked (resource context active)
+(defun papercut-resource/current-observation-unlocked (resource context active)
   "Return RESOURCE's current observation from private ACTIVE transaction state."
   (etypecase resource
     (papercut-collection-resource
-     (papercut-resource--collection-observation-unlocked resource context active))
+     (papercut-resource/collection-observation-unlocked resource context active))
     (papercut-item-resource
-     (papercut-resource--item-observation-unlocked resource context active))))
+     (papercut-resource/item-observation-unlocked resource context active))))
 
 (defmethod resource-observe
     ((resource papercut-resource) (context tool-context))
   "Observe one papercut resource under the process-local and store locks."
   (with-lock-held (*papercut-lock*)
-    (papercut--transact
+    (papercut/transact
      (tool-context-configuration context)
      (lambda (active)
        (values nil
-               (papercut-resource--current-observation-unlocked resource context active)
+               (papercut-resource/current-observation-unlocked resource context active)
                nil)))))
 
 
@@ -356,22 +356,22 @@
 
 ;;;; -- Papercut Operations --
 
-(-> papercut-resource--required-text
+(-> papercut-resource/required-text
     (json-object string &key (:field string) (:limit integer))
     non-empty-string)
-(defun papercut-resource--required-text (arguments name &key field limit)
+(defun papercut-resource/required-text (arguments name &key field limit)
   "Return validated required text NAME from ARGUMENTS for papercut FIELD."
   (let ((value (tool-argument arguments name :required t)))
     (handler-case
-        (papercut--validate-text value field limit)
+        (papercut/validate-text value field limit)
       (papercut-error (condition)
         (error 'tool-error
                :message (autolith-error-message condition))))))
 
-(-> papercut-resource--required-verdict
+(-> papercut-resource/required-verdict
     (json-object)
     (member :improved :worse :unchanged :too-early))
-(defun papercut-resource--required-verdict (arguments)
+(defun papercut-resource/required-verdict (arguments)
   "Return the validated assessment verdict from ARGUMENTS."
   (let ((value (tool-argument arguments "verdict" :required t)))
     (cond
@@ -387,8 +387,8 @@
        (error 'tool-error
               :message "Papercut assessment verdict must be improved, worse, unchanged, or too-early.")))))
 
-(-> papercut-resource--normalize-operation (t) list)
-(defun papercut-resource--normalize-operation (operation)
+(-> papercut-resource/normalize-operation (t) list)
+(defun papercut-resource/normalize-operation (operation)
   "Return one validated normalized papercut resource OPERATION."
   (unless (hash-table-p operation)
     (error 'tool-error
@@ -406,8 +406,8 @@
         :required '("op" "verdict" "note"))
        (list :kind       ':assess
              :diagnostic (telemetry-diagnostic-text (tool-argument operation "diagnostic"))
-             :verdict    (papercut-resource--required-verdict operation)
-             :note       (papercut-resource--required-text
+             :verdict    (papercut-resource/required-verdict operation)
+             :note       (papercut-resource/required-text
                           operation
                           "note"
                           :field "assessment note"
@@ -420,7 +420,7 @@
         :required '("op" "resolution"))
        (list :kind       ':close
              :diagnostic (telemetry-diagnostic-text (tool-argument operation "diagnostic"))
-             :resolution (papercut-resource--required-text
+             :resolution (papercut-resource/required-text
                           operation
                           "resolution"
                           :field "closure resolution"
@@ -430,10 +430,10 @@
               :message
                "Papercut resource operation op must be papercut-assess or papercut-close.")))))
 
-(-> papercut-resource--closed-observation
+(-> papercut-resource/closed-observation
     (papercut-item-resource papercut non-empty-string)
     papercut-observation)
-(defun papercut-resource--closed-observation (resource papercut resolution)
+(defun papercut-resource/closed-observation (resource papercut resolution)
   "Return a revisioned terminal observation for closed PAPERCUT."
   (let* ((identifier (papercut-identifier papercut))
          (snapshot   (list :kind       ':closed
@@ -460,7 +460,7 @@
   (unless (and (listp operations) (= (length operations) 1))
     (error 'tool-error
            :message "papercut: resources require exactly one operation per resource.edit call."))
-  (let ((operation (papercut-resource--normalize-operation (first operations))))
+  (let ((operation (papercut-resource/normalize-operation (first operations))))
     (let ((conversation  (tool-context-conversation context))
           (configuration (tool-context-configuration context)))
       (with-lock-held (*papercut-lock*)
@@ -470,12 +470,12 @@
                                     conversation resource base-revision))
                  (base-observation (resource-item-observation-state-observation state))
                  (result
-                   (papercut--transact
+                   (papercut/transact
                     configuration
                     (lambda (active)
                       (let ((current
                               (handler-case
-                                  (papercut-resource--current-observation-unlocked
+                                  (papercut-resource/current-observation-unlocked
                                    resource context active)
                                 (papercut-resource-not-found ()
                                   (error 'resource-revision-stale
@@ -493,28 +493,28 @@
                                  :actual-revision   (resource-observation-revision current))))
                       (ecase (getf operation :kind)
                         (:assess
-                         (papercut--assess-unlocked
+                         (papercut/assess-unlocked
                           configuration (papercut-resource-identifier resource)
                           :active active :verdict (getf operation :verdict)
                                          :note       (getf operation :note)
                                          :diagnostic (getf operation :diagnostic)))
                         (:close
-                         (papercut--mark-closed-unlocked
+                         (papercut/mark-closed-unlocked
                           configuration (papercut-resource-identifier resource)
                           (getf operation :resolution) :active active
                           :diagnostic                          (getf operation :diagnostic))))))))
             (ecase (getf operation :kind)
               (:assess
-               (papercut--note-repair result (getf operation :verdict) (getf operation :diagnostic))
+               (papercut/note-repair result (getf operation :verdict) (getf operation :diagnostic))
                (values
-                (papercut-resource--item-observation-from-report resource result)
+                (papercut-resource/item-observation-from-report resource result)
                 (format nil "Assessed papercut ~A as ~(~A~)."
                         (papercut-resource-identifier resource) (getf operation :verdict))
                 nil))
               (:close
-               (papercut--note-repair result ':closed (getf operation :diagnostic))
+               (papercut/note-repair result ':closed (getf operation :diagnostic))
                (values
-                (papercut-resource--closed-observation
+                (papercut-resource/closed-observation
                  resource result (getf operation :resolution))
                 (format nil "Closed papercut ~A." (papercut-resource-identifier resource))
                 nil)))))))))

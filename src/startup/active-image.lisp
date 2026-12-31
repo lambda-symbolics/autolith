@@ -48,7 +48,7 @@
     list)
 (defun active-image-build-record-create (source-root &key (runtime-policy ':strict))
   "Return the source and build runtime identity for SOURCE-ROOT under RUNTIME-POLICY."
-  (active-image--call-translating-errors
+  (active-image/call-translating-errors
    (lambda ()
      (image-build-record (uiop:ensure-directory-pathname source-root)
                          :inputs         #'active-image-source-paths
@@ -71,7 +71,7 @@
 (-> active-image-installed-build-record (pathname) (option list))
 (defun active-image-installed-build-record (core-pathname)
   "Return the build record in CORE-PATHNAME's manifest, or NIL when it is unusable."
-  (image-installed-record core-pathname :read-function #'active-image--read-manifest))
+  (image-installed-record core-pathname :read-function #'active-image/read-manifest))
 
 (-> active-image-current-core (configuration) (option pathname))
 (defun active-image-current-core (configuration)
@@ -109,8 +109,8 @@ takes a fraction of a second, and otherwise loads the system from source."
                (namestring (merge-pathnames "bin/autolith-active" source-root))
                arguments))))
 
-(-> active-image--read-manifest (pathname) t)
-(defun active-image--read-manifest (pathname)
+(-> active-image/read-manifest (pathname) t)
+(defun active-image/read-manifest (pathname)
   "Return the single form of the active-image manifest at PATHNAME."
   (multiple-value-bind (form sole-form-p) (snapshot-read pathname)
     (unless sole-form-p
@@ -123,8 +123,8 @@ takes a fraction of a second, and otherwise loads the system from source."
 
 ;;;; -- Image Entry and Publication --
 
-(-> active-image--toplevel (list) null)
-(defun active-image--toplevel (arguments)
+(-> active-image/toplevel (list) null)
+(defun active-image/toplevel (arguments)
   "Run Autolith in a booted active image whose first of ARGUMENTS is its source root."
   (handler-case
       (let ((source-root (and arguments
@@ -149,8 +149,8 @@ takes a fraction of a second, and otherwise loads the system from source."
       (uiop:quit 1)))
   nil)
 
-(-> active-image--prepare-saver () null)
-(defun active-image--prepare-saver ()
+(-> active-image/prepare-saver () null)
+(defun active-image/prepare-saver ()
   "Clear the session and temporary-directory state of this process before it is saved.
 
 The active-image probe runs no UIOP restore hooks. With the temporary directory
@@ -169,15 +169,15 @@ cleared, UIOP reads TMPDIR again in the booted image."
                (uiop:ensure-directory-pathname (platform-truename *platform* source-root))
                :runtime-policy runtime-policy)
               :inputs         #'active-image-source-paths
-              :toplevel       #'active-image--toplevel
-              :prepare        #'active-image--prepare-saver
+              :toplevel       #'active-image/toplevel
+              :prepare        #'active-image/prepare-saver
               :probe-argument *active-image-probe-argument*)
   nil)
 
-(-> active-image--fresh-process-command
+(-> active-image/fresh-process-command
     (pathname pathname (member :strict :os-version-independent))
     list)
-(defun active-image--fresh-process-command (source-root temporary runtime-policy)
+(defun active-image/fresh-process-command (source-root temporary runtime-policy)
   "Return the argv for saving SOURCE-ROOT at TEMPORARY with RUNTIME-POLICY."
   (append (list (uiop:native-namestring sb-ext:*runtime-pathname*)
                 "--noinform"
@@ -188,20 +188,20 @@ cleared, UIOP reads TMPDIR again in the booted image."
               (list "--runtime-policy" "os-version-independent")
               nil)))
 
-(-> active-image--publish-core (pathname pathname) null)
-(defun active-image--publish-core (temporary core-pathname)
+(-> active-image/publish-core (pathname pathname) null)
+(defun active-image/publish-core (temporary core-pathname)
   "Replace CORE-PATHNAME with the probed TEMPORARY core and make it read-only."
   (platform-replace-file *platform* temporary core-pathname)
   (platform-make-read-only *platform* core-pathname)
   nil)
 
-(-> active-image--write-manifest (pathname list) pathname)
-(defun active-image--write-manifest (pathname form)
+(-> active-image/write-manifest (pathname list) pathname)
+(defun active-image/write-manifest (pathname form)
   "Atomically replace PATHNAME with the read-only active-image manifest FORM."
   (snapshot-write pathname form :mode #o444))
 
-(-> active-image--call-translating-errors (function) t)
-(defun active-image--call-translating-errors (function)
+(-> active-image/call-translating-errors (function) t)
+(defun active-image/call-translating-errors (function)
   "Call FUNCTION, reporting sbcl-generations image failures as ACTIVE-IMAGE-BUILD-ERROR."
   (handler-case
       (funcall function)
@@ -223,21 +223,21 @@ SAVER :AUTOMATIC saves by fork on supported hosts. SAVER :FRESH-PROCESS loads
 and saves the source in a new SBCL. RUNTIME-POLICY applies to both savers."
   (let ((source-root (uiop:ensure-directory-pathname
                       (platform-truename *platform* source-root))))
-    (active-image--call-translating-errors
+    (active-image/call-translating-errors
      (lambda ()
        (image-install source-root (pathname core-pathname)
                       :inputs           #'active-image-source-paths
-                      :toplevel         #'active-image--toplevel
-                      :prepare          #'active-image--prepare-saver
+                      :toplevel         #'active-image/toplevel
+                      :prepare          #'active-image/prepare-saver
                       :saver            (if (platform-forked-image-saver-p)
                                             saver
                                             ':fresh-process)
                       :runtime-policy   runtime-policy
                       :fresh-process-command
                       (lambda (temporary)
-                        (active-image--fresh-process-command source-root temporary runtime-policy))
+                        (active-image/fresh-process-command source-root temporary runtime-policy))
                       :probe-runner     (make-sbcl-core-probe-runner
                                          :command (sbcl-command))
                       :probe-argument   *active-image-probe-argument*
-                      :publish-function #'active-image--publish-core
-                      :write-function   #'active-image--write-manifest)))))
+                      :publish-function #'active-image/publish-core
+                      :write-function   #'active-image/write-manifest)))))

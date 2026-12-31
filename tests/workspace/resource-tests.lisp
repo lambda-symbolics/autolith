@@ -2,8 +2,8 @@
 
 ;;;; -- Workspace Resource Test Support --
 
-(-> workspace-resource-tests--line-anchor (string (integer 1)) string)
-(defun workspace-resource-tests--line-anchor (content line)
+(-> workspace-resource-tests/line-anchor (string (integer 1)) string)
+(defun workspace-resource-tests/line-anchor (content line)
   "Return LINE's rendered hash anchor from resource result CONTENT."
   (let* ((prefix (format nil "~6D:" line))
          (start  (search prefix content)))
@@ -12,8 +12,8 @@
     (subseq content (+ start (length prefix))
             (+ start (length prefix) 4))))
 
-(-> workspace-resource-tests--operation (string &rest t) json-object)
-(defun workspace-resource-tests--operation (name &rest fields)
+(-> workspace-resource-tests/operation (string &rest t) json-object)
+(defun workspace-resource-tests/operation (name &rest fields)
   "Return one JSON resource edit operation named NAME with FIELDS."
   (apply #'json-object "op" name fields))
 
@@ -61,7 +61,7 @@
   "Resolve IDENTIFIER as a coordinated workspace resource under CONTEXT."
   (let ((path (workspace-tool-resolve-path context (url-decode identifier))))
     (make-instance 'workspace-resource-tests-coordinated-resource
-                   :uri      (workspace-file--canonical-uri context path)
+                   :uri      (workspace-file/canonical-uri context path)
                    :pathname path
                    :coordination
                    (workspace-resource-tests-coordinated-resolver-coordination
@@ -107,12 +107,12 @@
                             (search "read as workspace:notes.txt" (tool-result-content read)))
                        "a relative path without a scheme reads the workspace file")
           (let* ((first    (call "edit" "uri" "workspace:notes.txt" "base-revision" revision
-                                 "operations" (vector (workspace-resource-tests--operation
+                                 "operations" (vector (workspace-resource-tests/operation
                                                        "replace-lines" "start-line" 2 "end-line" 2
                                                        "content" (format nil "LINE 2~%LINE 2B")))))
                  (revision (test-resource-field (tool-result-content first) "Revision: "))
                  (second   (call "edit" "uri" "workspace:notes.txt" "base-revision" revision
-                                 "operations" (vector (workspace-resource-tests--operation
+                                 "operations" (vector (workspace-resource-tests/operation
                                                        "replace-lines" "start-line" 190 "end-line" 190
                                                        "content" "LINE 189")))))
             (test-assert (tool-result-success-p first) "the first edit applies")
@@ -136,7 +136,7 @@
                                                        :worker        nil
                                                        :conversation  (conversation-create configuration)))
            (create-flag   (json-boolean t))
-           (replacement   (vector (workspace-resource-tests--operation "replace-empty" "content" "created"))))
+           (replacement   (vector (workspace-resource-tests/operation "replace-empty" "content" "created"))))
       (labels ((call (name &rest arguments)
                  "Call resource.NAME with ARGUMENTS in the test conversation."
                  (test-resource-call registry context :namespace "resource" :name name
@@ -154,7 +154,7 @@
             (let* ((content (tool-result-content created))
                    (edited  (call "edit" "uri" (test-resource-field content "URI: ")
                                   "base-revision" (test-resource-field content "Revision: ")
-                                  "operations" (vector (workspace-resource-tests--operation
+                                  "operations" (vector (workspace-resource-tests/operation
                                                         "replace-lines" "start-line" 1 "end-line" 1
                                                         "content" "edited")))))
               (test-assert (and (tool-result-success-p edited)
@@ -222,9 +222,9 @@
                               (list "a missing operation" create-flag #())
                               (list "two operations" create-flag (concatenate 'vector replacement replacement))
                               (list "a line edit" create-flag
-                                    (vector (workspace-resource-tests--operation "delete-lines" "start-line" 1 "end-line" 1)))
+                                    (vector (workspace-resource-tests/operation "delete-lines" "start-line" 1 "end-line" 1)))
                               (list "empty content" create-flag
-                                    (vector (workspace-resource-tests--operation "replace-empty" "content" "")))
+                                    (vector (workspace-resource-tests/operation "replace-empty" "content" "")))
                               (list "a base revision" create-flag replacement "base-revision" "unobserved")))
             (destructuring-bind (description flag operations &rest arguments) case
               (test-assert (and (not (tool-result-success-p
@@ -248,7 +248,7 @@
                        "refuse a directory-form target without creating an entry"))
         (let* ((uri       "agenda:current")
                (before    (call "read" "uri" uri))
-               (operation (workspace-resource-tests--operation "agenda-add" "text" "Unexpected create-new agenda item"))
+               (operation (workspace-resource-tests/operation "agenda-add" "text" "Unexpected create-new agenda item"))
                (result    (call "edit" "uri" uri "create-new" create-flag
                                 "base-revision" (test-resource-field (tool-result-content before) "Revision: ")
                                 "operations" (vector operation)))
@@ -405,7 +405,7 @@
                           (edit-resource
                            first-context canonical-uri revision
                            (list
-                            (workspace-resource-tests--operation
+                            (workspace-resource-tests/operation
                              "replace-lines"
                              "start-line" 1
                              "end-line" 1
@@ -420,7 +420,7 @@
                 (test-assert
                  (handler-case
                      (progn
-                       (file--read-bounded-utf-8
+                       (file/read-bounded-utf-8
                         path
                         :maximum-bytes 64
                         :tool-name     "test.read"
@@ -452,7 +452,7 @@
                                      :start-line 3 :line-count 1)
                     (declare (ignore second-uri))
                     (let ((state
-                            (workspace-file--find-observation-state
+                            (workspace-file/find-observation-state
                              first-conversation uri alias)))
                       (test-assert
                        (and (tool-result-success-p first-result)
@@ -479,7 +479,7 @@
                  (test-assert
                   (handler-case
                       (progn
-                        (workspace-file--find-observation-state
+                        (workspace-file/find-observation-state
                          heterogeneous-conversation uri "Rforeign")
                         nil)
                     (resource-revision-stale ()
@@ -527,7 +527,7 @@
                                                         outside-directory))
                     (outside-uri
                       (format nil "workspace:~A"
-                              (workspace-file--encode-identifier
+                              (workspace-file/encode-identifier
                                (namestring outside-path)))))
                (test-write-text outside-path "secret")
                (let ((resource
@@ -602,7 +602,7 @@
                                   (edit-resource
                                    first-context canonical-uri revision
                                    (list
-                                    (workspace-resource-tests--operation
+                                    (workspace-resource-tests/operation
                                      "replace-empty" "content" "created")))))
                             (test-assert
                              (and (not (tool-result-success-p denied))
@@ -614,12 +614,12 @@
                                   (edit-resource
                                    full-access-context canonical-uri revision
                                    (list
-                                    (workspace-resource-tests--operation
+                                    (workspace-resource-tests/operation
                                      "replace-empty" "content" "created")))))
                             (test-assert
                              (and (tool-result-success-p edited)
                                   (string=
-                                   (workspace-file--read-content
+                                   (workspace-file/read-content
                                     (merge-pathnames "new.txt" outside-directory))
                                    "created"))
                              "resource.edit accepts full-access approval for out-of-root creation"))))
@@ -722,7 +722,7 @@
                    (test-assert
                     (not (tool-result-success-p
                           (edit-resource first-context uri revision
-                                         (list (workspace-resource-tests--operation
+                                         (list (workspace-resource-tests/operation
                                                 "delete-lines" "start-line" line "end-line" line)))))
                     "neither skipped lines nor matches beyond the page are editable"))
                  (let ((page (call first-context "resource" "read" "uri" uri
@@ -733,7 +733,7 @@
                   (tool-result-success-p
                    (edit-resource first-context uri revision
                                   (loop for line in '(1 6 8)
-                                        collect (workspace-resource-tests--operation
+                                        collect (workspace-resource-tests/operation
                                                  "delete-lines" "start-line" line "end-line" line))))
                   "one revision covers all returned ranges across reads"))
                (dolist (invalid '(#() #(0) #(#(3 1)) #("")))
@@ -762,7 +762,7 @@
                         (edit-resource
                          first-context uri revision
                          (list
-                          (workspace-resource-tests--operation
+                          (workspace-resource-tests/operation
                            "replace-lines"
                            "start-line" 1
                            "end-line" 1
@@ -772,7 +772,7 @@
                          (edit-resource
                           second-context uri revision
                           (list
-                           (workspace-resource-tests--operation
+                           (workspace-resource-tests/operation
                             "replace-lines"
                             "start-line" 2
                             "end-line" 2
@@ -795,7 +795,7 @@
                           (edit-resource
                            reloaded-context uri revision
                            (list
-                            (workspace-resource-tests--operation
+                            (workspace-resource-tests/operation
                              "replace-lines"
                              "start-line" 2
                              "end-line" 2
@@ -812,14 +812,14 @@
                    (read-resource first-context "workspace:anchors-exact.txt")
                  (let* ((content (tool-result-content read-result))
                         (start-anchor
-                          (workspace-resource-tests--line-anchor content 2))
+                          (workspace-resource-tests/line-anchor content 2))
                         (end-anchor
-                          (workspace-resource-tests--line-anchor content 3))
+                          (workspace-resource-tests/line-anchor content 3))
                         (result
                           (edit-resource
                            first-context uri revision
                            (list
-                            (workspace-resource-tests--operation
+                            (workspace-resource-tests/operation
                              "replace-lines"
                              "start-line" 2
                              "start-anchor" start-anchor
@@ -828,7 +828,7 @@
                              "content" "middle")))))
                    (test-assert
                     (and (tool-result-success-p result)
-                         (string= (workspace-file--read-content path)
+                         (string= (workspace-file/read-content path)
                                   (format nil "alpha~%middle~%delta~%")))
                     "resource.edit accepts exact range-boundary anchors"))))
              (let ((path (merge-pathnames "anchor-refusal.txt" workspace)))
@@ -837,13 +837,13 @@
                (multiple-value-bind (read-result uri revision)
                    (read-resource first-context "workspace:anchor-refusal.txt")
                  (let* ((anchor
-                          (workspace-resource-tests--line-anchor
+                          (workspace-resource-tests/line-anchor
                            (tool-result-content read-result) 2))
                         (result
                           (edit-resource
                            first-context uri revision
                            (list
-                            (workspace-resource-tests--operation
+                            (workspace-resource-tests/operation
                              "insert-before"
                              "line" 3
                              "anchor" anchor
@@ -851,7 +851,7 @@
                    (test-assert
                     (and (not (tool-result-success-p result))
                          (search "ambiguous" (tool-result-content result) :test #'char-equal)
-                         (string= (workspace-file--read-content path)
+                         (string= (workspace-file/read-content path)
                                   (format nil "one~%duplicate~%three~%duplicate~%five~%")))
                     "resource.edit refuses an ambiguous nearby anchor"))))
              (let ((path (merge-pathnames "anchors-compatible.txt" workspace)))
@@ -864,14 +864,14 @@
                          (edit-resource
                           first-context uri revision
                           (list
-                           (workspace-resource-tests--operation
+                           (workspace-resource-tests/operation
                             "replace-lines"
                             "start-line" 2
                             "end-line" 2
                             "content" "TWO")))))
                    (test-assert
                     (and (tool-result-success-p result)
-                         (string= (workspace-file--read-content path)
+                         (string= (workspace-file/read-content path)
                                   (format nil "one~%TWO~%three~%")))
                     "resource.edit remains compatible when anchors are omitted"))))
              (let ((path (merge-pathnames "anchors-stale.txt" workspace)))
@@ -880,7 +880,7 @@
                (multiple-value-bind (read-result uri revision)
                    (read-resource first-context "workspace:anchors-stale.txt")
                  (let ((anchor
-                         (workspace-resource-tests--line-anchor
+                         (workspace-resource-tests/line-anchor
                           (tool-result-content read-result) 2)))
                    (test-write-text
                     path (format nil "external~%two~%three~%"))
@@ -888,7 +888,7 @@
                            (edit-resource
                             first-context uri revision
                             (list
-                             (workspace-resource-tests--operation
+                             (workspace-resource-tests/operation
                               "replace-lines"
                               "start-line" 2
                               "start-anchor" anchor
@@ -898,7 +898,7 @@
                      (test-assert
                       (and (not (tool-result-success-p result))
                            (search "stale" (tool-result-content result))
-                           (string= (workspace-file--read-content path)
+                           (string= (workspace-file/read-content path)
                                     (format nil "external~%two~%three~%")))
                       "resource.edit rejects stale revisions before anchored correction")))))
              (let ((path (merge-pathnames "empty.txt" workspace)))
@@ -914,13 +914,13 @@
                          (edit-resource
                           first-context uri revision
                           (list
-                           (workspace-resource-tests--operation
+                           (workspace-resource-tests/operation
                             "replace-empty" "content"
                             (format nil "first~%second~%"))))))
                    (test-assert (tool-result-success-p result)
                                 "resource.edit can populate an observed empty file")
                    (test-assert
-                    (string= (workspace-file--read-content path)
+                    (string= (workspace-file/read-content path)
                              (format nil "first~%second~%"))
                     "replace-empty preserves supplied content and final newline"))))
              (let ((path (merge-pathnames "multi.txt" workspace)))
@@ -933,20 +933,20 @@
                          (edit-resource
                           first-context uri revision
                           (list
-                           (workspace-resource-tests--operation
+                           (workspace-resource-tests/operation
                             "replace-lines"
                             "start-line" 2
                             "end-line" 3
                             "content" (format nil "TWO~%THREE"))
 
-                           (workspace-resource-tests--operation
+                           (workspace-resource-tests/operation
                             "insert-after"
                             "line" 5
                             "content" (format nil "five-and-a-half"))))))
                    (test-assert (tool-result-success-p result)
                                 "resource.edit applies non-overlapping multi-operations")
                    (test-assert
-                    (string= (workspace-file--read-content path)
+                    (string= (workspace-file/read-content path)
                              (format nil
                                      "one~%TWO~%THREE~%four~%five~%five-and-a-half~%six~%"))
                     "resource.edit interprets every operation against original line numbers")
@@ -964,7 +964,7 @@
                        (edit-resource
                         first-context uri new-revision
                         (list
-                         (workspace-resource-tests--operation
+                         (workspace-resource-tests/operation
                           "replace-lines"
                           "start-line" 4
                           "end-line" 4
@@ -980,15 +980,15 @@
                          (edit-resource
                           first-context uri revision
                           (list
-                           (workspace-resource-tests--operation
+                           (workspace-resource-tests/operation
                             "delete-lines" "start-line" 2 "end-line" 3)
-                           (workspace-resource-tests--operation
+                           (workspace-resource-tests/operation
                             "insert-before" "line" 3 "content" "x")))))
                     (test-assert
                      (not (tool-result-success-p result))
                      "resource.edit rejects overlapping or ambiguous original-line operations")
                    (test-assert
-                    (string= (workspace-file--read-content path)
+                    (string= (workspace-file/read-content path)
                              (format nil "a~%b~%c~%d~%"))
                     "overlap rejection leaves the file unchanged"))))
              (let ((path      (merge-pathnames "stage-collision.txt" workspace))
@@ -999,7 +999,7 @@
                    (read-resource first-context "workspace:stage-collision.txt")
                  (declare (ignore read-result))
                  (test-call-with-function-replacements
-                  (list (list 'workspace-file--temporary-path
+                  (list (list 'workspace-file/temporary-path
                               (lambda (target)
                                 (declare (ignore target))
                                 temporary)))
@@ -1007,13 +1007,13 @@
                     (let ((result
                             (edit-resource
                              first-context uri revision
-                             (list (workspace-resource-tests--operation
+                             (list (workspace-resource-tests/operation
                                     "replace-lines" "start-line" 1 "end-line" 1
                                     "content" "new")))))
                       (test-assert
                        (and (not (tool-result-success-p result))
-                            (string= "base" (workspace-file--read-content path))
-                            (string= "occupied" (workspace-file--read-content temporary)))
+                            (string= "base" (workspace-file/read-content path))
+                            (string= "occupied" (workspace-file/read-content temporary)))
                        "staging collisions preserve both the target and the existing temporary file"))))))
              (let ((path (merge-pathnames "stale.txt" workspace)))
                (test-write-text path (format nil "old~%value~%"))
@@ -1026,7 +1026,7 @@
                          (edit-resource
                           first-context uri revision
                           (list
-                           (workspace-resource-tests--operation
+                           (workspace-resource-tests/operation
                             "replace-lines"
                             "start-line" 1
                             "end-line" 1
@@ -1036,14 +1036,14 @@
                          (search "Reread" (tool-result-content result)))
                     "resource.edit rejects stale current content with actionable reread guidance")
                    (test-assert
-                    (string= (workspace-file--read-content path)
+                    (string= (workspace-file/read-content path)
                              (format nil "external~%value~%"))
                     "stale revision rejection preserves externally changed content")))
                (let ((expired
                        (edit-resource
                         first-context "workspace:stale.txt" "Rexpired"
                         (list
-                         (workspace-resource-tests--operation
+                         (workspace-resource-tests/operation
                           "replace-lines"
                           "start-line" 1
                           "end-line" 1
@@ -1056,14 +1056,14 @@
                     (path           (merge-pathnames "crlf.txt" workspace))
                     (original       (format nil "one~Atwo~A" crlf crlf))
                     (updated        (format nil "one~ATWO~A" crlf crlf))
-                    (split          (symbol-function 'text--split-lines))
+                    (split          (symbol-function 'text/split-lines))
                     (lines          (symbol-function 'text-resource-observation-lines))
                     (read-splits    0)
                     (response-reads 0))
                (test-write-text path original)
                (test-fixture-set-file-mode *platform* path #o640)
                (test-call-with-function-replacements
-                (list (list 'text--split-lines
+                (list (list 'text/split-lines
                             (lambda (content)
                               (when (string= content original)
                                 (incf read-splits))
@@ -1083,13 +1083,13 @@
                       (edit-resource
                        first-context uri revision
                        (list
-                        (workspace-resource-tests--operation
+                        (workspace-resource-tests/operation
                          "replace-lines" "start-line" 2 "end-line" 2 "content" "TWO"))))
                      "resource.edit rewrites CRLF files")
                     (test-assert (= response-reads 1)
                                  "The edit response obtains the successor lines once to count and render them.")
                     (test-assert
-                     (string= (workspace-file--read-content path) updated)
+                     (string= (workspace-file/read-content path) updated)
                      "resource.edit preserves CRLF and the final newline")
                     (test-assert (= (test-fixture-file-mode *platform* path) #o640)
                                  "resource.edit preserves file permissions where practical"))))
@@ -1105,7 +1105,7 @@
                           (edit-resource
                            first-context uri revision
                            (list
-                            (workspace-resource-tests--operation
+                            (workspace-resource-tests/operation
                              "replace-lines" "start-line" 2 "end-line" 2
                              "content" "TWO")))))
                     (test-assert
@@ -1114,7 +1114,7 @@
                                   (tool-result-content result)))
                      "resource.edit refuses to normalize untouched mixed line endings")
                     (test-assert
-                     (string= (workspace-file--read-content path) original)
+                     (string= (workspace-file/read-content path) original)
                      "mixed-line-ending refusal preserves exact content"))))
               (let ((path (merge-pathnames "no-final-newline.txt" workspace)))
                 (test-write-text path (format nil "one~%two"))
@@ -1126,11 +1126,11 @@
                     (edit-resource
                      first-context uri revision
                      (list
-                      (workspace-resource-tests--operation
+                      (workspace-resource-tests/operation
                        "insert-after" "line" 1 "content" "middle"))))
                    "resource.edit rewrites files without final newlines")
                   (test-assert
-                   (string= (workspace-file--read-content path)
+                   (string= (workspace-file/read-content path)
                             (format nil "one~%middle~%two"))
                    "resource.edit preserves absence of a final newline")))
               (let ((path (merge-pathnames "oversized-edit.txt" workspace)))
@@ -1148,7 +1148,7 @@
                             (edit-resource
                              first-context uri revision
                              (list
-                              (workspace-resource-tests--operation
+                              (workspace-resource-tests/operation
                                "replace-lines"
                                "start-line" 1
                                "end-line" 1
@@ -1161,7 +1161,7 @@
                        "resource.edit preflights the complete UTF-8 replacement size")
                       (test-assert
                        (and (not publish-called-p)
-                            (string= (workspace-file--read-content path)
+                            (string= (workspace-file/read-content path)
                                      (format nil "a~%"))
                             (null
                              (directory
@@ -1182,14 +1182,14 @@
                            (edit-resource
                             first-context uri revision
                             (list
-                             (workspace-resource-tests--operation
+                             (workspace-resource-tests/operation
                               "replace-lines"
                               "start-line" 1
                               "end-line" 1
                               "content" "after")))))
                      "resource.edit reports a failed atomic publish"))
                   (test-assert
-                   (string= (workspace-file--read-content path)
+                   (string= (workspace-file/read-content path)
                             (format nil "before~%"))
                    "failed atomic publication leaves original content intact")
                   (test-assert
@@ -1209,7 +1209,7 @@
                             (edit-resource
                              first-context uri revision
                              (list
-                              (workspace-resource-tests--operation
+                              (workspace-resource-tests/operation
                                "replace-lines"
                                "start-line" 1
                                "end-line" 1
@@ -1220,7 +1220,7 @@
                                     (tool-result-content result)))
                        "resource.edit rejects a publish that leaves stale content")))
                   (test-assert
-                   (string= (workspace-file--read-content path)
+                   (string= (workspace-file/read-content path)
                             (format nil "before~%"))
                    "publication mismatch preserves the original content")
                   (test-assert
@@ -1236,7 +1236,7 @@
                           (edit-resource
                            first-context uri revision
                            (list
-                            (workspace-resource-tests--operation
+                            (workspace-resource-tests/operation
                              "replace-lines"
                              "start-line" 1
                              "end-line" 1
@@ -1245,7 +1245,7 @@
                      (tool-result-success-p result)
                      "resource.edit publishes an extensionless target"))
                   (test-assert
-                   (string= (workspace-file--read-content path)
+                   (string= (workspace-file/read-content path)
                             (format nil "after~%"))
                    "extensionless publication replaces the exact target")
                   (test-assert
@@ -1289,7 +1289,7 @@
                                           (edit-resource
                                            first-context first-uri first-revision
                                            (list
-                                            (workspace-resource-tests--operation
+                                            (workspace-resource-tests/operation
                                              "replace-lines"
                                              "start-line" 1
                                              "end-line" 1
@@ -1306,7 +1306,7 @@
                                           (edit-resource
                                            second-context second-uri second-revision
                                            (list
-                                            (workspace-resource-tests--operation
+                                            (workspace-resource-tests/operation
                                              "replace-lines"
                                              "start-line" 1
                                              "end-line" 1
@@ -1323,7 +1323,7 @@
                                  (search "stale"
                                          (tool-result-content second-result)
                                          :test #'char-equal)
-                                 (string= (workspace-file--read-content path)
+                                 (string= (workspace-file/read-content path)
                                           (format nil "resource~%")))
                             "serialized resource edits reject a stale concurrent replacement"))
                       (setf *workspace-file-resource-publish-function* original-publish)
@@ -1399,7 +1399,7 @@
                                           (edit-resource
                                            second-context edit-uri edit-revision
                                            (list
-                                            (workspace-resource-tests--operation
+                                            (workspace-resource-tests/operation
                                              "replace-lines"
                                              "start-line" 1
                                              "end-line" 1
@@ -1429,11 +1429,11 @@
                                  (with-recursive-lock-held
                                      ((conversation-resource-observation-lock
                                        first-conversation))
-                                   (workspace-file--find-observation-state
+                                   (workspace-file/find-observation-state
                                     first-conversation
                                     "workspace:serialized-read.txt"
                                     revision))
-                                 (string= (workspace-file--read-content path)
+                                 (string= (workspace-file/read-content path)
                                           (format nil "edited~%")))
                             "resource.read installs its exact observation before resource.edit proceeds")))
                     (resource-registry-register resource-registry previous-resolver)
@@ -1506,7 +1506,7 @@
                           (edit-resource
                            first-context uri revision
                            (list
-                            (workspace-resource-tests--operation
+                            (workspace-resource-tests/operation
                              "replace-empty" "content" "no")))))
                     (test-assert
                      (and (not (tool-result-success-p edit-result))
@@ -1581,12 +1581,12 @@
                           (edit-resource
                            first-context uri revision
                            (list
-                            (workspace-resource-tests--operation
+                            (workspace-resource-tests/operation
                              "replace-empty" "content" (format nil "created~%"))))))
                     (test-assert
                      (and (tool-result-success-p edit-result)
                           (search "Kind: file" (tool-result-content edit-result))
-                          (string= (workspace-file--read-content path)
+                          (string= (workspace-file/read-content path)
                                    (format nil "created~%")))
                      "replace-empty creates an observed missing file and its parents"))))
               (dolist (race
@@ -1621,7 +1621,7 @@
                                      (edit-resource
                                       first-context canonical revision
                                       (list
-                                       (workspace-resource-tests--operation
+                                       (workspace-resource-tests/operation
                                         "replace-empty" "content" "agent")))))
                                (test-assert
                                 (not (tool-result-success-p result))
@@ -1643,17 +1643,17 @@
                             (edit-resource
                              first-context uri revision
                              (list
-                              (workspace-resource-tests--operation
+                              (workspace-resource-tests/operation
                                "replace-empty" "content" "agent")))))
                       (test-assert
                        (and (not (tool-result-success-p result))
-                            (string= (workspace-file--read-content path) "racer"))
+                            (string= (workspace-file/read-content path) "racer"))
                        "missing resource publication never overwrites a post-check race")))))
               (test-assert
                (= (length
                    (remove-duplicates
                     (mapcar (lambda (kind)
-                              (workspace-file--snapshot-revision kind ""))
+                              (workspace-file/snapshot-revision kind ""))
                             '(:file :directory :missing))
                     :test #'string=))
                   3)

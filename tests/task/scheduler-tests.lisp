@@ -2,8 +2,8 @@
 
 ;;;; -- Scheduler Boundary Tests --
 
-(-> task-tests--release-blocking-tool (task-test-blocking-tool) null)
-(defun task-tests--release-blocking-tool (tool)
+(-> task-tests/release-blocking-tool (task-test-blocking-tool) null)
+(defun task-tests/release-blocking-tool (tool)
   "Permit TOOL to return normally when a cancellation test is unwinding."
   (with-lock-held ((task-test-blocking-tool-lock tool))
     (setf (task-test-blocking-tool-released-p tool) t)
@@ -17,7 +17,7 @@
   (with-test-configuration (configuration)
     (let* ((registry     (task-augment-tool-registry (make-default-tool-registry)))
            (orchestrator (tool-registry-runtime-binding registry 'task-orchestrator))
-           (viewer       (task-tests--primary-agent configuration "snapshot-bound" registry))
+           (viewer       (task-tests/primary-agent configuration "snapshot-bound" registry))
            (context      (make-instance 'tool-context
                                         :configuration configuration
                                         :worker        nil
@@ -52,7 +52,7 @@
                           (getf (getf result :details) :in-artifact))
                      "the oversized result has a preview and the details are omitted from the response")
         (test-assert (and path
-                          (equal (getf (getf (task-continuity--read (pathname path)) :result) :content)
+                          (equal (getf (getf (task-continuity/read (pathname path)) :result) :content)
                                  text))
                      "the path leads to the full saved output"))))
   nil)
@@ -65,13 +65,13 @@
          (registry             (task-augment-tool-registry (make-default-tool-registry)))
          (get-tool             (tool-registry-find registry "job" "get"))
          (primary-a
-          (task-tests--primary-agent configuration "durable-lookup-primary-a" registry))
+          (task-tests/primary-agent configuration "durable-lookup-primary-a" registry))
          (primary-b
-          (task-tests--primary-agent configuration "durable-lookup-primary-b" registry))
+          (task-tests/primary-agent configuration "durable-lookup-primary-b" registry))
          (execution-identifier (make-identifier))
          (artifact-path
           (merge-pathnames (format nil "~A/result.sexp" execution-identifier)
-                           (task--artifact-group-root configuration
+                           (task/artifact-group-root configuration
                                                       (conversation-identifier
                                                        (agent-conversation primary-a)))))
          (durable-result
@@ -88,7 +88,7 @@
                              (json-object "id" identifier))))
       (unwind-protect
           (progn
-           (task-continuity--write
+           (task-continuity/write
             (merge-pathnames "continuity.sexp" (uiop:pathname-directory-pathname artifact-path))
             (list :version 1 :kind ':task :job-id "resumed-child-1"
                   :execution-id                  execution-identifier
@@ -124,7 +124,7 @@
               (task-error (condition)
                 (search "No visible job" (princ-to-string condition))))
             "durable lookup does not expose another conversation's artifact")
-           (task-continuity--write
+           (task-continuity/write
             (merge-pathnames "continuity.sexp" (uiop:pathname-directory-pathname artifact-path))
             (list :version 1 :kind ':task :job-id "resumed-child-1"
                   :execution-id                  execution-identifier
@@ -148,8 +148,8 @@
          (root            (test-configuration-root configuration))
          (registry        (task-augment-tool-registry (make-default-tool-registry)))
          (orchestrator    (tool-registry-runtime-binding registry 'task-orchestrator))
-         (primary-a       (task-tests--primary-agent configuration "execution-primary-a" registry))
-         (primary-b       (task-tests--primary-agent configuration "execution-primary-b" registry))
+         (primary-a       (task-tests/primary-agent configuration "execution-primary-a" registry))
+         (primary-b       (task-tests/primary-agent configuration "execution-primary-b" registry))
          (context         (make-instance 'tool-context :configuration configuration :worker nil
                                          :conversation (agent-conversation primary-a)
                                          :registry registry :agent primary-a
@@ -170,7 +170,7 @@
                                                       (tool-execute barrier context (json-object)))
                   :detached-p t :parent-call-id "execution-job-test"))
            (test-assert
-            (task-tests--wait-until
+            (task-tests/wait-until
              (lambda ()
                (with-lock-held ((task-test-blocking-tool-lock barrier))
                  (task-test-blocking-tool-started-p barrier))) 2)
@@ -201,7 +201,7 @@
                      (eq (getf (getf snapshot :result) :status) ':aborted)
                      (null (tool-execution-job-operation-function execution-job)))
                 "the execution runs once, aborts, and releases its closure"))))
-      (task-tests--release-blocking-tool barrier)
+      (task-tests/release-blocking-tool barrier)
       (when (and execution-job (not (job-terminal-p execution-job)))
         (session-job-cancel execution-job :test-cleanup)
         (session-job-await execution-job 2))
@@ -219,7 +219,7 @@
          (shell-tool          (tool-registry-find registry "shell" "run"))
          (orchestrator        (tool-registry-runtime-binding registry 'task-orchestrator))
          (primary
-           (task-tests--primary-agent
+           (task-tests/primary-agent
             configuration "shell-execution-primary" registry))
          (authorization-count 0)
          (context
@@ -401,7 +401,7 @@
                      (= (execution-count) (1+ before)))
                 "a slow default shell call hands off its existing execution job")
                (let* ((activity (session-job-live-activity job))
-                      (public   (application-client--activity-row activity ':job))
+                      (public   (application-client/activity-row activity ':job))
                       (summary  (tool-execution-job-summary job)))
                  (test-assert
                   (and (null (tool-execution-job-description job))
@@ -436,10 +436,10 @@
                 (and (typep result 'task-tool-result)
                      (eq (getf (rest details) :handoff-reason) :requested)
                      job
-                     (task-tests--wait-until
+                     (task-tests/wait-until
                       (lambda () (probe-file started-path)) 2))
                 "explicit async returns an inspectable shell job while it runs")
-              (let ((public (application-client--activity-row (session-job-live-activity job) ':job)))
+              (let ((public (application-client/activity-row (session-job-live-activity job) ':job)))
                 (test-assert (equal (getf public :description) "Write the completion marker")
                              "Clients see the explicit shell description."))
               (let* ((get-result (tool-execute (tool-registry-find registry "job" "get")
@@ -504,7 +504,7 @@
            (task-augment-tool-registry (make-default-tool-registry)))
          (orchestrator  (tool-registry-runtime-binding registry 'task-orchestrator))
          (primary
-           (task-tests--primary-agent
+           (task-tests/primary-agent
             configuration "execution-overflow-primary" registry)))
     (unwind-protect
          (let* ((*tool-result-overflow-function*
@@ -541,7 +541,7 @@
            (task-augment-tool-registry (make-default-tool-registry)))
          (orchestrator                              (tool-registry-runtime-binding registry 'task-orchestrator))
          (primary
-           (task-tests--primary-agent
+           (task-tests/primary-agent
             configuration "execution-retention-primary" registry))
          (identifiers                               nil)
          (closed-p                                  nil))
@@ -574,7 +574,7 @@
                    (equal (mapcar #'session-job-identifier retained)
                           (rest identifiers))
                    (null
-                    (task-orchestrator--find-job
+                    (task-orchestrator/find-job
                      orchestrator (first identifiers)))
                    (zerop (task-orchestrator-session-live-count orchestrator)))
               "the execution pool retains exactly its newest terminal records"))

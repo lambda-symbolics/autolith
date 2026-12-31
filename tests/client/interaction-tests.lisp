@@ -2,16 +2,16 @@
 
 ;;;; -- Semantic Interaction Tests --
 
-(-> interaction-tests--route (string &key (:approves-p boolean)) world-mux-route)
-(defun interaction-tests--route (principal &key (approves-p t))
+(-> interaction-tests/route (string &key (:approves-p boolean)) world-mux-route)
+(defun interaction-tests/route (principal &key (approves-p t))
   "Return a test subscription of PRINCIPAL with the given approval role."
   (make-world-mux-route :principal  principal
                         :connection (make-world-mux-connection :capabilities '(:approvals :debugger))
                         :topics     '(:interaction-opened :interaction-updated :interaction-settled)
                         :fields     (list :approves-p approves-p)))
 
-(-> interaction-tests--answer (application list keyword &key (:value t) (:principal string) (:route t)) keyword)
-(defun interaction-tests--answer
+(-> interaction-tests/answer (application list keyword &key (:value t) (:principal string) (:route t)) keyword)
+(defun interaction-tests/answer
     (application descriptor action &key (value ':null) (principal "owner") (route *application-client-route*))
   "Return the status or error code for an answer to DESCRIPTOR."
   (handler-case
@@ -25,14 +25,14 @@
     (application-interaction-error (condition)
       (application-interaction-error-code condition))))
 
-(-> interaction-tests--run (function) null)
-(defun interaction-tests--run (function)
+(-> interaction-tests/run (function) null)
+(defun interaction-tests/run (function)
   "Call FUNCTION with an application, a topic waiter, and a route setter."
   (with-test-configuration (configuration)
     (let* ((application                (make-instance 'application :configuration configuration))
            (hub                        (application-client-hub application))
-           (owner                      (interaction-tests--route "owner"))
-           (approver                   (interaction-tests--route "approver"))
+           (owner                      (interaction-tests/route "owner"))
+           (approver                   (interaction-tests/route "approver"))
            (*application-client-route* owner)
            (available                  (sb-thread:make-semaphore))
            (events                     (make-deque)))
@@ -65,18 +65,18 @@
            (funcall function application #'event #'admit))))))
   nil)
 
-(-> interaction-tests--call-with-debugger (application function) t)
-(defun interaction-tests--call-with-debugger (application function)
+(-> interaction-tests/call-with-debugger (application function) t)
+(defun interaction-tests/call-with-debugger (application function)
   "Call FUNCTION under the debugger of APPLICATION. The restart dialog selects the restart."
   (application-lisp-call-with-debugger
    function
    :application      application
    :return-values-p  t
    :restart-selector (lambda (condition restarts)
-                       (application-lisp--select-restart application condition restarts))))
+                       (application-lisp/select-restart application condition restarts))))
 
-(-> interaction-tests--produce (application function function) list)
-(defun interaction-tests--produce (application producer client)
+(-> interaction-tests/produce (application function function) list)
+(defun interaction-tests/produce (application producer client)
   "Return values of PRODUCER after CLIENT answers on a separate thread."
   (let ((result nil)
         (worker nil)
@@ -101,7 +101,7 @@
 (defun test-semantic-interaction-claims ()
   "Test that only the first valid answer from the owner route claims a revision.
 Test that disconnect preserves an accepted durable answer."
-  (interaction-tests--run
+  (interaction-tests/run
    (lambda (application event admit)
      (let* ((hub    (application-client-hub application))
             (dialog (application-interaction-open
@@ -111,20 +111,20 @@ Test that disconnect preserves an accepted durable answer."
                                       (:action :cancel :schema (:type :null))
                                       (:action :impossible :schema (:type :string :enum nil)))))
             (opened (funcall event ':interaction-opened)))
-       (test-assert (eq ':conflict (interaction-tests--answer application opened ':cancel :principal "other"))
+       (test-assert (eq ':conflict (interaction-tests/answer application opened ':cancel :principal "other"))
                     "another principal cannot claim this revision")
-       (let ((sibling (interaction-tests--route "owner")))
+       (let ((sibling (interaction-tests/route "owner")))
          (with-lock-held ((client-hub-lock hub))
            (push sibling (client-hub-routes hub)))
-         (test-assert (eq ':conflict (interaction-tests--answer application opened ':cancel :route sibling))
+         (test-assert (eq ':conflict (interaction-tests/answer application opened ':cancel :route sibling))
                       "an eligible sibling route cannot claim this revision"))
-       (test-assert (eq ':invalid-arguments (interaction-tests--answer application opened ':submit :value "long"))
+       (test-assert (eq ':invalid-arguments (interaction-tests/answer application opened ':submit :value "long"))
                     "invalid answers do not claim the revision")
-       (test-assert (eq ':invalid-arguments (interaction-tests--answer application opened ':impossible :value "x"))
+       (test-assert (eq ':invalid-arguments (interaction-tests/answer application opened ':impossible :value "x"))
                     "an explicit empty enumeration accepts no value")
-       (test-assert (eq ':accepted (interaction-tests--answer application opened ':submit :value "yes"))
+       (test-assert (eq ':accepted (interaction-tests/answer application opened ':submit :value "yes"))
                     "the first valid answer claims the revision")
-       (test-assert (eq ':conflict (interaction-tests--answer application opened ':cancel))
+       (test-assert (eq ':conflict (interaction-tests/answer application opened ':cancel))
                     "the same revision cannot be answered twice")
        (test-assert (equal (funcall event ':interaction-settled)
                            (list :id (getf opened :id) :revision 1 :status ':accepted))
@@ -140,7 +140,7 @@ Test that disconnect preserves an accepted durable answer."
 (defun test-semantic-approval-admission ()
   "Test that eligible approvers can see and answer a shared approval.
 Test that losing the last approver denies an unanswered approval."
-  (interaction-tests--run
+  (interaction-tests/run
    (lambda (application event admit)
      (flet ((approve (&optional (kind ':command))
               "Ask for an approval of KIND."
@@ -154,7 +154,7 @@ Test that losing the last approver denies an unanswered approval."
                                            :items  '((:name "Allow" :value :allow)))))
        (test-assert
         (equal '(:allow)
-               (interaction-tests--produce
+               (interaction-tests/produce
                 application (lambda () (approve ':external-tool))
                 (lambda ()
                   (let* ((descriptor (funcall event ':interaction-opened))
@@ -173,20 +173,20 @@ Test that losing the last approver denies an unanswered approval."
                                       (world-frame-encode
                                        (application-client-dispatch application method fields))))))
                        (lambda ()
-                        (let* ((request (channel-view--complete-request subscription descriptor))
-                               (spans   (channel-view-interaction--approval-spans (getf request :content))))
-                          (test-assert (and (search "argument 19" (terminal--spans-text spans))
+                        (let* ((request (channel-view/complete-request subscription descriptor))
+                               (spans   (channel-view-interaction/approval-spans (getf request :content))))
+                          (test-assert (and (search "argument 19" (terminal/spans-text spans))
                                             (loop for span in spans
                                                   thereis (and (eq (terminal-span-style span) ':code)
-                                                               (= 8192 (length (terminal--spans-text (list span)))))))
+                                                               (= 8192 (length (terminal/spans-text (list span)))))))
                                        "External approvals show omitted labels and complete styled values."))
                         (let ((stale   (copy-list descriptor))
                               (invalid (copy-tree descriptor)))
                           (incf (getf stale :revision))
                           (incf (getf (getf invalid :content) :field-count))
-                          (test-assert (null (channel-view--complete-request subscription stale))
+                          (test-assert (null (channel-view/complete-request subscription stale))
                                        "A superseded approval needs no answer.")
-                          (test-assert (handler-case (channel-view--complete-request subscription invalid)
+                          (test-assert (handler-case (channel-view/complete-request subscription invalid)
                                          (world-mux-request-error (condition)
                                            (eq (world-mux-request-error-code condition) ':invalid-arguments)))
                                        "An invalid field read signals the request failure."))
@@ -204,13 +204,13 @@ Test that losing the last approver denies an unanswered approval."
                                  "A detail read obeys the requested text window.")
                     (with-lock-held ((client-hub-lock hub))
                       (test-assert (equal (list descriptor) (application-interactions-snapshot-locked
-                                                             application "approver" :route (interaction-tests--route "approver")))
+                                                             application "approver" :route (interaction-tests/route "approver")))
                                    "a new eligible approver can see the descriptor before route commit")
                       (test-assert (not (application-interactions-snapshot-locked
-                                         application "owner" :route (interaction-tests--route "owner" :approves-p nil)))
+                                         application "owner" :route (interaction-tests/route "owner" :approves-p nil)))
                                    "a sibling without approval authority cannot see it"))
                     (funcall admit '("approver"))
-                    (test-assert (eq ':conflict (interaction-tests--answer application descriptor ':choose :value "allow"))
+                    (test-assert (eq ':conflict (interaction-tests/answer application descriptor ':choose :value "allow"))
                                  "a departed approver cannot settle the revision")
                     (test-assert (handler-case
                                      (progn (application-client-interaction-detail
@@ -218,7 +218,7 @@ Test that losing the last approver denies an unanswered approval."
                                    (world-mux-request-error () t))
                                  "A departed approver cannot read the full request.")
                     (let ((route (with-lock-held ((client-hub-lock hub)) (first (client-hub-routes hub)))))
-                      (test-assert (eq ':accepted (interaction-tests--answer application descriptor ':choose
+                      (test-assert (eq ':accepted (interaction-tests/answer application descriptor ':choose
                                                                             :principal "approver" :route route :value "allow"))
                                    "another admitted approver can settle it"))
                     (funcall event ':interaction-settled)
@@ -226,7 +226,7 @@ Test that losing the last approver denies an unanswered approval."
         "the producer obtains the native selected value")
        (funcall admit '("owner"))
        (test-assert (equal '(nil)
-                           (interaction-tests--produce
+                           (interaction-tests/produce
                             application #'approve
                             (lambda ()
                               (funcall event ':interaction-opened)
@@ -237,16 +237,16 @@ Test that losing the last approver denies an unanswered approval."
 (-> test-semantic-restart-arguments () null)
 (defun test-semantic-restart-arguments ()
   "Test that restart arguments and diagnosis updates respect owner and revision boundaries."
-  (interaction-tests--run
+  (interaction-tests/run
    (lambda (application event admit)
      (declare (ignore admit))
      (dolist (cancel-p '(nil t))
        (let ((result
-               (interaction-tests--produce
+               (interaction-tests/produce
                 application
                 (lambda ()
                   (let ((owner sb-thread:*current-thread*))
-                    (interaction-tests--call-with-debugger
+                    (interaction-tests/call-with-debugger
                      application
                      (lambda ()
                        (restart-case (error "Restart argument probe")
@@ -261,7 +261,7 @@ Test that losing the last approver denies an unanswered approval."
                     (test-assert (search "Restart argument probe"
                                          (getf (getf (getf opened :content) :condition) :report))
                                  "Include the condition in the owned debugger descriptor.")
-                    (test-assert (eq ':accepted (interaction-tests--answer application opened ':choose
+                    (test-assert (eq ':accepted (interaction-tests/answer application opened ':choose
                                                                           :value (getf choice :id)))
                                  "the live restart can be chosen by its public identifier")
                     (funcall event ':interaction-settled)
@@ -275,8 +275,8 @@ Test that losing the last approver denies an unanswered approval."
                                      (world-mux-request-error () t))
                                    "The full detail read rejects the previous restart revision.")
                       (test-assert (eq ':accepted (if cancel-p
-                                                      (interaction-tests--answer application arguments ':cancel)
-                                                      (interaction-tests--answer application arguments ':submit
+                                                      (interaction-tests/answer application arguments ':cancel)
+                                                      (interaction-tests/answer application arguments ':submit
                                                                                  :value (concatenate 'string (make-string 17000 :initial-element #\Space) "42"))))
                                    "the argument form accepts the selected action")))))))
          (funcall event ':interaction-settled)
@@ -284,7 +284,7 @@ Test that losing the last approver denies an unanswered approval."
              (test-assert (eq ':aborted (second result)) "dismissing arguments aborts the operation")
              (test-assert (and (eq ':ok (second result)) (equal '((42 t)) (first result)))
                           "the chosen restart runs with its argument on the owner thread"))))))
-  (interaction-tests--run
+  (interaction-tests/run
    (lambda (application event admit)
      (declare (ignore admit))
      (let ((sessions nil)
@@ -299,14 +299,14 @@ Test that losing the last approver denies an unanswered approval."
                       (sb-thread:signal-semaphore started)
                       session)))
         (lambda ()
-          (interaction-tests--produce
+          (interaction-tests/produce
            application
            (lambda ()
-             (interaction-tests--call-with-debugger application (lambda () (error "Diagnosis probe"))))
+             (interaction-tests/call-with-debugger application (lambda () (error "Diagnosis probe"))))
            (lambda ()
              (let* ((opened       (funcall event ':interaction-opened))
                     (old-callback nil))
-               (interaction-tests--answer application opened ':diagnose)
+               (interaction-tests/answer application opened ':diagnose)
                (funcall event ':interaction-settled)
                (funcall event ':interaction-updated)
                (sb-thread:wait-on-semaphore started)
@@ -317,15 +317,15 @@ Test that losing the last approver denies an unanswered approval."
                  (validate-recovery (application-debugger-portable-snapshot session) proposal)
                  (with-lock-held ((application-debugger-lock session))
                    (push proposal (application-debugger-proposals session)))
-                 (application-debugger--changed session)
+                 (application-debugger/changed session)
                  (let ((progress (funcall event ':interaction-updated)))
                    (test-assert (find "Autolith recoveries" (getf (getf progress :content) :choices)
                                       :test #'equal :key (lambda (item) (getf item :group)))
                                 "Offer validated recoveries before diagnosis completes.")
-                   (interaction-tests--answer application progress ':cancel-diagnosis)))
+                   (interaction-tests/answer application progress ':cancel-diagnosis)))
                (funcall event ':interaction-settled)
                (let ((ordinary (funcall event ':interaction-updated)))
-                 (interaction-tests--answer application ordinary ':diagnose))
+                 (interaction-tests/answer application ordinary ':diagnose))
                (funcall event ':interaction-settled)
                (let ((running (funcall event ':interaction-updated)))
                  (sb-thread:wait-on-semaphore started)
@@ -338,19 +338,19 @@ Test that losing the last approver denies an unanswered approval."
                    (with-lock-held ((application-debugger-lock session))
                      (setf (application-debugger-diagnosis-state session) ':complete
                            (application-debugger-explanation session) "Completed diagnosis"))
-                   (application-debugger--changed session))
+                   (application-debugger/changed session))
                  (let ((complete (funcall event ':interaction-updated)))
                    (test-assert (= (1+ (getf running :revision)) (getf complete :revision))
                                 "An old callback cannot revise the next diagnosis.")
-                   (test-assert (eq ':conflict (interaction-tests--answer application running ':cancel-diagnosis))
+                   (test-assert (eq ':conflict (interaction-tests/answer application running ':cancel-diagnosis))
                                 "Reject answers to an older progress revision.")
-                   (interaction-tests--answer application complete ':back)))
+                   (interaction-tests/answer application complete ':back)))
                (funcall event ':interaction-settled)
                (let* ((ordinary (funcall event ':interaction-updated))
                       (abort    (find-if (lambda (item)
                                            (eq (getf item :role) ':abort))
                                          (getf (getf ordinary :content) :choices))))
-                 (interaction-tests--answer application ordinary ':choose :value (getf abort :id)))
+                 (interaction-tests/answer application ordinary ':choose :value (getf abort :id)))
                (funcall event ':interaction-settled))))
           (test-assert (eq ':closed (getf (funcall event ':interaction-settled) :status))
                        "Close a chosen restart after the intermediate settlement."))))))

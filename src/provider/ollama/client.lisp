@@ -5,8 +5,8 @@
 (defparameter *ollama-cloud-api-base-url* "https://ollama.com/api"
   "The hosted Ollama API base URL.")
 
-(-> ollama-cloud--validate-api-key (string) null)
-(defun ollama-cloud--validate-api-key (key)
+(-> ollama-cloud/validate-api-key (string) null)
+(defun ollama-cloud/validate-api-key (key)
   "Validate KEY with the authenticated Ollama Cloud balance endpoint."
   (api-key-validate-probe
    "Ollama Cloud"
@@ -29,7 +29,7 @@
   :display-name         "Ollama Cloud"
   :environment-variable "OLLAMA_API_KEY"
   :login-hint           "run autolith auth ollama-cloud"
-  :validate-function    ollama-cloud--validate-api-key)
+  :validate-function    ollama-cloud/validate-api-key)
 
 (defclass ollama-cloud-provider
     (session-preserving-provider-mixin cl-llm-provider-api:ollama-cloud-provider)
@@ -79,8 +79,8 @@
 
 ;;;; -- Model Discovery --
 
-(-> ollama-cloud--model-usable-p (t) boolean)
-(defun ollama-cloud--model-usable-p (capabilities)
+(-> ollama-cloud/model-usable-p (t) boolean)
+(defun ollama-cloud/model-usable-p (capabilities)
   "Return false only when CAPABILITIES rule out chat completion or tools."
   (or (not (typep capabilities 'sequence))
       (null capabilities)
@@ -88,8 +88,8 @@
            (find "tools" capabilities :test #'equal)
            t)))
 
-(-> ollama-cloud--context-window (t) (option (integer 1)))
-(defun ollama-cloud--context-window (information)
+(-> ollama-cloud/context-window (t) (option (integer 1)))
+(defun ollama-cloud/context-window (information)
   "Return the positive context window advertised in INFORMATION, or NIL."
   (when (json-object-p information)
     (let* ((architecture (json-get information "general.architecture"))
@@ -98,21 +98,21 @@
       (when (typep length '(integer 1))
         length))))
 
-(-> ollama-cloud--model-spec (list t) (option list))
-(defun ollama-cloud--model-spec (spec detail)
+(-> ollama-cloud/model-spec (list t) (option list))
+(defun ollama-cloud/model-spec (spec detail)
   "Enrich one catalog SPEC from /show DETAIL and omit known unusable models."
   (let* ((decoded      (and detail (cl-llm-provider-api:ollama-decode-model-detail detail)))
          (capabilities (getf decoded :capabilities)))
-    (when (ollama-cloud--model-usable-p capabilities)
-      (let ((window   (and detail (ollama-cloud--context-window (json-get detail "model_info"))))
+    (when (ollama-cloud/model-usable-p capabilities)
+      (let ((window   (and detail (ollama-cloud/context-window (json-get detail "model_info"))))
             (thinking (getf decoded :thinking-values)))
         (append (list :reasoning-efforts (cons "default" (mapcar #'first thinking))
                       :thinking-values   thinking)
                 (when window (list :context-window window))
                 spec)))))
 
-(-> ollama-cloud--fetch-models (configuration) list)
-(defun ollama-cloud--fetch-models (configuration)
+(-> ollama-cloud/fetch-models (configuration) list)
+(defun ollama-cloud/fetch-models (configuration)
   "Discover Ollama Cloud models and their advertised capabilities for CONFIGURATION."
   (ollama-cloud-call-with-client
    (provider-family-create ':ollama-cloud configuration)
@@ -127,7 +127,7 @@
                  (provider-error (condition)
                    (unless (eql (provider-error-status condition) 404)
                      (error condition))))
-               for model = (ollama-cloud--model-spec spec detail)
+               for model = (ollama-cloud/model-spec spec detail)
                when model collect model)
        (provider-unauthorized ()
          (error 'authentication-error
@@ -136,8 +136,8 @@
 
 ;;;; -- Chat Requests --
 
-(-> ollama-cloud--wire-thinking (configuration) (or null string (eql t) (eql :json-false)))
-(defun ollama-cloud--wire-thinking (configuration)
+(-> ollama-cloud/wire-thinking (configuration) (or null string (eql t) (eql :json-false)))
+(defun ollama-cloud/wire-thinking (configuration)
   "Return the exact advertised think value for CONFIGURATION, or NIL to leave it to Ollama."
   (let* ((metadata (provider-model-for (config :model configuration) :provider "ollama-cloud"))
          (options  (and metadata (cl-llm-provider-api:provider-model-thinking-values metadata)))
@@ -158,7 +158,7 @@
          (delivery      (unless compaction-p
                           (context-resolve-request configuration conversation tool-namespaces
                                                    :goal-context goal-context)))
-         (thinking      (ollama-cloud--wire-thinking configuration)))
+         (thinking      (ollama-cloud/wire-thinking configuration)))
     (multiple-value-bind (history durable)
         (with-recursive-lock-held ((conversation-append-lock conversation))
           (values (provider-history-items provider conversation :include-ephemeral-p (not compaction-p))

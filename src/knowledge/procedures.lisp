@@ -5,8 +5,8 @@
 ;;; Procedures are Lisp functions stored in the knowledge log of a workspace.
 ;;; The source forms contain keyword parameters and documentation strings.
 
-(-> procedure--lambda-list-valid-p (t) boolean)
-(defun procedure--lambda-list-valid-p (lambda-list)
+(-> procedure/lambda-list-valid-p (t) boolean)
+(defun procedure/lambda-list-valid-p (lambda-list)
   "Return true if LAMBDA-LIST is a valid keyword-only lambda list."
   (and (proper-list-p lambda-list)
        (or (null lambda-list) (eq (first lambda-list) '&key))
@@ -40,14 +40,14 @@ Signal KNOWLEDGE-ERROR if SOURCE is not a LAMBDA form that has keyword parameter
 a documentation string and a body."
   (let ((form (handler-case (self-read-form source :read-eval nil)
                 (error (condition)
-                  (knowledge--fail ':invalid-procedure source
+                  (knowledge/fail ':invalid-procedure source
                                    "The source cannot be read: ~A" condition)))))
     (unless (and (proper-list-p form)
                  (>= (length form) 4)
                  (eq (first form) 'lambda)
-                 (procedure--lambda-list-valid-p (second form))
+                 (procedure/lambda-list-valid-p (second form))
                  (stringp (third form)))
-      (knowledge--fail ':invalid-procedure source
+      (knowledge/fail ':invalid-procedure source
                        "The source must be a LAMBDA form that has keyword parameters, a documentation string and a body."))
     form))
 
@@ -116,11 +116,11 @@ adds no procedure entry."
              (knowledge-base-procedures-table base))
     (sort entries #'string< :key (lambda (entry) (getf entry :id)))))
 
-(-> procedure--definition-record
+(-> procedure/definition-record
     (string string string &key (:now timestamp) (:version (option integer))
                            (:source-conversation (option string)))
     list)
-(defun procedure--definition-record
+(defun procedure/definition-record
     (workspace identifier source &key now version (source-conversation nil source-conversation-p))
   "Return the record that defines IDENTIFIER in WORKSPACE from SOURCE at NOW.
 
@@ -130,8 +130,8 @@ Include VERSION if non-NIL. Include SOURCE-CONVERSATION if supplied."
     :scope :workspace :workspace ,workspace :id ,identifier :source ,source :time ,now
     ,@(if source-conversation-p (list :source-conversation source-conversation))))
 
-(-> procedure--retirement-record (string string timestamp) list)
-(defun procedure--retirement-record (workspace identifier now)
+(-> procedure/retirement-record (string string timestamp) list)
+(defun procedure/retirement-record (workspace identifier now)
   "Return the record that retires IDENTIFIER in WORKSPACE at NOW."
   (list :lisp-procedure-retired :scope ':workspace :workspace workspace :id identifier :time now))
 
@@ -144,14 +144,14 @@ Include VERSION if non-NIL. Include SOURCE-CONVERSATION if supplied."
 Signal KNOWLEDGE-ERROR if IDENTIFIER is not a valid name or SOURCE is not a
 valid procedure."
   (unless (rule-name-p identifier)
-    (knowledge--fail ':invalid-procedure identifier
+    (knowledge/fail ':invalid-procedure identifier
                      "Procedure names only contain lowercase letters, digits, hyphens and dots."))
   (procedure-form source)
   (knowledge-transact
    configuration
    (lambda (base)
      (declare (ignore base))
-     (values (list (procedure--definition-record (knowledge--workspace configuration) identifier source
+     (values (list (procedure/definition-record (knowledge/workspace configuration) identifier source
                                                 :now                 (get-universal-time)
                                                 :version             *knowledge-format-version*
                                                 :source-conversation source-conversation))
@@ -164,15 +164,15 @@ valid procedure."
   "Retire the procedure IDENTIFIER until it is defined again.
 
 Return true if it was not already retired."
-  (let ((workspace (knowledge--workspace configuration)))
+  (let ((workspace (knowledge/workspace configuration)))
     (knowledge-transact
      configuration
      (lambda (base)
        (let ((entry (knowledge-base-procedure base workspace identifier)))
          (unless entry
-           (knowledge--fail ':unknown-procedure identifier "No procedure is named ~A." identifier))
+           (knowledge/fail ':unknown-procedure identifier "No procedure is named ~A." identifier))
          (if (getf entry :retired-p)
              (values nil nil nil)
-             (values (list (procedure--retirement-record workspace identifier (get-universal-time)))
+             (values (list (procedure/retirement-record workspace identifier (get-universal-time)))
                      t
                      t)))))))

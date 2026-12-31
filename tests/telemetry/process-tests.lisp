@@ -17,40 +17,40 @@
 (-> test-telemetry-concurrent-process-retirement () null)
 (defun test-telemetry-concurrent-process-retirement ()
   "Concurrent revokers wait through native teardown and the owner's final I/O cleanup."
-  (test-telemetry--call
+  (test-telemetry/call
    (lambda (configuration)
      (setf (config :telemetry-enabled-p configuration) t)
      (telemetry-attach configuration)
      (let* ((controller         *telemetry-controller*)
-            (run                (telemetry--begin-run configuration))
+            (run                (telemetry/begin-run configuration))
             (stopping           (bt:make-semaphore))
             (release-stop       (bt:make-semaphore))
             (completing         (bt:make-semaphore))
             (release-completion (bt:make-semaphore))
             (retiring           (bt:make-semaphore))
             (retired            (bt:make-semaphore))
-            (complete           (symbol-function 'telemetry--complete-process))
-            (retire             (symbol-function 'telemetry--retire-process))
+            (complete           (symbol-function 'telemetry/complete-process))
+            (retire             (symbol-function 'telemetry/retire-process))
             (stops 0) (owner nil) (revokers nil))
        (test-call-with-function-replacements
         (list (list 'uiop:launch-program
                     (lambda (&rest arguments) (declare (ignore arguments)) ':fixture))
               (list 'supervised-process-exchange
                    (lambda (process request) (declare (ignore process request)) ':ready))
-              (list 'supervised-process--close-streams
+              (list 'supervised-process/close-streams
                     (lambda (process) (declare (ignore process)) nil))
-              (list 'telemetry--stop-process
+              (list 'telemetry/stop-process
                     (lambda (process)
                       (declare (ignore process))
                       (incf stops)
                       (bt:signal-semaphore stopping)
                       (bt:wait-on-semaphore release-stop :timeout 5)))
-              (list 'telemetry--complete-process
+              (list 'telemetry/complete-process
                     (lambda (context record)
                       (bt:signal-semaphore completing)
                       (bt:wait-on-semaphore release-completion :timeout 5)
                       (funcall complete context record)))
-              (list 'telemetry--retire-process
+              (list 'telemetry/retire-process
                     (lambda (record)
                       (bt:signal-semaphore retiring)
                       (funcall retire record))))
@@ -61,7 +61,7 @@
                        (bt:make-thread
                         (lambda ()
                           (let ((*telemetry-process-function* nil))
-                            (telemetry--process run '(:ping))))
+                            (telemetry/process run '(:ping))))
                         :name "test telemetry cleanup owner"))
                  (test-assert (bt:wait-on-semaphore stopping :timeout 2)
                               "The owner is paused during native teardown.")
@@ -104,12 +104,12 @@
 (defun test-telemetry-process-admission-retirement ()
   "Revocation covers the gap between child launch and successful or failed I/O-thread creation."
   (dolist (fail-p '(nil t))
-    (test-telemetry--call
+    (test-telemetry/call
      (lambda (configuration)
        (setf (config :telemetry-enabled-p configuration) t)
        (telemetry-attach configuration)
        (let* ((controller       *telemetry-controller*)
-              (run              (telemetry--begin-run configuration))
+              (run              (telemetry/begin-run configuration))
               (creating         (bt:make-semaphore))
               (release-creation (bt:make-semaphore))
               (release-response (bt:make-semaphore))
@@ -127,13 +127,13 @@
                        (declare (ignore process request))
                        (bt:wait-on-semaphore release-response :timeout 5)
                        ':ready))
-                (list 'supervised-process--close-streams
+                (list 'supervised-process/close-streams
                       (lambda (process)
                         (declare (ignore process))
                         (incf closes)
                         (setf closed-after-io-p
                               (or (null io-thread) (not (bt:thread-alive-p io-thread))))))
-                (list 'telemetry--stop-process
+                (list 'telemetry/stop-process
                       (lambda (process)
                         (declare (ignore process))
                         (incf stops)
@@ -155,7 +155,7 @@
                           (lambda ()
                             (handler-case
                                 (let ((*telemetry-process-function* nil))
-                                  (telemetry--process run '(:ping)))
+                                  (telemetry/process run '(:ping)))
                               (error (condition) (setf owner-error condition))))
                           :name "test telemetry admission owner"))
                    (test-assert (bt:wait-on-semaphore creating :timeout 2)
@@ -189,11 +189,11 @@
 (defun test-telemetry-source-worker-limit ()
   "Test that only workers booted from source count against the source limit."
   (dolist (core-p '(nil t))
-    (test-telemetry--call
+    (test-telemetry/call
      (lambda (configuration)
        (setf (config :telemetry-enabled-p configuration) t)
        (telemetry-attach configuration)
-       (let* ((controller (telemetry-run-controller (telemetry--begin-run configuration)))
+       (let* ((controller (telemetry-run-controller (telemetry/begin-run configuration)))
               (command    (if core-p
                               (list "sbcl" "--core" "fixture.core" "--telemetry-worker")
                               (list "sbcl" "--script" "fixture.lisp" "--telemetry-worker")))
@@ -205,14 +205,14 @@
                   (bt:with-lock-held ((telemetry-controller-lock controller))
                     (length (telemetry-controller-processes controller))))
                 (start-owner (&optional (request '(:ping)))
-                  (let ((run (telemetry--begin-run configuration)))
+                  (let ((run (telemetry/begin-run configuration)))
                     (push (bt:make-thread (lambda ()
                                             (let ((*telemetry-process-function* nil))
-                                              (telemetry--process run request)))
+                                              (telemetry/process run request)))
                                           :name "test telemetry limited worker")
                           owners))))
            (test-call-with-function-replacements
-            (list (list 'telemetry--worker-command
+            (list (list 'telemetry/worker-command
                         (lambda (configuration) (declare (ignore configuration)) (values command nil)))
                   (list 'uiop:launch-program
                         (lambda (&rest arguments) (declare (ignore arguments)) (incf launches) ':fixture))
@@ -222,9 +222,9 @@
                           (when (and blocking-p (not (eq (first request) ':upload)))
                             (bt:wait-on-semaphore release :timeout 5))
                           ':ready))
-                  (list 'supervised-process--close-streams
+                  (list 'supervised-process/close-streams
                         (lambda (process) (declare (ignore process)) nil))
-                  (list 'telemetry--stop-process
+                  (list 'telemetry/stop-process
                         (lambda (process) (declare (ignore process)) nil)))
             (lambda ()
               (unwind-protect
@@ -242,13 +242,13 @@
                            (let ((*telemetry-process-function* nil))
                              (setf command '("sbcl" "--script" "fixture.lisp" "--telemetry-worker"))
                              (test-assert
-                              (and (eq (telemetry--process (telemetry--begin-run configuration) '(:upload))
+                              (and (eq (telemetry/process (telemetry/begin-run configuration) '(:upload))
                                        ':ready)
                                    (= launches 3) (= (live-count) 2))
                               "An upload loads from source while two workers booted from a core are live.")))
                          (let ((*telemetry-process-function* nil))
                            (test-assert (equal (multiple-value-list
-                                                (telemetry--process (telemetry--begin-run configuration) '(:ping)))
+                                                (telemetry/process (telemetry/begin-run configuration) '(:ping)))
                                                '(nil :refused))
                                         "A second source-booted launch is refused and says so.")
                            (test-assert (and (= launches 1) (= (live-count) 1))
@@ -277,7 +277,7 @@
                        (mapc #'bt:join-thread owners)
                        (setf owners nil))
                      (let ((*telemetry-process-function* nil))
-                       (test-assert (eq (telemetry--process (telemetry--begin-run configuration) '(:ping)) ':ready)
+                       (test-assert (eq (telemetry/process (telemetry/begin-run configuration) '(:ping)) ':ready)
                                     "A later launch succeeds once the earlier workers finished.")))
                 (setf blocking-p nil)
                 (loop repeat (length owners) do (bt:signal-semaphore release))
@@ -287,14 +287,14 @@
 (-> test-telemetry-source-refusal-requeue () null)
 (defun test-telemetry-source-refusal-requeue ()
   "Test that the batch refused at the source worker limit is sent on the next upload attempt."
-  (test-telemetry--call
+  (test-telemetry/call
    (lambda (configuration)
      (setf (config :telemetry-enabled-p configuration) t)
      (telemetry-attach configuration)
      (let* ((controller                   *telemetry-controller*)
             (lock                         (telemetry-controller-lock controller))
-            (context                      (bt:with-lock-held (lock) (telemetry--upload-context controller)))
-            (worker                       (telemetry--make-process :kind ':upload :source-p t))
+            (context                      (bt:with-lock-held (lock) (telemetry/upload-context controller)))
+            (worker                       (telemetry/make-process :kind ':upload :source-p t))
             (launches                     0)
             (requests                     nil)
             (*telemetry-process-function* nil))
@@ -302,7 +302,7 @@
                 (bt:with-lock-held (lock)
                   (mapcar (lambda (span) (json-get span "spanId")) (telemetry-controller-queue controller)))))
          (test-call-with-function-replacements
-          (list (list 'telemetry--worker-command
+          (list (list 'telemetry/worker-command
                       (lambda (configuration)
                         (declare (ignore configuration))
                         (values (list "sbcl" "--script" "fixture.lisp" "--telemetry-worker") nil)))
@@ -310,9 +310,9 @@
                       (lambda (&rest arguments) (declare (ignore arguments)) (incf launches) ':fixture))
                 (list 'supervised-process-exchange
                       (lambda (process request) (declare (ignore process)) (push request requests) t))
-                (list 'supervised-process--close-streams
+                (list 'supervised-process/close-streams
                       (lambda (process) (declare (ignore process)) nil))
-                (list 'telemetry--stop-process
+                (list 'telemetry/stop-process
                       (lambda (process) (declare (ignore process)) nil)))
           (lambda ()
             (unwind-protect
@@ -321,20 +321,20 @@
                      (setf (telemetry-controller-processes controller) (list worker)
                            (telemetry-controller-queue controller)
                            (mapcar (lambda (id) (json-object "spanId" id)) '("a" "b"))))
-                   (test-assert (equal (multiple-value-list (telemetry--process context '(:ping))) '(nil :refused))
+                   (test-assert (equal (multiple-value-list (telemetry/process context '(:ping))) '(nil :refused))
                                 "While a source-booted worker is live, a launch is refused with :REFUSED.")
-                   (telemetry--upload-batch context)
+                   (telemetry/upload-batch context)
                    (test-assert (and (zerop launches) (null requests))
                                 "The refused upload starts no worker and sends nothing.")
                    (test-assert (equal (queued-ids) '("a" "b"))
                                 "The refused batch is requeued in queue order.")
-                   (telemetry--complete-process controller worker)
-                   (telemetry--upload-batch context)
+                   (telemetry/complete-process controller worker)
+                   (telemetry/upload-batch context)
                    (test-assert (= launches 1) "After the worker finishes, the next tick starts one worker.")
                    (test-assert (and (= (length requests) 1)
                                      (eq (first (first requests)) ':upload)
                                      (equal (map 'list (lambda (span) (json-get span "spanId"))
-                                                 (test-telemetry--spans (third (first requests))))
+                                                 (test-telemetry/spans (third (first requests))))
                                             '("a" "b")))
                                 "The next tick delivers the same batch.")
                    (test-assert (null (queued-ids)) "The queue is empty after delivery."))
@@ -393,7 +393,7 @@
 (-> test-telemetry-worker-early-exit-logged-once () null)
 (defun test-telemetry-worker-early-exit-logged-once ()
   "Test that only natural early exits are reported and that the report appears once."
-  (test-telemetry--call
+  (test-telemetry/call
    (lambda (configuration)
      (setf (config :telemetry-enabled-p configuration) t)
      (telemetry-attach configuration)
@@ -403,7 +403,7 @@
             (output
               (with-output-to-string (*error-output*)
                 (test-call-with-function-replacements
-                 (list (list 'telemetry--worker-command
+                 (list (list 'telemetry/worker-command
                              (lambda (configuration)
                                (declare (ignore configuration))
                                (values '("sbcl" "--script" "bin/autolith-active" "--telemetry-worker") nil)))
@@ -416,22 +416,22 @@
                                  ;; Stop the child before the exchange returns to the request owner.
                                  (let ((record (bt:with-lock-held ((telemetry-controller-lock controller))
                                                  (first (telemetry-controller-processes controller)))))
-                                   (telemetry--stop-process-once record)))
+                                   (telemetry/stop-process-once record)))
                                nil))
                        (list 'uiop:process-alive-p
                              (lambda (process) (declare (ignore process)) nil))
                        (list 'uiop:wait-process
                              (lambda (process) (declare (ignore process)) (if retiring-p 137 1)))
-                       (list 'supervised-process--close-streams
+                       (list 'supervised-process/close-streams
                              (lambda (process) (declare (ignore process)) nil))
-                       (list 'telemetry--stop-process
+                       (list 'telemetry/stop-process
                              (lambda (process) (declare (ignore process)) (incf stops) nil)))
                  (lambda ()
                    (let ((*telemetry-process-function* nil))
-                     (telemetry--process (telemetry--begin-run configuration) '(:ping))
+                     (telemetry/process (telemetry/begin-run configuration) '(:ping))
                      (setf retiring-p nil)
                      (dotimes (index 3)
-                       (test-assert (null (telemetry--process (telemetry--begin-run configuration) '(:ping)))
+                       (test-assert (null (telemetry/process (telemetry/begin-run configuration) '(:ping)))
                                     "A worker that exits early yields no result."))))))))
        (test-assert (= stops 4) "Each worker is retired once.")
        (test-assert (and (= 1 (cl-ppcre:count-matches "telemetry worker exited before ready" output))

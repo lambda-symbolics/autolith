@@ -17,8 +17,8 @@
       (error condition)))
   nil)
 
-(-> world-terminal--client-cleanup-failure (string condition) list)
-(defun world-terminal--client-cleanup-failure (stage condition)
+(-> world-terminal/client-cleanup-failure (string condition) list)
+(defun world-terminal/client-cleanup-failure (stage condition)
   "Describe one cleanup failure with bounded class-only metadata."
   (list :stage (bounded-string stage :limit 64)
         :condition-type
@@ -60,7 +60,7 @@ only report it. A detach or connection loss has no EXIT."
                (not (and message (search (channel-open-command session-id) message))))
       (let ((terminal (make-instance 'terminal :styled-p (terminal-environment-styling-p))))
         (format *error-output* "~&~A~%"
-                (terminal--render-spans terminal (channel-open-instruction session-id)))))
+                (terminal/render-spans terminal (channel-open-instruction session-id)))))
     (finish-output *error-output*))
   (when (and exit (not (eq mode ':read-only)))
     (uiop:quit (getf exit :status)))

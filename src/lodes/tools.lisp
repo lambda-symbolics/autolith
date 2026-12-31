@@ -46,8 +46,8 @@
 
 ;;;; -- Tool Registration --
 
-(-> lode--register-operation-tools (tool-registry keyword) tool-registry)
-(defun lode--register-operation-tools (registry group)
+(-> lode/register-operation-tools (tool-registry keyword) tool-registry)
+(defun lode/register-operation-tools (registry group)
   "Register every declared operation of GROUP as a tool in REGISTRY."
   (dolist (operation *lode-operations*)
     (when (eq (lode-operation-group operation) group)
@@ -64,28 +64,28 @@
 (-> lode-register-tools (tool-registry) tool-registry)
 (defun lode-register-tools (registry)
   "Register the base lode tools in REGISTRY."
-  (lode--register-operation-tools registry :base))
+  (lode/register-operation-tools registry :base))
 
-(-> lode--operation-activate (lode-operation-context string boolean) string)
-(defun lode--operation-activate (context system install-p)
+(-> lode/operation-activate (lode-operation-context string boolean) string)
+(defun lode/operation-activate (context system install-p)
   "Activate declared SYSTEM for CONTEXT. If INSTALL-P, configure and enable it."
   (unless (lode-declaration-find system)
     (lode-operation-fail (format nil "No lode declaration names the system ~S." system)
                          :code ':unknown-lode))
-  (when (lode--active-run-p (lode-run-for system))
+  (when (lode/active-run-p (lode-run-for system))
     (lode-operation-fail (format nil "The lode ~S is already active." system)
                          :code ':already-active))
   (let* ((configuration (lode-operation-context-configuration context))
          (registry      (lode-operation-context-registry context))
          (run           (handler-case
-                             (lode--start configuration system
+                             (lode/start configuration system
                                           :registry registry
                                           :mode     (if install-p ':install ':activate))
                           ((or lode-declaration-error lode-checkout-error) (condition)
                             (lode-operation-fail (princ-to-string condition) :code ':source-failed))
                           ((or lode-installation-error autolith-manager:activation-refused) (condition)
                             (lode-operation-fail (princ-to-string condition) :code ':activation-failed)))))
-    (unless (lode--active-run-p run)
+    (unless (lode/active-run-p run)
       (lode-operation-fail
        (format nil "Activation of ~A ended as ~A~@[: ~A~]~@[ (cleanup failures: ~{~A~^; ~})~]."
                system (autolith-manager:run-status run)
@@ -154,7 +154,7 @@
     (unless (non-empty-string-p system)
       (lode-operation-fail "lode.install requires a nonempty system name."
                            :code ':invalid-arguments))
-    (lode--operation-activate context system t)))
+    (lode/operation-activate context system t)))
 
 (define-lode-operation activate
     (:group            :base
@@ -164,7 +164,7 @@
     (unless (non-empty-string-p system)
       (lode-operation-fail "lode.activate requires a nonempty system name."
                            :code ':invalid-arguments))
-    (lode--operation-activate context system nil)))
+    (lode/operation-activate context system nil)))
 
 (define-lode-operation deactivate
     (:group            :base
@@ -175,7 +175,7 @@
       (lode-operation-fail "lode.deactivate requires a nonempty system name."
                            :code ':invalid-arguments))
     (let ((run (lode-run-for system)))
-      (unless (lode--active-run-p run)
+      (unless (lode/active-run-p run)
         (lode-operation-fail
          (format nil "The lode ~S is not active." system)
          :code ':not-active))

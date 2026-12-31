@@ -29,6 +29,6 @@
    (lambda ()
      (credential-source-save (credential-manager-primary-source manager) credentials)
      (credential-manager-accept-account manager credentials :allow-change t)
-     (snapshot-write (kimi-code--manager-region-pathname manager)
+     (snapshot-write (kimi-code/manager-region-pathname manager)
                      (kimi-code-credential-manager-region manager))
      credentials)))

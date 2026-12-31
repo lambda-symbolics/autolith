@@ -5,16 +5,16 @@
 (-> test-compaction-job-state-bounds () null)
 (defun test-compaction-job-state-bounds ()
   "Count every real outstanding job while bounding complete encoded reference rows."
-  (job-completion-tests--fixture
+  (job-completion-tests/fixture
    (lambda (parent runtime configuration)
      (declare (ignore configuration))
      (dotimes (index 24)
        (declare (ignorable index))
-       (job-completion-tests--start
+       (job-completion-tests/start
         parent runtime :operation (lambda () (tool-success "output must not enter job context"))))
      (let* ((snapshot (task-unfinished-work-snapshot parent :limit 3))
             (rows     (getf snapshot :jobs))
-            (text     (task--write-readable-sexp snapshot)))
+            (text     (task/write-readable-sexp snapshot)))
        (test-assert (task-unfinished-work-snapshot-p snapshot) "checkpoint data is portable and validated")
        (let ((extended (copy-tree snapshot)))
          (setf (getf (first (getf extended :jobs)) :retired-field) 1)
@@ -27,7 +27,7 @@
                     "omitted jobs are independently inspectable")
        (let* ((*task-unfinished-work-maximum-octets* 650)
               (bounded                               (task-unfinished-work-snapshot parent :limit 24))
-              (encoded                               (task--write-readable-sexp bounded)))
+              (encoded                               (task/write-readable-sexp bounded)))
          (test-assert (<= (length (utf8-string-to-octets (json-encode encoded))) 650)
                       "wire-encoded evidence is bounded without slicing rows")
          (test-assert (= 24 (+ (length (getf bounded :jobs)) (getf bounded :omitted-count)))
@@ -45,12 +45,12 @@
 (-> test-compaction-job-state-index () null)
 (defun test-compaction-job-state-index ()
   "Read only possibly unfinished jobs once delivered work leaves the index."
-  (job-completion-tests--fixture
+  (job-completion-tests/fixture
    (lambda (parent runtime configuration)
      (declare (ignore configuration))
      (dotimes (index 6)
        (declare (ignorable index))
-      (job-completion-tests--start parent runtime))
+      (job-completion-tests/start parent runtime))
      (test-assert (= 6 (getf (task-unfinished-work-snapshot parent) :total))
                   "every undelivered job counts before delivery")
      (task-completion-deliver parent)
@@ -66,7 +66,7 @@
         (lambda ()
           (test-assert (zerop (getf (task-unfinished-work-snapshot parent) :total))
                        "a complete index answers without a full scan")
-          (job-completion-tests--start parent runtime)
+          (job-completion-tests/start parent runtime)
           (test-assert (= 1 (getf (task-unfinished-work-snapshot parent) :total))
                        "admission notes a new job in the index before its record exists"))))))
   nil)
@@ -74,9 +74,9 @@
 (-> test-compaction-job-state-delivery () null)
 (defun test-compaction-job-state-delivery ()
   "Derive outstanding results from authoritative receipts before and after restart."
-  (job-completion-tests--fixture
+  (job-completion-tests/fixture
    (lambda (parent runtime configuration)
-     (let* ((job        (job-completion-tests--start parent runtime))
+     (let* ((job        (job-completion-tests/start parent runtime))
             (identifier (session-job-execution-identifier job))
             (before     (task-unfinished-work-snapshot parent)))
        (test-assert (= 1 (getf before :total)) "terminal work awaits delivery")
@@ -93,22 +93,22 @@
        (test-assert (= 1 (getf (task-unfinished-work-snapshot parent) :total))
                     "a model summary cannot erase authoritative outstanding work")
        (task-completion-deliver parent)
-       (test-assert (task-completion--delivered-p (agent-conversation parent) identifier)
+       (test-assert (task-completion/delivered-p (agent-conversation parent) identifier)
                     "fixture delivery records the exact execution receipt")
        (test-assert (zerop (getf (task-unfinished-work-snapshot parent) :total))
                     "receipt-backed results disappear from outstanding context")
        (conversation-append-summary (agent-conversation parent) (make-continuation :intent "Compacted delivered work."))
-       (let ((fresh (job-completion-tests--fresh-agent parent configuration)))
+       (let ((fresh (job-completion-tests/fresh-agent parent configuration)))
          (unwind-protect
               (test-assert (zerop (getf (task-unfinished-work-snapshot fresh) :total))
                            "compaction and restart retain delivery filtering without service restoration")
-           (task-orchestrator-close (task-completion--runtime fresh)))))))
+           (task-orchestrator-close (task-completion/runtime fresh)))))))
   nil)
 
 (-> test-compaction-job-state-live-unknown () null)
 (defun test-compaction-job-state-live-unknown ()
   "Expose live and interrupted records without executing, delivering or reviving work."
-  (job-completion-tests--fixture
+  (job-completion-tests/fixture
    (lambda (parent runtime configuration)
      (let* ((lock       (make-lock "Unfinished job gate"))
             (condition  (make-condition-variable))
@@ -123,12 +123,12 @@
             (owner      (conversation-identifier (agent-conversation parent)))
             (identifier (make-identifier))
             (directory  (merge-pathnames (format nil "~A/" identifier)
-                                         (task--artifact-group-root configuration owner))))
+                                         (task/artifact-group-root configuration owner))))
        (unwind-protect
             (progn
               (task-completion-watch job parent)
               (ensure-directories-exist (merge-pathnames "continuity.sexp" directory))
-              (task-continuity--write
+              (task-continuity/write
                (merge-pathnames "continuity.sexp" directory)
                (list :version 1 :kind ':tool :job-id "interrupted" :execution-id identifier
                      :root-conversation owner :owners nil :created-at (get-universal-time)
@@ -153,8 +153,8 @@
                              "An interrupted job in the same snapshot needs recovery.")
                 (test-assert (= before (conversation-next-sequence (agent-conversation parent)))
                              "snapshot reads do not deliver outcomes or append records"))
-              (task-continuity--write (merge-pathnames "abandon.sexp" directory)
-                                      (list :decision ':abandoned :at (get-universal-time)))
+              (task-continuity/write (merge-pathnames "abandon.sexp" directory)
+                                     (list :decision ':abandoned :at (get-universal-time)))
               (task-completion-disconnect parent)
               (let ((jobs (getf (task-unfinished-work-snapshot parent) :jobs)))
                 (test-assert (and (= 1 (length jobs))
@@ -170,14 +170,14 @@
 (-> test-compaction-job-state-request-context () null)
 (defun test-compaction-job-state-request-context ()
   "Keep paused and terminal missions unchanged while refreshing ordinary request evidence."
-  (job-completion-tests--fixture
+  (job-completion-tests/fixture
    (lambda (parent runtime configuration)
-     (job-completion-tests--start parent runtime)
-     (let* ((application                  (mission-test--application configuration))
+     (job-completion-tests/start parent runtime)
+     (let* ((application                  (mission-test/application configuration))
             (request                      (make-instance 'request-context :configuration configuration
                                                         :conversation (agent-conversation parent) :tool-namespaces #()))
             (*task-unfinished-work-agent* parent))
-       (application-mission-start application (mission-test--specification))
+       (application-mission-start application (mission-test/specification))
        (let ((goal (application-goal application)))
          (dolist (status '(:paused :cancelled :completed :failed :exhausted))
            (setf (getf goal :status) status)

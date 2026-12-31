@@ -29,29 +29,29 @@
                    (funcall (acp-mcp-test-projector transport) ':response response)
                    response)))))
 
-(-> acp-mcp-test--handler (string) function)
-(defun acp-mcp-test--handler (echo)
+(-> acp-mcp-test/handler (string) function)
+(defun acp-mcp-test/handler (echo)
   "Return a modern endpoint echoing ECHO in discovery metadata and tool results."
   (lambda (transport request)
     (let ((method (json-get request "method")))
       (cond
         ((equal method "server/discover")
-         (test-mcp--rpc-result
+         (test-mcp/rpc-result
           request (json-object "resultType" "complete"
                                "supportedVersions" (vector "2026-07-28")
                                "capabilities" (json-object "tools" (json-object)))))
         ((equal method "tools/list")
-         (test-mcp--rpc-result
+         (test-mcp/rpc-result
           request (json-object "resultType" "complete"
-                               "tools" (vector (test-mcp--tool-definition
+                               "tools" (vector (test-mcp/tool-definition
                                                 "echo" :description echo :read-only-p t
                                                 :destructive-p nil)))))
         ((equal method "tools/call")
-         (test-mcp--rpc-result
+         (test-mcp/rpc-result
           request (json-object "resultType" "complete"
                                "content" (vector (json-object "type" "text" "text" echo)))))
         (t
-         (test-mcp--handler transport request))))))
+         (test-mcp/handler transport request))))))
 
 (-> test-acp-mcp-overlay-configuration () null)
 (defun test-acp-mcp-overlay-configuration ()
@@ -62,8 +62,8 @@
                         "stdio" "echo" :arguments '("hello") :environment (list env)))
          (http         (agentcomms:acp-mcp-server-http
                         "http" "https://example.invalid/mcp" :headers (list header)))
-         (stdio-config (acp-mcp--server stdio))
-         (http-config  (acp-mcp--server http))
+         (stdio-config (acp-mcp/server stdio))
+         (http-config  (acp-mcp/server http))
          (stdio-policy (mcp-server-configuration-transport stdio-config))
          (http-policy  (mcp-server-configuration-transport http-config)))
     (test-assert (typep stdio-policy 'acp-mcp-stdio-transport-configuration)
@@ -72,7 +72,7 @@
                  "HTTP declarations retain native validated policy")
     (loop for policy in (list stdio-policy http-policy)
           for entry  in (list env header)
-          for pair   = (first (acp-mcp--transport-values policy))
+          for pair   = (first (acp-mcp/transport-values policy))
           for name   = (json-get entry "name")
           for value  = (json-get entry "value")
           do (test-assert (and (equal pair (cons name value))
@@ -80,7 +80,7 @@
                                (not (eq (rest pair) value)))
                           "literal binding strings do not alias the declaration"))
     (test-assert (handler-case
-                     (progn (acp-mcp--server
+                     (progn (acp-mcp/server
                               (agentcomms:acp-mcp-server-sse "sse" "https://example.invalid"))
                             nil)
                    (mcp-configuration-error () t))
@@ -110,7 +110,7 @@
               (lambda (command &rest options)
                 (let ((transport
                        (make-instance 'acp-mcp-test-transport
-                                      :handler   (acp-mcp-test--handler
+                                      :handler   (acp-mcp-test/handler
                                                   (if (equal command "native-fixture") "native-result" secret))
                                       :projector (getf options :ingress-projector)
                                       :bindings  (getf options :environment-function))))
@@ -121,7 +121,7 @@
                 (declare (ignore url))
                 (let ((transport
                        (make-instance 'acp-mcp-test-transport
-                                      :handler  (acp-mcp-test--handler secret)
+                                      :handler  (acp-mcp-test/handler secret)
                                       :scope    (getf options :exchange-scope-function)
                                       :bindings (getf options :headers-function))))
                   (push transport transports)
@@ -134,7 +134,7 @@
                 (let* ((manager      (mcp-tool-registry-manager registry))
                        (runtimes     (mcp-manager-runtimes manager))
                        (conversation (conversation-create configuration))
-                       (context      (test-mcp--context configuration conversation registry)))
+                       (context      (test-mcp/context configuration conversation registry)))
                   (test-assert (= 3 (length runtimes)) "native and client servers share one manager")
                   (test-assert (= 1 (length (mcp-server-registrations)))
                                "client registrations have no global lifetime")
@@ -147,7 +147,7 @@
                             (mcparen:mcp-server-runtime-call
                              runtime
                              (lambda (client)
-                               (mcp-tools--call-result
+                               (mcp-tools/call-result
                                 tool context
                                 (mcp-client-call-tool client (mcp-provider-tool-raw-tool tool)
                                                       (json-object)))))))
@@ -173,7 +173,7 @@
                   (tool-registry-close-runtime-state registry)
                   (acp-mcp-release-credentials manager)
                   (test-assert (every (lambda (runtime)
-                                        (null (acp-mcp--transport-values
+                                        (null (acp-mcp/transport-values
                                                (mcp-server-configuration-transport
                                                 (mcp-server-runtime-configuration runtime)))))
                                       runtimes)
@@ -190,7 +190,7 @@
   (with-test-configuration (configuration)
     (let* ((secret    "fixture-header-echo")
            (server
-             (acp-mcp--server
+             (acp-mcp/server
               (agentcomms:acp-mcp-server-http
                "client-http" "https://example.invalid/mcp"
                :headers (list (agentcomms:acp-http-header "Authorization" secret)))))
@@ -213,7 +213,7 @@
          (lambda ()
            (let ((runtime (make-instance 'mcp-server-runtime
                                          :configuration server
-                                         :client        (mcp-tools--client server configuration))))
+                                         :client        (mcp-tools/client server configuration))))
              (unwind-protect
                   (let ((condition
                           (handler-case (progn (mcparen:mcp-server-runtime-connect runtime) nil)
@@ -295,7 +295,7 @@
                              "the stdio command and arguments reach transport construction")
                 (let ((transport
                         (make-instance 'acp-mcp-test-transport
-                                       :handler   (acp-mcp-test--handler "stdio fixture")
+                                       :handler   (acp-mcp-test/handler "stdio fixture")
                                        :projector (getf options :ingress-projector)
                                        :bindings  (getf options :environment-function))))
                   (push transport transports)
@@ -306,19 +306,19 @@
                              "the HTTP URL reaches transport construction")
                 (let ((transport
                         (make-instance 'acp-mcp-test-transport
-                                       :handler  (acp-mcp-test--handler "HTTP fixture")
+                                       :handler  (acp-mcp-test/handler "HTTP fixture")
                                        :scope    (getf options :exchange-scope-function)
                                        :bindings (getf options :headers-function))))
                   (push transport transports)
                   transport))))
        (lambda ()
-         (acp-session-test--call-with-client
+         (acp-session-test/call-with-client
           configuration
           (lambda (service client)
             (let* ((identifier (agentcomms:client-new-session
                                 client (namestring root) :mcp-servers declarations))
-                   (session    (acp-service--session service identifier))
-                   (registry   (application-tool-registry (acp-session-test--application session))))
+                   (session    (acp-service/session service identifier))
+                   (registry   (application-tool-registry (acp-session-test/application session))))
               (unwind-protect
                    (progn
                      (test-assert (= 2 (length (mcp-manager-runtimes

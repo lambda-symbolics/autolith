@@ -2,8 +2,8 @@
 
 ;;;; -- UI Construction --
 
-(-> terminal-ui--maximum-live-rows (terminal) (integer 1))
-(defun terminal-ui--maximum-live-rows (terminal)
+(-> terminal-ui/maximum-live-rows (terminal) (integer 1))
+(defun terminal-ui/maximum-live-rows (terminal)
   "Return the viewport row budget reserved for TERMINAL's unfinished content."
   (max 1 (1- (terminal-rows terminal))))
 
@@ -55,8 +55,8 @@ Higher values keep the label bright longer. A value of one fades along a cosine.
   #("⣾" "⣽" "⣻" "⢿" "⡿" "⣟" "⣯" "⣷")
   "The shared running-child spinner cycle.")
 
-(-> terminal-ui--raw-spans-text (list) string)
-(defun terminal-ui--raw-spans-text (spans)
+(-> terminal-ui/raw-spans-text (list) string)
+(defun terminal-ui/raw-spans-text (spans)
   "Return the unsanitized text represented by SPANS."
   (with-output-to-string (stream)
     (dolist (span spans)
@@ -80,7 +80,7 @@ offered only while the typed prefix no longer matches its primary."
          (or (null description-spans)
              (and (terminal-styled-text-p description-spans)
                   (string= description
-                           (terminal-ui--raw-spans-text
+                           (terminal-ui/raw-spans-text
                             description-spans)))))))
 
 (-> terminal-agent-activity-p (t) boolean)
@@ -201,8 +201,8 @@ as messages. MENTION-FUNCTION completes @ participant names."
                   :visible-count *terminal-ui-visible-completions*
                   :arrangement   ':vertical)))
 
-(-> terminal-ui--call-with-lock (terminal-ui function) (values &rest t))
-(defun terminal-ui--call-with-lock (ui function)
+(-> terminal-ui/call-with-lock (terminal-ui function) (values &rest t))
+(defun terminal-ui/call-with-lock (ui function)
   "Call FUNCTION under the presentation lock with serialized nonrecursive admission."
   (let ((presentation (terminal-ui-lock ui))
         (admission    (terminal-ui-admission-lock ui)))
@@ -219,7 +219,7 @@ as messages. MENTION-FUNCTION completes @ participant names."
 
 (defmacro with-terminal-ui-locked ((ui) &body body)
   "Run BODY under the recursive presentation lock with serialized admission."
-  `(terminal-ui--call-with-lock ,ui (lambda () ,@body)))
+  `(terminal-ui/call-with-lock ,ui (lambda () ,@body)))
 
 (defgeneric terminal-ui-load-history (ui entries &key offset older-function newer-function)
   (:documentation
@@ -250,10 +250,10 @@ recallable while the resident window obeys the editor's budgets."
                    (mapcar #'sanitize-text (funcall newer-function end)))))))
   ui)
 
-(-> terminal-ui--call-with-lock-if-available
+(-> terminal-ui/call-with-lock-if-available
     (terminal-ui function)
     (values t boolean))
-(defun terminal-ui--call-with-lock-if-available (ui function)
+(defun terminal-ui/call-with-lock-if-available (ui function)
   "Call FUNCTION under UI's lock when it is immediately available.
 
 The second value reports whether FUNCTION ran. This nonblocking path keeps
@@ -272,20 +272,20 @@ emergency terminal input responsive while another thread owns presentation."
 
 ;;;; -- Terminal Presentation --
 
-(-> terminal-ui--image-label (integer) string)
-(defun terminal-ui--image-label (number)
+(-> terminal-ui/image-label (integer) string)
+(defun terminal-ui/image-label (number)
   "Return the visible composer label for image NUMBER."
   (format nil "[Image #~D]" number))
 
-(-> terminal-ui--copy-image-attachments (list) list)
-(defun terminal-ui--copy-image-attachments (attachments)
+(-> terminal-ui/copy-image-attachments (list) list)
+(defun terminal-ui/copy-image-attachments (attachments)
   "Return a detached copy of draft ATTACHMENTS."
   (loop for attachment in attachments
         collect (cons (copy-seq (first attachment))
                       (rest attachment))))
 
-(-> terminal-ui--replace-image-labels (string list) string)
-(defun terminal-ui--replace-image-labels (text mapping)
+(-> terminal-ui/replace-image-labels (string list) string)
+(defun terminal-ui/replace-image-labels (text mapping)
   "Replace image labels in TEXT according to simultaneous MAPPING."
   (with-output-to-string (stream)
     (loop with position = 0
@@ -307,9 +307,9 @@ emergency terminal input responsive while another thread owns presentation."
                    (write-char (char text position) stream)
                    (incf position))))))
 
-(-> terminal-ui--submission-input (terminal-ui string)
+(-> terminal-ui/submission-input (terminal-ui string)
     (or string user-message-input))
-(defun terminal-ui--submission-input (ui text)
+(defun terminal-ui/submission-input (ui text)
   "Return TEXT with only its surviving, consecutively labelled attachments."
   (let* ((attachments
            (remove-if-not
@@ -320,21 +320,21 @@ emergency terminal input responsive while another thread owns presentation."
            (loop for attachment in attachments
                  for number from 1
                  collect (cons (first attachment)
-                               (terminal-ui--image-label number))))
-         (normalized-text (terminal-ui--replace-image-labels text mapping)))
+                               (terminal-ui/image-label number))))
+         (normalized-text (terminal-ui/replace-image-labels text mapping)))
     (if attachments
         (user-message-input-create
          :text            normalized-text
          :image-pathnames (mapcar #'rest attachments))
         normalized-text)))
 
-(-> terminal-ui--remember-image-submission (terminal-ui string list) null)
-(defun terminal-ui--remember-image-submission (ui text attachments)
+(-> terminal-ui/remember-image-submission (terminal-ui string list) null)
+(defun terminal-ui/remember-image-submission (ui text attachments)
   "Remember submitted TEXT and ATTACHMENTS for Clinedi history recall."
   (when attachments
     (push (list :text (copy-seq text)
                 :attachments
-                (terminal-ui--copy-image-attachments attachments))
+                (terminal-ui/copy-image-attachments attachments))
           (terminal-ui-image-history ui))
     (when (> (length (terminal-ui-image-history ui))
              *terminal-history-limit*)
@@ -343,8 +343,8 @@ emergency terminal input responsive while another thread owns presentation."
                     0 *terminal-history-limit*))))
   nil)
 
-(-> terminal-ui--restore-history-images (terminal-ui) null)
-(defun terminal-ui--restore-history-images (ui)
+(-> terminal-ui/restore-history-images (terminal-ui) null)
+(defun terminal-ui/restore-history-images (ui)
   "Restore or prune image attachments for UI's current editor text."
   (let ((text (line-editor-text (terminal-ui-editor ui))))
     (if (terminal-ui-image-attachments ui)
@@ -360,17 +360,17 @@ emergency terminal input responsive while another thread owns presentation."
                       :test #'string=)))
           (when record
             (setf (terminal-ui-image-attachments ui)
-                  (terminal-ui--copy-image-attachments
+                  (terminal-ui/copy-image-attachments
                    (getf record :attachments)))))))
   nil)
 
-(-> terminal-ui--attach-pasted-image (terminal-ui string) boolean)
-(defun terminal-ui--attach-pasted-image (ui pasted-text)
+(-> terminal-ui/attach-pasted-image (terminal-ui string) boolean)
+(defun terminal-ui/attach-pasted-image (ui pasted-text)
   "Attach PASTED-TEXT when it names a supported local image."
   (let ((pathname (image-input-recognize-pasted-path pasted-text)))
     (if pathname
         (let ((label
-                (terminal-ui--image-label
+                (terminal-ui/image-label
                  (1+ (length (terminal-ui-image-attachments ui))))))
           (line-editor-handle-event
            (terminal-ui-editor ui)
@@ -381,24 +381,24 @@ emergency terminal input responsive while another thread owns presentation."
           t)
         nil)))
 
-(-> terminal-ui--set-draft-input
+(-> terminal-ui/set-draft-input
     (terminal-ui (or string user-message-input))
     null)
-(defun terminal-ui--set-draft-input (ui input)
+(defun terminal-ui/set-draft-input (ui input)
   "Replace UI's editor and attachment state with INPUT."
   (setf (terminal-ui-image-attachments ui)
         (loop for pathname in (user-message-input-image-pathnames input)
               for number from 1
-              collect (cons (terminal-ui--image-label number) pathname)))
+              collect (cons (terminal-ui/image-label number) pathname)))
   (line-editor-set-text
    (terminal-ui-editor ui)
    (sanitize-text (user-message-input-text input)))
   nil)
 
-(-> terminal--render-spans
+(-> terminal/render-spans
     (terminal list &key (:background (option terminal-style)))
     string)
-(defun terminal--render-spans (terminal spans &key background)
+(defun terminal/render-spans (terminal spans &key background)
   "Render semantic SPANS using the application's style table.
 
 Styled terminals also receive OSC 8 hyperlinks around the web URLs in each
@@ -430,8 +430,8 @@ fill a row. A background-filled row ends with a reset."
         (concatenate 'string rendered *terminal-style-reset*)
         rendered)))
 
-(-> terminal-ui--prompt-spans (string boolean boolean) (values string list))
-(defun terminal-ui--prompt-spans (prompt lisp-draft-p async-lisp-draft-p)
+(-> terminal-ui/prompt-spans (string boolean boolean) (values string list))
+(defun terminal-ui/prompt-spans (prompt lisp-draft-p async-lisp-draft-p)
   "Return PROMPT's visible text and styled spans for the current input mode."
   (if (or lisp-draft-p async-lisp-draft-p)
       (let* ((glyph (if async-lisp-draft-p "?" "*"))
@@ -455,10 +455,10 @@ fill a row. A background-filled row ends with a reset."
                           (terminal-span ':brand " ")))))
       (values prompt (list (terminal-span ':brand prompt)))))
 
-(-> terminal-ui--prompt-content
+(-> terminal-ui/prompt-content
     (terminal-ui &key (:columns (integer 1)))
     (values (or list terminal-rendered-row) integer (option (integer 0))))
-(defun terminal-ui--prompt-content (ui &key (columns (max 1 (terminal-columns (terminal-ui-terminal ui)))))
+(defun terminal-ui/prompt-content (ui &key (columns (max 1 (terminal-columns (terminal-ui-terminal ui)))))
   "Return the wrapped prompt, the cursor offset and the editable prompt width at COLUMNS.
 The width is NIL if the editor text differs from the text used for layout."
   (let* ((editor (terminal-ui-editor ui))
@@ -469,14 +469,14 @@ The width is NIL if the editor text differs from the text used for layout."
     (if (and cache (every #'eql (first cache) key))
         (values (second cache) (third cache) (fourth cache))
         (multiple-value-bind (content cursor-offset prompt-width)
-            (terminal-ui--render-prompt-content ui columns)
+            (terminal-ui/render-prompt-content ui columns)
           (setf (terminal-ui-prompt-render-cache ui) (list key content cursor-offset prompt-width))
           (values content cursor-offset prompt-width)))))
 
-(-> terminal-ui--render-prompt-content
+(-> terminal-ui/render-prompt-content
     (terminal-ui (integer 1))
     (values (or list terminal-rendered-row) integer (option (integer 0))))
-(defun terminal-ui--render-prompt-content (ui columns)
+(defun terminal-ui/render-prompt-content (ui columns)
   "Render the prompt and return the cursor offset and editable prompt width."
   (let* ((terminal            (terminal-ui-terminal ui))
          (editor              (terminal-ui-editor ui))
@@ -488,7 +488,7 @@ The width is NIL if the editor text differs from the text used for layout."
          (display-content     (if async-prefix-length (subseq raw-content async-prefix-length) raw-content))
          (safe-prompt         (sanitize-text (terminal-ui-prompt ui) :single-line-p t)))
     (multiple-value-bind (prompt-text prompt-spans)
-        (terminal-ui--prompt-spans safe-prompt lisp-draft-p async-draft-p)
+        (terminal-ui/prompt-spans safe-prompt lisp-draft-p async-draft-p)
       (let* ((width        (text-cell-width prompt-text))
              (separate-p   (>= width columns))
              (prompt-width (if separate-p 0 width)))
@@ -497,7 +497,7 @@ The width is NIL if the editor text differs from the text used for layout."
             (let* ((spans         (termdown:fit-spans
                                    (append prompt-spans (list (terminal-span ':hint (terminal-ui-placeholder ui))))
                                    columns))
-                   (text          (terminal--spans-text spans))
+                   (text          (terminal/spans-text spans))
                    (cursor-offset (min (length prompt-text) (length text))))
               (values spans cursor-offset (unless async-draft-p (text-cell-width text :end cursor-offset))))
             (let* ((content         (sanitize-text display-content))
@@ -506,18 +506,18 @@ The width is NIL if the editor text differs from the text used for layout."
                                                      (max 0 (- (line-editor-cursor editor)
                                                                (or async-prefix-length 0)))))))
                    (content-spans   (or (and (or lisp-draft-p async-draft-p)
-                                             (syntax--highlight-spans
+                                             (syntax/highlight-spans
                                               content :language (language-find ':common-lisp :errorp nil)))
                                         (list (terminal-span ':plain content))))
-                   (prompt-display  (terminal--render-spans terminal prompt-spans))
-                   (content-display (terminal--render-spans terminal content-spans))
+                   (prompt-display  (terminal/render-spans terminal prompt-spans))
+                   (content-display (terminal/render-spans terminal content-spans))
                    (separator       (if separate-p (string #\Newline) "")))
               (multiple-value-bind (wrapped-content wrapped-display wrapped-cursor)
                   (wrap-styled-editor-text content content-display
                                            :cursor       content-cursor
                                            :columns      columns
                                            :prompt-width prompt-width)
-                (values (terminal--make-rendered-row
+                (values (terminal/make-rendered-row
                          (concatenate 'string prompt-text separator wrapped-content)
                          (concatenate 'string prompt-display separator wrapped-display))
                         (+ (length prompt-text) (length separator) wrapped-cursor)
@@ -526,8 +526,8 @@ The width is NIL if the editor text differs from the text used for layout."
 
 ;;;; -- Operation Completion Suggestions --
 
-(-> terminal-ui--validate-completions (t) list)
-(defun terminal-ui--validate-completions (completions)
+(-> terminal-ui/validate-completions (t) list)
+(defun terminal-ui/validate-completions (completions)
   "Validate a captured completion snapshot before use."
     (unless (and (listp completions)
                  (every #'terminal-completion-p completions))
@@ -537,13 +537,13 @@ The width is NIL if the editor text differs from the text used for layout."
              :cause     nil))
   completions)
 
-(-> terminal-ui--current-completions (terminal-ui) list)
-(defun terminal-ui--current-completions (ui)
+(-> terminal-ui/current-completions (terminal-ui) list)
+(defun terminal-ui/current-completions (ui)
   "Return the validated completions of UI."
-  (terminal-ui--validate-completions (terminal-ui-completions ui)))
+  (terminal-ui/validate-completions (terminal-ui-completions ui)))
 
-(-> terminal-ui--operation-completion-prefix-p (string) boolean)
-(defun terminal-ui--operation-completion-prefix-p (text)
+(-> terminal-ui/operation-completion-prefix-p (string) boolean)
+(defun terminal-ui/operation-completion-prefix-p (text)
   "Return whether TEXT can prefix a parenthesized operation completion."
   (and (non-empty-string-p text)
        (char= (char text 0) #\()
@@ -551,8 +551,8 @@ The width is NIL if the editor text differs from the text used for layout."
                        (find character '(#\Newline #\Return #\))))
                      text))))
 
-(-> terminal-ui--shadowed-completions (list) list)
-(defun terminal-ui--shadowed-completions (matches)
+(-> terminal-ui/shadowed-completions (list) list)
+(defun terminal-ui/shadowed-completions (matches)
   "Return MATCHES without entries whose :PRIMARY entry is itself among MATCHES."
   (let ((names (make-hash-table :test 'equalp)))
     (dolist (entry matches)
@@ -562,22 +562,22 @@ The width is NIL if the editor text differs from the text used for layout."
                    (and primary (gethash primary names))))
                matches)))
 
-(-> terminal-ui--completion-root (terminal-ui) pathname)
-(defun terminal-ui--completion-root (ui)
+(-> terminal-ui/completion-root (terminal-ui) pathname)
+(defun terminal-ui/completion-root (ui)
   "Return UI's path-completion workspace directory."
   (or (terminal-ui-completion-root ui)
       (uiop:getcwd)))
 
-(-> terminal-ui--matching-path-completions
+(-> terminal-ui/matching-path-completions
     (terminal-ui string (integer 0)) (values list boolean))
-(defun terminal-ui--matching-path-completions (ui text cursor)
+(defun terminal-ui/matching-path-completions (ui text cursor)
   "Return the current path window and whether the result is ready."
   (multiple-value-bind (start end token) (terminal-path-token text cursor)
     (if token
         (let ((*terminal-path-completion-limit* (terminal-ui-completion-path-limit ui)))
           (multiple-value-bind (entries more-p ready-p)
               (terminal-path-completion-entries
-               (terminal-ui--completion-root ui) token
+               (terminal-ui/completion-root ui) token
                :token-start start :token-end end :limit *terminal-path-completion-limit*
                :search-function (terminal-ui-path-search-function ui))
             (setf (terminal-ui-completion-path-pending-p ui) (not ready-p))
@@ -586,8 +586,8 @@ The width is NIL if the editor text differs from the text used for layout."
             (values entries ready-p)))
         (values nil t))))
 
-(-> terminal-ui--set-completion-items (terminal-ui list) null)
-(defun terminal-ui--set-completion-items (ui entries)
+(-> terminal-ui/set-completion-items (terminal-ui list) null)
+(defun terminal-ui/set-completion-items (ui entries)
   "Replace completion ENTRIES and restore selection by kind and name."
   (let* ((selector (terminal-ui-completion-selector ui))
          (selected (clinedi:selector-selected-item selector))
@@ -601,21 +601,21 @@ The width is NIL if the editor text differs from the text used for layout."
       (selector-move selector (- index (selector-selection selector)))))
   nil)
 
-(-> terminal-ui--refresh-path-completions (terminal-ui) null)
-(defun terminal-ui--refresh-path-completions (ui)
+(-> terminal-ui/refresh-path-completions (terminal-ui) null)
+(defun terminal-ui/refresh-path-completions (ui)
   "Install a completed local path window for the current completion query."
   (let* ((memo   (terminal-ui-completion-memo ui))
          (editor (terminal-ui-editor ui)))
     (when (and memo (not (terminal-ui-completion-dismissed-p ui))
-               (equal (third memo) (terminal-ui--completion-root ui))
+               (equal (third memo) (terminal-ui/completion-root ui))
                (if (terminal-ui-completion-active-p ui)
                    (equal (first memo) (terminal-ui-completion-prefix ui))
                    (and (equal (first memo) (line-editor-text editor))
                         (eql (second memo) (line-editor-cursor editor)))))
       (multiple-value-bind (paths ready-p)
-          (terminal-ui--matching-path-completions ui (first memo) (second memo))
+          (terminal-ui/matching-path-completions ui (first memo) (second memo))
         (when ready-p
-          (terminal-ui--set-completion-items
+          (terminal-ui/set-completion-items
            ui (append (remove-if (lambda (entry) (eq (getf entry :kind) ':path))
                                  (selector-items (terminal-ui-completion-selector ui)))
                       paths))
@@ -623,11 +623,11 @@ The width is NIL if the editor text differs from the text used for layout."
                      (terminal-ui-path-search-function ui))
             (setf (terminal-ui-completion-path-limit ui)
                   (* 2 (terminal-ui-completion-path-limit ui)))
-            (terminal-ui--matching-path-completions ui (first memo) (second memo)))))))
+            (terminal-ui/matching-path-completions ui (first memo) (second memo)))))))
   nil)
 
-(-> terminal-ui--expand-completions (terminal-ui) boolean)
-(defun terminal-ui--expand-completions (ui)
+(-> terminal-ui/expand-completions (terminal-ui) boolean)
+(defun terminal-ui/expand-completions (ui)
   "Request a larger completion window and return whether the request was handled."
   (cond
     ((terminal-ui-completion-more-function ui)
@@ -637,13 +637,13 @@ The width is NIL if the editor text differs from the text used for layout."
     ((terminal-ui-completion-path-more-p ui)
      (setf (terminal-ui-completion-path-limit ui)
            (* 2 (terminal-ui-completion-path-limit ui)))
-     (terminal-ui--refresh-path-completions ui)
+     (terminal-ui/refresh-path-completions ui)
      t)
     (t
      nil)))
 
-(-> terminal-ui--matching-mention-completions (terminal-ui string (integer 0)) list)
-(defun terminal-ui--matching-mention-completions (ui text cursor)
+(-> terminal-ui/matching-mention-completions (terminal-ui string (integer 0)) list)
+(defun terminal-ui/matching-mention-completions (ui text cursor)
   "Return participant completions for the @ token at CURSOR in TEXT.
 
 A token with a slash names a path, never a participant. Each entry is spliced
@@ -666,8 +666,8 @@ over the token, keeping the @, and does not submit."
                                  :submit-p    nil
                                  entry))))))))
 
-(-> terminal-ui--paired-closers (line-editor) (option string))
-(defun terminal-ui--paired-closers (editor)
+(-> terminal-ui/paired-closers (line-editor) (option string))
+(defun terminal-ui/paired-closers (editor)
   "Return the closing brackets after EDITOR's cursor when nothing else follows it.
 
 Brace pairing leaves the closers of an operation being typed after the cursor,
@@ -678,8 +678,8 @@ so they are not part of the name being completed."
          (every (lambda (character) (find character ")]}")) rest)
          rest)))
 
-(-> terminal-ui--open-form-p (string) boolean)
-(defun terminal-ui--open-form-p (text)
+(-> terminal-ui/open-form-p (string) boolean)
+(defun terminal-ui/open-form-p (text)
   "Return true when TEXT leaves a parenthesized form open.
 
 Strings, character names, and comments are skipped, so their parentheses do not
@@ -716,11 +716,11 @@ count."
              (incf index))
     (or string-p (plusp depth))))
 
-(-> terminal-ui--completion-text (line-editor) string)
-(defun terminal-ui--completion-text (editor)
+(-> terminal-ui/completion-text (line-editor) string)
+(defun terminal-ui/completion-text (editor)
   "Return EDITOR's text as completion reads it, without paired closers after the cursor."
   (let ((text (line-editor-text editor)))
-    (if (terminal-ui--paired-closers editor)
+    (if (terminal-ui/paired-closers editor)
         (subseq text 0 (line-editor-cursor editor))
         text)))
 
@@ -733,44 +733,44 @@ The optional third value contains display-only entries for a pending refresh."))
   (declare (ignore ui))
   (values nil nil))
 
-(-> terminal-ui--matching-completions (terminal-ui) list)
-(defun terminal-ui--matching-completions (ui)
+(-> terminal-ui/matching-completions (terminal-ui) list)
+(defun terminal-ui/matching-completions (ui)
   "Return command, operation, or workspace path completions for UI's input.
 
 Entries stay hidden behind their :PRIMARY entry while that entry still matches,
 so finite options and aliases appear once the typed text passes the canonical
 name. Path completions apply when no command prefix matches."
   (unless (terminal-interactive-p (terminal-ui-terminal ui))
-    (return-from terminal-ui--matching-completions nil))
+    (return-from terminal-ui/matching-completions nil))
   (let* ((editor (terminal-ui-editor ui))
-         (text   (terminal-ui--completion-text editor))
+         (text   (terminal-ui/completion-text editor))
          (cursor (line-editor-cursor editor))
          (command-matches
-           (and (terminal-ui--operation-completion-prefix-p text)
-                (terminal-ui--shadowed-completions
+           (and (terminal-ui/operation-completion-prefix-p text)
+                (terminal-ui/shadowed-completions
                  (remove-if-not
                   (lambda (entry)
                     (uiop:string-prefix-p (string-downcase text)
                                           (string-downcase (getf entry :name))))
-                  (terminal-ui--current-completions ui))))))
+                  (terminal-ui/current-completions ui))))))
     (or command-matches
         (multiple-value-bind (matches supplied-p)
             (terminal-completion-matches (terminal-ui-terminal ui) ui)
           (if supplied-p
-              (terminal-ui--validate-completions matches)
+              (terminal-ui/validate-completions matches)
               (let ((text (line-editor-text editor)))
-                (append (terminal-ui--matching-mention-completions ui text cursor)
-                        (terminal-ui--matching-path-completions ui text cursor))))))))
+                (append (terminal-ui/matching-mention-completions ui text cursor)
+                        (terminal-ui/matching-path-completions ui text cursor))))))))
 
-(-> terminal-ui--clear-completions (terminal-ui) null)
-(defun terminal-ui--clear-completions (ui)
+(-> terminal-ui/clear-completions (terminal-ui) null)
+(defun terminal-ui/clear-completions (ui)
   "Offer no completions until UI's draft is matched again."
   (selector-set-items (terminal-ui-completion-selector ui) nil)
   (setf (terminal-ui-completion-memo ui) nil)
   nil)
 
-(-> terminal-ui--reconcile-completions (terminal-ui) list)
-(defun terminal-ui--reconcile-completions (ui)
+(-> terminal-ui/reconcile-completions (terminal-ui) list)
+(defun terminal-ui/reconcile-completions (ui)
   "Return UI's current matches, resetting the selection when the set changes.
 
 Matching reads the world and searches the workspace, so it runs when the draft,
@@ -778,18 +778,18 @@ the cursor or the completion root changed, not for every frame."
   (let* ((selector (terminal-ui-completion-selector ui))
          (editor   (terminal-ui-editor ui))
          (memo     (list (line-editor-text editor) (line-editor-cursor editor)
-                         (terminal-ui--completion-root ui))))
+                         (terminal-ui/completion-root ui))))
     (unless (or (terminal-ui-completion-active-p ui)
                 (equal memo (terminal-ui-completion-memo ui)))
       (setf (terminal-ui-completion-path-limit ui) *terminal-path-completion-limit*
             (terminal-ui-completion-path-more-p ui) nil
             (terminal-ui-completion-path-pending-p ui) nil)
-      (selector-set-items selector (terminal-ui--matching-completions ui))
+      (selector-set-items selector (terminal-ui/matching-completions ui))
       (setf (terminal-ui-completion-memo ui) memo))
     (selector-items selector)))
 
-(-> terminal-ui--picker-default-search-text (list) string)
-(defun terminal-ui--picker-default-search-text (entry)
+(-> terminal-ui/picker-default-search-text (list) string)
+(defun terminal-ui/picker-default-search-text (entry)
   "Return the searchable visible metadata carried by picker ENTRY."
   (format nil
           "~{~A~^ ~}"
@@ -798,16 +798,16 @@ the cursor or the completion root changed, not for every frame."
                 when (stringp value)
                   collect value)))
 
-(-> terminal-ui--picker-search-title (string string integer) string)
-(defun terminal-ui--picker-search-title (title query match-count)
+(-> terminal-ui/picker-search-title (string string integer) string)
+(defun terminal-ui/picker-search-title (title query match-count)
   "Return TITLE annotated with QUERY and MATCH-COUNT when search is active."
   (if (plusp (length query))
       (format nil "~A · search: ~A · ~D match~:*~[es~;~:;es~]"
               title query match-count)
       title))
 
-(-> terminal-ui--choice-rows (selector integer) list)
-(defun terminal-ui--choice-rows (selector row-width)
+(-> terminal-ui/choice-rows (selector integer) list)
+(defun terminal-ui/choice-rows (selector row-width)
   "Return styled candidate rows and nonselectable group headings.
 
 Descriptions start *TERMINAL-UI-CHOICE-COLUMN-GAP* cells after the widest
@@ -833,25 +833,25 @@ the visible rows."
    :gap-width      *terminal-ui-choice-column-gap*
    :label-role     ':user))
 
-(-> terminal-ui--editor-history-navigating-p (line-editor) boolean)
-(defun terminal-ui--editor-history-navigating-p (editor)
+(-> terminal-ui/editor-history-navigating-p (line-editor) boolean)
+(defun terminal-ui/editor-history-navigating-p (editor)
   "Return true during editor history traversal."
   (clinedi:line-editor-history-navigating-p editor))
 
-(-> terminal-ui--snapshot-history-state (line-editor) (option clinedi:line-editor-state))
-(defun terminal-ui--snapshot-history-state (editor)
+(-> terminal-ui/snapshot-history-state (line-editor) (option clinedi:line-editor-state))
+(defun terminal-ui/snapshot-history-state (editor)
   "Snapshot a recalled input before application completion."
   (when (clinedi:line-editor-history-navigating-p editor)
     (clinedi:line-editor-snapshot editor)))
 
-(-> terminal-ui--restore-history-state (line-editor clinedi:line-editor-state) null)
-(defun terminal-ui--restore-history-state (editor state)
+(-> terminal-ui/restore-history-state (line-editor clinedi:line-editor-state) null)
+(defun terminal-ui/restore-history-state (editor state)
   "Restore a recalled input after application completion is cancelled."
   (clinedi:line-editor-restore editor state)
   nil)
 
-(-> terminal-ui--path-token-present-p (terminal-ui) boolean)
-(defun terminal-ui--path-token-present-p (ui)
+(-> terminal-ui/path-token-present-p (terminal-ui) boolean)
+(defun terminal-ui/path-token-present-p (ui)
   "Return true when the cursor sits on an @ workspace path token."
   (let ((editor (terminal-ui-editor ui)))
     (and (nth-value 2
@@ -859,46 +859,46 @@ the visible rows."
                                          (line-editor-cursor editor)))
          t)))
 
-(-> terminal-ui--completion-offered-p (terminal-ui) boolean)
-(defun terminal-ui--completion-offered-p (ui)
+(-> terminal-ui/completion-offered-p (terminal-ui) boolean)
+(defun terminal-ui/completion-offered-p (ui)
   "Return true when UI may paint or begin completion.
 
 History traversal hides command suggestions so arrows keep moving through
 recalled drafts. An @ path token still offers file completion."
   (or (terminal-ui-completion-active-p ui)
       (and (not (terminal-ui-completion-dismissed-p ui))
-           (or (not (terminal-ui--editor-history-navigating-p
+           (or (not (terminal-ui/editor-history-navigating-p
                      (terminal-ui-editor ui)))
-               (terminal-ui--path-token-present-p ui)))))
+               (terminal-ui/path-token-present-p ui)))))
 
 (-> terminal-ui-completion-menu-present-p (terminal-ui) boolean)
 (defun terminal-ui-completion-menu-present-p (ui)
   "Return true when UI currently renders command completion candidates."
-  (and (terminal-ui--completion-offered-p ui)
+  (and (terminal-ui/completion-offered-p ui)
        (not
         (null
          (selector-items (terminal-ui-completion-selector ui))))))
 
-(-> terminal-ui--completion-rows (terminal-ui integer) list)
-(defun terminal-ui--completion-rows (ui row-width)
+(-> terminal-ui/completion-rows (terminal-ui integer) list)
+(defun terminal-ui/completion-rows (ui row-width)
   "Return styled rows for UI's matching command completions."
   (block nil
-    (unless (terminal-ui--completion-offered-p ui)
-      (terminal-ui--clear-completions ui)
+    (unless (terminal-ui/completion-offered-p ui)
+      (terminal-ui/clear-completions ui)
       (return nil))
-    (terminal-ui--reconcile-completions ui)
+    (terminal-ui/reconcile-completions ui)
     (let ((selector (terminal-ui-completion-selector ui)))
       (if (selector-items selector)
-          (terminal-ui--choice-rows selector row-width)
+          (terminal-ui/choice-rows selector row-width)
           (let ((preview (nth-value 2 (terminal-completion-matches (terminal-ui-terminal ui) ui))))
             (when preview
               (let ((display (make-selector :visible-count (selector-visible-count selector)
                                             :arrangement   ':vertical)))
                 (selector-set-items display preview)
-                (terminal-ui--choice-rows display row-width))))))))
+                (terminal-ui/choice-rows display row-width))))))))
 
-(-> terminal-ui--accept-token-completion (terminal-ui list) null)
-(defun terminal-ui--accept-token-completion (ui entry)
+(-> terminal-ui/accept-token-completion (terminal-ui list) null)
+(defun terminal-ui/accept-token-completion (ui entry)
   "Replace ENTRY's @ token, leaving one space after a completed mention or path."
   (let* ((editor   (terminal-ui-editor ui))
          (original (or (terminal-ui-completion-prefix ui)
@@ -925,16 +925,16 @@ recalled drafts. An @ path token still offers file completion."
          :cursor (+ start (length insert) (if space-p 1 0))))))
   nil)
 
-(-> terminal-ui--accept-completion (terminal-ui list) null)
-(defun terminal-ui--accept-completion (ui entry)
+(-> terminal-ui/accept-completion (terminal-ui list) null)
+(defun terminal-ui/accept-completion (ui entry)
   "Apply ENTRY to UI's input as a command name or a spliced path token.
 
 Paired closers after the cursor stay after it while the completed name leaves
 its parenthesis open, and are dropped once the name closes it itself."
   (if (member (getf entry :kind) '(:path :mention))
-      (terminal-ui--accept-token-completion ui entry)
+      (terminal-ui/accept-token-completion ui entry)
       (let* ((editor   (terminal-ui-editor ui))
-             (closers  (or (terminal-ui--paired-closers editor) ""))
+             (closers  (or (terminal-ui/paired-closers editor) ""))
              (inserted (sanitize-text
                         (concatenate 'string
                                      (getf entry :name)
@@ -947,21 +947,21 @@ its parenthesis open, and are dropped once the name closes it itself."
                               :cursor (length inserted))))
   nil)
 
-(-> terminal-ui--begin-completion (terminal-ui) null)
-(defun terminal-ui--begin-completion (ui)
+(-> terminal-ui/begin-completion (terminal-ui) null)
+(defun terminal-ui/begin-completion (ui)
   "Begin choosing among UI's current command completion candidates."
   (unless (terminal-ui-completion-active-p ui)
     (let ((editor (terminal-ui-editor ui)))
       (setf (terminal-ui-completion-prefix ui)
             (line-editor-text editor)
             (terminal-ui-completion-history-state ui)
-            (terminal-ui--snapshot-history-state editor)
+            (terminal-ui/snapshot-history-state editor)
             (terminal-ui-completion-dismissed-p ui) nil
             (terminal-ui-completion-active-p ui) t)))
   nil)
 
-(-> terminal-ui--end-completion (terminal-ui) null)
-(defun terminal-ui--end-completion (ui)
+(-> terminal-ui/end-completion (terminal-ui) null)
+(defun terminal-ui/end-completion (ui)
   "Leave UI's active command completion selection without changing input."
   (setf (terminal-ui-completion-active-p ui) nil
         (terminal-ui-completion-filled-p ui) nil
@@ -969,49 +969,49 @@ its parenthesis open, and are dropped once the name closes it itself."
         (terminal-ui-completion-history-state ui) nil)
   nil)
 
-(-> terminal-ui--cancel-completion (terminal-ui) null)
-(defun terminal-ui--cancel-completion (ui)
+(-> terminal-ui/cancel-completion (terminal-ui) null)
+(defun terminal-ui/cancel-completion (ui)
   "Cancel completion and restore its original input or history traversal state."
   (let ((prefix        (terminal-ui-completion-prefix ui))
         (history-state (terminal-ui-completion-history-state ui))
         (editor        (terminal-ui-editor ui)))
     (cond
       (history-state
-       (terminal-ui--restore-history-state editor history-state))
+       (terminal-ui/restore-history-state editor history-state))
       (prefix
        (line-editor-set-text editor prefix))))
-  (terminal-ui--clear-completions ui)
-  (terminal-ui--end-completion ui)
+  (terminal-ui/clear-completions ui)
+  (terminal-ui/end-completion ui)
   (setf (terminal-ui-completion-dismissed-p ui) t)
   nil)
 
-(-> terminal-ui--handle-completion-event
+(-> terminal-ui/handle-completion-event
     (terminal-ui t)
     (values (option keyword) (option string)))
-(defun terminal-ui--handle-completion-event (ui event)
+(defun terminal-ui/handle-completion-event (ui event)
   "Apply EVENT to UI's completion suggestions and return its action when consumed."
   (block nil
-    (unless (or (terminal-ui--completion-offered-p ui)
+    (unless (or (terminal-ui/completion-offered-p ui)
                 (member event '(:complete :complete-previous)))
       (return (values nil nil)))
-    (terminal-ui--reconcile-completions ui)
+    (terminal-ui/reconcile-completions ui)
     (let ((selector (terminal-ui-completion-selector ui)))
       (when (and (member event '(:down :complete))
                  (or (null (selector-items selector))
                      (and (= (selector-selection selector) (1- (length (selector-items selector))))
                           (or (eq event ':down) (terminal-ui-completion-filled-p ui))))
-                 (terminal-ui--expand-completions ui))
-        (terminal-ui--begin-completion ui)
-        (terminal-ui--repaint-live ui)
+                 (terminal-ui/expand-completions ui))
+        (terminal-ui/begin-completion ui)
+        (terminal-ui/repaint-live ui)
         (return (values :changed nil)))
       (unless (selector-items selector)
         (when (terminal-ui-completion-active-p ui)
           (if (eq event ':escape)
               (progn
-                (terminal-ui--cancel-completion ui)
-                (terminal-ui--repaint-live ui)
+                (terminal-ui/cancel-completion ui)
+                (terminal-ui/repaint-live ui)
                 (return (values :changed nil)))
-              (terminal-ui--end-completion ui)))
+              (terminal-ui/end-completion ui)))
         (return (values nil nil)))
       (unless (or (terminal-ui-completion-active-p ui)
                   (member event
@@ -1020,7 +1020,7 @@ its parenthesis open, and are dropped once the name closes it itself."
         (return (values nil nil)))
       (when (and (member event '(:up :down))
                  (not (terminal-ui-completion-active-p ui))
-                 (terminal-ui--editor-history-navigating-p
+                 (terminal-ui/editor-history-navigating-p
                   (terminal-ui-editor ui)))
         (return (values nil nil)))
       (let ((fill-token-p
@@ -1029,46 +1029,46 @@ its parenthesis open, and are dropped once the name closes it itself."
                    (member (getf (clinedi:selector-selected-item selector) :kind)
                            '(:path :mention)))))
         (when (member event '(:up :down :complete :complete-previous))
-          (terminal-ui--begin-completion ui))
+          (terminal-ui/begin-completion ui))
         (multiple-value-bind (selector-action entry)
             (if fill-token-p
                 (values ':changed (clinedi:selector-selected-item selector))
                 (selector-handle-event selector event))
          (case selector-action
            (:changed
-            (terminal-ui--accept-completion ui entry)
+            (terminal-ui/accept-completion ui entry)
             (when (member event '(:complete :complete-previous))
               (setf (terminal-ui-completion-filled-p ui) t))
-            (terminal-ui--repaint-live ui)
+            (terminal-ui/repaint-live ui)
             (values :changed nil))
            (:accept
-            (terminal-ui--accept-completion ui entry)
-            (terminal-ui--end-completion ui)
+            (terminal-ui/accept-completion ui entry)
+            (terminal-ui/end-completion ui)
             (cond
               ((or (getf entry :argument)
                    (member (getf entry :kind) '(:path :mention))
                    (not (getf entry :submit-p t)))
-               (terminal-ui--repaint-live ui)
+               (terminal-ui/repaint-live ui)
                (values :changed nil))
               (t
                (multiple-value-bind (action payload)
                    (line-editor-handle-event (terminal-ui-editor ui) :submit)
-                 (terminal-ui--repaint-live ui)
+                 (terminal-ui/repaint-live ui)
                  (values action payload)))))
            (:cancel
-            (terminal-ui--cancel-completion ui)
-            (terminal-ui--repaint-live ui)
+            (terminal-ui/cancel-completion ui)
+            (terminal-ui/repaint-live ui)
             (values :changed nil))
            (:dismiss
-            (terminal-ui--end-completion ui)
+            (terminal-ui/end-completion ui)
             (values nil nil))
            (t
              (values nil nil))))))))
 
-(-> terminal-ui--pending-input-rows
+(-> terminal-ui/pending-input-rows
     (string list &key (:count integer) (:row-width integer))
     list)
-(defun terminal-ui--pending-input-rows
+(defun terminal-ui/pending-input-rows
     (label inputs &key count row-width)
   "Return bounded live rows previewing pending INPUTS under LABEL."
   (let* ((visible-count (min *terminal-ui-pending-preview-limit*
@@ -1099,15 +1099,15 @@ its parenthesis open, and are dropped once the name closes it itself."
 
 ;;;; -- Live Region Composition --
 
-(-> terminal-ui--agent-spinner-phase-at (real) (integer 0))
-(defun terminal-ui--agent-spinner-phase-at (now)
+(-> terminal-ui/agent-spinner-phase-at (real) (integer 0))
+(defun terminal-ui/agent-spinner-phase-at (now)
   "Return the shared child-agent spinner phase at monotonic NOW."
   (mod (floor (* *terminal-ui-status-spinner-frames-per-second*
                  (max 0 now)))
        (length *terminal-ui-agent-spinner-frames*)))
 
-(-> terminal-ui--duration-text (integer) string)
-(defun terminal-ui--duration-text (seconds)
+(-> terminal-ui/duration-text (integer) string)
+(defun terminal-ui/duration-text (seconds)
   "Format non-negative SECONDS as a compact activity duration."
   (let ((seconds (max 0 seconds)))
     (multiple-value-bind (minutes remaining-seconds)
@@ -1120,10 +1120,10 @@ its parenthesis open, and are dropped once the name closes it itself."
             (format nil "~2,'0D:~2,'0D"
                     remaining-minutes remaining-seconds))))))
 
-(-> terminal-ui--agent-trace-tools
+(-> terminal-ui/agent-trace-tools
     (list (integer 1))
     (values list (integer 0)))
-(defun terminal-ui--agent-trace-tools (activity limit)
+(defun terminal-ui/agent-trace-tools (activity limit)
   "Return ACTIVITY's newest LIMIT tool milestones and omitted count."
   (let* ((current-tool  (getf activity :current-tool))
          (tools
@@ -1133,8 +1133,8 @@ its parenthesis open, and are dropped once the name closes it itself."
          (omitted-count (max 0 (- (length tools) limit))))
     (values (nthcdr omitted-count tools) omitted-count)))
 
-(-> terminal-ui--activity-duration-span-at (list real) (option list))
-(defun terminal-ui--activity-duration-span-at (activity now)
+(-> terminal-ui/activity-duration-span-at (list real) (option list))
+(defun terminal-ui/activity-duration-span-at (activity now)
   "Return ACTIVITY's current duration span at monotonic NOW."
   (let* ((duration-ms
            (or (and (getf activity :current-tool)
@@ -1146,23 +1146,23 @@ its parenthesis open, and are dropped once the name closes it itself."
          (terminal-span
           ':timestamp-time
           (format nil " ~A"
-                  (terminal-ui--duration-text
+                  (terminal-ui/duration-text
                    (floor
                     (+ (/ duration-ms 1000.0d0)
                        (max 0 (- now observed-at))))))))))
 
-(-> terminal-ui--agent-trace-spans-at
+(-> terminal-ui/agent-trace-spans-at
     (list real (integer 1) &key (:show-omitted-p boolean))
     list)
-(defun terminal-ui--agent-trace-spans-at
+(defun terminal-ui/agent-trace-spans-at
     (activity now limit &key (show-omitted-p t))
   "Return a bounded chronological tool trace for ACTIVITY at monotonic NOW."
   (multiple-value-bind (tools omitted-count)
-      (terminal-ui--agent-trace-tools activity limit)
+      (terminal-ui/agent-trace-tools activity limit)
     (let* ((current-tool (getf activity :current-tool))
            (tool-count   (length tools))
            (duration-span
-             (terminal-ui--activity-duration-span-at activity now)))
+             (terminal-ui/activity-duration-span-at activity now)))
       (if tools
           (append
            (when (and show-omitted-p (plusp omitted-count))
@@ -1189,8 +1189,8 @@ its parenthesis open, and are dropped once the name closes it itself."
                  "starting")))
            (when duration-span (list duration-span)))))))
 
-(-> terminal-ui--agent-primary-detail-spans-at (list real) list)
-(defun terminal-ui--agent-primary-detail-spans-at (activity now)
+(-> terminal-ui/agent-primary-detail-spans-at (list real) list)
+(defun terminal-ui/agent-primary-detail-spans-at (activity now)
   "Return compact status and trace spans for ACTIVITY's primary row."
   (let ((running-p  (eq (getf activity :state) ':running))
         (blocking-p (not (getf activity :detached))))
@@ -1205,21 +1205,21 @@ its parenthesis open, and are dropped once the name closes it itself."
        (append
         (list (terminal-span ':strong "blocking")
               (terminal-span ':dim " · "))
-        (terminal-ui--agent-trace-spans-at
+        (terminal-ui/agent-trace-spans-at
          activity now 1 :show-omitted-p nil)))
       (t
-       (terminal-ui--agent-trace-spans-at
+       (terminal-ui/agent-trace-spans-at
         activity now *terminal-ui-agent-compact-trace-limit*)))))
 
-(-> terminal-ui--agent-activity-row-at
+(-> terminal-ui/agent-activity-row-at
     (list real integer &key (:name-width integer))
     list)
-(defun terminal-ui--agent-activity-row-at
+(defun terminal-ui/agent-activity-row-at
     (activity now row-width &key (name-width 0))
   "Return one clipped primary child ACTIVITY row at monotonic NOW."
   (let* ((running-p (eq (getf activity :state) ':running))
          (detail-spans
-           (terminal-ui--agent-primary-detail-spans-at activity now)))
+           (terminal-ui/agent-primary-detail-spans-at activity now)))
     (termdown:fit-spans
      (append
       (list
@@ -1229,7 +1229,7 @@ its parenthesis open, and are dropped once the name closes it itself."
             ':agent-spinner
             (format nil "~A "
                     (aref *terminal-ui-agent-spinner-frames*
-                          (terminal-ui--agent-spinner-phase-at now))))
+                          (terminal-ui/agent-spinner-phase-at now))))
            (terminal-span ':dim "○ "))
        (terminal-span ':agent-name
                       (termdown:fit-text (getf activity :agent) name-width)))
@@ -1237,15 +1237,15 @@ its parenthesis open, and are dropped once the name closes it itself."
         (cons (terminal-span ':dim " · ") detail-spans)))
      row-width)))
 
-(-> terminal-ui--agent-expanded-row-at (list real integer) (option list))
-(defun terminal-ui--agent-expanded-row-at (activity now row-width)
+(-> terminal-ui/agent-expanded-row-at (list real integer) (option list))
+(defun terminal-ui/agent-expanded-row-at (activity now row-width)
   "Return the extra bounded trace row shown for one blocking ACTIVITY."
   (unless (getf activity :detached)
     (let* ((running-p  (eq (getf activity :state) ':running))
            (assignment (getf activity :assignment))
            (trace-spans
              (and running-p
-                  (terminal-ui--agent-trace-spans-at
+                  (terminal-ui/agent-trace-spans-at
                    activity now *terminal-ui-agent-expanded-trace-limit*))))
       (when (or trace-spans (non-empty-string-p assignment))
         (termdown:fit-spans
@@ -1259,17 +1259,17 @@ its parenthesis open, and are dropped once the name closes it itself."
             (list (terminal-span ':dim assignment))))
          row-width)))))
 
-(-> terminal-ui--command-activity-row-at
+(-> terminal-ui/command-activity-row-at
     (list real integer &key (:identity-width integer) (:tool-width integer))
     list)
-(defun terminal-ui--command-activity-row-at
+(defun terminal-ui/command-activity-row-at
     (activity now row-width &key (identity-width 0) (tool-width 0))
   "Return one clipped primary command ACTIVITY row at monotonic NOW."
   (let* ((running-p (eq (getf activity :state) ':running))
          (state-spans
            (if running-p
                (let ((duration
-                       (terminal-ui--activity-duration-span-at activity now)))
+                       (terminal-ui/activity-duration-span-at activity now)))
                  (and duration (list duration)))
                (list (terminal-span ':dim " · queued"))))
          (prefix
@@ -1280,7 +1280,7 @@ its parenthesis open, and are dropped once the name closes it itself."
                  ':command-spinner
                  (format nil "~A "
                          (aref *terminal-ui-agent-spinner-frames*
-                               (terminal-ui--agent-spinner-phase-at now))))
+                               (terminal-ui/agent-spinner-phase-at now))))
                 (terminal-span ':dim "○ "))
             (terminal-span
              ':command-id
@@ -1292,7 +1292,7 @@ its parenthesis open, and are dropped once the name closes it itself."
             (terminal-span ':dim " · ")))
          (cancel-text
            (when (member (getf activity :state) '(:queued :running))
-             (terminal-ui--job-cancel-text (getf activity :id))))
+             (terminal-ui/job-cancel-text (getf activity :id))))
          (cancel-spans
            (when (and cancel-text
                       (<= (+ (termdown:spans-width prefix)
@@ -1307,7 +1307,7 @@ its parenthesis open, and are dropped once the name closes it itself."
                    (termdown:spans-width prefix)
                    (termdown:spans-width state-spans)
                    (termdown:spans-width cancel-spans)))))
-    (terminal-ui--job-cancel-widget
+    (terminal-ui/job-cancel-widget
      (termdown:fit-spans
       (append
        prefix
@@ -1320,17 +1320,17 @@ its parenthesis open, and are dropped once the name closes it itself."
       row-width)
      (getf activity :id))))
 
-(-> terminal-ui--annealing-progress (terminal-ui) list)
-(defun terminal-ui--annealing-progress (ui)
+(-> terminal-ui/annealing-progress (terminal-ui) list)
+(defun terminal-ui/annealing-progress (ui)
   "Return running progress shared by UI's workspace channels, or NIL."
   (let* ((directory (terminal-ui-completion-root ui))
          (snapshot  (or (terminal-ui-annealing-snapshot ui)
-                        (and directory (annealing-progress--snapshot-at directory)))))
+                        (and directory (annealing-progress/snapshot-at directory)))))
     (when (eq (getf snapshot :status) ':running)
       snapshot)))
 
-(-> terminal-ui--animated-status-row-p (terminal-ui) boolean)
-(defun terminal-ui--animated-status-row-p (ui)
+(-> terminal-ui/animated-status-row-p (terminal-ui) boolean)
+(defun terminal-ui/animated-status-row-p (ui)
   "Return whether UI has live activity needing an animated status row."
   (not
    (null
@@ -1342,52 +1342,52 @@ its parenthesis open, and are dropped once the name closes it itself."
         (terminal-ui-preview-function ui)
         (terminal-ui-preview-rows ui)))))
 
-(-> terminal-ui--status-row-visible-p (terminal-ui) boolean)
-(defun terminal-ui--status-row-visible-p (ui)
+(-> terminal-ui/status-row-visible-p (terminal-ui) boolean)
+(defun terminal-ui/status-row-visible-p (ui)
   "Return whether UI needs its static context/details or animated status row."
   (not
    (null
-    (or (terminal-ui--animated-status-row-p ui)
+    (or (terminal-ui/animated-status-row-p ui)
         (terminal-ui-notice-on-status-row-p ui)
-        (terminal-ui--annealing-progress ui)
+        (terminal-ui/annealing-progress ui)
         (terminal-ui-idle-status-details ui)
         (terminal-ui-context-window ui)
         (terminal-ui-transcript-position ui)))))
 
-(-> terminal-ui--activity-row-budget (terminal-ui) (integer 1))
-(defun terminal-ui--activity-row-budget (ui)
+(-> terminal-ui/activity-row-budget (terminal-ui) (integer 1))
+(defun terminal-ui/activity-row-budget (ui)
   "Return the viewport rows available to UI's command and child activity strips."
-  (let* ((status-row-p  (terminal-ui--status-row-visible-p ui))
+  (let* ((status-row-p  (terminal-ui/status-row-visible-p ui))
          (reserved-rows (+ 3 (if status-row-p 2 0))))
     (max 1
-         (- (terminal-ui--maximum-live-rows (terminal-ui-terminal ui))
+         (- (terminal-ui/maximum-live-rows (terminal-ui-terminal ui))
             reserved-rows))))
 
-(-> terminal-ui--execution-activities (terminal-ui boolean) list)
-(defun terminal-ui--execution-activities (ui inference-p)
+(-> terminal-ui/execution-activities (terminal-ui boolean) list)
+(defun terminal-ui/execution-activities (ui inference-p)
   "Select UI's command or RLM rows from their shared execution-job snapshots."
   (remove-if-not
    (lambda (activity)
      (eq inference-p (tool-recursive-inference-p (getf activity :tool))))
    (terminal-ui-command-activities ui)))
 
-(-> terminal-ui--command-row-demand (terminal-ui &optional boolean) (integer 0))
-(defun terminal-ui--command-row-demand (ui &optional inference-p)
+(-> terminal-ui/command-row-demand (terminal-ui &optional boolean) (integer 0))
+(defun terminal-ui/command-row-demand (ui &optional inference-p)
   "Return the useful row demand for UI's command or RLM activity strip."
-  (let ((count (length (terminal-ui--execution-activities ui inference-p))))
+  (let ((count (length (terminal-ui/execution-activities ui inference-p))))
     (if (plusp count)
         (+ 1 (min count *terminal-ui-command-visible-limit*))
         0)))
 
-(-> terminal-ui--activity-row-budgets
+(-> terminal-ui/activity-row-budgets
     (terminal-ui)
     (values (integer 0) (integer 0) (integer 0)))
-(defun terminal-ui--activity-row-budgets (ui)
+(defun terminal-ui/activity-row-budgets (ui)
   "Return fair command, child and RLM row budgets in the shared viewport."
-  (let* ((total     (terminal-ui--activity-row-budget ui))
-         (demands   (vector (terminal-ui--command-row-demand ui)
+  (let* ((total     (terminal-ui/activity-row-budget ui))
+         (demands   (vector (terminal-ui/command-row-demand ui)
                             (if (terminal-ui-agent-activities ui) total 0)
-                            (terminal-ui--command-row-demand ui t)))
+                            (terminal-ui/command-row-demand ui t)))
          (count     (count-if #'plusp demands))
          (gap-count (if (>= total (1- (* 2 count))) (max 0 (1- count)) 0))
          (remaining (- total gap-count))
@@ -1402,19 +1402,19 @@ its parenthesis open, and are dropped once the name closes it itself."
         (decf remaining extra)))
     (values (aref budgets 0) (aref budgets 1) (aref budgets 2))))
 
-(-> terminal-ui--agent-row-budget (terminal-ui) (integer 0))
-(defun terminal-ui--agent-row-budget (ui)
+(-> terminal-ui/agent-row-budget (terminal-ui) (integer 0))
+(defun terminal-ui/agent-row-budget (ui)
   "Return UI's allocated child-agent activity rows."
-  (nth-value 1 (terminal-ui--activity-row-budgets ui)))
+  (nth-value 1 (terminal-ui/activity-row-budgets ui)))
 
-(-> terminal-ui--command-activity-selection
+(-> terminal-ui/command-activity-selection
     (terminal-ui &optional boolean)
     (values list list (integer 0) boolean (integer 0)))
-(defun terminal-ui--command-activity-selection (ui &optional inference-p)
+(defun terminal-ui/command-activity-selection (ui &optional inference-p)
   "Return all, visible, header, overflow and omission values for one strip."
-  (let* ((activities       (terminal-ui--execution-activities ui inference-p))
+  (let* ((activities       (terminal-ui/execution-activities ui inference-p))
          (row-budget       (nth-value (if inference-p 2 0)
-                                      (terminal-ui--activity-row-budgets ui)))
+                                      (terminal-ui/activity-row-budgets ui)))
          (header-row-count (if (> row-budget 1) 1 0))
          (body-row-budget  (max 0 (- row-budget header-row-count)))
          (limited-visible-count
@@ -1436,14 +1436,14 @@ its parenthesis open, and are dropped once the name closes it itself."
             (not (null overflow-row-p))
             (- (length activities) visible-count))))
 
-(-> terminal-ui--command-activity-rows-at
+(-> terminal-ui/command-activity-rows-at
     (terminal-ui real integer &key (:inference-p boolean))
     list)
-(defun terminal-ui--command-activity-rows-at (ui now row-width &key inference-p)
+(defun terminal-ui/command-activity-rows-at (ui now row-width &key inference-p)
   "Return viewport-bounded command or RLM rows for UI at monotonic NOW."
   (multiple-value-bind
         (activities visible-activities header-row-count overflow-row-p omitted-count)
-      (terminal-ui--command-activity-selection ui inference-p)
+      (terminal-ui/command-activity-selection ui inference-p)
     (let* ((column-widths
              (termdown:column-widths
               (loop for activity in visible-activities
@@ -1466,13 +1466,13 @@ its parenthesis open, and are dropped once the name closes it itself."
               row-width)))
       (when (and activities
                  (plusp (nth-value (if inference-p 2 0)
-                                   (terminal-ui--activity-row-budgets ui))))
+                                   (terminal-ui/activity-row-budgets ui))))
         (append
          (when (plusp header-row-count)
            (list header-row))
          (loop for activity in visible-activities
                collect
-               (terminal-ui--command-activity-row-at
+               (terminal-ui/command-activity-row-at
                 activity now row-width
                 :identity-width identity-width
                 :tool-width     tool-width))
@@ -1486,13 +1486,13 @@ its parenthesis open, and are dropped once the name closes it itself."
                             (if inference-p "RLM jobs" "commands"))))
              row-width))))))))
 
-(-> terminal-ui--agent-activity-rows-at
+(-> terminal-ui/agent-activity-rows-at
     (terminal-ui real integer)
     list)
-(defun terminal-ui--agent-activity-rows-at (ui now row-width)
+(defun terminal-ui/agent-activity-rows-at (ui now row-width)
   "Return viewport-bounded child-agent rows for UI at monotonic NOW."
   (let* ((activities         (terminal-ui-agent-activities ui))
-         (row-budget         (terminal-ui--agent-row-budget ui))
+         (row-budget         (terminal-ui/agent-row-budget ui))
          (header-row-count   (if (> row-budget 1) 1 0))
          (body-row-budget    (max 0 (- row-budget header-row-count)))
          (limited-visible-count
@@ -1552,12 +1552,12 @@ its parenthesis open, and are dropped once the name closes it itself."
              append
              (append
               (list
-               (terminal-ui--agent-activity-row-at
+               (terminal-ui/agent-activity-row-at
                 activity now row-width
                 :name-width name-width))
               (when (member activity expanded-activities :test #'eq)
                 (let ((expanded-row
-                        (terminal-ui--agent-expanded-row-at
+                        (terminal-ui/agent-expanded-row-at
                          activity now row-width)))
                   (when expanded-row
                     (list expanded-row))))))
@@ -1570,10 +1570,10 @@ its parenthesis open, and are dropped once the name closes it itself."
                                         omitted-count)))
            row-width)))))))
 
-(-> terminal-ui--status-timing-at
+(-> terminal-ui/status-timing-at
     (terminal-ui real)
     (values real real))
-(defun terminal-ui--status-timing-at (ui now)
+(defun terminal-ui/status-timing-at (ui now)
   "Return UI's active status start and newest progress times at NOW."
   (cond
     ((terminal-ui-status ui)
@@ -1599,31 +1599,31 @@ its parenthesis open, and are dropped once the name closes it itself."
     (t
      (values now now))))
 
-(-> terminal-ui--status-times-at
+(-> terminal-ui/status-times-at
     (terminal-ui real)
     (values integer integer))
-(defun terminal-ui--status-times-at (ui now)
+(defun terminal-ui/status-times-at (ui now)
   "Return elapsed and idle whole seconds for UI's activity at monotonic NOW."
   (multiple-value-bind (started-at progress-at)
-      (terminal-ui--status-timing-at ui now)
+      (terminal-ui/status-timing-at ui now)
     (values (max 0 (floor (- now started-at)))
             (max 0 (floor (- now progress-at))))))
 
-(-> terminal-ui--status-spinner-phase-at
+(-> terminal-ui/status-spinner-phase-at
     (terminal-ui real)
     (integer 0 3))
-(defun terminal-ui--status-spinner-phase-at (ui now)
+(defun terminal-ui/status-spinner-phase-at (ui now)
   "Return UI's quarter-second REPL status spinner phase at NOW."
-  (let ((started-at (terminal-ui--status-timing-at ui now)))
+  (let ((started-at (terminal-ui/status-timing-at ui now)))
     (mod (floor (* *terminal-ui-status-spinner-frames-per-second*
                    (max 0 (- now started-at))))
          4)))
 
-(-> terminal-ui--status-spinner-spans-at (terminal-ui real) list)
-(defun terminal-ui--status-spinner-spans-at (ui now)
+(-> terminal-ui/status-spinner-spans-at (terminal-ui real) list)
+(defun terminal-ui/status-spinner-spans-at (ui now)
   "Return fixed-width REPL text with the current phase's letter highlighted at NOW."
   (let ((text         "REPL")
-        (bright-index (terminal-ui--status-spinner-phase-at ui now)))
+        (bright-index (terminal-ui/status-spinner-phase-at ui now)))
     (remove nil
             (list (and (plusp bright-index)
                        (terminal-span ':status-dim
@@ -1635,8 +1635,8 @@ its parenthesis open, and are dropped once the name closes it itself."
                        (terminal-span ':status-dim
                                       (subseq text (1+ bright-index))))))))
 
-(-> terminal-ui--flash-visible-p (real real &optional real) boolean)
-(defun terminal-ui--flash-visible-p (now cycles-per-second &optional (started-at 0))
+(-> terminal-ui/flash-visible-p (real real &optional real) boolean)
+(defun terminal-ui/flash-visible-p (now cycles-per-second &optional (started-at 0))
   "Return true while a flashing status label at NOW is visible.
 
 CYCLES-PER-SECOND counts complete visible and hidden cycles. STARTED-AT
@@ -1645,8 +1645,8 @@ selects the phase origin."
    (floor
     (* 2 cycles-per-second (max 0 (- now started-at))))))
 
-(-> terminal-ui--running-job-p (terminal-ui &optional real) boolean)
-(defun terminal-ui--running-job-p
+(-> terminal-ui/running-job-p (terminal-ui &optional real) boolean)
+(defun terminal-ui/running-job-p
     (ui &optional (now (funcall (terminal-ui-clock-function ui))))
   "Return true for running jobs, excluding RLM with no recent real progress."
   (not
@@ -1660,37 +1660,37 @@ selects the phase origin."
      (append (terminal-ui-command-activities ui)
              (terminal-ui-agent-activities ui))))))
 
-(-> terminal-ui--status-signature-at (terminal-ui real) list)
-(defun terminal-ui--status-signature-at (ui now)
+(-> terminal-ui/status-signature-at (terminal-ui real) list)
+(defun terminal-ui/status-signature-at (ui now)
   "Return the visible values identifying UI's status paint at NOW."
   (multiple-value-bind (elapsed idle)
-      (terminal-ui--status-times-at ui now)
+      (terminal-ui/status-times-at ui now)
     (list elapsed
-          (and (not (terminal-ui--running-job-p ui now))
+          (and (not (terminal-ui/running-job-p ui now))
                (>= idle *terminal-ui-stale-status-seconds*)
                idle)
-          (terminal-ui--status-spinner-phase-at ui now))))
+          (terminal-ui/status-spinner-phase-at ui now))))
 
-(-> terminal-ui--animation-signature-at
+(-> terminal-ui/animation-signature-at
     (terminal-ui real)
     (option list))
-(defun terminal-ui--animation-signature-at (ui now)
+(defun terminal-ui/animation-signature-at (ui now)
   "Return visible status, flash, command, child, and context values."
   (let ((commands     (terminal-ui-command-activities ui))
         (agents       (terminal-ui-agent-activities ui))
         (compacting-p (terminal-ui-compacting-p ui))
-        (annealing    (terminal-ui--annealing-progress ui))
-        (animated-p   (terminal-ui--animated-status-row-p ui)))
-    (when (terminal-ui--status-row-visible-p ui)
+        (annealing    (terminal-ui/annealing-progress ui))
+        (animated-p   (terminal-ui/animated-status-row-p ui)))
+    (when (terminal-ui/status-row-visible-p ui)
       (list
        (and annealing
-            (list annealing (terminal-ui--annealing-fade-style-at now)))
+            (list annealing (terminal-ui/annealing-fade-style-at now)))
        (and animated-p
             (list (terminal-ui-status ui)
                   (terminal-ui-judgments ui)
-                  (terminal-ui--status-signature-at ui now)))
+                  (terminal-ui/status-signature-at ui now)))
        (and compacting-p
-            (terminal-ui--flash-visible-p
+            (terminal-ui/flash-visible-p
              now
              *terminal-ui-compaction-flash-cycles-per-second*
              (or (terminal-ui-compaction-started-at ui) now)))
@@ -1700,7 +1700,7 @@ selects the phase origin."
                         :key  (lambda (activity)
                                 (getf activity :state))
                         :test #'eq)
-                  (terminal-ui--agent-spinner-phase-at now))
+                  (terminal-ui/agent-spinner-phase-at now))
              commands))
        (and agents
             (list
@@ -1708,7 +1708,7 @@ selects the phase origin."
                         :key  (lambda (activity)
                                 (getf activity :state))
                         :test #'eq)
-                  (terminal-ui--agent-spinner-phase-at now))
+                  (terminal-ui/agent-spinner-phase-at now))
              agents))
        (and (terminal-ui-context-window ui)
             (list (terminal-ui-context-used ui)
@@ -1716,31 +1716,31 @@ selects the phase origin."
                   (terminal-ui-context-window ui)
                   (terminal-ui-context-compaction-limit ui)))))))
 
-(-> terminal-ui--status-text-at (terminal-ui real) string)
-(defun terminal-ui--status-text-at (ui now)
+(-> terminal-ui/status-text-at (terminal-ui real) string)
+(defun terminal-ui/status-text-at (ui now)
   "Return UI's activity timing at monotonic NOW."
   (multiple-value-bind (elapsed idle)
-      (terminal-ui--status-times-at ui now)
-    (if (and (not (terminal-ui--running-job-p ui now))
+      (terminal-ui/status-times-at ui now)
+    (if (and (not (terminal-ui/running-job-p ui now))
              (>= idle *terminal-ui-stale-status-seconds*))
         (format nil "~A · no update ~A"
-                (terminal-ui--duration-text elapsed)
-                (terminal-ui--duration-text idle))
-        (terminal-ui--duration-text elapsed))))
+                (terminal-ui/duration-text elapsed)
+                (terminal-ui/duration-text idle))
+        (terminal-ui/duration-text elapsed))))
 
-(-> terminal-ui--worked-spans-at (terminal-ui real) list)
-(defun terminal-ui--worked-spans-at (ui now)
+(-> terminal-ui/worked-spans-at (terminal-ui real) list)
+(defun terminal-ui/worked-spans-at (ui now)
   "Return UI's total worked time spans at monotonic NOW, when tracked."
   (let ((worked-seconds (terminal-ui-status-worked-seconds ui)))
     (when worked-seconds
-      (let ((elapsed (terminal-ui--status-times-at ui now)))
+      (let ((elapsed (terminal-ui/status-times-at ui now)))
         (list (terminal-span ':status-dim "worked ")
               (terminal-span ':status-plain
-                             (terminal-ui--duration-text
+                             (terminal-ui/duration-text
                               (+ worked-seconds elapsed))))))))
 
-(-> terminal-ui--context-count-text ((integer 0)) string)
-(defun terminal-ui--context-count-text (count)
+(-> terminal-ui/context-count-text ((integer 0)) string)
+(defun terminal-ui/context-count-text (count)
   "Return token COUNT as a short whole-number context quantity."
   (cond
     ((< count 1000)
@@ -1751,44 +1751,44 @@ selects the phase origin."
      (let ((decimal (format nil "~,2F" (/ count 1000000))))
        (format nil "~AM" (string-right-trim "0." decimal))))))
 
-(-> terminal-ui--context-compact-text (terminal-ui) string)
-(defun terminal-ui--context-compact-text (ui)
+(-> terminal-ui/context-compact-text (terminal-ui) string)
+(defun terminal-ui/context-compact-text (ui)
   "Return UI's complete compact used/window context count."
   (format nil "~A/~A"
-          (terminal-ui--context-count-text (terminal-ui-context-used ui))
-          (terminal-ui--context-count-text (terminal-ui-context-window ui))))
+          (terminal-ui/context-count-text (terminal-ui-context-used ui))
+          (terminal-ui/context-count-text (terminal-ui-context-window ui))))
 
-(-> terminal-ui--context-used-style ((integer 0) (integer 1)) terminal-style)
-(defun terminal-ui--context-used-style (used limit)
+(-> terminal-ui/context-used-style ((integer 0) (integer 1)) terminal-style)
+(defun terminal-ui/context-used-style (used limit)
   "Return the color of USED in five percentage point steps from 20% to 95% of LIMIT."
   (let* ((step      (floor (- (* 20 used) (* 4 limit)) limit))
          (last-step (1- (length *terminal-context-gradient-names*))))
     (nth (max 0 (min step last-step)) *terminal-context-gradient-names*)))
 
-(-> terminal-ui--context-meter-spans (terminal-ui integer) list)
-(defun terminal-ui--context-meter-spans (ui maximum-width)
+(-> terminal-ui/context-meter-spans (terminal-ui integer) list)
+(defun terminal-ui/context-meter-spans (ui maximum-width)
   "Return the context counts for UI. Use compact spacing on narrow rows."
   (let ((used   (terminal-ui-context-used ui))
         (window (terminal-ui-context-window ui))
         (limit  (terminal-ui-context-compaction-limit ui)))
     (when (and used window limit (plusp maximum-width))
-      (let* ((used-text   (terminal-ui--context-count-text used))
-             (window-text (terminal-ui--context-count-text window))
+      (let* ((used-text   (terminal-ui/context-count-text used))
+             (window-text (terminal-ui/context-count-text window))
              (suffix      (format nil " / ~A used" window-text))
              (full-p      (<= (+ (text-cell-width used-text) (text-cell-width suffix)) maximum-width)))
         (termdown:fit-spans
-         (list (terminal-span (terminal-ui--context-used-style used limit) used-text)
+         (list (terminal-span (terminal-ui/context-used-style used limit) used-text)
                (terminal-span ':context-gray (if full-p suffix (format nil "/~A" window-text))))
          maximum-width)))))
 
-(-> terminal-ui--compaction-row-at (terminal-ui real integer) list)
-(defun terminal-ui--compaction-row-at (ui now row-width)
+(-> terminal-ui/compaction-row-at (terminal-ui real integer) list)
+(defun terminal-ui/compaction-row-at (ui now row-width)
   "Return UI's flashing compaction label at monotonic NOW.
 
 The hidden phase keeps the label width, so the modeline does not move."
   (let* ((label      *terminal-ui-compaction-label*)
          (started-at (or (terminal-ui-compaction-started-at ui) now))
-         (text       (if (terminal-ui--flash-visible-p
+         (text       (if (terminal-ui/flash-visible-p
                           now *terminal-ui-compaction-flash-cycles-per-second*
                           started-at)
                          label
@@ -1798,31 +1798,31 @@ The hidden phase keeps the label width, so the modeline does not move."
      (list (terminal-span ':compaction-label text))
      row-width)))
 
-(-> terminal-ui--status-sides-at (terminal-ui real integer) (values list list))
-(defun terminal-ui--status-sides-at (ui now row-width)
+(-> terminal-ui/status-sides-at (terminal-ui real integer) (values list list))
+(defun terminal-ui/status-sides-at (ui now row-width)
   "Return UI's activity spans and its worked time and context or compaction spans.
 
 Narrow rows reserve cells for the right-hand meter before showing activity.
 Total worked time joins the meter when every segment fits."
-  (let* ((animated-p             (terminal-ui--animated-status-row-p ui))
+  (let* ((animated-p             (terminal-ui/animated-status-row-p ui))
          (activity-content
            (and animated-p
                 (append
-                 (terminal-ui--status-spinner-spans-at ui now)
+                 (terminal-ui/status-spinner-spans-at ui now)
                  (when (terminal-ui-judgments ui)
                    (list (terminal-span ':status-accent " judging")
                          (terminal-span ':status-dim
                                         (format nil " ~A" (getf (first (terminal-ui-judgments ui)) :label)))))
                  (list (terminal-span ':status-accent " ∙ ")
                        (terminal-span ':status-dim
-                                      (terminal-ui--status-text-at ui now)))
+                                      (terminal-ui/status-text-at ui now)))
                  (terminal-ui-status-details ui))))
          (content                (or activity-content
                                      (terminal-ui-idle-status-details ui)))
          (minimum-activity-width *terminal-ui-minimum-activity-cells*)
          (complete-context-width
            (and (terminal-ui-context-window ui)
-                (text-cell-width (terminal-ui--context-compact-text ui))))
+                (text-cell-width (terminal-ui/context-compact-text ui))))
          (context-gap
            (if (and content
                     complete-context-width
@@ -1834,15 +1834,15 @@ Total worked time joins the meter when every segment fits."
            (- row-width minimum-activity-width context-gap))
          (context
            (if (terminal-ui-compacting-p ui)
-               (terminal-ui--compaction-row-at ui now row-width)
+               (terminal-ui/compaction-row-at ui now row-width)
                (and complete-context-width
-                    (terminal-ui--context-meter-spans
+                    (terminal-ui/context-meter-spans
                      ui
                      (if (and content
                               (>= activity-context-budget complete-context-width))
                          activity-context-budget
                          row-width)))))
-         (worked                 (and content (terminal-ui--worked-spans-at ui now))))
+         (worked                 (and content (terminal-ui/worked-spans-at ui now))))
     (if context
         (let* ((context-width (termdown:spans-width context))
                (activity-p    (and content
@@ -1875,8 +1875,8 @@ Total worked time joins the meter when every segment fits."
                            2)
                        worked))))))
 
-(-> terminal-ui--status-position-spans (terminal-ui integer) list)
-(defun terminal-ui--status-position-spans (ui row-width)
+(-> terminal-ui/status-position-spans (terminal-ui integer) list)
+(defun terminal-ui/status-position-spans (ui row-width)
   "Return UI's transcript position when ROW-WIDTH also fits the activity and meter."
   (let ((position (unless (terminal-ui-status-position-suppressed-p ui)
                     (terminal-ui-transcript-position ui)))
@@ -1885,7 +1885,7 @@ Total worked time joins the meter when every segment fits."
             ((terminal-ui-compacting-p ui)
              (text-cell-width *terminal-ui-compaction-label*))
             ((terminal-ui-context-window ui)
-             (text-cell-width (terminal-ui--context-compact-text ui)))
+             (text-cell-width (terminal-ui/context-compact-text ui)))
             (t
              nil))))
     (when (and position
@@ -1893,12 +1893,12 @@ Total worked time joins the meter when every segment fits."
                    (+ *terminal-ui-minimum-activity-cells* (if meter-width (+ 2 meter-width) 0))))
       (list (terminal-span ':status-accent position)))))
 
-(-> terminal-ui--annealing-spans (terminal-ui real integer) list)
-(defun terminal-ui--annealing-spans (ui now maximum-width)
+(-> terminal-ui/annealing-spans (terminal-ui real integer) list)
+(defun terminal-ui/annealing-spans (ui now maximum-width)
   "Render shared annealing progress as fading text within MAXIMUM-WIDTH cells.
 
 A known total adds the completion percentage when it fits."
-  (let ((progress (terminal-ui--annealing-progress ui)))
+  (let ((progress (terminal-ui/annealing-progress ui)))
     (when progress
       (let* ((label    "ANNEALING")
              (total    (getf progress :total))
@@ -1911,11 +1911,11 @@ A known total adds the completion percentage when it fits."
                            ""))
              (text     (concatenate 'string label suffix)))
         (termdown:fit-spans
-         (list (terminal-span (terminal-ui--annealing-fade-style-at now) text))
+         (list (terminal-span (terminal-ui/annealing-fade-style-at now) text))
          maximum-width)))))
 
-(-> terminal-ui--annealing-fade-style-at (real) terminal-style)
-(defun terminal-ui--annealing-fade-style-at (now)
+(-> terminal-ui/annealing-fade-style-at (real) terminal-style)
+(defun terminal-ui/annealing-fade-style-at (now)
   "Return the annealing label style for the fade at monotonic NOW.
 
 The label starts each cycle at full brightness, fades into the status
@@ -1927,20 +1927,20 @@ exponent shapes the fade."
          (steps (1- (length *terminal-annealing-fade-names*))))
     (nth (round (* alpha steps)) *terminal-annealing-fade-names*)))
 
-(-> terminal-ui--status-row-at (terminal-ui real integer) list)
-(defun terminal-ui--status-row-at (ui now row-width)
+(-> terminal-ui/status-row-at (terminal-ui real integer) list)
+(defun terminal-ui/status-row-at (ui now row-width)
   "Return modeline spans for UI across ROW-WIDTH cells.
 
 Activity is left-aligned. The transcript position, worked time, context meter
 or compaction label and annealing progress are right-aligned. Append the
 modeline notice on the left if there is room between the two sides."
-  (let* ((annealing      (terminal-ui--annealing-spans ui now (min 30 (floor row-width 2))))
+  (let* ((annealing      (terminal-ui/annealing-spans ui now (min 30 (floor row-width 2))))
          (progress-width (if annealing (+ (termdown:spans-width annealing) 2) 0))
          (remaining      (- row-width progress-width))
-         (position       (terminal-ui--status-position-spans ui remaining))
+         (position       (terminal-ui/status-position-spans ui remaining))
          (reserved       (if position (+ (termdown:spans-width position) 2) 0)))
     (multiple-value-bind (left right)
-        (terminal-ui--status-sides-at ui now (- remaining reserved))
+        (terminal-ui/status-sides-at ui now (- remaining reserved))
       (let* ((right        (append position
                                    (when (and position right)
                                      (list (terminal-span ':status-plain "  ")))
@@ -1966,8 +1966,8 @@ modeline notice on the left if there is room between the two sides."
                                        (make-string padding :initial-element #\Space))))
                 right)))))
 
-(-> terminal-ui--word-wrap-spans (terminal list integer) list)
-(defun terminal-ui--word-wrap-spans (terminal spans row-width)
+(-> terminal-ui/word-wrap-spans (terminal list integer) list)
+(defun terminal-ui/word-wrap-spans (terminal spans row-width)
   "Return single-line SPANS as styled rows wrapped at word boundaries."
   (let* ((safe-spans
            (loop for span in spans
@@ -1975,26 +1975,26 @@ modeline notice on the left if there is room between the two sides."
                           (terminal-span-style span)
                           (sanitize-text (terminal-span-text span)
                                          :single-line-p t))))
-         (text    (terminal--spans-text safe-spans))
-         (display (terminal--render-spans terminal safe-spans)))
+         (text    (terminal/spans-text safe-spans))
+         (display (terminal/render-spans terminal safe-spans)))
     (loop for (row-text row-display) in (wrap-styled-text text
                                                           display
                                                           row-width)
-          collect (terminal--make-rendered-row row-text row-display))))
+          collect (terminal/make-rendered-row row-text row-display))))
 
-(-> terminal-ui--row-content (terminal t) (values string string))
-(defun terminal-ui--row-content (terminal row)
+(-> terminal-ui/row-content (terminal t) (values string string))
+(defun terminal-ui/row-content (terminal row)
   "Return ROW's plain and styled content for TERMINAL."
   (if (terminal-rendered-row-p row)
       (values (terminal-rendered-row-text row)
               (terminal-rendered-row-display row))
-      (values (terminal--spans-text row)
-              (terminal--render-spans terminal row))))
+      (values (terminal/spans-text row)
+              (terminal/render-spans terminal row))))
 
-(-> terminal-ui--rows-content
+(-> terminal-ui/rows-content
     (terminal list &key (:cursor-row integer) (:cursor-offset integer))
     (values string string integer))
-(defun terminal-ui--rows-content
+(defun terminal-ui/rows-content
     (terminal rows &key (cursor-row 0) (cursor-offset 0))
   "Return ROWS as plain and styled text plus their cursor character index."
   (let ((plain-stream   (make-string-output-stream))
@@ -2004,7 +2004,7 @@ modeline notice on the left if there is room between the two sides."
     (loop for row in rows
           for index from 0
           do (multiple-value-bind (plain display)
-                 (terminal-ui--row-content terminal row)
+                 (terminal-ui/row-content terminal row)
                (when (= index cursor-row)
                  (setf cursor-index
                        (+ plain-length
@@ -2025,12 +2025,12 @@ modeline notice on the left if there is room between the two sides."
             (get-output-stream-string display-stream)
             cursor-index)))
 
-(-> terminal-ui--prompt-prefix-rows (terminal-ui &optional (option real)) list)
-(defun terminal-ui--prompt-prefix-rows (ui &optional status-now)
+(-> terminal-ui/prompt-prefix-rows (terminal-ui &optional (option real)) list)
+(defun terminal-ui/prompt-prefix-rows (ui &optional status-now)
   "Return the prompt's status, activities, previews and pending inputs."
   (let* ((terminal     (terminal-ui-terminal ui))
          (row-width    (max 1 (terminal-columns terminal)))
-         (status-row-p (terminal-ui--status-row-visible-p ui))
+         (status-row-p (terminal-ui/status-row-visible-p ui))
          (status-now   (or status-now
                            (and (or status-row-p
                                     (terminal-ui-notice ui))
@@ -2040,19 +2040,19 @@ modeline notice on the left if there is room between the two sides."
       (setf rows
             (append rows
                     (list nil
-                          (terminal-ui--status-row-at ui status-now row-width)))))
+                          (terminal-ui/status-row-at ui status-now row-width)))))
     (let* ((sections
              (remove nil
-                     (list (and (terminal-ui--execution-activities ui nil)
-                                (terminal-ui--command-activity-rows-at
+                     (list (and (terminal-ui/execution-activities ui nil)
+                                (terminal-ui/command-activity-rows-at
                                  ui status-now row-width))
-                           (and (terminal-ui--execution-activities ui t)
-                                (terminal-ui--command-activity-rows-at
+                           (and (terminal-ui/execution-activities ui t)
+                                (terminal-ui/command-activity-rows-at
                                  ui status-now row-width :inference-p t))
                            (and (terminal-ui-agent-activities ui)
-                                (terminal-ui--agent-activity-rows-at
+                                (terminal-ui/agent-activity-rows-at
                                  ui status-now row-width)))))
-           (gap-p (>= (terminal-ui--activity-row-budget ui)
+           (gap-p (>= (terminal-ui/activity-row-budget ui)
                       (1- (* 2 (length sections))))))
       (loop for section in sections
             for first-p = t then nil
@@ -2062,7 +2062,7 @@ modeline notice on the left if there is room between the two sides."
     (dolist (row (terminal-ui-preview-rows ui))
       (setf rows
             (append rows
-                    (terminal-ui--word-wrap-spans terminal row row-width))))
+                    (terminal-ui/word-wrap-spans terminal row row-width))))
     (when (and (terminal-ui-notice ui) (not (terminal-ui-notice-on-status-row-p ui)))
       (setf rows
             (append rows
@@ -2075,7 +2075,7 @@ modeline notice on the left if there is room between the two sides."
         (setf rows
               (append
                rows
-               (terminal-ui--pending-input-rows
+               (terminal-ui/pending-input-rows
                 "steering"
                 steering-inputs
                 :count     (terminal-ui-steering-input-count ui)
@@ -2085,7 +2085,7 @@ modeline notice on the left if there is room between the two sides."
         (setf rows
               (append
                rows
-               (terminal-ui--pending-input-rows
+               (terminal-ui/pending-input-rows
                 "follow-up"
                 queued-inputs
                 :count     (terminal-ui-queued-input-count ui)
@@ -2101,8 +2101,8 @@ modeline notice on the left if there is room between the two sides."
                  row-width))))))
     rows))
 
-(-> terminal-ui--composer-rows (terminal-ui &key (:columns (integer 1))) (values list integer integer))
-(defun terminal-ui--composer-rows (ui &key (columns (max 1 (terminal-columns (terminal-ui-terminal ui)))))
+(-> terminal-ui/composer-rows (terminal-ui &key (:columns (integer 1))) (values list integer integer))
+(defun terminal-ui/composer-rows (ui &key (columns (max 1 (terminal-columns (terminal-ui-terminal ui)))))
   "Return composer rows at COLUMNS, the cursor row, and its character offset."
   (let ((selector (terminal-ui-selector ui)))
     (cond
@@ -2118,17 +2118,17 @@ modeline notice on the left if there is room between the two sides."
                          hint-spans)
                  columns)))
          (values (append (list title-spans nil)
-                         (terminal-ui--choice-rows selector columns)
+                         (terminal-ui/choice-rows selector columns)
                          (list nil))
-                 0 (length (terminal--spans-text title-spans)))))
+                 0 (length (terminal/spans-text title-spans)))))
       (t
        (multiple-value-bind (prompt-spans cursor-offset)
-           (terminal-ui--prompt-content ui :columns columns)
-         (values (cons prompt-spans (terminal-ui--completion-rows ui columns))
+           (terminal-ui/prompt-content ui :columns columns)
+         (values (cons prompt-spans (terminal-ui/completion-rows ui columns))
                  0 cursor-offset))))))
 
-(-> terminal-ui--stream-output (terminal list &key (:row-ends-p boolean)) (values string string list list))
-(defun terminal-ui--stream-output (terminal rows &key row-ends-p)
+(-> terminal-ui/stream-output (terminal list &key (:row-ends-p boolean)) (values string string list list))
+(defun terminal-ui/stream-output (terminal rows &key row-ends-p)
   "Return streamed ROWS as plain output, styled output, and click regions.
 
 Every row ends on a fresh line and regions index the plain output. When ROW-ENDS-P,
@@ -2144,11 +2144,11 @@ return the plain offset after each row as a fourth value."
                (loop for item in row
                        collect (termdown:item-with-text
                                 item (sanitize-text (termdown:item-text item) :single-line-p t))))
-             (plain (terminal--spans-text safe-row)))
+             (plain (terminal/spans-text safe-row)))
         (write-string plain plain-stream)
         (write-char #\Newline plain-stream)
         (when display-stream
-          (write-string (terminal--render-spans terminal safe-row) display-stream)
+          (write-string (terminal/render-spans terminal safe-row) display-stream)
           (write-char #\Newline display-stream))
         (when (some #'termdown:widget-p safe-row)
           (dolist (region (termdown:widget-regions safe-row :start offset))
@@ -2162,8 +2162,8 @@ return the plain offset after each row as a fourth value."
               (nreverse regions)
               (nreverse row-ends)))))
 
-(-> terminal-ui--expire-notice-at (terminal-ui (option real)) boolean)
-(defun terminal-ui--expire-notice-at (ui now)
+(-> terminal-ui/expire-notice-at (terminal-ui (option real)) boolean)
+(defun terminal-ui/expire-notice-at (ui now)
   "Clear UI's notice when monotonic NOW reaches its deadline."
   (if (and now
            (terminal-ui-notice ui)
@@ -2175,24 +2175,24 @@ return the plain offset after each row as a fourth value."
         t)
       nil))
 
-(-> terminal-ui--paint-live
+(-> terminal-ui/paint-live
     (terminal-ui &optional (option real))
     null)
-(defun terminal-ui--paint-live (ui &optional status-now)
+(defun terminal-ui/paint-live (ui &optional status-now)
   "Paint the frame of UI."
-  (terminal-ui--present-live ui :status-now status-now)
+  (terminal-ui/present-live ui :status-now status-now)
   nil)
 
-(-> terminal-ui--repaint-live (terminal-ui) null)
-(defun terminal-ui--repaint-live (ui)
+(-> terminal-ui/repaint-live (terminal-ui) null)
+(defun terminal-ui/repaint-live (ui)
   "Recompose and repaint only UI's bounded live region."
-  (terminal-ui--paint-live ui)
+  (terminal-ui/paint-live ui)
   nil)
 
-(-> terminal-ui--finalized-content
+(-> terminal-ui/finalized-content
     (terminal-ui (or string list) &key (:group t))
     (values string string list))
-(defun terminal-ui--finalized-content (ui entry &key group)
+(defun terminal-ui/finalized-content (ui entry &key group)
   "Return ENTRY as plain text, styled text, and click regions.
 
 GROUP is the producer's spacing identity. NIL denotes a standalone block;
@@ -2201,9 +2201,9 @@ other groups end with one newline. This formatter does not change UI."
          (spans    (if (stringp entry)
                        (list (terminal-span ':plain entry))
                        entry))
-         (plain    (terminal--spans-text spans))
+         (plain    (terminal/spans-text spans))
          (styled-p (terminal-styled-p terminal))
-         (display  (if styled-p (terminal--render-spans terminal spans) plain))
+         (display  (if styled-p (terminal/render-spans terminal spans) plain))
          (regions  (when (some #'termdown:widget-p spans) (termdown:widget-regions spans)))
          (newlines (+ (if (and (plusp (length plain))
                               (char= (char plain (1- (length plain))) #\Newline))
@@ -2227,7 +2227,7 @@ other groups end with one newline. This formatter does not change UI."
 CALLBACK receives UI and is called only after acquiring the lock, so a busy
 publisher leaves pending geometry available for the reader's next poll."
   (multiple-value-bind (repainted-p acquired-p)
-      (terminal-ui--call-with-lock-if-available
+      (terminal-ui/call-with-lock-if-available
        ui
        (lambda ()
          (let ((size (and callback (funcall callback ui))))
@@ -2255,16 +2255,16 @@ publisher leaves pending geometry available for the reader's next poll."
     (when (terminal-interactive-p (terminal-ui-terminal ui))
       (let ((title (let ((function (terminal-ui-program-status-title-function ui)))
                      (and function (funcall function)))))
-        (terminal--write (terminal-ui-terminal ui)
-                         (terminal--program-status-sequence
-                          state :kind kind :title title))
+        (terminal/write (terminal-ui-terminal ui)
+                        (terminal/program-status-sequence
+                         state :kind kind :title title))
         (terminal-flush (terminal-ui-terminal ui)))))
   nil)
 
-(-> terminal-ui--picker-session
+(-> terminal-ui/picker-session
     (list &key (:search-p boolean) (:search-key function) (:visible-count (integer 1)) (:initial-value t))
     clinedi:selection-session)
-(defun terminal-ui--picker-session (items &key search-p (search-key #'terminal-ui--picker-default-search-text)
+(defun terminal-ui/picker-session (items &key search-p (search-key #'terminal-ui/picker-default-search-text)
                                           (visible-count *terminal-ui-visible-completions*) initial-value)
   "Create a Clinedi session for a picker with stable choice identifiers."
   (clinedi:make-selection-session
@@ -2283,10 +2283,10 @@ publisher leaves pending geometry available for the reader's next poll."
    :visible-count visible-count
    :initial-id    initial-value))
 
-(-> terminal-ui--picker-query (string t) string)
-(defun terminal-ui--picker-query (query event)
+(-> terminal-ui/picker-query (string t) string)
+(defun terminal-ui/picker-query (query event)
   "Apply EVENT to QUERY through Clinedi without filtering remote candidates."
-  (let ((session (terminal-ui--picker-session nil :search-p t)))
+  (let ((session (terminal-ui/picker-session nil :search-p t)))
     (setf (clinedi:selection-session-query session) query)
     (clinedi:selection-session-handle-event session event)
     (clinedi:selection-session-query session)))
@@ -2294,10 +2294,10 @@ publisher leaves pending geometry available for the reader's next poll."
 (defparameter *terminal-ui-picker-search-hint* "type searches, backspace edits, enter selects, esc cancels"
   "Default hint for a searchable picker.")
 
-(-> terminal-ui--show-picker
+(-> terminal-ui/show-picker
     (terminal-ui clinedi:selection-session &key (:title string) (:hint (or string list))
      (:visible-count (integer 1)) (:match-count (option integer))) null)
-(defun terminal-ui--show-picker (ui session &key title hint (visible-count *terminal-ui-visible-completions*) match-count)
+(defun terminal-ui/show-picker (ui session &key title hint (visible-count *terminal-ui-visible-completions*) match-count)
   "Show SESSION in the composer. Reserve one row for the transcript."
   (let* ((selector (clinedi:selection-session-selector session))
          (count    (min visible-count (max 1 (- (terminal-rows (terminal-ui-terminal ui)) 4)))))
@@ -2305,13 +2305,13 @@ publisher leaves pending geometry available for the reader's next poll."
       (reinitialize-instance selector :visible-count count))
     (setf (terminal-ui-selector ui) selector
           (terminal-ui-selector-title ui)
-          (terminal-ui--picker-search-title title (clinedi:selection-session-query session)
+          (terminal-ui/picker-search-title title (clinedi:selection-session-query session)
                                             (or match-count (length (selector-items selector))))
           (terminal-ui-selector-hint ui) hint))
   nil)
 
-(-> terminal-ui--hide-picker (terminal-ui) null)
-(defun terminal-ui--hide-picker (ui)
+(-> terminal-ui/hide-picker (terminal-ui) null)
+(defun terminal-ui/hide-picker (ui)
   "Restore the composer after a picker."
   (setf (terminal-ui-selector ui) nil
         (terminal-ui-selector-title ui) nil
@@ -2334,7 +2334,7 @@ logical theme installed and the physical frame invalid for the next repaint."
     (setf (terminal-ui-prompt-render-cache ui) nil)
     (terminal-ui-fullscreen-invalidate ui)
     (when (terminal-ui-started-p ui)
-      (terminal-ui--paint-live ui)))
+      (terminal-ui/paint-live ui)))
   nil)
 
 (-> terminal-ui-start (terminal-ui) terminal-ui)
@@ -2348,7 +2348,7 @@ logical theme installed and the physical frame invalid for the next repaint."
        ui (first (terminal-ui-program-status ui))
        :kind (second (terminal-ui-program-status ui)))
       (terminal-ui-fullscreen-enter ui)
-      (terminal-ui--paint-live ui)))
+      (terminal-ui/paint-live ui)))
   ui)
 
 (-> terminal-ui-stop (terminal-ui) terminal-ui)
@@ -2371,14 +2371,14 @@ logical theme installed and the physical frame invalid for the next repaint."
         (terminal-stop (terminal-ui-terminal ui)))))
   ui)
 
-(-> terminal-ui--finalized-p (terminal-ui t) boolean)
-(defun terminal-ui--finalized-p (ui identifier)
+(-> terminal-ui/finalized-p (terminal-ui t) boolean)
+(defun terminal-ui/finalized-p (ui identifier)
   "Return true when UI recently emitted finalized IDENTIFIER."
   (nth-value 1 (gethash identifier (terminal-ui-finalized-identifiers ui))))
 
-(-> terminal-ui--remember-finalized
+(-> terminal-ui/remember-finalized
     (terminal-ui list &key (:note-output-p boolean)) null)
-(defun terminal-ui--remember-finalized (ui identifiers &key (note-output-p t))
+(defun terminal-ui/remember-finalized (ui identifiers &key (note-output-p t))
   "Remember finalized IDENTIFIERS, optionally tagging the newest output chunk."
   (let ((table (terminal-ui-finalized-identifiers ui))
         (order (terminal-ui-finalized-order ui)))
@@ -2391,27 +2391,27 @@ logical theme installed and the physical frame invalid for the next repaint."
               when (eql (gethash old table) old-stamp)
                 do (remhash old table))))
     (when note-output-p
-      (terminal-ui--note-finalized-output ui identifiers)))
+      (terminal-ui/note-finalized-output ui identifiers)))
   nil)
 
-(-> terminal-ui--forget-finalized (terminal-ui t) null)
-(defun terminal-ui--forget-finalized (ui identifier)
+(-> terminal-ui/forget-finalized (terminal-ui t) null)
+(defun terminal-ui/forget-finalized (ui identifier)
   "Forget finalized IDENTIFIER so UI may present it again."
   (remhash identifier (terminal-ui-finalized-identifiers ui))
   nil)
 
-(-> terminal-ui--clear-finalized (terminal-ui) null)
-(defun terminal-ui--clear-finalized (ui)
+(-> terminal-ui/clear-finalized (terminal-ui) null)
+(defun terminal-ui/clear-finalized (ui)
   "Forget every finalized identifier UI remembers."
   (clrhash (terminal-ui-finalized-identifiers ui))
   (deque-clear (terminal-ui-finalized-order ui))
   nil)
 
-(-> terminal-ui--separated-p
+(-> terminal-ui/separated-p
     ((or null (member :success :call :stream :attached :lisp-result) string)
      (or null (member :success :call :stream :attached :lisp-result) string))
     boolean)
-(defun terminal-ui--separated-p (previous next)
+(defun terminal-ui/separated-p (previous next)
   "Return true when a blank row belongs between groups PREVIOUS and NEXT."
   (and previous
        (not (eq next ':attached))
@@ -2429,17 +2429,17 @@ Return true when the entry was appended and NIL when IDENTIFIER was already show
   "Append ENTRY once for IDENTIFIER, using its producer's spacing GROUP."
   (with-terminal-ui-locked (ui)
     (block nil
-      (when (terminal-ui--finalized-p ui identifier)
+      (when (terminal-ui/finalized-p ui identifier)
         (return nil))
       (handler-case
           (multiple-value-bind (text display regions)
-              (terminal-ui--finalized-content ui entry :group group)
-            (terminal-ui--append-output
+              (terminal-ui/finalized-content ui entry :group group)
+            (terminal-ui/append-output
              ui text display :regions regions
              :compact-first-group group :compact-last-group group)
-            (terminal-ui--remember-finalized ui (list identifier)))
+            (terminal-ui/remember-finalized ui (list identifier)))
         (error (condition)
-          (terminal-ui--forget-finalized ui identifier)
+          (terminal-ui/forget-finalized ui identifier)
           (error condition)))
       t)))
 
@@ -2481,7 +2481,7 @@ seen can offer the notice again."
     (setf applied-p
           (nth-value
            1
-           (terminal-ui--call-with-lock-if-available
+           (terminal-ui/call-with-lock-if-available
             ui
             (lambda ()
               (cond
@@ -2490,12 +2490,12 @@ seen can offer the notice again."
                    (setf (terminal-ui-notice ui) safe-notice
                         (terminal-ui-notice-deadline ui) (+ now duration-seconds)
                         (terminal-ui-notice-on-status-row-p ui) status-row-p)
-                   (terminal-ui--paint-live ui now)))
+                   (terminal-ui/paint-live ui now)))
                 ((terminal-ui-notice ui)
                  (setf (terminal-ui-notice ui) nil
                       (terminal-ui-notice-deadline ui) nil
                       (terminal-ui-notice-on-status-row-p ui) nil)
-                 (terminal-ui--paint-live ui)))))))
+                 (terminal-ui/paint-live ui)))))))
     (values ui applied-p)))
 
 (defgeneric terminal-ui-set-context-usage (ui &key used window compaction-limit estimated-p)
@@ -2522,7 +2522,7 @@ seen can offer the notice again."
             (terminal-ui-context-window ui) window
             (terminal-ui-context-compaction-limit ui) compaction-limit)
       (when (terminal-ui-started-p ui)
-        (terminal-ui--paint-live ui))))
+        (terminal-ui/paint-live ui))))
   ui)
 
 (defgeneric terminal-ui-set-compacting (ui compacting-p)
@@ -2538,11 +2538,11 @@ seen can offer the notice again."
          (let ((now (funcall (terminal-ui-clock-function ui))))
            (setf (terminal-ui-compacting-p ui) t
                  (terminal-ui-compaction-started-at ui) now)
-           (terminal-ui--paint-live ui now)))
+           (terminal-ui/paint-live ui now)))
         (t
          (setf (terminal-ui-compacting-p ui) nil
                (terminal-ui-compaction-started-at ui) nil)
-         (terminal-ui--paint-live ui)))))
+         (terminal-ui/paint-live ui)))))
   ui)
 
 (defgeneric terminal-ui-set-annealing-progress (ui progress)
@@ -2555,7 +2555,7 @@ seen can offer the notice again."
     (unless (equal progress (terminal-ui-annealing-snapshot ui))
       (setf (terminal-ui-annealing-snapshot ui) (and progress (copy-list progress)))
       (when (terminal-ui-started-p ui)
-        (terminal-ui--paint-live ui))))
+        (terminal-ui/paint-live ui))))
   ui)
 
 (defgeneric terminal-ui-set-idle-status-details (ui details)
@@ -2572,7 +2572,7 @@ seen can offer the notice again."
   (with-terminal-ui-locked (ui)
     (unless (equal details (terminal-ui-idle-status-details ui))
       (setf (terminal-ui-idle-status-details ui) details)
-      (terminal-ui--paint-live ui)))
+      (terminal-ui/paint-live ui)))
   ui)
 
 (defgeneric terminal-ui-set-status (ui status &key details worked-seconds elapsed-ms)
@@ -2600,7 +2600,7 @@ start of the activity; the live paint adds the running elapsed seconds."
                  (terminal-ui-status-started-at ui) (- now (/ elapsed-ms 1000))
                  (terminal-ui-status-progress-at ui) now
                  (terminal-ui-status-worked-seconds ui) worked-seconds)
-           (terminal-ui--paint-live ui now)))
+           (terminal-ui/paint-live ui now)))
         ((terminal-ui-status ui)
          (setf (terminal-ui-status ui) nil
                (terminal-ui-status-details ui) nil
@@ -2608,15 +2608,15 @@ start of the activity; the live paint adds the running elapsed seconds."
                (terminal-ui-status-progress-at ui) nil
                (terminal-ui-status-worked-seconds ui) nil
                (terminal-ui-status-rendered-signature ui) nil)
-         (terminal-ui--paint-live ui)))))
+         (terminal-ui/paint-live ui)))))
   ui)
 
-(defgeneric terminal-ui--note-judgments (ui)
+(defgeneric terminal-ui/note-judgments (ui)
   (:documentation "Act on a change of UI's permission evaluations in flight, under its lock."))
 
-(defmethod terminal-ui--note-judgments ((ui terminal-ui))
+(defmethod terminal-ui/note-judgments ((ui terminal-ui))
   "Repaint the live rows that show the evaluations."
-  (terminal-ui--paint-live ui)
+  (terminal-ui/paint-live ui)
   nil)
 
 (-> terminal-ui-set-route-judgments (terminal-ui list) null)
@@ -2640,7 +2640,7 @@ Reuse that clock until the ID disappears."
                                                         (- now (/ (getf row :elapsed-ms) 1000)))))))
       (unless (equal next current)
         (setf (terminal-ui-judgments ui) next)
-        (terminal-ui--note-judgments ui))))
+        (terminal-ui/note-judgments ui))))
   nil)
 
 (defgeneric terminal-ui-note-status-progress (ui)
@@ -2655,8 +2655,8 @@ Reuse that clock until the ID disappears."
             (funcall (terminal-ui-clock-function ui)))))
   ui)
 
-(-> terminal-ui--sanitize-agent-activity (list real) list)
-(defun terminal-ui--sanitize-agent-activity (activity observed-at)
+(-> terminal-ui/sanitize-agent-activity (list real) list)
+(defun terminal-ui/sanitize-agent-activity (activity observed-at)
   "Return a display-safe detached copy of one child ACTIVITY at OBSERVED-AT."
   (let ((current-tool (getf activity :current-tool)))
     (list :id
@@ -2681,8 +2681,8 @@ Reuse that clock until the ID disappears."
           (sanitize-text (getf activity :assignment) :single-line-p t)
           :detached      (not (null (getf activity :detached))))))
 
-(-> terminal-ui--sanitize-command-activity (list real) list)
-(defun terminal-ui--sanitize-command-activity (activity observed-at)
+(-> terminal-ui/sanitize-command-activity (list real) list)
+(defun terminal-ui/sanitize-command-activity (activity observed-at)
   "Return a display-safe detached copy of one command ACTIVITY at OBSERVED-AT."
   (list :id
         (sanitize-text (getf activity :id) :single-line-p t)
@@ -2699,8 +2699,8 @@ Reuse that clock until the ID disappears."
         :observed-at observed-at
         :detached    (not (null (getf activity :detached)))))
 
-(-> terminal-ui--route-activity-rows (list list function &key (:now real)) list)
-(defun terminal-ui--route-activity-rows (rows current sanitize &key (now 0))
+(-> terminal-ui/route-activity-rows (list list function &key (:now real)) list)
+(defun terminal-ui/route-activity-rows (rows current sanitize &key (now 0))
   "Sanitize ROWS in index order and keep the observation time of unchanged rows."
   (sort (loop for row in rows
               for id = (sanitize-text (getf row :id) :single-line-p t)
@@ -2717,17 +2717,17 @@ Keep the observation time of unchanged rows."
   (with-terminal-ui-locked (ui)
     (let ((now (funcall (terminal-ui-clock-function ui))))
       (setf (terminal-ui-command-activities ui)
-            (terminal-ui--route-activity-rows commands (terminal-ui-command-activities ui)
-                                             #'terminal-ui--sanitize-command-activity :now now)
+            (terminal-ui/route-activity-rows commands (terminal-ui-command-activities ui)
+                                             #'terminal-ui/sanitize-command-activity :now now)
             (terminal-ui-agent-activities ui)
-            (terminal-ui--route-activity-rows agents (terminal-ui-agent-activities ui)
-                                             #'terminal-ui--sanitize-agent-activity :now now))))
+            (terminal-ui/route-activity-rows agents (terminal-ui-agent-activities ui)
+                                             #'terminal-ui/sanitize-agent-activity :now now))))
   nil)
 
-(defgeneric terminal-ui--refresh-completions (ui)
+(defgeneric terminal-ui/refresh-completions (ui)
   (:documentation "Refresh UI's published completion catalog under its presentation lock."))
 
-(defmethod terminal-ui--refresh-completions ((ui terminal-ui))
+(defmethod terminal-ui/refresh-completions ((ui terminal-ui))
   "A directly rendered terminal has no catalog to publish."
   nil)
 
@@ -2735,31 +2735,31 @@ Keep the observation time of unchanged rows."
 (defun terminal-ui-refresh-status (ui)
   "Repaint changed live timing without waiting for a contended presentation lock."
   (multiple-value-bind (repainted-p acquired-p)
-      (terminal-ui--call-with-lock-if-available
+      (terminal-ui/call-with-lock-if-available
        ui
        (lambda ()
-         (terminal-ui--refresh-completions ui)
+         (terminal-ui/refresh-completions ui)
          (let* ((status-now
-                  (and (or (terminal-ui--status-row-visible-p ui)
+                  (and (or (terminal-ui/status-row-visible-p ui)
                            (terminal-ui-notice ui))
                        (funcall (terminal-ui-clock-function ui))))
                 (notice-expired-p
-                  (terminal-ui--expire-notice-at ui status-now))
+                  (terminal-ui/expire-notice-at ui status-now))
                 (signature nil))
            (setf signature
                  (and status-now
-                      (terminal-ui--animation-signature-at ui status-now)))
+                      (terminal-ui/animation-signature-at ui status-now)))
            (if (and (not notice-expired-p)
                     (equal signature
                            (terminal-ui-status-rendered-signature ui)))
                nil
                (progn
-                 (terminal-ui--paint-live ui status-now)
+                 (terminal-ui/paint-live ui status-now)
                  t)))))
     (and acquired-p (not (null repainted-p)))))
 
-(-> terminal-ui--pending-previews (list) list)
-(defun terminal-ui--pending-previews (inputs)
+(-> terminal-ui/pending-previews (list) list)
+(defun terminal-ui/pending-previews (inputs)
   "Only sanitize the bounded prefixes that can appear in the live region."
   (loop for input in inputs
         repeat *terminal-ui-pending-preview-limit*
@@ -2770,8 +2770,8 @@ Keep the observation time of unchanged rows."
 
 (defmethod terminal-ui-set-pending-inputs ((ui terminal-ui) steering-inputs queued-inputs)
   "Set the pending input previews of UI and repaint them at most once."
-  (let ((safe-steering  (terminal-ui--pending-previews steering-inputs))
-        (safe-queued    (terminal-ui--pending-previews queued-inputs))
+  (let ((safe-steering  (terminal-ui/pending-previews steering-inputs))
+        (safe-queued    (terminal-ui/pending-previews queued-inputs))
         (steering-count (length steering-inputs))
         (queued-count   (length queued-inputs)))
     (with-terminal-ui-locked (ui)
@@ -2783,7 +2783,7 @@ Keep the observation time of unchanged rows."
               (terminal-ui-queued-input-previews ui) safe-queued
               (terminal-ui-steering-input-count ui) steering-count
               (terminal-ui-queued-input-count ui) queued-count)
-        (terminal-ui--paint-live ui))))
+        (terminal-ui/paint-live ui))))
   ui)
 
 (defgeneric terminal-ui-set-input (ui input)
@@ -2793,9 +2793,9 @@ Keep the observation time of unchanged rows."
 (defmethod terminal-ui-set-input ((ui terminal-ui) input)
   "Replace UI's editable input with INPUT and repaint it."
   (with-terminal-ui-locked (ui)
-    (terminal-ui--set-draft-input ui input)
+    (terminal-ui/set-draft-input ui input)
     (setf (terminal-ui-completion-dismissed-p ui) nil)
-    (terminal-ui--paint-live ui))
+    (terminal-ui/paint-live ui))
   ui)
 
 (defgeneric terminal-ui-insert-input (ui text)
@@ -2807,7 +2807,7 @@ Keep the observation time of unchanged rows."
   (with-terminal-ui-locked (ui)
     (line-editor-handle-event (terminal-ui-editor ui) (list ':paste (sanitize-text text)))
     (setf (terminal-ui-completion-dismissed-p ui) nil)
-    (terminal-ui--paint-live ui))
+    (terminal-ui/paint-live ui))
   ui)
 
 (defgeneric terminal-ui-set-lisp-input (ui lisp-input-p)
@@ -2818,7 +2818,7 @@ Keep the observation time of unchanged rows."
   "Set whether UI is explicitly reading Common Lisp input and repaint it."
   (with-terminal-ui-locked (ui)
     (setf (terminal-ui-lisp-input-p ui) lisp-input-p)
-    (terminal-ui--paint-live ui))
+    (terminal-ui/paint-live ui))
   ui)
 
 (-> terminal-ui-resize
@@ -2830,7 +2830,7 @@ Keep the observation time of unchanged rows."
     (terminal-set-dimensions (terminal-ui-terminal ui) (max 1 columns) :rows rows)
     (when (and (terminal-ui-started-p ui) (not (terminal-ui-screen-status ui)))
       (terminal-ui-fullscreen-enter ui))
-    (terminal-ui--paint-live ui))
+    (terminal-ui/paint-live ui))
   ui)
 
 (-> terminal-ui-activate (terminal-ui list) boolean)
@@ -2846,8 +2846,8 @@ transcript widgets and URLs do nothing."
           t)
         nil)))
 
-(-> terminal-ui--safe-editor-event (t) t)
-(defun terminal-ui--safe-editor-event (event)
+(-> terminal-ui/safe-editor-event (t) t)
+(defun terminal-ui/safe-editor-event (event)
   "Return EVENT with direct text input sanitized for terminal presentation."
   (if (and (consp event)
            (member (first event) '(:insert :paste :line))
@@ -2856,29 +2856,29 @@ transcript widgets and URLs do nothing."
       (list (first event) (sanitize-text (second event)))
       event))
 
-(-> terminal-ui--handle-row-boundary (terminal-ui (member :home :end) (integer 1)) boolean)
-(defun terminal-ui--handle-row-boundary (ui command columns)
+(-> terminal-ui/handle-row-boundary (terminal-ui (member :home :end) (integer 1)) boolean)
+(defun terminal-ui/handle-row-boundary (ui command columns)
   "Apply COMMAND to the visual row at COLUMNS. Return true even if the cursor did not move.
 Return NIL if the display does not provide geometry for the editor text."
   (multiple-value-bind (content cursor-offset prompt-width)
-      (terminal-ui--prompt-content ui :columns columns)
+      (terminal-ui/prompt-content ui :columns columns)
     (declare (ignore content cursor-offset))
     (when prompt-width
       (clinedi:line-editor-move-row-boundary
        (terminal-ui-editor ui) command :columns columns :prompt-width prompt-width)
       t)))
 
-(-> terminal-ui--apply-editor-event
+(-> terminal-ui/apply-editor-event
     (terminal-ui t)
     (values keyword (option (or string user-message-input))))
-(defun terminal-ui--apply-editor-event (ui event)
+(defun terminal-ui/apply-editor-event (ui event)
   "Apply EVENT through Clinedi while preserving Autolith interaction policy."
   (let ((editor (terminal-ui-editor ui)))
     (cond
       ((and (consp event)
             (eq (first event) :paste)
             (stringp (second event))
-            (terminal-ui--attach-pasted-image ui (second event)))
+            (terminal-ui/attach-pasted-image ui (second event)))
        (values :changed nil))
       ((eq event :complete)
        (line-editor-handle-event editor '(:insert "    "))
@@ -2887,7 +2887,7 @@ Return NIL if the display does not provide geometry for the editor text."
        (values :edit-queue nil))
       ((eq event :cycle-queue)
        (values :cycle-queue
-               (terminal-ui--submission-input
+               (terminal-ui/submission-input
                 ui (line-editor-text editor))))
       ((and (member event '(:submit :queue-submit))
             (zerop (length (line-editor-text editor)))
@@ -2900,13 +2900,13 @@ Return NIL if the display does not provide geometry for the editor text."
       ((member event '(:clear-screen :complete-unavailable))
        (values :changed nil))
       (t
-       (let* ((safe-event (terminal-ui--safe-editor-event event))
+       (let* ((safe-event (terminal-ui/safe-editor-event event))
               (command    (clinedi:line-editor-command-for-event editor safe-event))
               (columns    (terminal-columns (terminal-ui-terminal ui))))
          (block nil
            (case command
              ((:home :end)
-              (when (terminal-ui--handle-row-boundary ui command columns)
+              (when (terminal-ui/handle-row-boundary ui command columns)
                 (return (values :changed nil))))
              ((:up :down)
               (let ((prompt-width
@@ -2933,16 +2933,16 @@ released, so the action may present notices of its own. A clicked
 (:submit TEXT) instead returns :SUBMIT and TEXT for the caller to submit,
 without replacing the draft."
   (multiple-value-bind (action payload)
-      (terminal-ui--process-locked-event ui event
+      (terminal-ui/process-locked-event ui event
                                          :queue-completion-p queue-completion-p
                                          :queue-editing-p    queue-editing-p)
-    (let ((submission (terminal-ui--run-pending-action ui)))
+    (let ((submission (terminal-ui/run-pending-action ui)))
       (if submission
           (values ':submit submission)
           (values action payload)))))
 
-(-> terminal-ui--run-pending-action (terminal-ui) (option string))
-(defun terminal-ui--run-pending-action (ui)
+(-> terminal-ui/run-pending-action (terminal-ui) (option string))
+(defun terminal-ui/run-pending-action (ui)
   "Deliver and clear UI's pending clicked action outside the presentation lock.
 
 Returns the text of a clicked (:submit TEXT) for the caller to submit, and
@@ -2962,32 +2962,32 @@ NIL after delivering any other action."
        (terminal-ui-activate ui action)
        nil))))
 
-(-> terminal-ui--process-locked-event
+(-> terminal-ui/process-locked-event
     (terminal-ui t &key (:queue-completion-p boolean) (:queue-editing-p boolean))
     (values keyword (option (or string user-message-input))))
-(defun terminal-ui--process-locked-event
+(defun terminal-ui/process-locked-event
     (ui event &key queue-completion-p queue-editing-p)
   "Apply EVENT under UI's presentation lock and return its action and payload."
   (with-terminal-ui-locked (ui)
     (when (terminal-ui-fullscreen-state-event-p ui event)
-      (return-from terminal-ui--process-locked-event (values ':continue nil)))
+      (return-from terminal-ui/process-locked-event (values ':continue nil)))
     (when (terminal-ui-fullscreen-handle-event ui event)
-      (return-from terminal-ui--process-locked-event (values ':changed nil)))
+      (return-from terminal-ui/process-locked-event (values ':changed nil)))
     (let* ((editor      (terminal-ui-editor ui))
            ;; The editor installs a fresh string on every text change, so
            ;; holding the reference preserves the pre-event content.
            (text-before (line-editor-text editor))
            (images-before
-             (terminal-ui--copy-image-attachments
+             (terminal-ui/copy-image-attachments
               (terminal-ui-image-attachments ui)))
            (completion-items
              (and (member event '(:complete :complete-previous))
-                  (terminal-ui--reconcile-completions ui)))
+                  (terminal-ui/reconcile-completions ui)))
            (effective-event
              (cond
                ((and (member event '(:complete :complete-previous))
                      (null completion-items)
-                     (terminal-ui--path-token-present-p ui))
+                     (terminal-ui/path-token-present-p ui))
                 ':complete-unavailable)
                ((and (eq event :complete-previous)
                      queue-editing-p
@@ -2999,8 +2999,8 @@ NIL after delivering any other action."
                   ;; Inside a form being typed there is nothing to send yet:
                   ;; submitting would only break the line or evaluate half a
                   ;; form, so Tab waits for completions to exist.
-                  ((or (terminal-ui--paired-closers editor)
-                       (terminal-ui--open-form-p (line-editor-text editor)))
+                  ((or (terminal-ui/paired-closers editor)
+                       (terminal-ui/open-form-p (line-editor-text editor)))
                    ':complete-unavailable)
                   ((not queue-completion-p)
                    ':submit)
@@ -3011,13 +3011,13 @@ NIL after delivering any other action."
                (t
                 event))))
       (multiple-value-bind (completion-action completion-payload)
-          (terminal-ui--handle-completion-event ui effective-event)
+          (terminal-ui/handle-completion-event ui effective-event)
         (if completion-action
             (values completion-action completion-payload)
             (multiple-value-bind (action payload)
-                (terminal-ui--apply-editor-event ui effective-event)
+                (terminal-ui/apply-editor-event ui effective-event)
               (when (eq action :changed)
-                (terminal-ui--restore-history-images ui))
+                (terminal-ui/restore-history-images ui))
               (let ((text-after (line-editor-text editor)))
                 (when (and (eq action :changed)
                            (not (eq text-before text-after))
@@ -3025,11 +3025,11 @@ NIL after delivering any other action."
                   (setf (terminal-ui-completion-dismissed-p ui) nil)))
               (when (and (member action '(:submit :queue))
                          (stringp payload))
-                (terminal-ui--remember-image-submission
+                (terminal-ui/remember-image-submission
                  ui text-before images-before)
-                (setf payload (terminal-ui--submission-input
+                (setf payload (terminal-ui/submission-input
                                ui payload)
                       (terminal-ui-image-attachments ui) nil))
               (when (member action '(:changed :cleared :submit :queue))
-                (terminal-ui--repaint-live ui))
+                (terminal-ui/repaint-live ui))
               (values action payload)))))))

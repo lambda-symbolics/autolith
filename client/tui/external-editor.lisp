@@ -38,7 +38,7 @@
                      (write-string (line-editor-text editor) stream))
                    (let ((terminal (terminal-ui-terminal ui))
                          (resume-p (and started-p (terminal-ui-active-p ui))))
-                     (terminal-screen--require-editor-ready terminal (terminal-ui-screen-status ui))
+                     (terminal-screen/require-editor-ready terminal (terminal-ui-screen-status ui))
                      (unwind-protect
                           (progn
                             (when resume-p
@@ -60,12 +60,12 @@
                        (when resume-p
                          (terminal-ui-fullscreen-enter ui))))
                    (let ((text (uiop:read-file-string pathname :external-format ':utf-8)))
-                     (terminal-ui--clear-completions ui)
-                     (terminal-ui--end-completion ui)
+                     (terminal-ui/clear-completions ui)
+                     (terminal-ui/end-completion ui)
                      (line-editor-set-text editor (sanitize-text text))
                      (setf (terminal-ui-completion-dismissed-p ui) t))
                    (when started-p
-                     (terminal-ui--paint-live ui)))
+                     (terminal-ui/paint-live ui)))
               (platform-delete-directory-tree *platform* directory :validate t :if-does-not-exist ':ignore)))))
     (terminal-fullscreen-unavailable (condition)
       (error condition))

@@ -2,17 +2,17 @@
 
 ;;;; -- Native Configuration Tests --
 
-(-> test-mcp-configuration--write (pathname string) pathname)
-(defun test-mcp-configuration--write (pathname contents)
+(-> test-mcp-configuration/write (pathname string) pathname)
+(defun test-mcp-configuration/write (pathname contents)
   "Write native MCP test CONTENTS to PATHNAME."
   (test-write-text pathname contents :external-format ':default))
 
-(-> test-mcp-configuration--signals-p
+(-> test-mcp-configuration/signals-p
     (configuration string)
     boolean)
-(defun test-mcp-configuration--signals-p (configuration contents)
+(defun test-mcp-configuration/signals-p (configuration contents)
   "Return true when native MCP CONTENTS fail closed for CONFIGURATION."
-  (test-mcp-configuration--write
+  (test-mcp-configuration/write
    (configuration-mcp-path configuration)
    contents)
   (handler-case
@@ -22,13 +22,13 @@
     (mcp-configuration-error ()
       t)))
 
-(-> test-mcp-configuration--server-form
+(-> test-mcp-configuration/server-form
     (&key (:name string)
           (:transport list)
           (:approval keyword)
           (:trusted-read-only-tools list))
     list)
-(defun test-mcp-configuration--server-form
+(defun test-mcp-configuration/server-form
     (&key
        (name "test")
        (transport '(:type :stdio :command "/bin/true"))
@@ -40,29 +40,29 @@
         :approval                approval
         :trusted-read-only-tools trusted-read-only-tools))
 
-(-> test-mcp-configuration--http-server-form
+(-> test-mcp-configuration/http-server-form
     (string &key (:headers list))
     list)
-(defun test-mcp-configuration--http-server-form (url &key headers)
+(defun test-mcp-configuration/http-server-form (url &key headers)
   "Return one native Streamable HTTP test server for URL and HEADERS."
-  (test-mcp-configuration--server-form
+  (test-mcp-configuration/server-form
    :transport
    (list :type    :http
          :url     url
          :headers headers)))
 
-(-> test-mcp-configuration--server-signals-p (list) boolean)
-(defun test-mcp-configuration--server-signals-p (form)
+(-> test-mcp-configuration/server-signals-p (list) boolean)
+(defun test-mcp-configuration/server-signals-p (form)
   "Return true when native MCP server FORM fails validation."
   (handler-case
       (progn
-        (mcp-configuration--server form)
+        (mcp-configuration/server form)
         nil)
     (mcp-configuration-error ()
       t)))
 
-(-> test-mcp-configuration--effective-approval (string) keyword)
-(defun test-mcp-configuration--effective-approval (name)
+(-> test-mcp-configuration/effective-approval (string) keyword)
+(defun test-mcp-configuration/effective-approval (name)
   "Return the effective approval policy for registered server NAME."
   (let ((registration
           (find
@@ -94,7 +94,7 @@
          (root              (test-configuration-root configuration))
          (pathname          (configuration-mcp-path configuration))
          (site-pathname     (configuration-site-mcp-path configuration))
-         (registry-snapshot (mcp--registry-snapshot)))
+         (registry-snapshot (mcp/registry-snapshot)))
     (unwind-protect
          (progn
            (test-assert
@@ -115,11 +115,11 @@
                                      :name      "directory-test"
                                      :transport transport)))
                (test-assert
-                (equal (mcp-tools--stdio-directory
+                (equal (mcp-tools/stdio-directory
                         server configuration transport)
                        (truename directory))
                 "stdio directories do not require a trailing slash")))
-           (test-mcp-configuration--write
+           (test-mcp-configuration/write
             pathname
             "(:version 1 :servers ((:name\"adjacent\" :transport (:type :stdio :command\"/bin/true\") :approval :deny :trusted-read-only-tools ())))")
            (let ((definitions (mcp-configuration-read configuration)))
@@ -165,7 +165,7 @@
              (test-assert
               (handler-case
                   (progn
-                    (mcp-configuration--source-present-p
+                    (mcp-configuration/source-present-p
                      (test-fixture-device-node *platform*))
                     nil)
                 (mcp-configuration-error ()
@@ -190,7 +190,7 @@
            (let ((target (merge-pathnames "managed-mcp.sexp" root)))
              (unwind-protect
                   (progn
-                    (test-mcp-configuration--write
+                    (test-mcp-configuration/write
                      target
                      "(:version 1 :servers ())")
                     (test-fixture-make-symbolic-link
@@ -204,7 +204,7 @@
                  (test-fixture-remove-link *platform* (namestring pathname)))
                (ignore-errors
                  (delete-file target))))
-           (test-mcp-configuration--write
+           (test-mcp-configuration/write
             pathname
             "(:version 1
                :servers
@@ -291,7 +291,7 @@
                :transport '(:type :stdio :command "/bin/true")))
              :prompt)
             "programmatic MCP registration defaults to prompt")
-           (test-mcp-configuration--write
+           (test-mcp-configuration/write
             pathname
             "(:version 1
                :servers
@@ -307,18 +307,18 @@
                    15)
                 "native MCP reading ignores mutable ambient reader state")))
            (test-assert
-            (test-mcp-configuration--signals-p
+            (test-mcp-configuration/signals-p
              configuration
              "(:version 0 :servers ())")
             "unsupported native MCP versions fail closed")
            (test-assert
-            (test-mcp-configuration--signals-p
+            (test-mcp-configuration/signals-p
              configuration
              "(:version 1 :servers ()
                :legacy-json-compatibility t)")
             "unknown compatibility keys are rejected")
            (test-assert
-            (test-mcp-configuration--signals-p
+            (test-mcp-configuration/signals-p
              configuration
              "(:version 1 :version 1 :servers ())")
             "duplicate native MCP keys are rejected")
@@ -330,7 +330,7 @@
               (null (find-symbol name "KEYWORD"))
               "the novel MCP keyword starts absent")
              (test-assert
-              (test-mcp-configuration--signals-p
+              (test-mcp-configuration/signals-p
                configuration
                (format nil "(:version 1 :servers () :~A t)" name))
               "unknown native MCP keyword tokens fail closed")
@@ -345,7 +345,7 @@
               (null (find-symbol name "AUTOLITH"))
               "the novel qualified MCP symbol starts absent")
              (test-assert
-              (test-mcp-configuration--signals-p
+              (test-mcp-configuration/signals-p
                configuration
                (format nil
                        "(:version 1 :servers () AUTOLITH::~A t)"
@@ -355,12 +355,12 @@
               (null (find-symbol name "AUTOLITH"))
               "rejected MCP forms do not pollute existing packages"))
            (test-assert
-            (test-mcp-configuration--signals-p
+            (test-mcp-configuration/signals-p
              configuration
              "{\"mcpServers\":{\"example\":{\"command\":\"server\"}}}")
             "JSON-shaped MCP compatibility configuration is rejected")
            (test-assert
-            (test-mcp-configuration--signals-p
+            (test-mcp-configuration/signals-p
              configuration
              "(:version 1
                :servers
@@ -371,7 +371,7 @@
                   :headers ((\"Authorization\" \"literal-secret\"))))))")
             "literal HTTP credentials are not accepted")
            (test-assert
-            (test-mcp-configuration--signals-p
+            (test-mcp-configuration/signals-p
              configuration
              "(:version 1
                :servers
@@ -382,7 +382,7 @@
                   :environment ((\"TOKEN\" :literal \"secret\"))))))")
             "literal standard-input credentials are not accepted")
            (test-assert
-            (test-mcp-configuration--signals-p
+            (test-mcp-configuration/signals-p
              configuration
              "(:version 1
                :servers
@@ -392,37 +392,37 @@
                  :tool-timeout-seconds nil)))")
             "an explicit invalid timeout is not mistaken for a default")
            (test-assert
-            (test-mcp-configuration--signals-p
+            (test-mcp-configuration/signals-p
              configuration
              "(:version 1 :servers ()) (:extra t)")
             "native MCP configuration rejects additional top-level forms")
            (test-assert
-            (test-mcp-configuration--signals-p
+            (test-mcp-configuration/signals-p
              configuration
              "#.(error \"reader evaluation ran\")")
             "native MCP reading disables reader evaluation")
            (test-assert
-            (test-mcp-configuration--server-signals-p
-             (test-mcp-configuration--http-server-form
+            (test-mcp-configuration/server-signals-p
+             (test-mcp-configuration/http-server-form
               "https://example.test/mcp"
               :headers
               '(("lAsT-EvEnT-Id" :environment "AUTOLITH_TEST"))))
             "MCP transport-owned HTTP headers are reserved case-insensitively")
            (test-assert
             (not
-             (test-mcp-configuration--server-signals-p
-              (test-mcp-configuration--http-server-form
+             (test-mcp-configuration/server-signals-p
+              (test-mcp-configuration/http-server-form
                "HTTPS://example.test/mcp")))
             "MCP URL schemes are accepted case-insensitively")
            (test-assert
-            (test-mcp-configuration--server-signals-p
-             (test-mcp-configuration--server-form
+            (test-mcp-configuration/server-signals-p
+             (test-mcp-configuration/server-form
               :approval                ':read-only
               :trusted-read-only-tools '("duplicate" "duplicate")))
             "trusted read-only MCP tool names must be unique")
            (test-assert
-            (test-mcp-configuration--server-signals-p
-             (test-mcp-configuration--server-form
+            (test-mcp-configuration/server-signals-p
+             (test-mcp-configuration/server-form
               :approval                ':prompt
               :trusted-read-only-tools '("unused")))
             "trusted read-only MCP tools require the read-only policy")
@@ -442,8 +442,8 @@
                    "https://example.test/mcp#"))
              (test-assert
               (not
-               (test-mcp-configuration--server-signals-p
-                (test-mcp-configuration--http-server-form url)))
+               (test-mcp-configuration/server-signals-p
+                (test-mcp-configuration/http-server-form url)))
               (format nil "secure or loopback MCP URL ~S is accepted" url)))
            (dolist
                (url
@@ -461,15 +461,15 @@
                    "https://example.test:0/mcp"
                    "https://example.test:65536/mcp"))
             (test-assert
-             (test-mcp-configuration--server-signals-p
-              (test-mcp-configuration--http-server-form url))
+             (test-mcp-configuration/server-signals-p
+              (test-mcp-configuration/http-server-form url))
              (format nil "unsafe or malformed MCP URL ~S is rejected" url)))
            (let* ((sentinel "AUTOLITH-URL-CREDENTIAL-SENTINEL")
                   (condition
                     (handler-case
                         (progn
-                          (mcp-configuration--server
-                           (test-mcp-configuration--http-server-form
+                          (mcp-configuration/server
+                           (test-mcp-configuration/http-server-form
                             (format nil
                                     "https://user:~A@example.test:%/mcp"
                                     sentinel)))
@@ -481,7 +481,7 @@
                    (not (search sentinel (princ-to-string condition)))
                    (null (mcp-configuration-error-cause condition)))
               "malformed MCP URL failures retain and print no credential text"))
-           (mcp--registry-restore nil)
+           (mcp/registry-restore nil)
            (register-mcp-server
             '(:name "precedence"
               :transport (:type :stdio :command "/bin/true")
@@ -518,38 +518,38 @@
               (mcp-server-registration-source
                (first (mcp-server-registrations)))
               ':runtime)
-             (eq (test-mcp-configuration--effective-approval "precedence")
+             (eq (test-mcp-configuration/effective-approval "precedence")
                  ':allow))
             "runtime MCP registration wins regardless of registration order")
-           (mcp--remove-registration-source :runtime)
+           (mcp/remove-registration-source :runtime)
            (test-assert
-            (eq (test-mcp-configuration--effective-approval "precedence")
+            (eq (test-mcp-configuration/effective-approval "precedence")
                 ':read-only)
             "user MCP registration shadows config and tracked registrations")
-           (mcp--remove-registration-source :user)
+           (mcp/remove-registration-source :user)
            (test-assert
             (eq
              (mcp-server-registration-source
               (first (mcp-server-registrations)))
              ':directory)
             "directory MCP registration shadows config and site registrations")
-           (mcp--remove-registration-source ':directory)
+           (mcp/remove-registration-source ':directory)
            (test-assert
             (eq
              (mcp-server-registration-source
               (first (mcp-server-registrations)))
              ':config)
             "config MCP registration shadows a site registration")
-           (mcp--remove-registration-source :config)
+           (mcp/remove-registration-source :config)
            (test-assert
             (eq
              (mcp-server-registration-source
               (first (mcp-server-registrations)))
              ':site)
             "site MCP registration shadows a tracked registration")
-           (mcp--remove-registration-source ':site)
+           (mcp/remove-registration-source ':site)
            (test-assert
-            (eq (test-mcp-configuration--effective-approval "precedence")
+            (eq (test-mcp-configuration/effective-approval "precedence")
                 ':deny)
             "tracked MCP registration remains the lowest precedence")
            (test-assert
@@ -563,7 +563,7 @@
               (mcp-configuration-error ()
                 t))
             "unknown MCP registration sources fail closed")
-           (test-mcp-configuration--write
+           (test-mcp-configuration/write
             site-pathname
             "(:version 1
                :servers
@@ -575,7 +575,7 @@
                  :transport
                  (:type :stdio :command \"/bin/true\")
                  :approval :allow)))")
-           (test-mcp-configuration--write
+           (test-mcp-configuration/write
             pathname
             "(:version 1
                :servers
@@ -583,7 +583,7 @@
                  :transport
                  (:type :stdio :command \"/bin/true\")
                  :approval :read-only)))")
-           (mcp--registry-restore nil)
+           (mcp/registry-restore nil)
            (register-mcp-server
             '(:name "layered"
               :transport (:type :stdio :command "/bin/false")
@@ -629,23 +629,23 @@
                 (first (mcp-server-registrations))))
               :allow))
             "user initialization becomes the final MCP registration layer")
-           (let ((snapshot (mcp--registry-snapshot)))
-             (mcp--remove-registration-source :user)
+           (let ((snapshot (mcp/registry-snapshot)))
+             (mcp/remove-registration-source :user)
              (test-assert
               (eq
                (mcp-server-registration-source
                 (first (mcp-server-registrations)))
                :config)
               "removing user MCP layers reveals native configuration")
-             (mcp--registry-restore snapshot)
+             (mcp/registry-restore snapshot)
              (test-assert
               (eq
                (mcp-server-registration-source
                 (first (mcp-server-registrations)))
                :user)
               "MCP registry snapshots restore exact layered state"))
-           (let ((before (mcp--registry-snapshot)))
-             (test-mcp-configuration--write
+           (let ((before (mcp/registry-snapshot)))
+             (test-mcp-configuration/write
               pathname
               "(:version 99 :servers ())")
              (handler-case
@@ -653,9 +653,9 @@
                (mcp-configuration-error ()
                  nil))
              (test-assert
-              (equal before (mcp--registry-snapshot))
+              (equal before (mcp/registry-snapshot))
               "a malformed reload leaves every prior MCP layer intact")))
-      (mcp--registry-restore registry-snapshot)
+      (mcp/registry-restore registry-snapshot)
       (platform-delete-directory-tree
        *platform* root :validate t :if-does-not-exist ':ignore)
       (platform-delete-directory-tree

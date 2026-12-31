@@ -251,8 +251,8 @@
     (error ()
       nil)))
 
-(serapeum:-> recovery--copy-object-store (pathname pathname) null)
-(defun recovery--copy-object-store (source destination)
+(serapeum:-> recovery/copy-object-store (pathname pathname) null)
+(defun recovery/copy-object-store (source destination)
   "Copy Git object bytes without hard links, retaining existing destination files."
   (labels ((copy-directory (directory)
              (ensure-directories-exist
@@ -283,7 +283,7 @@ Colocation lets older committed source use its original Git provenance code."
      (list "jj" "--no-pager" "--color" "never" "git" "init" "--colocate"
            (namestring checkout))
      :output ':string :error-output ':string)
-    (recovery--copy-object-store objects private-objects)
+    (recovery/copy-object-store objects private-objects)
     (ensure-directories-exist reference)
     (with-open-file (stream reference :direction ':output :if-exists ':supersede
                                      :if-does-not-exist ':create)

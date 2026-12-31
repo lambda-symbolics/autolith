@@ -156,8 +156,8 @@ Without a configuration, as in standalone tool registries, knowledge is active."
 
 ;;;; -- Record Validation --
 
-(-> knowledge--scope-valid-p (t t) boolean)
-(defun knowledge--scope-valid-p (scope workspace)
+(-> knowledge/scope-valid-p (t t) boolean)
+(defun knowledge/scope-valid-p (scope workspace)
   "Return true when SCOPE and WORKSPACE describe a global or workspace owner."
   (and (typep scope 'knowledge-scope)
        (if (eq scope ':workspace)
@@ -201,8 +201,8 @@ Without a configuration, as in standalone tool registries, knowledge is active."
               nil))))
        t))
 
-(-> knowledge--evidence-record-p (list) boolean)
-(defun knowledge--evidence-record-p (record)
+(-> knowledge/evidence-record-p (list) boolean)
+(defun knowledge/evidence-record-p (record)
   "Return true when RECORD is a complete evidence record."
   (let ((properties (rest record)))
     (and (non-empty-string-p (getf properties :id))
@@ -220,8 +220,8 @@ Without a configuration, as in standalone tool registries, knowledge is active."
          (non-empty-string-p (getf properties :adapter))
          t)))
 
-(-> knowledge--fact-place-p (list) boolean)
-(defun knowledge--fact-place-p (properties)
+(-> knowledge/fact-place-p (list) boolean)
+(defun knowledge/fact-place-p (properties)
   "Return true when a fact has one well-formed scope and owner."
   (let ((scope     (getf properties :scope))
         (workspace (getf properties :workspace))
@@ -231,13 +231,13 @@ Without a configuration, as in standalone tool registries, knowledge is active."
          (if (eq scope ':personal) (non-empty-string-p owner) (null owner))
          t)))
 
-(-> knowledge--support-record-p (list) boolean)
-(defun knowledge--support-record-p (record)
+(-> knowledge/support-record-p (list) boolean)
+(defun knowledge/support-record-p (record)
   "Return true when RECORD is a complete claim assertion record."
   (let ((properties (rest record)))
     (and (non-empty-string-p (getf properties :support))
          (non-empty-string-p (getf properties :claim))
-         (knowledge--fact-place-p properties)
+         (knowledge/fact-place-p properties)
          (proper-list-p (getf properties :proposition))
          (or (null (getf properties :evidence))
              (non-empty-string-p (getf properties :evidence)))
@@ -254,22 +254,22 @@ Without a configuration, as in standalone tool registries, knowledge is active."
          (typep (getf properties :time) 'timestamp)
          t)))
 
-(-> knowledge--properties-p (t) boolean)
-(defun knowledge--properties-p (properties)
+(-> knowledge/properties-p (t) boolean)
+(defun knowledge/properties-p (properties)
   "Return true for a proper property list with unique keyword names."
   (plist-schema-p properties :keyword-keys-p t))
 
-(-> knowledge--record-valid-p (t) boolean)
-(defun knowledge--record-valid-p (record)
+(-> knowledge/record-valid-p (t) boolean)
+(defun knowledge/record-valid-p (record)
   "Return true when RECORD is well formed. Unknown kinds are left to the reducer."
   (and (consp record)
        (keywordp (first record))
-       (knowledge--properties-p (rest record))
+       (knowledge/properties-p (rest record))
        (case (first record)
          (:fact-updated
           (let ((properties (rest record)))
             (and (non-empty-string-p (getf properties :id))
-                 (knowledge--fact-place-p properties)
+                 (knowledge/fact-place-p properties)
                  (typep (getf properties :created-at) 'timestamp)
                  (typep (getf properties :updated-at) 'timestamp)
                  (<= (getf properties :created-at) (getf properties :updated-at))
@@ -285,12 +285,12 @@ Without a configuration, as in standalone tool registries, knowledge is active."
                (typep (getf (rest record) :time) 'timestamp)))
          (:schema-defined
           (let ((properties (rest record)))
-            (and (knowledge--scope-valid-p (getf properties :scope)
-                                           (getf properties :workspace))
+            (and (knowledge/scope-valid-p (getf properties :scope)
+                                          (getf properties :workspace))
                  (schema-p (getf properties :schema))
                  (typep (getf properties :time) 'timestamp))))
          (:evidence
-          (knowledge--evidence-record-p record))
+          (knowledge/evidence-record-p record))
          (:evidence-renewed
           (let ((properties (rest record)))
             (and (non-empty-string-p (getf properties :id))
@@ -298,7 +298,7 @@ Without a configuration, as in standalone tool registries, knowledge is active."
                  (or (null (getf properties :valid-until))
                      (typep (getf properties :valid-until) 'timestamp)))))
          (:claim-asserted
-          (knowledge--support-record-p record))
+          (knowledge/support-record-p record))
          (:support-retracted
           (let ((properties (rest record)))
             (and (non-empty-string-p (getf properties :support))
@@ -309,21 +309,21 @@ Without a configuration, as in standalone tool registries, knowledge is active."
                               *knowledge-reason-limit*))))))
          (:rule-defined
           (let ((properties (rest record)))
-            (and (knowledge--scope-valid-p (getf properties :scope)
-                                           (getf properties :workspace))
+            (and (knowledge/scope-valid-p (getf properties :scope)
+                                          (getf properties :workspace))
                  (rule-p (getf properties :rule))
                  (eq (getf properties :activation) ':automatic)
                  (typep (getf properties :time) 'timestamp))))
          (:rule-retired
           (let ((properties (rest record)))
-            (and (knowledge--scope-valid-p (getf properties :scope)
-                                           (getf properties :workspace))
+            (and (knowledge/scope-valid-p (getf properties :scope)
+                                          (getf properties :workspace))
                  (rule-name-p (getf properties :id))
                  (typep (getf properties :time) 'timestamp))))
          (:contract-defined
           (let ((properties (rest record)))
-            (and (knowledge--scope-valid-p (getf properties :scope)
-                                           (getf properties :workspace))
+            (and (knowledge/scope-valid-p (getf properties :scope)
+                                          (getf properties :workspace))
                  (knowledge-contract-p (getf properties :contract))
                  (typep (getf properties :contract-version) '(integer 1))
                  (typep (getf properties :time) 'timestamp))))
@@ -335,13 +335,13 @@ Without a configuration, as in standalone tool registries, knowledge is active."
           (procedure-record-valid-p record))
          (:diagnosis-defined
           (let ((properties (rest record)))
-            (and (knowledge--scope-valid-p (getf properties :scope)
-                                           (getf properties :workspace))
+            (and (knowledge/scope-valid-p (getf properties :scope)
+                                          (getf properties :workspace))
                  (knowledge-diagnosis-p (getf properties :diagnosis))
                  (typep (getf properties :time) 'timestamp))))
          ((:schema-retired :contract-retired :diagnosis-retired)
           (let ((properties (rest record)))
-            (and (knowledge--scope-valid-p (getf properties :scope) (getf properties :workspace))
+            (and (knowledge/scope-valid-p (getf properties :scope) (getf properties :workspace))
                  (funcall (if (eq (first record) ':schema-retired) #'predicate-name-p #'rule-name-p)
                           (getf properties :id))
                  (typep (getf properties :time) 'timestamp))))
@@ -362,7 +362,7 @@ Without a configuration, as in standalone tool registries, knowledge is active."
                  (every (lambda (inner)
                           (and (consp inner)
                                (not (eq (first inner) :transaction))
-                               (knowledge--record-valid-p inner)))
+                               (knowledge/record-valid-p inner)))
                         records))))
          (otherwise
           t))
@@ -371,14 +371,14 @@ Without a configuration, as in standalone tool registries, knowledge is active."
 
 ;;;; -- Folding --
 
-(-> knowledge--index-add (hash-table t string) null)
-(defun knowledge--index-add (index key identifier)
+(-> knowledge/index-add (hash-table t string) null)
+(defun knowledge/index-add (index key identifier)
   "Add IDENTIFIER under KEY in INDEX once."
   (pushnew identifier (gethash key index) :test #'string=)
   nil)
 
-(-> knowledge--claim-index (knowledge-base list &key (:remove-p boolean)) null)
-(defun knowledge--claim-index (base claim &key remove-p)
+(-> knowledge/claim-index (knowledge-base list &key (:remove-p boolean)) null)
+(defun knowledge/claim-index (base claim &key remove-p)
   "Add or remove CLAIM's symbolic indexes, leaving unformalized prose unindexed."
   (when-let ((proposition (and (or remove-p (null (getf claim :forgotten-at)))
                               (getf claim :proposition))))
@@ -386,14 +386,14 @@ Without a configuration, as in standalone tool registries, knowledge is active."
              (if remove-p
                  (let ((ids (remove (getf claim :id) (gethash key index) :test #'string=)))
                    (if ids (setf (gethash key index) ids) (remhash key index)))
-                 (knowledge--index-add index key (getf claim :id)))))
+                 (knowledge/index-add index key (getf claim :id)))))
       (update (knowledge-base-predicate-index base) (proposition-predicate proposition))
       (dolist (term (proposition-arguments proposition))
         (when (stringp term) (update (knowledge-base-term-index base) term)))))
   nil)
 
-(-> knowledge--reduce (pathname knowledge-base list) knowledge-base)
-(defun knowledge--reduce (pathname base record)
+(-> knowledge/reduce (pathname knowledge-base list) knowledge-base)
+(defun knowledge/reduce (pathname base record)
   "Fold one validated RECORD into fresh BASE. Records of unknown kinds are skipped."
   (flet ((fail (message)
            (error 'knowledge-error
@@ -406,17 +406,17 @@ Without a configuration, as in standalone tool registries, knowledge is active."
          (let* ((identifier (getf properties :id))
                 (previous   (knowledge-base-claim base identifier))
                 (entry      (copy-list (or previous (list :id identifier :supports nil)))))
-           (when previous (knowledge--claim-index base previous :remove-p t))
+           (when previous (knowledge/claim-index base previous :remove-p t))
            (loop for (key value) on properties by (lambda (tail) (rest (rest tail)))
                  do (setf (getf entry key) (copy-tree value)))
            (setf (getf entry :forgotten-at) nil
                  (gethash identifier (knowledge-base-claims base)) entry)
-           (knowledge--claim-index base entry)))
+           (knowledge/claim-index base entry)))
         (:fact-forgotten
          (let* ((identifier (getf properties :id))
                 (entry      (copy-list (knowledge-base-claim base identifier))))
            (unless entry (fail (format nil "Forgetting names unknown fact ~A." identifier)))
-           (knowledge--claim-index base entry :remove-p t)
+           (knowledge/claim-index base entry :remove-p t)
            (setf (getf entry :forgotten-at) (getf properties :time)
                  (gethash identifier (knowledge-base-claims base)) entry)))
         (:schema-defined
@@ -424,7 +424,7 @@ Without a configuration, as in standalone tool registries, knowledge is active."
                 (key     (list (getf properties :scope)
                                (getf properties :workspace)
                                (schema-predicate schema)))
-                (version (knowledge--schema-version base key)))
+                (version (knowledge/schema-version base key)))
            (setf (gethash key (knowledge-base-schemas base)) (list schema (1+ version)))))
         (:evidence
          (setf (gethash (getf properties :id) (knowledge-base-evidence base))
@@ -452,9 +452,9 @@ Without a configuration, as in standalone tool registries, knowledge is active."
            (let ((copy (copy-list entry)))
              (setf (getf copy :supports) (adjoin support (getf entry :supports) :test #'string=)
                    (gethash claim (knowledge-base-claims base)) copy)
-             (knowledge--claim-index base copy))
+             (knowledge/claim-index base copy))
            (dolist (identifier evidence)
-             (knowledge--index-add (knowledge-base-evidence-index base) identifier support))))
+             (knowledge/index-add (knowledge-base-evidence-index base) identifier support))))
         (:support-retracted
          (let* ((identifier (getf properties :support))
                 (support    (copy-list (gethash identifier (knowledge-base-supports base)))))
@@ -530,7 +530,7 @@ Without a configuration, as in standalone tool registries, knowledge is active."
         ((:schema-retired :contract-retired :diagnosis-retired)
          (let* ((kind  (first record))
                 (key   (list (getf properties :scope) (getf properties :workspace) (getf properties :id)))
-                (table (knowledge--retirement-table base kind))
+                (table (knowledge/retirement-table base kind))
                 (entry (gethash key table)))
            (when entry
              (let ((version (case kind
@@ -552,7 +552,7 @@ Without a configuration, as in standalone tool registries, knowledge is active."
         (:transaction
          ;; One atomically appended batch; its records are the revisions.
          (dolist (inner (getf properties :records))
-           (knowledge--reduce pathname base inner))
+           (knowledge/reduce pathname base inner))
          (decf (knowledge-base-revision base)))
         (otherwise
          nil)))
@@ -562,8 +562,8 @@ Without a configuration, as in standalone tool registries, knowledge is active."
     (incf (knowledge-base-revision base))
     base))
 
-(-> knowledge--copy-base (knowledge-base) knowledge-base)
-(defun knowledge--copy-base (base)
+(-> knowledge/copy-base (knowledge-base) knowledge-base)
+(defun knowledge/copy-base (base)
   "Return a new base sharing BASE's entries but not its tables.
 
 The reducer replaces entries instead of modifying them, so folding new records
@@ -577,13 +577,13 @@ into the copy leaves BASE, which readers may still be using, unchanged."
                  (funcall reader base))))
     copy))
 
-(-> knowledge--header () list)
-(defun knowledge--header ()
+(-> knowledge/header () list)
+(defun knowledge/header ()
   "Return the header that starts every fact ledger."
   (list :facts :version *knowledge-format-version*))
 
-(-> knowledge--lock-pathname (configuration) pathname)
-(defun knowledge--lock-pathname (configuration)
+(-> knowledge/lock-pathname (configuration) pathname)
+(defun knowledge/lock-pathname (configuration)
   "Return the advisory lock serializing writers of the common fact ledger."
   (readable-state-lock-pathname (configuration-fact-path configuration) "facts.lock"))
 
@@ -593,8 +593,8 @@ into the copy leaves BASE, which readers may still be using, unchanged."
 (defvar *annealing-replay-credits* nil
   "The unpublished base and its table of reusable turn credits by workspace during a fold of the log.")
 
-(-> knowledge--ledger-fail (pathname string &key (:repair-position (option (integer 0))) (:code keyword)) nil)
-(defun knowledge--ledger-fail (pathname message &key repair-position (code ':corrupt))
+(-> knowledge/ledger-fail (pathname string &key (:repair-position (option (integer 0))) (:code keyword)) nil)
+(defun knowledge/ledger-fail (pathname message &key repair-position (code ':corrupt))
   "Signal a ledger error with PATHNAME and MESSAGE, without any record contents."
   (error 'knowledge-ledger-error
          :code            code
@@ -603,9 +603,9 @@ into the copy leaves BASE, which readers may still be using, unchanged."
          :repair-position repair-position
          :message         (format nil "Knowledge ledger ~A: ~A" pathname message)))
 
-(-> knowledge--fold-from (pathname knowledge-base integer)
+(-> knowledge/fold-from (pathname knowledge-base integer)
     (values knowledge-base integer boolean))
-(defun knowledge--fold-from (pathname base position)
+(defun knowledge/fold-from (pathname base position)
   "Fold PATHNAME's complete records after byte POSITION into BASE.
 
 BASE must not be shared yet. Return BASE, the position after the last complete
@@ -622,27 +622,27 @@ with the header."
          (lambda (form start end)
            (declare (ignore end))
            (when damaged-position
-             (knowledge--ledger-fail pathname "A malformed record precedes more records. Manual repair is required."))
+             (knowledge/ledger-fail pathname "A malformed record precedes more records. Manual repair is required."))
            (cond
              (header-p
               (unless (sexp-store:record-check form :tag ':facts :versions (list *knowledge-format-version*))
-                (knowledge--ledger-fail pathname "The header is not supported. Manual repair is required."))
+                (knowledge/ledger-fail pathname "The header is not supported. Manual repair is required."))
               (setf header-p nil))
-             ((not (knowledge--record-valid-p form))
+             ((not (knowledge/record-valid-p form))
               (setf damaged-position start
                     repairable-p (and (not (eql start previous-start))
                                       (not (and (consp form) (eq (first form) ':transaction))))))
              (t
-              (knowledge--reduce pathname base form)))
+              (knowledge/reduce pathname base form)))
            (setf previous-start start))
          pathname :start-position position :with-positions-p t)
       (when damaged-position
-        (knowledge--ledger-fail pathname "A complete knowledge record is malformed."
+        (knowledge/ledger-fail pathname "A complete knowledge record is malformed."
                               :repair-position (and repairable-p (not incomplete-p) damaged-position)))
       (values base next incomplete-p))))
 
-(-> knowledge--read-current (configuration) (values knowledge-base boolean))
-(defun knowledge--read-current (configuration)
+(-> knowledge/read-current (configuration) (values knowledge-base boolean))
+(defun knowledge/read-current (configuration)
   "Return the current base of CONFIGURATION and fold only records added since the last read.
 
 The second value is true if the log ends in an incomplete record. Appends keep
@@ -662,12 +662,12 @@ only read if no saved state matches the log."
                     (values base incomplete-p)
                     (progn
                       (if (and same-p (< size (platform-file-status-size status)))
-                          (setf base (knowledge--copy-base base))
+                          (setf base (knowledge/copy-base base))
                           (progn
                             (multiple-value-setq (base position) (knowledge-state-read configuration))
                             (setf saved position)))
                       (multiple-value-bind (folded next incomplete-p)
-                          (knowledge--fold-from pathname
+                          (knowledge/fold-from pathname
                                                 (or base (make-instance 'knowledge-base :pathname pathname))
                                                 position)
                         (when (>= (- next saved) *knowledge-state-write-distance*)
@@ -679,27 +679,27 @@ only read if no saved state matches the log."
                                     next folded incomplete-p saved))
                         (values folded incomplete-p)))))))))))
 
-(-> knowledge--translate-store-errors (function) t)
-(defun knowledge--translate-store-errors (function)
+(-> knowledge/translate-store-errors (function) t)
+(defun knowledge/translate-store-errors (function)
   "Call FUNCTION, reporting storage failures as KNOWLEDGE-ERROR."
   (handler-case (funcall function)
     (sexp-store:store-error (cause)
       (if (typep (sexp-store:store-error-cause cause) 'reader-error)
-          (knowledge--ledger-fail (sexp-store:store-error-pathname cause)
-                                  "The ledger contains unreadable syntax. Manual repair is required.")
-          (knowledge--ledger-fail (sexp-store:store-error-pathname cause)
-                                  "Storage could not be read or published. Manual inspection is required."
-                                  :code ':storage)))
+          (knowledge/ledger-fail (sexp-store:store-error-pathname cause)
+                                 "The ledger contains unreadable syntax. Manual repair is required.")
+          (knowledge/ledger-fail (sexp-store:store-error-pathname cause)
+                                 "Storage could not be read or published. Manual inspection is required."
+                                 :code ':storage)))
     (file-error (cause)
-      (knowledge--ledger-fail (pathname (file-error-pathname cause))
-                              "File access failed. Check the ledger and its directory permissions."
-                              :code ':storage))))
+      (knowledge/ledger-fail (pathname (file-error-pathname cause))
+                             "File access failed. Check the ledger and its directory permissions."
+                             :code ':storage))))
 
 
 ;;;; -- Reading and Transactions --
 
-(-> knowledge--check-repair-tail (pathname (integer 0)) null)
-(defun knowledge--check-repair-tail (pathname position)
+(-> knowledge/check-repair-tail (pathname (integer 0)) null)
+(defun knowledge/check-repair-tail (pathname position)
   "Require exactly one malformed nontransaction physical form after POSITION."
   (let ((count     0)
         (invalid-p nil))
@@ -707,27 +707,27 @@ only read if no saved state matches the log."
         (sexp-store:log-map
          (lambda (form)
            (incf count)
-           (setf invalid-p (and (not (knowledge--record-valid-p form))
+           (setf invalid-p (and (not (knowledge/record-valid-p form))
                                 (not (and (consp form)
                                           (member (first form) '(:transaction :sexp-store-batch)))))))
          pathname :start-position position :physical-forms-p t)
       (declare (ignore next))
       (unless (and (= count 1) invalid-p (not incomplete-p))
-        (knowledge--ledger-fail pathname "The damaged tail contains a transaction or additional data. Manual repair is required."))))
+        (knowledge/ledger-fail pathname "The damaged tail contains a transaction or additional data. Manual repair is required."))))
   nil)
 
-(-> knowledge--repair-tail (configuration) null)
-(defun knowledge--repair-tail (configuration)
+(-> knowledge/repair-tail (configuration) null)
+(defun knowledge/repair-tail (configuration)
   "Revalidate a malformed final record under the writer lock and quarantine its exact octets before repair."
   (let* ((pathname (configuration-fact-path configuration))
          (octets   (read-file-into-byte-vector pathname)))
     (handler-case
-        (knowledge--fold-from pathname (make-instance 'knowledge-base :pathname pathname) 0)
+        (knowledge/fold-from pathname (make-instance 'knowledge-base :pathname pathname) 0)
       (knowledge-ledger-error (condition)
         (let ((position (knowledge-ledger-error-repair-position condition)))
           (unless position
             (error condition))
-          (knowledge--check-repair-tail pathname position)
+          (knowledge/check-repair-tail pathname position)
           (let ((quarantine (pathname (format nil "~A.damaged-~A" pathname (make-identifier)))))
             (sexp-store:snapshot-write-octets quarantine (subseq octets position) :require-absent t)
             (sexp-store:files-publish
@@ -735,15 +735,15 @@ only read if no saved state matches the log."
     (remhash (namestring pathname) *knowledge-base-cache*))
   nil)
 
-(-> knowledge--read-locked-current (configuration) (values knowledge-base boolean))
-(defun knowledge--read-locked-current (configuration)
+(-> knowledge/read-locked-current (configuration) (values knowledge-base boolean))
+(defun knowledge/read-locked-current (configuration)
   "Read CONFIGURATION under its writer lock and recover only a single malformed final record."
-  (handler-case (knowledge--read-current configuration)
+  (handler-case (knowledge/read-current configuration)
     (knowledge-ledger-error (condition)
       (unless (knowledge-ledger-error-repair-position condition)
         (error condition))
-      (knowledge--repair-tail configuration)
-      (knowledge--read-current configuration))))
+      (knowledge/repair-tail configuration)
+      (knowledge/read-current configuration))))
 
 (-> knowledge-base-read (configuration) knowledge-base)
 (defun knowledge-base-read (configuration)
@@ -751,7 +751,7 @@ only read if no saved state matches the log."
 
 The returned base is shared; callers must not modify it."
   (values
-   (knowledge--translate-store-errors
+   (knowledge/translate-store-errors
     (lambda ()
       (let ((pathname (configuration-fact-path configuration)))
         (destructuring-bind (&optional identity size position base incomplete-p saved)
@@ -763,7 +763,7 @@ The returned base is shared; callers must not modify it."
                              (equal identity (platform-file-status-identity status))
                              (= size (platform-file-status-size status)))
                     base)))
-              (handler-case (knowledge--read-current configuration)
+              (handler-case (knowledge/read-current configuration)
                 (knowledge-ledger-error (condition)
                   (unless (knowledge-ledger-error-repair-position condition)
                     (error condition))
@@ -772,13 +772,13 @@ The returned base is shared; callers must not modify it."
 (-> knowledge-call-with-locked-base (configuration function) t)
 (defun knowledge-call-with-locked-base (configuration function)
   "Call FUNCTION with the current base while no other thread or process can write facts."
-  (knowledge--translate-store-errors
+  (knowledge/translate-store-errors
    (lambda ()
      (with-recursive-lock-held (*knowledge-lock*)
        (call-with-file-lock
-        (knowledge--lock-pathname configuration)
+        (knowledge/lock-pathname configuration)
         (lambda ()
-           (funcall function (knowledge--read-locked-current configuration))))))))
+           (funcall function (knowledge/read-locked-current configuration))))))))
 
 (-> knowledge-transact (configuration function) t)
 (defun knowledge-transact (configuration update)
@@ -788,28 +788,28 @@ UPDATE plans RECORDS, RESULT, and WRITE-P from the shared base without mutating
 it. No cited shell output is deleted between the check of the references and the
 append."
   (let ((pathname (configuration-fact-path configuration)))
-    (knowledge--translate-store-errors
+    (knowledge/translate-store-errors
      (lambda ()
        (with-recursive-lock-held (*knowledge-lock*)
          (call-with-file-lock
-          (knowledge--lock-pathname configuration)
+          (knowledge/lock-pathname configuration)
           (lambda ()
-            (multiple-value-bind (base incomplete-p) (knowledge--read-locked-current configuration)
+            (multiple-value-bind (base incomplete-p) (knowledge/read-locked-current configuration)
               (when incomplete-p
                 (sexp-store:log-repair-tail pathname)
-                (setf base (knowledge--read-current configuration)))
+                (setf base (knowledge/read-current configuration)))
               (multiple-value-bind (records result write-p) (funcall update base)
                 (when (and write-p records)
                   (let ((form (if (rest records)
                                   (list :transaction :version *knowledge-format-version*
                                         :records     records)
                                   (first records))))
-                    (unless (knowledge--record-valid-p form)
-                      (knowledge--fail ':invalid form "A knowledge record is malformed."))
-                    (let ((planned (knowledge--reduce pathname (knowledge--copy-base base) form)))
+                    (unless (knowledge/record-valid-p form)
+                      (knowledge/fail ':invalid form "A knowledge record is malformed."))
+                    (let ((planned (knowledge/reduce pathname (knowledge/copy-base base) form)))
                       (shell-log-validate-evidence-records configuration planned records))
                     (sexp-store:log-append pathname form
-                                           :initial-forms (list (knowledge--header))
+                                           :initial-forms (list (knowledge/header))
                                            :repair-tail-p nil)))
                 result)))))))))
 
@@ -869,10 +869,10 @@ predicates, version 0, are visible everywhere."
   "Return claim IDENTIFIER's plist, or NIL."
   (values (gethash identifier (knowledge-base-claims base))))
 
-(-> knowledge--checked-claim-identifier
+(-> knowledge/checked-claim-identifier
     (knowledge-base list &key (:scope fact-scope) (:workspace (option string)) (:owner (option string)))
     string)
-(defun knowledge--checked-claim-identifier (base proposition &key scope workspace owner)
+(defun knowledge/checked-claim-identifier (base proposition &key scope workspace owner)
   "Return the generated ID unless BASE already assigns it to a different fact."
   (let* ((identifier (knowledge-claim-identifier proposition :scope scope :workspace workspace :owner owner))
          (existing   (knowledge-base-claim base identifier)))
@@ -881,7 +881,7 @@ predicates, version 0, are visible everywhere."
                          (eq (getf existing :scope) scope)
                          (equal (getf existing :workspace) workspace)
                          (equal (getf existing :owner) owner))))
-      (knowledge--fail ':identifier-collision identifier "Fact identifier ~A names a different fact." identifier))
+      (knowledge/fail ':identifier-collision identifier "Fact identifier ~A names a different fact." identifier))
     identifier))
 
 (-> knowledge-base-support (knowledge-base string) (option list))
@@ -902,19 +902,19 @@ predicates, version 0, are visible everywhere."
 
 ;;;; -- Writing --
 
-(-> knowledge--workspace (configuration) string)
-(defun knowledge--workspace (configuration)
+(-> knowledge/workspace (configuration) string)
+(defun knowledge/workspace (configuration)
   "Return CONFIGURATION's workspace identity, as facts record it."
   (namestring (config :working-directory configuration)))
 
-(-> knowledge--owner (configuration knowledge-scope) (option string))
-(defun knowledge--owner (configuration scope)
+(-> knowledge/owner (configuration knowledge-scope) (option string))
+(defun knowledge/owner (configuration scope)
   "Return the workspace owning knowledge in SCOPE, or NIL for global knowledge."
-  (and (eq scope ':workspace) (knowledge--workspace configuration)))
+  (and (eq scope ':workspace) (knowledge/workspace configuration)))
 
-(-> knowledge--schema-used-p
+(-> knowledge/schema-used-p
     (knowledge-base string &key (:scope knowledge-scope) (:workspace (option string))) boolean)
-(defun knowledge--schema-used-p (base predicate &key scope workspace)
+(defun knowledge/schema-used-p (base predicate &key scope workspace)
   "Return whether claims use PREDICATE in SCOPE and WORKSPACE."
   (some (lambda (identifier)
           (let ((claim (knowledge-base-claim base identifier)))
@@ -922,20 +922,20 @@ predicates, version 0, are visible everywhere."
                  (equal (getf claim :workspace) workspace))))
         (knowledge-base-claims-with-predicate base predicate)))
 
-(-> knowledge--schema-version (knowledge-base list) (integer 0))
-(defun knowledge--schema-version (base key)
+(-> knowledge/schema-version (knowledge-base list) (integer 0))
+(defun knowledge/schema-version (base key)
   "Return the last assigned schema version at KEY, or zero."
   (or (second (gethash key (knowledge-base-schemas base)))
       (gethash (cons ':schema-retired key) (knowledge-base-retired-definition-versions base) 0)))
 
-(-> knowledge--plan-schema-definition
+(-> knowledge/plan-schema-definition
     (knowledge-base list &key (:scope knowledge-scope) (:workspace (option string))
                              (:source-conversation (option string)))
     (values list list integer boolean))
-(defun knowledge--plan-schema-definition (base schema &key scope workspace source-conversation)
+(defun knowledge/plan-schema-definition (base schema &key scope workspace source-conversation)
   "Return definition records, schema, version, and write-p for SCHEMA against BASE."
   (unless (schema-p schema)
-    (knowledge--fail ':invalid-schema schema "The schema is malformed."))
+    (knowledge/fail ':invalid-schema schema "The schema is malformed."))
   (let ((predicate (schema-predicate schema)))
     (destructuring-bind (&optional existing version)
         (gethash (list scope workspace predicate) (knowledge-base-schemas base))
@@ -945,8 +945,8 @@ predicates, version 0, are visible everywhere."
         ((and existing
               (not (equal (schema-arguments existing)
                           (schema-arguments schema)))
-              (knowledge--schema-used-p base predicate :scope scope :workspace workspace))
-         (knowledge--fail ':schema-in-use predicate
+              (knowledge/schema-used-p base predicate :scope scope :workspace workspace))
+         (knowledge/fail ':schema-in-use predicate
                           "Claims already use ~A; keep its arguments, or define a new predicate."
                           predicate))
         (t
@@ -957,7 +957,7 @@ predicates, version 0, are visible everywhere."
                              :schema              schema
                              :time                (get-universal-time)
                              :source-conversation source-conversation))
-                 schema (1+ (knowledge--schema-version base (list scope workspace predicate))) t))))))
+                 schema (1+ (knowledge/schema-version base (list scope workspace predicate))) t))))))
 
 (-> knowledge-define-schema
     (configuration list &key (:scope knowledge-scope) (:source-conversation (option string)))
@@ -968,18 +968,18 @@ predicates, version 0, are visible everywhere."
 Redefining an unchanged schema writes nothing. A redefinition may change the
 key, template, and description; changing arguments while claims use the
 predicate is refused, because those claims would no longer fit."
-  (let ((workspace (knowledge--owner configuration scope)))
+  (let ((workspace (knowledge/owner configuration scope)))
     (values-list
      (knowledge-transact
       configuration
       (lambda (base)
         (multiple-value-bind (records defined version write-p)
-            (knowledge--plan-schema-definition base schema :scope scope :workspace workspace
+            (knowledge/plan-schema-definition base schema :scope scope :workspace workspace
                                                            :source-conversation source-conversation)
           (values records (list defined version) write-p)))))))
 
-(-> knowledge--retirement-table (knowledge-base keyword) hash-table)
-(defun knowledge--retirement-table (base kind)
+(-> knowledge/retirement-table (knowledge-base keyword) hash-table)
+(defun knowledge/retirement-table (base kind)
   "Return the active definition table for retirement record KIND."
   (ecase kind
     (:schema-retired
@@ -989,8 +989,8 @@ predicate is refused, because those claims would no longer fit."
     (:diagnosis-retired
      (knowledge-base-diagnoses-table base))))
 
-(-> knowledge--schema-dependency (knowledge-base list) (option string))
-(defun knowledge--schema-dependency (base key)
+(-> knowledge/schema-dependency (knowledge-base list) (option string))
+(defun knowledge/schema-dependency (base key)
   "Describe a live reference to the exact scoped predicate at KEY, if any."
   (destructuring-bind (scope workspace predicate) key
     (labels ((uses-schema-p (viewer)
@@ -1040,17 +1040,17 @@ predicate is refused, because those claims would no longer fit."
     string)
 (defun knowledge-retire-definition (configuration kind id &key (scope ':workspace) source-conversation)
   "Retire the definition ID of KIND in SCOPE and return ID."
-  (let* ((workspace (knowledge--owner configuration scope))
+  (let* ((workspace (knowledge/owner configuration scope))
          (key       (list scope workspace id)))
     (knowledge-transact
      configuration
      (lambda (base)
-       (unless (gethash key (knowledge--retirement-table base kind))
-         (knowledge--fail ':unknown-definition id "No ~(~A~) definition named ~A exists for ~(~A~)."
+       (unless (gethash key (knowledge/retirement-table base kind))
+         (knowledge/fail ':unknown-definition id "No ~(~A~) definition named ~A exists for ~(~A~)."
                           scope id kind))
        (when (eq kind ':schema-retired)
-         (when-let ((dependency (knowledge--schema-dependency base key)))
-           (knowledge--fail ':schema-in-use id "Cannot retire predicate ~A: ~A uses it." id dependency)))
+         (when-let ((dependency (knowledge/schema-dependency base key)))
+           (knowledge/fail ':schema-in-use id "Cannot retire predicate ~A: ~A uses it." id dependency)))
        (values (list (list kind :version *knowledge-format-version* :scope scope :workspace workspace
                                :id id :time (get-universal-time) :source-conversation source-conversation))
                id t)))))
@@ -1082,12 +1082,12 @@ same observation recorded twice is one piece of evidence."
                                         (subseq excerpt 0 (min (length excerpt)
                                                                *knowledge-excerpt-limit*)))
                       :adapter     adapter)))
-    (unless (knowledge--evidence-record-p record)
-      (knowledge--fail ':invalid-evidence source "The evidence description is malformed."))
+    (unless (knowledge/evidence-record-p record)
+      (knowledge/fail ':invalid-evidence source "The evidence description is malformed."))
     record))
 
-(-> knowledge--observation-records (knowledge-base (option list)) list)
-(defun knowledge--observation-records (base evidence)
+(-> knowledge/observation-records (knowledge-base (option list)) list)
+(defun knowledge/observation-records (base evidence)
   "Return records to retain EVIDENCE or renew a newer observation of its identity."
   (when evidence
     (let* ((properties (rest evidence))
@@ -1113,7 +1113,7 @@ same observation recorded twice is one piece of evidence."
      &key (scope ':workspace) evidence basis valid-from valid-until source-conversation)
   "Support PROPOSITION through the common fact transaction and return its fact and support IDs."
   (unless (typep basis 'knowledge-basis)
-    (knowledge--fail ':invalid-claim basis "A support needs an explicit evidence basis."))
+    (knowledge/fail ':invalid-claim basis "A support needs an explicit evidence basis."))
   (let* ((fact        (fact-remember configuration :proposition proposition :scope scope
                                                   :evidence (and evidence (list evidence)) :basis basis
                                                   :valid-from valid-from :valid-until valid-until
@@ -1128,8 +1128,8 @@ same observation recorded twice is one piece of evidence."
                                (fact-supports fact))))
     (values (node-identifier fact) (getf support :support))))
 
-(-> knowledge--source-identity (list) list)
-(defun knowledge--source-identity (source)
+(-> knowledge/source-identity (list) list)
+(defun knowledge/source-identity (source)
   "Return SOURCE's stable producer identity, independent of observation details.
 
 Files use their path and relative-path flag; URLs use their address. Tools use
@@ -1152,7 +1152,7 @@ and adapter details do not distinguish revisions of an identified source."
       ((:fact :mission :skill)
        (list (first source) (getf properties :id)))
       (otherwise
-       (knowledge--fail ':invalid-evidence source "The evidence source is malformed.")))))
+       (knowledge/fail ':invalid-evidence source "The evidence source is malformed.")))))
 
 (-> knowledge-replace-observation
     (configuration list list &key (:scope knowledge-scope) (:source-conversation (option string)))
@@ -1164,15 +1164,15 @@ and adapter details do not distinguish revisions of an identified source."
 Supports of claims with the same schema key whose evidence came from the same
 source are retracted in the same transaction, so an adapter reporting a
 mission's new status does not leave its old status standing. Return the claim."
-  (let* ((workspace       (knowledge--owner configuration scope))
-         (source-identity (knowledge--source-identity (getf (rest evidence) :source))))
+  (let* ((workspace       (knowledge/owner configuration scope))
+         (source-identity (knowledge/source-identity (getf (rest evidence) :source))))
     (knowledge-transact
      configuration
      (lambda (base)
-       (let* ((claim               (knowledge--checked-claim-identifier base proposition :scope scope :workspace workspace))
+       (let* ((claim               (knowledge/checked-claim-identifier base proposition :scope scope :workspace workspace))
               (schema              (or (knowledge-base-schema base (proposition-predicate proposition)
-                                                              :workspace (knowledge--workspace configuration))
-                                       (knowledge--fail ':unknown-predicate
+                                                              :workspace (knowledge/workspace configuration))
+                                       (knowledge/fail ':unknown-predicate
                                                         (proposition-predicate proposition)
                                                         "Predicate ~A is not defined."
                                                         (proposition-predicate proposition))))
@@ -1195,7 +1195,7 @@ mission's new status does not leave its old status standing. Return the claim."
                                                        base (getf support :evidence)))
                                      when (and (null (getf support :retracted-at))
                                                cited
-                                               (equal (knowledge--source-identity
+                                               (equal (knowledge/source-identity
                                                        (getf cited :source))
                                                       source-identity))
                                        collect support-identifier)))
@@ -1208,9 +1208,9 @@ mission's new status does not leave its old status standing. Return the claim."
                                (null (getf support :valid-until))
                                (equal (getf support :evidence) (getf (rest evidence) :id)))))
                       (getf (knowledge-base-claim base claim) :supports)))
-              (observation-records (knowledge--observation-records base evidence)))
+              (observation-records (knowledge/observation-records base evidence)))
          (unless (proposition-valid-p proposition schema)
-           (knowledge--fail ':invalid-claim (proposition-predicate proposition)
+           (knowledge/fail ':invalid-claim (proposition-predicate proposition)
                             "The observation does not fit the schema of ~A."
                             (proposition-predicate proposition)))
          (values

@@ -64,7 +64,7 @@ efforts until upstream publishes its entry.")
 (defun provider-codex-context-window-for (model &key provider)
   "Return Codex's default window for a known built-in ChatGPT MODEL, or NIL."
   (multiple-value-bind (identifier registration)
-      (provider--resolve-model-metadata model :provider provider)
+      (provider/resolve-model-metadata model :provider provider)
     (when (and registration
                (eq (provider-registration-source registration) ':builtin)
                (equal (provider-registration-name registration) "chatgpt"))
@@ -78,9 +78,9 @@ efforts until upstream publishes its entry.")
  :family                   ':openai-api
  :protocol                 ':responses
  :endpoint                 "https://api.openai.com/v1/responses"
- :model-discovery          #'openai-api--fetch-models
+ :model-discovery          #'openai-api/fetch-models
  :model-discovery-endpoint "https://api.openai.com/v1/models"
- :factory                  #'openai-api--registration-factory
+ :factory                  #'openai-api/registration-factory
  :source                   ':builtin)
 
 (register-provider
@@ -102,7 +102,7 @@ efforts until upstream publishes its entry.")
  :protocol                          ':chat-completions+messages
  :endpoint                          (nous-chat-completions-endpoint)
  :factory                           (partial #'provider-family-create ':nous)
- :model-discovery                   #'nous--fetch-models
+ :model-discovery                   #'nous/fetch-models
  :model-discovery-endpoint          (nous-models-endpoint)
  :model-discovery-endpoint-resolver #'nous-models-endpoint
   :source                           ':builtin)
@@ -121,7 +121,7 @@ efforts until upstream publishes its entry.")
                                       (:name "kimi-for-coding-highspeed" :context-window 262144
                                        :reasoning-efforts ("on")))
  :factory                           (partial #'provider-family-create ':kimi-code)
- :model-discovery                   #'kimi-code--fetch-models
+ :model-discovery                   #'kimi-code/fetch-models
  :model-discovery-endpoint          (kimi-code-models-endpoint)
  :model-discovery-endpoint-resolver #'kimi-code-models-endpoint
  :source                            ':builtin)
@@ -156,7 +156,7 @@ efforts until upstream publishes its entry.")
  :protocol                          ':chat-completions
  :endpoint                          *opencode-chat-completions-endpoint*
  :factory                           (partial #'provider-family-create ':opencode)
- :model-discovery                   #'opencode--fetch-models
+ :model-discovery                   #'opencode/fetch-models
  :model-discovery-endpoint          *opencode-models-endpoint*
  :model-discovery-endpoint-resolver #'opencode-models-endpoint
  :source                            ':builtin)
@@ -169,7 +169,7 @@ efforts until upstream publishes its entry.")
  :protocol                          ':chat-completions
  :endpoint                          *opencode-zen-chat-completions-endpoint*
  :factory                           (partial #'provider-family-create ':opencode-zen)
- :model-discovery                   #'opencode-zen--fetch-models
+ :model-discovery                   #'opencode-zen/fetch-models
  :model-discovery-endpoint          *opencode-zen-models-endpoint*
  :model-discovery-endpoint-resolver #'opencode-zen-models-endpoint
  :source                            ':builtin)
@@ -181,7 +181,7 @@ efforts until upstream publishes its entry.")
  :protocol                          ':chat-completions
  :endpoint                          *openrouter-chat-completions-endpoint*
  :factory                           (partial #'provider-family-create ':openrouter)
- :model-discovery                   #'openrouter--fetch-models
+ :model-discovery                   #'openrouter/fetch-models
  :model-discovery-endpoint          *openrouter-models-endpoint*
  :model-discovery-endpoint-resolver #'openrouter-models-endpoint
  :source                            ':builtin)
@@ -193,7 +193,7 @@ efforts until upstream publishes its entry.")
  :protocol                          ':chat-completions
  :endpoint                          *mistral-chat-completions-endpoint*
  :factory                           (partial #'provider-family-create ':mistral)
- :model-discovery                   #'mistral--fetch-models
+ :model-discovery                   #'mistral/fetch-models
  :model-discovery-endpoint          *mistral-models-endpoint*
  :model-discovery-endpoint-resolver #'mistral-models-endpoint
  :source                            ':builtin)
@@ -205,7 +205,7 @@ efforts until upstream publishes its entry.")
  :protocol                 ':ollama-cloud
  :endpoint                 (concatenate 'string *ollama-cloud-api-base-url* "/chat")
  :factory                  (partial #'provider-family-create ':ollama-cloud)
- :model-discovery          #'ollama-cloud--fetch-models
+ :model-discovery          #'ollama-cloud/fetch-models
  :model-discovery-endpoint (concatenate 'string *ollama-cloud-api-base-url* "/tags")
  :source                   ':builtin)
 

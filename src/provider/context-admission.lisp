@@ -56,13 +56,13 @@ may use provider token counts when available; the default is not a tokenizer."))
 (defmethod provider-request-input-token-estimate ((provider model-provider) (request hash-table))
   "Use matched ordinary usage, otherwise estimate the final encoded prompt."
   (multiple-value-bind (tokens matched-p uncertain-p)
-      (provider-context--matched-input provider request)
+      (provider-context/matched-input provider request)
     (if matched-p
         (values tokens uncertain-p)
-        (provider-context--input-tokens provider nil (provider-request-body provider request)))))
+        (provider-context/input-tokens provider nil (provider-request-body provider request)))))
 
-(-> provider-context--header-components (model-provider vector) (values list (option list)))
-(defun provider-context--header-components (provider tools)
+(-> provider-context/header-components (model-provider vector) (values list (option list)))
+(defun provider-context/header-components (provider tools)
   "Render the prompt once and return its accounting components and combined fingerprint."
   (if-let ((configuration (and (compute-applicable-methods #'provider-configuration (list provider))
                                (provider-configuration provider))))
@@ -70,17 +70,17 @@ may use provider token counts when available; the default is not a tokenizer."))
            (policy (vector (symbol-name (class-name (class-of provider)))
                            (config :model configuration) (config :model-provider configuration)
                            (config :reasoning-effort configuration) (config :provider-endpoint configuration))))
-      (values (list :policy          (provider-cache-prefix--entry policy)
-                    :prompt          (provider-cache-prefix--entry prompt)
-                    :tool-header     (provider-cache-prefix--entry tools)
+      (values (list :policy          (provider-cache-prefix/entry policy)
+                    :prompt          (provider-cache-prefix/entry prompt)
+                    :tool-header     (provider-cache-prefix/entry tools)
                     :header-text     (list prompt (json-encode tools))
                     :measured-model  (config :model configuration)
                     :measured-effort (config :reasoning-effort configuration))
-              (provider-cache-prefix--entry (concatenate 'vector policy (vector prompt tools)))))
+              (provider-cache-prefix/entry (concatenate 'vector policy (vector prompt tools)))))
     (values nil nil)))
 
-(-> provider-context--header-charge (list list) (integer 0))
-(defun provider-context--header-charge (sample components)
+(-> provider-context/header-charge (list list) (integer 0))
+(defun provider-context/header-charge (sample components)
   "Charge one token per inserted or replacement UTF-8 byte of changed headers."
   (loop for key in '(:prompt :tool-header)
         for previous in (or (getf sample :header-text) '("" ""))
@@ -88,14 +88,14 @@ may use provider token counts when available; the default is not a tokenizer."))
         unless (equal (getf sample key) (getf components key))
           sum (cl-llm-provider-api:context-inserted-utf8-bytes previous current)))
 
-(-> provider-context--history (model-provider conversation) list)
-(defun provider-context--history (provider conversation)
+(-> provider-context/history (model-provider conversation) list)
+(defun provider-context/history (provider conversation)
   "Fingerprint compatible retained history without storing prompt bodies."
-  (mapcar #'provider-cache-prefix--entry
+  (mapcar #'provider-cache-prefix/entry
           (provider-history-items provider conversation :include-ephemeral-p nil)))
 
-(-> provider-context--extends-p (list list) boolean)
-(defun provider-context--extends-p (previous current)
+(-> provider-context/extends-p (list list) boolean)
+(defun provider-context/extends-p (previous current)
   "Return whether CURRENT preserves every entry of PREVIOUS, including empty items."
   (and (<= (length previous) (length current))
        (equal previous (subseq current 0 (length previous))) t))
@@ -103,38 +103,38 @@ may use provider token counts when available; the default is not a tokenizer."))
 (-> provider-context-request-create (model-provider conversation vector) list)
 (defun provider-context-request-create (provider conversation tools)
   "Start ordinary request-local evidence; ephemera require the unmeasured fallback."
-  (multiple-value-bind (components header) (provider-context--header-components provider tools)
+  (multiple-value-bind (components header) (provider-context/header-components provider tools)
     ;; Preallocate mutable fields to preserve the shared evidence plist head.
     (append components
             (list :provider provider :conversation conversation
-                  :history     (and header (provider-context--history provider conversation))
+                  :history     (and header (provider-context/history provider conversation))
                   :soft-header header
                   :eligible-p  (and header (null (conversation-ephemeral-input-entries conversation)) t)
                   :encoder nil :projection nil :tools nil :wire nil :wire-characters 0))))
 
-(-> provider-context--wire-plan (model-provider hash-table) list)
-(defun provider-context--wire-plan (provider request)
+(-> provider-context/wire-plan (model-provider hash-table) list)
+(defun provider-context/wire-plan (provider request)
   "Fingerprint the encoder's measured-input projection."
   (provider-cache-wire-plan provider (provider-request-context-body provider request)))
 
-(-> provider-context--input-wire (provider-context-input) list)
-(defun provider-context--input-wire (input)
+(-> provider-context/input-wire (provider-context-input) list)
+(defun provider-context/input-wire (input)
   "Return the measured fingerprint of INPUT."
   (or (provider-context-input-wire input)
       (setf (provider-context-input-wire input)
-            (provider-context--wire-plan (provider-context-input-provider input)
-                                         (provider-context-input-request input)))))
+            (provider-context/wire-plan (provider-context-input-provider input)
+                                        (provider-context-input-request input)))))
 
-(-> provider-context--prefix-matches-p (list (integer 0) list) boolean)
-(defun provider-context--prefix-matches-p (fingerprint count entries)
+(-> provider-context/prefix-matches-p (list (integer 0) list) boolean)
+(defun provider-context/prefix-matches-p (fingerprint count entries)
   "Verify COUNT retained ENTRIES against a portable prefix FINGERPRINT."
   (and (<= count (length entries))
        (equal fingerprint
-              (provider-cache-prefix--entry (coerce (subseq entries 0 count) 'vector)))
+              (provider-cache-prefix/entry (coerce (subseq entries 0 count) 'vector)))
        t))
 
-(-> provider-context--sample-eligible-p (list (option list) list) boolean)
-(defun provider-context--sample-eligible-p (sample header components)
+(-> provider-context/sample-eligible-p (list (option list) list) boolean)
+(defun provider-context/sample-eligible-p (sample header components)
   "Return true if SAMPLE is valid and the header or the policy matches."
   (and (conversation-context-usage-sample-p sample)
        header
@@ -143,8 +143,8 @@ may use provider token counts when available; the default is not a tokenizer."))
                 (equal (getf sample :policy) (getf components :policy))))
        t))
 
-(-> provider-context--source-prefix-matches-p (list (integer 0) list) boolean)
-(defun provider-context--source-prefix-matches-p (fingerprint count items)
+(-> provider-context/source-prefix-matches-p (list (integer 0) list) boolean)
+(defun provider-context/source-prefix-matches-p (fingerprint count items)
   "Compare the first COUNT source ITEMS with the stored FINGERPRINT.
 Use one fingerprint function for the items and their combined digest."
   (let ((prefix (loop for item in items repeat count collect item)))
@@ -153,15 +153,15 @@ Use one fingerprint function for the items and their combined digest."
            (equal fingerprint (funcall encode (map 'vector encode prefix))))
          t)))
 
-(-> provider-context--sample-matches-p (list (option list) list &key (:components list)) boolean)
-(defun provider-context--sample-matches-p (sample header items &key components)
+(-> provider-context/sample-matches-p (list (option list) list &key (:components list)) boolean)
+(defun provider-context/sample-matches-p (sample header items &key components)
   "Check the header or policy before comparing the measured prefix of ITEMS."
-  (and (provider-context--sample-eligible-p sample header components)
-       (provider-context--source-prefix-matches-p
+  (and (provider-context/sample-eligible-p sample header components)
+       (provider-context/source-prefix-matches-p
         (getf sample :history-digest) (getf sample :history-count) items)))
 
-(-> provider-context--switch-source-model (codex-subscription-provider list) (option string))
-(defun provider-context--switch-source-model (provider sample)
+(-> provider-context/switch-source-model (codex-subscription-provider list) (option string))
+(defun provider-context/switch-source-model (provider sample)
   "Identify the measured model under the same Codex endpoint and provider."
   (let* ((configuration (provider-configuration provider))
          (model         (getf sample :measured-model))
@@ -169,17 +169,17 @@ Use one fingerprint function for the items and their combined digest."
     (when (and (non-empty-string-p model)
                (plist-key-present-p sample :measured-effort)
                (equal (rest (assoc "model" (getf sample :encoder-fields) :test #'equal))
-                      (provider-cache-prefix--entry model))
+                      (provider-cache-prefix/entry model))
                (equal (getf sample :policy)
-                      (provider-cache-prefix--entry
+                      (provider-cache-prefix/entry
                        (vector (symbol-name (class-name (class-of provider)))
                                model (config :model-provider configuration) effort
                                (config :provider-endpoint configuration)))))
       model)))
 
-(-> provider-context--switch-history (model-provider conversation &key (:sample list) (:current list))
+(-> provider-context/switch-history (model-provider conversation &key (:sample list) (:current list))
     (values list boolean))
-(defun provider-context--switch-history (provider conversation &key sample current)
+(defun provider-context/switch-history (provider conversation &key sample current)
   "Check which CURRENT items are covered by a compatible Codex measurement.
 
 Verify the original measured prefix. Only sealed reasoning may disappear from
@@ -190,11 +190,11 @@ that prefix. Count every new item and take no credit for removed reasoning."
       (return (values nil nil)))
     (let* ((count (getf sample :history-count))
            (model (and (plusp count) (<= count (getf sample :wire-count))
-                       (provider-context--switch-source-model provider sample)))
+                       (provider-context/switch-source-model provider sample)))
            (old   (and model
                        (conversation-input-items-for-family
                         conversation (provider-family provider) :include-ephemeral-p nil :model model))))
-      (unless (and model (provider-context--source-prefix-matches-p
+      (unless (and model (provider-context/source-prefix-matches-p
                           (getf sample :history-digest) count old))
         (return (values nil nil)))
       (let* ((model-changed-p (not (equal model (config :model (provider-configuration provider)))))
@@ -215,70 +215,70 @@ that prefix. Count every new item and take no credit for removed reasoning."
             (values nil nil)
             (values (nreverse added) t))))))
 
-(-> provider-context--request-items (model-provider hash-table) (option vector))
-(defun provider-context--request-items (provider request)
+(-> provider-context/request-items (model-provider hash-table) (option vector))
+(defun provider-context/request-items (provider request)
   "Return the encoder's declared conversation sequence."
   (values (provider-request-history provider request)))
 
-(-> provider-context--add-input-tokens (list integer (integer 0)) (integer 0))
-(defun provider-context--add-input-tokens (sample characters replaced-characters)
+(-> provider-context/add-input-tokens (list integer (integer 0)) (integer 0))
+(defun provider-context/add-input-tokens (sample characters replaced-characters)
   "Return measured occupancy plus the token estimate for new CHARACTERS."
   (max 0 (+ (getf sample :tokens 0) (ceiling (- characters replaced-characters) 4))))
 
-(-> provider-context--input-tokens (model-provider list t) (values (integer 0) boolean))
-(defun provider-context--input-tokens (provider sample additions)
+(-> provider-context/input-tokens (model-provider list t) (values (integer 0) boolean))
+(defun provider-context/input-tokens (provider sample additions)
   "Estimate a complete wire request or add a wire history suffix to SAMPLE.
 The measured history already includes the array delimiters."
   (multiple-value-bind (characters uncertain-p)
-      (provider-context--request-characters provider additions)
-    (values (provider-context--add-input-tokens sample characters (if sample 2 0))
+      (provider-context/request-characters provider additions)
+    (values (provider-context/add-input-tokens sample characters (if sample 2 0))
             uncertain-p)))
 
-(-> provider-context--history-slice (vector (integer 0) (integer 0)) vector)
-(defun provider-context--history-slice (items start end)
+(-> provider-context/history-slice (vector (integer 0) (integer 0)) vector)
+(defun provider-context/history-slice (items start end)
   "Return a view of ITEMS from START up to END, keeping the array root."
   (make-array (- end start) :element-type           (array-element-type items)
                             :displaced-to           items
                             :displaced-index-offset start))
 
-(-> provider-context--matched-tail (provider-context-input list vector) (values (integer 0) boolean))
-(defun provider-context--matched-tail (input sample items)
+(-> provider-context/matched-tail (provider-context-input list vector) (values (integer 0) boolean))
+(defun provider-context/matched-tail (input sample items)
   "Charge the unmeasured tail of ITEMS and record the character weight in INPUT."
   (let ((start    (getf sample :wire-count))
         (provider (provider-context-input-provider input)))
     (multiple-value-bind (characters uncertain-p)
-        (provider-context--request-characters provider (provider-context--history-slice items start (length items)))
+        (provider-context/request-characters provider (provider-context/history-slice items start (length items)))
       (let ((weight (- characters 2)))
         (setf (provider-context-input-suffix input) (cons start weight))
-        (values (provider-context--add-input-tokens sample weight (getf sample :temporary-characters 0))
+        (values (provider-context/add-input-tokens sample weight (getf sample :temporary-characters 0))
                 uncertain-p)))))
 
-(-> provider-context--input-characters (provider-context-input) (integer 0))
-(defun provider-context--input-characters (input)
+(-> provider-context/input-characters (provider-context-input) (integer 0))
+(defun provider-context/input-characters (input)
   "Return the character weight of the entire wire history of INPUT."
   (let* ((provider (provider-context-input-provider input))
-         (items    (provider-context--request-items provider (provider-context-input-request input)))
+         (items    (provider-context/request-items provider (provider-context-input-request input)))
          (suffix   (provider-context-input-suffix input)))
     (+ (or (rest suffix) 0)
-       (provider-context--request-characters
-        provider (if suffix (provider-context--history-slice items 0 (first suffix)) items)))))
+       (provider-context/request-characters
+        provider (if suffix (provider-context/history-slice items 0 (first suffix)) items)))))
 
-(-> provider-context--split-instructions-p ((option cl-llm-provider-api:wire-request)) boolean)
-(defun provider-context--split-instructions-p (projection)
+(-> provider-context/split-instructions-p ((option cl-llm-provider-api:wire-request)) boolean)
+(defun provider-context/split-instructions-p (projection)
   "Return true if PROJECTION places request-local instructions outside input."
   (and projection
        (eq (getf (cl-llm-provider-api:wire-request-options projection) :responses-instructions-placement)
            ':input-prefix-and-top-level-suffix)))
 
-(-> provider-context--split-history-sample-p (list) boolean)
-(defun provider-context--split-history-sample-p (sample)
+(-> provider-context/split-history-sample-p (list) boolean)
+(defun provider-context/split-history-sample-p (sample)
   "Return true if SAMPLE proves that one developer prompt precedes the retained Codex history."
   (and (getf sample :wire-history-p)
        (= (getf sample :wire-count) (1+ (getf sample :history-count)))
        (not (assoc "instructions" (getf sample :encoder-fields) :test #'equal))))
 
-(-> provider-context--current-wire-p (list list list) boolean)
-(defun provider-context--current-wire-p (context current sample)
+(-> provider-context/current-wire-p (list list list) boolean)
+(defun provider-context/current-wire-p (context current sample)
   "Compare CURRENT to a fresh encoding plus measured transport fields."
   (let ((adapter    (getf context :encoder))
         (projection (getf context :projection))
@@ -286,12 +286,12 @@ The measured history already includes the array delimiters."
     (when (and adapter projection tools)
       (let* ((*provider-context-request*       nil)
              (*provider-cache-prefix-function* nil)
-             (encoded                          (provider-context--wire-plan
+             (encoded                          (provider-context/wire-plan
                                                 adapter (provider-request-object adapter projection tools)))
              (transport-fields
                  (remove-if (lambda (field)
                               (or (and (equal (first field) "instructions")
-                                       (provider-context--split-history-sample-p sample))
+                                       (provider-context/split-history-sample-p sample))
                                   (equal field (assoc (first field) (getf sample :encoder-fields) :test #'equal))))
                           (getf sample :wire-fields)))
              (expected-fields
@@ -306,8 +306,8 @@ The measured history already includes the array delimiters."
                     expected-fields)
              t)))))
 
-(-> provider-context--switched-field-charge (model-provider hash-table list &key (:context list)) (integer 0))
-(defun provider-context--switched-field-charge (provider request sample &key context)
+(-> provider-context/switched-field-charge (model-provider hash-table list &key (:context list)) (integer 0))
+(defun provider-context/switched-field-charge (provider request sample &key context)
   "Charge changed encoded fields that can contribute new context."
   (let ((body (provider-request-context-body provider request)))
     (multiple-value-bind (history history-field) (provider-request-history provider body)
@@ -317,20 +317,20 @@ The measured history already includes the array delimiters."
                        (member name '("model" "reasoning") :test #'equal)
                         ;; The header charge accounts for the developer prompt moved out of input.
                        (and (equal name "instructions")
-                            (provider-context--split-history-sample-p sample)
+                            (provider-context/split-history-sample-p sample)
                             (equal value (first (getf context :header-text))))
-                       (equal (provider-cache-prefix--entry value)
+                       (equal (provider-cache-prefix/entry value)
                               (rest (assoc name (getf sample :wire-fields) :test #'equal))))
               sum (let ((old-prompt (first (getf sample :header-text))))
                     (if (and (equal name "instructions") (stringp value) old-prompt
-                             (equal (provider-cache-prefix--entry old-prompt)
+                             (equal (provider-cache-prefix/entry old-prompt)
                                     (rest (assoc name (getf sample :wire-fields) :test #'equal))))
                         (cl-llm-provider-api:context-inserted-utf8-bytes old-prompt value)
                         (utf8-string-length (json-encode value))))))))
 
-(-> provider-context--switched-input (model-provider hash-table list &key (:context list) (:sample list))
+(-> provider-context/switched-input (model-provider hash-table list &key (:context list) (:sample list))
     (values (integer 0) boolean boolean))
-(defun provider-context--switched-input (provider request current &key context sample)
+(defun provider-context/switched-input (provider request current &key context sample)
   "Use measured occupancy only if the final request contains the verified history."
   (block nil
     (unless (and (typep provider 'codex-subscription-provider)
@@ -343,28 +343,28 @@ The measured history already includes the array delimiters."
     (let* ((conversation (getf context :conversation))
            (history      (provider-history-items provider conversation :include-ephemeral-p nil))
            (projection   (getf context :projection))
-           (items        (provider-context--request-items provider request))
-           (start        (if (and (provider-context--split-instructions-p projection)
+           (items        (provider-context/request-items provider request))
+           (start        (if (and (provider-context/split-instructions-p projection)
                                   (non-empty-string-p (first (cl-llm-provider-api:wire-request-prefix projection))))
                              1
                              0)))
       (multiple-value-bind (added matched-p)
-          (provider-context--switch-history provider conversation :sample sample :current history)
+          (provider-context/switch-history provider conversation :sample sample :current history)
         (unless (and matched-p items (<= start (length items))
-                     (provider-context--extends-p (mapcar #'provider-cache-prefix--entry history)
-                                                  (nthcdr start (getf current :items)))
-                     (provider-context--current-wire-p context current sample))
+                     (provider-context/extends-p (mapcar #'provider-cache-prefix/entry history)
+                                                 (nthcdr start (getf current :items)))
+                     (provider-context/current-wire-p context current sample))
           (return (values 0 nil nil)))
-        (values (+ (max (provider-context--header-charge sample context)
-                        (provider-context--switched-field-charge provider request sample :context context))
-                   (provider-context--input-tokens
+        (values (+ (max (provider-context/header-charge sample context)
+                        (provider-context/switched-field-charge provider request sample :context context))
+                   (provider-context/input-tokens
                     provider sample
                      (concatenate 'vector added (subseq items (+ start (length history))))))
                 t t)))))
 
-(-> provider-context--matched-input (model-provider hash-table)
+(-> provider-context/matched-input (model-provider hash-table)
     (values (integer 0) boolean boolean))
-(defun provider-context--matched-input (provider request)
+(defun provider-context/matched-input (provider request)
   "Revalidate history, encoding and policy before retaining measured occupancy."
   (let* ((context          *provider-context-request*)
          (conversation     (getf context :conversation))
@@ -373,40 +373,40 @@ The measured history already includes the array delimiters."
          (projection       (getf context :projection)))
     (unless (and (eq provider (getf context :provider)) (getf context :eligible-p)
                  (conversation-context-usage-sample-p sample))
-      (return-from provider-context--matched-input (values 0 nil nil)))
+      (return-from provider-context/matched-input (values 0 nil nil)))
     (let* ((input      (if (and *provider-context-input*
                                (eq provider (provider-context-input-provider *provider-context-input*))
                                (eq request (provider-context-input-request *provider-context-input*)))
                           *provider-context-input*
                           (provider-context-input-create provider request)))
-           (current    (provider-context--input-wire input))
+           (current    (provider-context/input-wire input))
            (fields     (getf current :fields))
            (old-fields (getf sample :wire-fields)))
       ;; Header charges do not include request-local guidance outside input.
-      (when (and (provider-context--split-instructions-p projection)
+      (when (and (provider-context/split-instructions-p projection)
                  (not (equal (assoc "instructions" old-fields :test #'equal)
                              (assoc "instructions" fields :test #'equal))))
-        (return-from provider-context--matched-input (values 0 nil nil)))
-      (when (and (provider-context--sample-eligible-p sample (getf context :soft-header) context)
-                 (provider-context--source-prefix-matches-p
+        (return-from provider-context/matched-input (values 0 nil nil)))
+      (when (and (provider-context/sample-eligible-p sample (getf context :soft-header) context)
+                 (provider-context/source-prefix-matches-p
                   (getf sample :history-digest) (getf sample :history-count)
                   (provider-history-items provider conversation :include-ephemeral-p nil)))
-        (let ((items (provider-context--request-items provider request)))
+        (let ((items (provider-context/request-items provider request)))
           (when (and items
                      (if header-changed-p
-                         (provider-context--current-wire-p context current sample)
+                         (provider-context/current-wire-p context current sample)
                          (equal old-fields fields))
-                     (provider-context--prefix-matches-p
+                     (provider-context/prefix-matches-p
                       (getf sample :wire-digest) (getf sample :wire-count) (getf current :items)))
             (multiple-value-bind (tokens uncertain-p)
-                (provider-context--matched-tail input sample items)
-              (return-from provider-context--matched-input
-                (values (+ tokens (if header-changed-p (provider-context--header-charge sample context) 0))
+                (provider-context/matched-tail input sample items)
+              (return-from provider-context/matched-input
+                (values (+ tokens (if header-changed-p (provider-context/header-charge sample context) 0))
                         t (or header-changed-p uncertain-p)))))))
-      (provider-context--switched-input provider request current :context context :sample sample))))
+      (provider-context/switched-input provider request current :context context :sample sample))))
 
-(-> provider-context--response-entries-p (list list) boolean)
-(defun provider-context--response-entries-p (entries output)
+(-> provider-context/response-entries-p (list list) boolean)
+(defun provider-context/response-entries-p (entries output)
   "Require every added entry to be a distinct ordered response item, excluding concurrent input."
   (loop with remaining = output
         for entry in entries
@@ -414,8 +414,8 @@ The measured history already includes the array delimiters."
                  (setf remaining (rest tail))
                  t)))
 
-(-> provider-context--wire-fields-compatible-p (list list) boolean)
-(defun provider-context--wire-fields-compatible-p (encoded observed)
+(-> provider-context/wire-fields-compatible-p (list list) boolean)
+(defun provider-context/wire-fields-compatible-p (encoded observed)
   "Check that ENCODED introduces no field the transport did not observe.
 
 Providers may add transport-only fields after encoding.  The usage sample
@@ -449,12 +449,12 @@ messages that later change fail closed."
                    (or (null cached) (and (typep cached '(integer 0)) (<= cached input))))
                  (or (null total) (and (typep total '(integer 0)) (>= total (+ input output)))))
         (let* ((history (provider-history-items provider conversation :include-ephemeral-p nil))
-               (entries (mapcar #'provider-cache-prefix--entry history))
+               (entries (mapcar #'provider-cache-prefix/entry history))
                (before  (getf context :history)))
-          (when (and (provider-context--extends-p before entries)
-                     (provider-context--response-entries-p
+          (when (and (provider-context/extends-p before entries)
+                     (provider-context/response-entries-p
                       (nthcdr (length before) entries)
-                      (mapcar #'provider-cache-prefix--entry (provider-result-output-items result))))
+                      (mapcar #'provider-cache-prefix/entry (provider-result-output-items result))))
             (let* ((options                          (copy-list (cl-llm-provider-api:wire-request-options projection)))
                    (*provider-context-request*       nil)
                    (*provider-cache-prefix-function* nil)
@@ -465,7 +465,7 @@ messages that later change fail closed."
                                     :items   (cl-llm-provider-api:wire-request-items projection)
                                     :options options))
                    (base-characters
-                     (provider-context--request-characters adapter (provider-context--request-items adapter (provider-request-object adapter base (getf context :tools)))))
+                     (provider-context/request-characters adapter (provider-context/request-items adapter (provider-request-object adapter base (getf context :tools)))))
                    (covered
                       (make-instance 'cl-llm-provider-api:wire-request
                                      :model   (cl-llm-provider-api:wire-request-model projection)
@@ -473,8 +473,8 @@ messages that later change fail closed."
                                      :items   (append (cl-llm-provider-api:wire-request-items projection)
                                                       (nthcdr (length before) history))
                                      :options options))
-                   (wire                             (provider-context--wire-plan adapter (provider-request-object adapter covered (getf context :tools)))))
-              (when (provider-context--wire-fields-compatible-p (getf wire :fields) (getf (getf context :wire) :fields))
+                   (wire                             (provider-context/wire-plan adapter (provider-request-object adapter covered (getf context :tools)))))
+              (when (provider-context/wire-fields-compatible-p (getf wire :fields) (getf (getf context :wire) :fields))
                 (let ((sample
                         (list :format 2 :soft-header (getf context :soft-header)
                               :policy          (getf context :policy)
@@ -483,21 +483,21 @@ messages that later change fail closed."
                               :measured-model  (getf context :measured-model)
                               :measured-effort (getf context :measured-effort)
                               :history-count   (length entries)
-                              :history-digest  (provider-cache-prefix--entry (coerce entries 'vector))
+                              :history-digest  (provider-cache-prefix/entry (coerce entries 'vector))
                               :wire-fields     (getf (getf context :wire) :fields)
                               :encoder-fields  (getf wire :fields)
                               :wire-count      (length (getf wire :items))
-                              :wire-digest     (provider-cache-prefix--entry
+                              :wire-digest     (provider-cache-prefix/entry
                                                 (coerce (getf wire :items) 'vector))
                               :tokens          (max (+ input output) (or total 0))
                               :temporary-characters
                               (max 0 (- (getf context :wire-characters) base-characters)))))
                  (when (typep provider 'codex-subscription-provider)
-                   (let* ((prompt (and (provider-context--split-instructions-p projection)
+                   (let* ((prompt (and (provider-context/split-instructions-p projection)
                                        (first (cl-llm-provider-api:wire-request-prefix projection))))
                           (prefix (when (non-empty-string-p prompt)
-                                    (list (provider-cache-prefix--entry (responses-developer-message prompt))))))
-                     (when (and (provider-context--extends-p (append prefix before) (getf (getf context :wire) :items))
+                                    (list (provider-cache-prefix/entry (responses-developer-message prompt))))))
+                     (when (and (provider-context/extends-p (append prefix before) (getf (getf context :wire) :items))
                                 (equal (append prefix entries) (getf wire :items)))
                        (setf (getf sample :wire-history-p) t))))
                  (let ((previous (conversation-context-usage-sample conversation)))
@@ -512,8 +512,8 @@ messages that later change fail closed."
                          (conversation-context-usage-resolve sample previous)))))))))))
   nil)
 
-(-> provider-context--request-characters (model-provider t) (values (integer 0) boolean))
-(defun provider-context--request-characters (provider value)
+(-> provider-context/request-characters (model-provider t) (values (integer 0) boolean))
+(defun provider-context/request-characters (provider value)
   "Return the character weight and uncertainty of the encoded VALUE for PROVIDER."
   (provider-request-characters provider value :image-characters (* 4 (provider-image-token-allowance))))
 
@@ -554,11 +554,11 @@ messages that later change fail closed."
   (declare (ignore credentials))
   ;; Preparation, mission ceilings and cache observation use their own projections.
   (let ((*provider-context-input* (provider-context-input-create provider request)))
-    (provider-context--admit-request provider request)
+    (provider-context/admit-request provider request)
     (when (and conversation *provider-context-request*
                (eq conversation (getf *provider-context-request* :conversation)))
-      (setf (getf *provider-context-request* :wire)            (provider-context--input-wire *provider-context-input*)
-            (getf *provider-context-request* :wire-characters) (provider-context--input-characters *provider-context-input*))))
+      (setf (getf *provider-context-request* :wire)            (provider-context/input-wire *provider-context-input*)
+            (getf *provider-context-request* :wire-characters) (provider-context/input-characters *provider-context-input*))))
   (when *provider-context-admission-state*
     (setf (first *provider-context-admission-state*) :entered
           (rest *provider-context-admission-state*) nil)))
@@ -586,8 +586,8 @@ messages that later change fail closed."
     :documentation "Whether image or opaque payload estimates affected admission."))
   (:documentation "Local context admission refused a request before transport."))
 
-(-> provider-context--admit-request (model-provider hash-table) null)
-(defun provider-context--admit-request (provider request)
+(-> provider-context/admit-request (model-provider hash-table) null)
+(defun provider-context/admit-request (provider request)
   "Check the request budget and retain any context-budget error."
   (handler-bind
       ((provider-context-budget-error
@@ -608,9 +608,9 @@ encoded request."
       (let ((ceilings (provider-request-output-ceilings provider request)))
         (let ((*provider-maximum-output-tokens*
                 (when ceilings (reduce #'max ceilings))))
-          (provider-context--admit-request provider request))
+          (provider-context/admit-request provider request))
         (let* ((window    (provider-effective-context-window provider))
-               (limit     (provider--model-output-limit provider))
+               (limit     (provider/model-output-limit provider))
                (ceiling
                  (reduce #'min (if limit (cons limit ceilings) ceilings)
                          :initial-value
@@ -625,8 +625,8 @@ encoded request."
                            candidate
                            (provider-request-with-output-ceiling provider request effective)))
                      (*provider-maximum-output-tokens* effective))
-                (provider-context--admit-request provider final-request)
+                (provider-context/admit-request provider final-request)
                 (funcall continuation final-request))
               ;; No positive output envelope exists for this encoded candidate.
               (let ((*provider-maximum-output-tokens* ceiling))
-                (provider-context--admit-request provider candidate)))))))
+                (provider-context/admit-request provider candidate)))))))

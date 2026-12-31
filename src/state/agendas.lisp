@@ -75,8 +75,8 @@
     :documentation "Every known workspace agenda, ordered by directory key."))
   (:documentation "Validated user-specific agendas for all known workspaces."))
 
-(-> agenda--fact-identifiers-p (t) boolean)
-(defun agenda--fact-identifiers-p (identifiers)
+(-> agenda/fact-identifiers-p (t) boolean)
+(defun agenda/fact-identifiers-p (identifiers)
   "Return true when IDENTIFIERS is a bounded unique fact-id list."
   (and (proper-list-p identifiers)
        (<= (length identifiers) *agenda-item-fact-limit*)
@@ -86,8 +86,8 @@
               identifiers)
        (alexandria:setp identifiers :test #'string=)))
 
-(-> agenda--item-form-p (t) boolean)
-(defun agenda--item-form-p (form)
+(-> agenda/item-form-p (t) boolean)
+(defun agenda/item-form-p (form)
   "Return true when FORM is one complete portable agenda item."
   (handler-case
       (and (sexp-store:record-shape-p form)
@@ -103,12 +103,12 @@
                  (typep (getf properties :created-at) 'timestamp)
                  (typep (getf properties :updated-at) 'timestamp)
                  (record-property-present-p form :fact-ids)
-                 (agenda--fact-identifiers-p (getf properties :fact-ids)))))
+                 (agenda/fact-identifiers-p (getf properties :fact-ids)))))
     (error ()
       nil)))
 
-(-> agenda--record-form-p (t) boolean)
-(defun agenda--record-form-p (form)
+(-> agenda/record-form-p (t) boolean)
+(defun agenda/record-form-p (form)
   "Return true when FORM is one complete portable workspace agenda."
   (handler-case
       (and (sexp-store:record-shape-p form)
@@ -120,7 +120,7 @@
                   (record-property-present-p form :items)
                   (non-empty-string-p (getf properties :directory))
                   (listp items)
-                  (every #'agenda--item-form-p items)
+                  (every #'agenda/item-form-p items)
                   (= (length (remove-duplicates
                               (mapcar (lambda (item)
                                         (getf (rest item) :id))
@@ -130,8 +130,8 @@
     (error ()
       nil)))
 
-(-> agenda--form-p (t) boolean)
-(defun agenda--form-p (form)
+(-> agenda/form-p (t) boolean)
+(defun agenda/form-p (form)
   "Return true when FORM is one supported workspace-agenda state."
   (handler-case
       (and (sexp-store:record-shape-p form)
@@ -141,7 +141,7 @@
            (eql (third form) *agenda-version*)
            (eq (fourth form) ':records)
            (listp (fifth form))
-           (every #'agenda--record-form-p (fifth form))
+           (every #'agenda/record-form-p (fifth form))
            (= (length (remove-duplicates
                        (mapcar (lambda (record)
                                  (getf (rest record) :directory))
@@ -151,8 +151,8 @@
     (error ()
       nil)))
 
-(-> agenda--item-form->item (list) agenda-item)
-(defun agenda--item-form->item (form)
+(-> agenda/item-form->item (list) agenda-item)
+(defun agenda/item-form->item (form)
   "Return the agenda item represented by validated FORM."
   (let ((properties (rest form)))
     (make-instance 'agenda-item
@@ -163,21 +163,21 @@
                    :updated-at       (getf properties :updated-at)
                    :fact-identifiers (copy-list (getf properties :fact-ids)))))
 
-(-> agenda--record-form->record (list) workspace-agenda)
-(defun agenda--record-form->record (form)
+(-> agenda/record-form->record (list) workspace-agenda)
+(defun agenda/record-form->record (form)
   "Return the workspace agenda represented by validated FORM."
   (let ((properties (rest form)))
     (make-instance 'workspace-agenda
                    :directory (copy-seq (getf properties :directory))
-                   :items     (mapcar #'agenda--item-form->item (getf properties :items)))))
+                   :items     (mapcar #'agenda/item-form->item (getf properties :items)))))
 
-(-> agenda--sort-records (list) list)
-(defun agenda--sort-records (records)
+(-> agenda/sort-records (list) list)
+(defun agenda/sort-records (records)
   "Return a fresh directory-ordered copy of workspace agenda RECORDS."
   (sort (copy-list records) #'string< :key #'workspace-agenda-directory))
 
-(-> agenda--store (configuration) sexp-store:snapshot-store)
-(defun agenda--store (configuration)
+(-> agenda/store (configuration) sexp-store:snapshot-store)
+(defun agenda/store (configuration)
   "Describe the agenda snapshot schema and product-owned state paths."
   (let ((pathname (configuration-agenda-path configuration)))
     (make-instance
@@ -185,17 +185,17 @@
      :pathname      pathname
      :lock-pathname (readable-state-lock-pathname pathname "agendas.lock")
      :initial-state (lambda () (make-instance 'agenda-state))
-     :validator     #'agenda--form-p
+     :validator     #'agenda/form-p
      :decoder
      (lambda (form)
        (make-instance
         'agenda-state
-        :records (agenda--sort-records
-                  (mapcar #'agenda--record-form->record (fifth form)))))
-     :encoder       #'agenda--state-form)))
+        :records (agenda/sort-records
+                  (mapcar #'agenda/record-form->record (fifth form)))))
+     :encoder       #'agenda/state-form)))
 
-(-> agenda--store-error (sexp-store:store-error) nil)
-(defun agenda--store-error (cause)
+(-> agenda/store-error (sexp-store:store-error) nil)
+(defun agenda/store-error (cause)
   "Translate storage CAUSE without changing the agenda corruption policy."
   (error 'agenda-error
          :message   (sexp-store:store-error-message cause)
@@ -203,29 +203,29 @@
          :operation (sexp-store:store-error-operation cause)
          :cause     cause))
 
-(-> agenda--read (configuration &key (:lock-held-p boolean)) agenda-state)
-(defun agenda--read (configuration &key lock-held-p)
+(-> agenda/read (configuration &key (:lock-held-p boolean)) agenda-state)
+(defun agenda/read (configuration &key lock-held-p)
   "Read fresh agenda state, optionally under a caller's coordinated store lock."
   (handler-case
-      (sexp-store:store-read (agenda--store configuration) :lock-held-p lock-held-p)
+      (sexp-store:store-read (agenda/store configuration) :lock-held-p lock-held-p)
     (sexp-store:store-error (cause)
       (if (equal (sexp-store:store-error-pathname cause) (configuration-agenda-path configuration))
-          (agenda--store-error cause)
+          (agenda/store-error cause)
           (error cause)))))
 
 (-> agenda-load (configuration) agenda-state)
 (defun agenda-load (configuration)
   "Return workspace agendas, warning and using empty state after corruption."
   (handler-case
-      (agenda--read configuration)
+      (agenda/read configuration)
     (agenda-error (condition)
       (warn 'agenda-load-warning
             :pathname (agenda-error-pathname condition)
             :cause    condition)
       (make-instance 'agenda-state))))
 
-(-> agenda--item->form (agenda-item) list)
-(defun agenda--item->form (item)
+(-> agenda/item->form (agenda-item) list)
+(defun agenda/item->form (item)
   "Return ITEM as one portable readable form."
   (list :item
         :id (agenda-item-identifier item)
@@ -235,20 +235,20 @@
         :updated-at (agenda-item-updated-at item)
         :fact-ids   (agenda-item-fact-identifiers item)))
 
-(-> agenda--record->form (workspace-agenda) list)
-(defun agenda--record->form (record)
+(-> agenda/record->form (workspace-agenda) list)
+(defun agenda/record->form (record)
   "Return workspace agenda RECORD as one portable readable form."
   (list :agenda
         :directory (workspace-agenda-directory record)
-        :items (mapcar #'agenda--item->form
+        :items (mapcar #'agenda/item->form
                        (workspace-agenda-items record))))
 
-(-> agenda--state-form (agenda-state) list)
-(defun agenda--state-form (state)
+(-> agenda/state-form (agenda-state) list)
+(defun agenda/state-form (state)
   "Return STATE as one portable readable form."
   (list :agendas
         :version *agenda-version*
-        :records (mapcar #'agenda--record->form
+        :records (mapcar #'agenda/record->form
                          (agenda-state-records state))))
 
 (-> agenda-directory-name (configuration) string)
@@ -286,8 +286,8 @@
   "Return STATE's agenda for CONFIGURATION's current workspace."
   (agenda-find state (agenda-directory-name configuration)))
 
-(-> agenda--prompt-item-line (agenda-item) string)
-(defun agenda--prompt-item-line (item)
+(-> agenda/prompt-item-line (agenda-item) string)
+(defun agenda/prompt-item-line (item)
   "Return one untrusted agenda item excerpt for request context."
   (format nil "- [~(~A~)] ~A  ~A~@[  fact_ids: ~A~]"
           (agenda-item-status item)
@@ -297,8 +297,8 @@
                (json-encode
                 (coerce (agenda-item-fact-identifiers item) 'vector)))))
 
-(-> agenda--prompt-visible-item-p (agenda-item) boolean)
-(defun agenda--prompt-visible-item-p (item)
+(-> agenda/prompt-visible-item-p (agenda-item) boolean)
+(defun agenda/prompt-visible-item-p (item)
   "Return true when ITEM is active state worth injecting into request context."
   (not (null (member (agenda-item-status item)
                      '(:todo :doing :blocked :note)))))
@@ -311,22 +311,22 @@
            (record (agenda-current configuration state))
            (items
              (and record
-                  (remove-if-not #'agenda--prompt-visible-item-p
+                  (remove-if-not #'agenda/prompt-visible-item-p
                                  (workspace-agenda-items record)))))
       (when items
-        (format nil "~{~A~^~%~}" (mapcar #'agenda--prompt-item-line items))))))
+        (format nil "~{~A~^~%~}" (mapcar #'agenda/prompt-item-line items))))))
 
-(-> agenda--replace-record (list workspace-agenda) list)
-(defun agenda--replace-record (records replacement)
+(-> agenda/replace-record (list workspace-agenda) list)
+(defun agenda/replace-record (records replacement)
   "Return RECORDS with REPLACEMENT in place of the record for the same directory."
-  (agenda--sort-records
+  (agenda/sort-records
    (cons replacement
          (remove (workspace-agenda-directory replacement) records
                  :key  #'workspace-agenda-directory
                  :test #'string=))))
 
-(-> agenda--validate-text (configuration string) string)
-(defun agenda--validate-text (configuration text)
+(-> agenda/validate-text (configuration string) string)
+(defun agenda/validate-text (configuration text)
   "Return a copied valid agenda TEXT or signal a typed validation failure."
   (unless (non-empty-string-p text)
     (error 'agenda-error
@@ -336,10 +336,10 @@
            :cause     nil))
   (copy-seq text))
 
-(-> agenda--validate-fact-identifiers (configuration t) list)
-(defun agenda--validate-fact-identifiers (configuration identifiers)
+(-> agenda/validate-fact-identifiers (configuration t) list)
+(defun agenda/validate-fact-identifiers (configuration identifiers)
   "Return copied active fact IDENTIFIERS or signal an agenda failure."
-  (unless (agenda--fact-identifiers-p identifiers)
+  (unless (agenda/fact-identifiers-p identifiers)
     (error 'agenda-error
            :message   (format nil
                               "Agenda fact-ids must be a unique list of at most ~D bounded strings."
@@ -367,12 +367,12 @@
                :cause     cause))))
   (copy-list identifiers))
 
-(-> agenda--add-unlocked
+(-> agenda/add-unlocked
     (&key (:configuration configuration) (:state agenda-state)
           (:text string) (:status agenda-status)
           (:fact-identifiers list) (:now timestamp))
     agenda-item)
-(defun agenda--add-unlocked
+(defun agenda/add-unlocked
     (&key configuration state text (status ':todo) fact-identifiers
           (now (get-universal-time)))
   "Add a new agenda item to CONFIGURATION's current workspace."
@@ -392,28 +392,28 @@
                                                         (find identifier items
                                                               :key  #'agenda-item-identifier
                                                               :test #'string=)))
-                            :text        (agenda--validate-text configuration text)
+                            :text        (agenda/validate-text configuration text)
                             :status      status
                             :created-at  now
                             :updated-at  now
                             :fact-identifiers
-                            (agenda--validate-fact-identifiers
+                            (agenda/validate-fact-identifiers
                              configuration fact-identifiers)))
            (replacement
              (make-instance 'workspace-agenda
                             :directory directory
                             :items     (append items (list item))))
-           (records (agenda--replace-record (agenda-state-records state)
-                                            replacement)))
+           (records (agenda/replace-record (agenda-state-records state)
+                                           replacement)))
       (setf (agenda-state-records state) records)
       item)))
 
-(-> agenda--update-unlocked
+(-> agenda/update-unlocked
     (configuration agenda-state string
      &key (:text (option string)) (:status (option agenda-status))
           (:fact-identifiers list) (:now timestamp))
     agenda-item)
-(defun agenda--update-unlocked
+(defun agenda/update-unlocked
     (configuration state identifier
      &key text status (fact-identifiers nil fact-identifiers-supplied-p)
        (now (get-universal-time)))
@@ -446,14 +446,14 @@
              (make-instance 'agenda-item
                              :identifier (copy-seq (agenda-item-identifier item))
                             :text        (if text
-                                             (agenda--validate-text configuration text)
+                                             (agenda/validate-text configuration text)
                                              (copy-seq (agenda-item-text item)))
                             :status      (or status (agenda-item-status item))
                             :created-at  (agenda-item-created-at item)
                             :updated-at  now
                             :fact-identifiers
                             (if fact-identifiers-supplied-p
-                                (agenda--validate-fact-identifiers
+                                (agenda/validate-fact-identifiers
                                  configuration fact-identifiers)
                                 (copy-list
                                  (agenda-item-fact-identifiers item)))))
@@ -466,13 +466,13 @@
                                      (workspace-agenda-items record)
                                      :key  #'agenda-item-identifier
                                      :test #'string=)))
-           (records (agenda--replace-record (agenda-state-records state)
-                                            replacement-record)))
+           (records (agenda/replace-record (agenda-state-records state)
+                                           replacement-record)))
       (setf (agenda-state-records state) records)
       replacement-item)))
 
-(-> agenda--remove-unlocked (configuration agenda-state string) boolean)
-(defun agenda--remove-unlocked (configuration state identifier)
+(-> agenda/remove-unlocked (configuration agenda-state string) boolean)
+(defun agenda/remove-unlocked (configuration state identifier)
   "Remove current-workspace agenda IDENTIFIER and report whether it existed."
   (let* ((record    (agenda-current configuration state))
          (items     (and record (workspace-agenda-items record)))
@@ -483,7 +483,7 @@
         (let* ((directory (workspace-agenda-directory record))
                (records
                  (if remaining
-                     (agenda--replace-record
+                     (agenda/replace-record
                       (agenda-state-records state)
                       (make-instance 'workspace-agenda
                                      :directory directory
@@ -498,13 +498,13 @@
 
 ;;;; -- Process-Shared Transactions --
 
-(-> agenda--call-with-transaction (configuration agenda-state function) t)
-(defun agenda--call-with-transaction (configuration state function)
+(-> agenda/call-with-transaction (configuration agenda-state function) t)
+(defun agenda/call-with-transaction (configuration state function)
   "Apply FUNCTION to private state and install it only after durable publication."
   (with-recursive-lock-held (*agenda-lock*)
     (handler-case
         (sexp-store:store-transact
-         (agenda--store configuration)
+         (agenda/store configuration)
          (lambda (current)
            (let ((value (funcall function current)))
              (values current value (not (null value)))))
@@ -512,7 +512,7 @@
                     (setf (agenda-state-records state)
                           (agenda-state-records committed))))
       (sexp-store:store-error (cause)
-        (agenda--store-error cause)))))
+        (agenda/store-error cause)))))
 
 (-> agenda-add
     (&key (:configuration configuration) (:state agenda-state)
@@ -523,10 +523,10 @@
     (&key configuration state text (status ':todo) fact-identifiers
           (now (get-universal-time)))
   "Add an item in one process-shared read-modify-write transaction."
-  (agenda--call-with-transaction
+  (agenda/call-with-transaction
    configuration state
    (lambda (current)
-     (agenda--add-unlocked :configuration    configuration
+     (agenda/add-unlocked :configuration     configuration
                            :state            current
                            :text             text
                            :status           status
@@ -543,10 +543,10 @@
      &key text status (fact-identifiers nil fact-identifiers-supplied-p)
        (now (get-universal-time)))
   "Update an item in one process-shared read-modify-write transaction."
-  (agenda--call-with-transaction
+  (agenda/call-with-transaction
    configuration state
    (lambda (current)
-     (apply #'agenda--update-unlocked
+     (apply #'agenda/update-unlocked
             configuration current identifier
             (append (and text (list :text text))
                     (and status (list :status status))
@@ -557,7 +557,7 @@
 (-> agenda-remove (configuration agenda-state string) boolean)
 (defun agenda-remove (configuration state identifier)
   "Remove an item in one process-shared read-modify-write transaction."
-  (agenda--call-with-transaction
+  (agenda/call-with-transaction
    configuration state
    (lambda (current)
-     (agenda--remove-unlocked configuration current identifier))))
+     (agenda/remove-unlocked configuration current identifier))))

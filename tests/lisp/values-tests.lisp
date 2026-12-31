@@ -2,15 +2,15 @@
 
 ;;;; -- Lisp Value Display Tests --
 
-(defclass lisp-values-tests--broken-printer ()
-  ((calls :initform 0 :accessor lisp-values-tests--printer-calls
+(defclass lisp-values-tests/broken-printer ()
+  ((calls :initform 0 :accessor lisp-values-tests/printer-calls
           :documentation "The number of calls to the failing printer."))
   (:documentation "An object whose printer fails for error-boundary tests."))
 
-(defmethod print-object ((value lisp-values-tests--broken-printer) stream)
+(defmethod print-object ((value lisp-values-tests/broken-printer) stream)
   "Fail without giving the formatter a printable object or condition."
   (declare (ignore stream))
-  (incf (lisp-values-tests--printer-calls value))
+  (incf (lisp-values-tests/printer-calls value))
   (error 'type-error :datum value :expected-type 'string))
 
 (-> test-application-lisp-value-roundtrips () null)
@@ -108,10 +108,10 @@
 (-> test-application-lisp-value-printer-failure () null)
 (defun test-application-lisp-value-printer-failure ()
   "Represent printer errors without trying to print the failing datum again."
-  (let* ((value (make-instance 'lisp-values-tests--broken-printer))
+  (let* ((value (make-instance 'lisp-values-tests/broken-printer))
          (text  (application-lisp-render-value value)))
     (test-assert (plusp (length text)) "Printer failures need a visible result.")
-    (test-assert (= 1 (lisp-values-tests--printer-calls value))
+    (test-assert (= 1 (lisp-values-tests/printer-calls value))
                  "Error presentation must not invoke a failed object printer again.")))
 
 (-> test-application-lisp-value-evaluation-safety () null)
@@ -119,7 +119,7 @@
   "Keep successful side effects and readable values when presentation fails."
   (let* ((evaluation
            (application-lisp-evaluate
-            "(values (make-instance 'lisp-values-tests--broken-printer) :completed)"))
+            "(values (make-instance 'lisp-values-tests/broken-printer) :completed)"))
          (values (application-lisp-evaluation-values evaluation)))
     (test-assert (eq ':ok (application-lisp-evaluation-status evaluation))
                  "A broken object printer must not turn successful evaluation into failure.")

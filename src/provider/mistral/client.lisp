@@ -101,8 +101,8 @@
   (declare (ignore provider))
   64)
 
-(-> mistral--public-endpoint-p (mistral-api-key-provider) boolean)
-(defun mistral--public-endpoint-p (provider)
+(-> mistral/public-endpoint-p (mistral-api-key-provider) boolean)
+(defun mistral/public-endpoint-p (provider)
   "Return true if PROVIDER sends requests to the public Mistral endpoint."
   (equal (config :provider-endpoint (provider-configuration provider))
          *mistral-chat-completions-endpoint*))
@@ -111,7 +111,7 @@
   "Add zero cached tokens to the USAGE of the public endpoint if the counter is missing.
 
 Mistral can omit the counter if no tokens were read from the cache."
-  (if (and (mistral--public-endpoint-p provider)
+  (if (and (mistral/public-endpoint-p provider)
            (json-object-p usage)
            (not (json-get (provider-usage-normalize usage) "cached_input_tokens")))
       (let ((details (json-get usage "prompt_tokens_details"))
@@ -127,7 +127,7 @@ Mistral can omit the counter if no tokens were read from the cache."
 
 A request can read all complete blocks at the start of the prompt that are also
 in an earlier prompt."
-  (when (mistral--public-endpoint-p provider)
+  (when (mistral/public-endpoint-p provider)
     ':mistral-prefix-blocks-v1))
 
 (defmethod provider-cache-stall-evidence
@@ -139,7 +139,7 @@ in an earlier prompt."
       (list :state        ':mapped
             :policy       policy
             :minimum-read (provider-prompt-cache-block-tokens provider)
-            :account      (first (provider-cache-prefix--entry (oauth-credentials-access-token credentials)))
+            :account      (first (provider-cache-prefix/entry (oauth-credentials-access-token credentials)))
             :end          (getf wire :prefix-items)
             :any-end-p    t
             :fields       (getf wire :fields)
@@ -149,8 +149,8 @@ in an earlier prompt."
 
 ;;;; -- Model Discovery --
 
-(-> mistral--agent-model-p (json-object) boolean)
-(defun mistral--agent-model-p (entry)
+(-> mistral/agent-model-p (json-object) boolean)
+(defun mistral/agent-model-p (entry)
   "Return true if the Mistral model in ENTRY supports Chat Completions and function calls."
   (let ((capabilities (json-get entry "capabilities")))
     (and (json-object-p capabilities)
@@ -173,8 +173,8 @@ in an earlier prompt."
     ("zai-glm-5-4"         "low" "high" "max"))
   "A list of model name prefixes, each followed by the reasoning efforts that these models accept.")
 
-(-> mistral--model-properties (json-object) list)
-(defun mistral--model-properties (entry)
+(-> mistral/model-properties (json-object) list)
+(defun mistral/model-properties (entry)
   "Return the reasoning efforts of the Mistral model in ENTRY as registry properties.
 
 The response of the Mistral model endpoint does not contain the efforts. The
@@ -191,13 +191,13 @@ the default of the model applies."
                                    :key #'first)))))
     (list :reasoning-efforts (or (copy-list efforts) (list "none")))))
 
-(-> mistral--fetch-models (configuration) list)
-(defun mistral--fetch-models (configuration)
+(-> mistral/fetch-models (configuration) list)
+(defun mistral/fetch-models (configuration)
   "Discover Mistral models that support Chat Completions and function calls."
-  (openai-compatible--fetch-models
+  (openai-compatible/fetch-models
    configuration
    :provider-name      "Mistral"
    :endpoint           (mistral-models-endpoint)
    :credential-manager (mistral-credential-manager-create configuration)
-   :entry-predicate    #'mistral--agent-model-p
-   :entry-properties   #'mistral--model-properties))
+   :entry-predicate    #'mistral/agent-model-p
+   :entry-properties   #'mistral/model-properties))

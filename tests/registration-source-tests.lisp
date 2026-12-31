@@ -2,8 +2,8 @@
 
 ;;;; -- Registration Source Tests --
 
-(-> registration-source-tests--tool (&rest t) tool)
-(defun registration-source-tests--tool (&rest arguments)
+(-> registration-source-tests/tool (&rest t) tool)
+(defun registration-source-tests/tool (&rest arguments)
   "Register and return one stateless tool in REGISTRY attributed to SOURCE."
   (destructuring-bind (registry namespace name source) arguments
     (let ((tool
@@ -15,8 +15,8 @@
       (tool-registry-register registry tool :source source)
       tool)))
 
-(-> registration-source-tests--command (symbol string) application-command)
-(defun registration-source-tests--command (definition-name name)
+(-> registration-source-tests/command (symbol string) application-command)
+(defun registration-source-tests/command (definition-name name)
   "Return one complete command fixture named NAME."
   (application-command-create
    :definition-name   definition-name
@@ -30,21 +30,21 @@
                         (declare (ignore application invocation))
                         ':continue)))
 
-(-> registration-source-tests--command-present-p (string) boolean)
-(defun registration-source-tests--command-present-p (name)
+(-> registration-source-tests/command-present-p (string) boolean)
+(defun registration-source-tests/command-present-p (name)
   "Return true when an effective command layer carries NAME."
   (let ((registration
-          (find name (application-command--registry-snapshot)
+          (find name (application-command/registry-snapshot)
                 :test #'string=
                 :key  (lambda (candidate)
                         (application-command-name
                          (application-command-registration-command candidate))))))
     (and registration t)))
 
-(-> registration-source-tests--mcp-registration
+(-> registration-source-tests/mcp-registration
     (string)
     (option mcp-server-registration))
-(defun registration-source-tests--mcp-registration (name)
+(defun registration-source-tests/mcp-registration (name)
   "Return the MCP registration layer whose server is NAME, when present."
   (find name (mcp-server-registrations)
         :test #'string=
@@ -111,11 +111,11 @@
          (plugin-source (plugin-registration-source "deploy-plugin"))
          (other-source  (plugin-registration-source "other-plugin"))
          (builtin-tool
-           (registration-source-tests--tool registry "base" "lookup" ':builtin))
+           (registration-source-tests/tool registry "base" "lookup" ':builtin))
          (plugin-tool
-           (registration-source-tests--tool registry "deploy" "start" plugin-source))
+           (registration-source-tests/tool registry "deploy" "start" plugin-source))
          (other-tool
-           (registration-source-tests--tool registry "deploy" "stop" other-source)))
+           (registration-source-tests/tool registry "deploy" "stop" other-source)))
     (test-assert
      (and (eq (tool-registry-source registry builtin-tool) ':builtin)
           (eq (tool-registry-source registry plugin-tool) plugin-source)
@@ -153,7 +153,7 @@
           (null (tool-registry-tools registry)))
      "removing the last plugin source empties the registry")
     (let ((temporary
-            (registration-source-tests--tool registry "temp" "one" plugin-source)))
+            (registration-source-tests/tool registry "temp" "one" plugin-source)))
       (tool-registry-delete-if registry
                                (lambda (tool)
                                  (eq tool temporary)))
@@ -201,9 +201,9 @@
             (eq (tool-registry-source registry tool) plugin-source)
             (= (1+ generation) *extension-registry-generation*))
        "registration publishes the tool, its bound source, and one generation step"))
-    (registration-source-tests--tool registry "deploy" "stop" plugin-source)
-    (registration-source-tests--tool registry "base" "lookup" ':user)
-    (registration-source-tests--tool registry "other" "one" other-source)
+    (registration-source-tests/tool registry "deploy" "stop" plugin-source)
+    (registration-source-tests/tool registry "base" "lookup" ':user)
+    (registration-source-tests/tool registry "other" "one" other-source)
     (setf generation *extension-registry-generation*)
     (test-assert
      (and (equal (mapcar #'tool-canonical-name
@@ -259,9 +259,9 @@
 (-> test-registration-source-layered-removal () null)
 (defun test-registration-source-layered-removal ()
   "Test that removing a plugin source reveals the lower layer with the same name."
-  (let ((provider-snapshot (provider--registry-snapshot))
-        (command-snapshot  (application-command--registry-snapshot))
-        (mcp-snapshot      (mcp--registry-snapshot))
+  (let ((provider-snapshot (provider/registry-snapshot))
+        (command-snapshot  (application-command/registry-snapshot))
+        (mcp-snapshot      (mcp/registry-snapshot))
         (plugin-source     (plugin-registration-source "shadow-plugin")))
     (unwind-protect
          (flet ((provider-factory (configuration &key reasoning-summaries-p)
@@ -277,7 +277,7 @@
                    :source source))
                 (effective-server (name)
                   "Return the effective MCP registration layer for NAME."
-                  (registration-source-tests--mcp-registration name)))
+                  (registration-source-tests/mcp-registration name)))
            (register-server "shadow-server" ':tracked ':deny)
            (register-server "shadow-server" plugin-source ':allow)
            (test-assert
@@ -288,7 +288,7 @@
                        (effective-server "shadow-server")))
                      ':allow))
             "the plugin MCP server shadows the tracked server")
-           (mcp--remove-registration-source plugin-source)
+           (mcp/remove-registration-source plugin-source)
            (test-assert
             (and (eq (mcp-server-registration-source (effective-server "shadow-server"))
                      ':tracked)
@@ -297,14 +297,14 @@
                        (effective-server "shadow-server")))
                      ':deny))
             "removing the plugin MCP source reveals the tracked server")
-           (let ((before (mcp--registry-snapshot)))
+           (let ((before (mcp/registry-snapshot)))
              (test-assert
               (handler-case
-                  (progn (mcp--remove-registration-source ':compatibility) nil)
+                  (progn (mcp/remove-registration-source ':compatibility) nil)
                 (mcp-configuration-error () t))
               "an unsupported MCP removal source is rejected")
              (test-assert
-              (equal before (mcp--registry-snapshot))
+              (equal before (mcp/registry-snapshot))
               "a rejected MCP source removal leaves the layers intact"))
            (register-provider "shadow-provider"
                               :description "The built-in provider."
@@ -321,43 +321,43 @@
                  (provider-registration-find "shadow-provider"))
                 ':plugin)
             "the plugin provider shadows the built-in provider")
-           (provider--remove-registration-source plugin-source)
+           (provider/remove-registration-source plugin-source)
            (test-assert
             (eq (provider-registration-source
                  (provider-registration-find "shadow-provider"))
                 ':builtin)
             "removing the plugin provider source reveals the built-in provider")
            (register-application-command
-            (registration-source-tests--command
-             'registration-source-tests--layered-user-command "layered-command")
+            (registration-source-tests/command
+             'registration-source-tests/layered-user-command "layered-command")
             :source ':user)
            (register-application-command
-            (registration-source-tests--command
-             'registration-source-tests--layered-plugin-command "layered-command")
+            (registration-source-tests/command
+             'registration-source-tests/layered-plugin-command "layered-command")
             :source plugin-source)
            (test-assert
             (eq (application-command-definition-name
                  (application-command-find "layered-command"))
-                'registration-source-tests--layered-plugin-command)
+                'registration-source-tests/layered-plugin-command)
             "the plugin command shadows the user command")
-           (application-command--remove-registration-source plugin-source)
+           (application-command/remove-registration-source plugin-source)
            (test-assert
             (eq (application-command-definition-name
                  (application-command-find "layered-command"))
-                'registration-source-tests--layered-user-command)
+                'registration-source-tests/layered-user-command)
             "removing the plugin command source reveals the user command"))
-      (mcp--registry-restore mcp-snapshot)
-      (application-command--registry-restore command-snapshot)
-      (provider--registry-restore provider-snapshot)))
+      (mcp/registry-restore mcp-snapshot)
+      (application-command/registry-restore command-snapshot)
+      (provider/registry-restore provider-snapshot)))
   nil)
 
 (-> test-registration-source-scoped-removal () null)
 (defun test-registration-source-scoped-removal ()
   "Test that the command, context, provider, and MCP registries remove by source."
-  (let ((provider-snapshot (provider--registry-snapshot))
-        (command-snapshot  (application-command--registry-snapshot))
-        (context-snapshot  (context--registry-snapshot))
-        (mcp-snapshot      (mcp--registry-snapshot))
+  (let ((provider-snapshot (provider/registry-snapshot))
+        (command-snapshot  (application-command/registry-snapshot))
+        (context-snapshot  (context/registry-snapshot))
+        (mcp-snapshot      (mcp/registry-snapshot))
         (first-source      (plugin-registration-source "first-plugin"))
         (second-source     (plugin-registration-source "second-plugin")))
     (unwind-protect
@@ -388,35 +388,35 @@
               (and (provider-registration-find "first-plugin-provider")
                    (provider-registration-find "second-plugin-provider"))
               "plugin sources register providers in the provider registry")
-             (provider--remove-registration-source second-source)
+             (provider/remove-registration-source second-source)
              (test-assert
               (and (provider-registration-find "first-plugin-provider")
                    (null (provider-registration-find "second-plugin-provider")))
               "provider removal by one plugin source keeps another plugin's provider")
-             (provider--remove-registration-source first-source)
+             (provider/remove-registration-source first-source)
              (test-assert
               (null (provider-registration-find "first-plugin-provider"))
               "provider removal by its own plugin source removes its provider")
              (register-application-command
-              (registration-source-tests--command
-               'registration-source-tests--first-command
+              (registration-source-tests/command
+               'registration-source-tests/first-command
                 "registration-source-first")
               :source first-source)
              (register-application-command
-              (registration-source-tests--command
-               'registration-source-tests--second-command
+              (registration-source-tests/command
+               'registration-source-tests/second-command
                 "registration-source-second")
               :source second-source)
-             (application-command--remove-registration-source second-source)
+             (application-command/remove-registration-source second-source)
              (test-assert
-              (and (registration-source-tests--command-present-p
+              (and (registration-source-tests/command-present-p
                      "registration-source-first")
-                   (not (registration-source-tests--command-present-p
+                   (not (registration-source-tests/command-present-p
                          "registration-source-second")))
               "command removal by one plugin source keeps another plugin's command")
-             (application-command--remove-registration-source first-source)
+             (application-command/remove-registration-source first-source)
              (test-assert
-              (not (registration-source-tests--command-present-p
+              (not (registration-source-tests/command-present-p
                      "registration-source-first"))
               "command removal by its own plugin source removes its command")
              (register-context-contributor
@@ -439,33 +439,33 @@
                              :source)
                        second-source))
               "plugin sources register context contributors with their identity")
-             (context--remove-registration-source second-source)
+             (context/remove-registration-source second-source)
              (test-assert
               (and (test-context-registration "first-plugin/example")
                    (null (test-context-registration "second-plugin/example")))
               "context removal by one plugin source keeps another plugin's contributor")
-             (context--remove-registration-source first-source)
+             (context/remove-registration-source first-source)
              (test-assert
               (null (test-context-registration "first-plugin/example"))
               "context removal by its own plugin source removes its contributor")
              (register-server "first-plugin-server" first-source)
              (register-server "second-plugin-server" second-source)
              (test-assert
-              (and (registration-source-tests--mcp-registration "first-plugin-server")
-                   (registration-source-tests--mcp-registration "second-plugin-server"))
+              (and (registration-source-tests/mcp-registration "first-plugin-server")
+                   (registration-source-tests/mcp-registration "second-plugin-server"))
               "plugin sources register MCP servers above the bundled layers")
-             (mcp--remove-registration-source second-source)
+             (mcp/remove-registration-source second-source)
              (test-assert
-              (and (registration-source-tests--mcp-registration "first-plugin-server")
-                   (null (registration-source-tests--mcp-registration
+              (and (registration-source-tests/mcp-registration "first-plugin-server")
+                   (null (registration-source-tests/mcp-registration
                           "second-plugin-server")))
               "MCP removal by one plugin source keeps another plugin's server")
-             (mcp--remove-registration-source first-source)
+             (mcp/remove-registration-source first-source)
              (test-assert
-              (null (registration-source-tests--mcp-registration "first-plugin-server"))
+              (null (registration-source-tests/mcp-registration "first-plugin-server"))
               "MCP removal by its own plugin source removes its server")))
-      (mcp--registry-restore mcp-snapshot)
-      (context--registry-restore context-snapshot)
-      (application-command--registry-restore command-snapshot)
-      (provider--registry-restore provider-snapshot)))
+      (mcp/registry-restore mcp-snapshot)
+      (context/registry-restore context-snapshot)
+      (application-command/registry-restore command-snapshot)
+      (provider/registry-restore provider-snapshot)))
   nil)

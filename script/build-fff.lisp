@@ -4,7 +4,7 @@
 (load (merge-pathnames "roots.lisp" (uiop:pathname-directory-pathname *load-truename*)))
 
 #+darwin
-(defun fff--prepare-darwin-build-environment ()
+(defun fff/prepare-darwin-build-environment ()
   "Ensure Darwin SDK library paths are available in LIBRARY_PATH."
   (let ((sdk (handler-case
                  (string-trim '(#\Space #\Tab #\Newline #\Return)
@@ -30,7 +30,7 @@
                                sdk-lib)
                            1))))))
 
-(defun fff--prepare-build-environment ()
+(defun fff/prepare-build-environment ()
   "Prepare the build environment for host-specific C dependency quirks.
 
   LMDB uses SysV semaphores on BSD and only defines union semun when
@@ -46,7 +46,7 @@
                         (format nil "~A -D_SEM_SEMUN_UNDEFINED" previous))
                        1)))
   #+darwin
-  (fff--prepare-darwin-build-environment)
+  (fff/prepare-darwin-build-environment)
   nil)
 
 (destructuring-bind (&optional option artifact &rest ignored) (uiop:command-line-arguments)
@@ -117,7 +117,7 @@
               (error "Fetched fff commit ~A instead of ~A." actual commit)))
           (format t "~&Building fff's C library. The first build can take several minutes.~%")
           (finish-output)
-          (fff--prepare-build-environment)
+          (fff/prepare-build-environment)
           (run (list "cargo" "build" "--locked" "--release" "-p" "fff-c")
                :directory checkout)
           (when static-build-p

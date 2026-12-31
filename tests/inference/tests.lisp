@@ -37,13 +37,13 @@
                                  (make-instance 'reasoning-delta-event :text "private reasoning"))
                         (test-assert (= (length activities) 2)
                                      "nearby stream events coalesce within one second")
-                        (let ((signature (terminal-ui--animation-signature-at ui clock)))
+                        (let ((signature (terminal-ui/animation-signature-at ui clock)))
                           (setf clock (+ 2 *terminal-ui-stale-status-seconds*))
                           (test-assert
                            (and (not (equal signature
-                                            (terminal-ui--animation-signature-at ui clock)))
+                                            (terminal-ui/animation-signature-at ui clock)))
                                 (= (length activities) 2)
-                                (search "no update" (terminal-ui--status-text-at ui clock)))
+                                (search "no update" (terminal-ui/status-text-at ui clock)))
                            "silence and spinner animation cannot manufacture progress"))
                         (funcall event-callback
                                  (make-instance 'assistant-delta-event :text "private late output"))
@@ -53,7 +53,7 @@
                                        :progress-at)
                                  clock)
                               (not (search "no update"
-                                           (terminal-ui--status-text-at ui clock))))
+                                           (terminal-ui/status-text-at ui clock))))
                          "a later actual event refreshes the visible progress age")
                         (test-assert
                          (every (lambda (activity)
@@ -64,7 +64,7 @@
                (terminal-ui-set-status ui "waiting")
                (if framed-p
                    (multiple-value-bind (status-callback flush)
-                       (rlm--frame-budget-callback
+                       (rlm/frame-budget-callback
                         (rlm-budget-create :calls 2 :tokens 100 :depth 1)
                         "private task" :activity-callback #'publish)
                      (unwind-protect
@@ -145,7 +145,7 @@
          (registry      (task-augment-tool-registry (make-instance 'tool-registry)))
          (orchestrator
            (task-orchestrator-tool-orchestrator (tool-registry-find registry "child" "spawn")))
-         (parent        (task-tests--primary-agent configuration "rlm-activity" registry))
+         (parent        (task-tests/primary-agent configuration "rlm-activity" registry))
          (conversation  (agent-conversation parent))
          (terminal      (make-instance 'recording-terminal :columns 100 :rows 30))
          (ui            (terminal-ui-create :terminal terminal))
@@ -267,7 +267,7 @@
   (let ((budget     (rlm-budget-create :calls 2 :tokens 100 :depth 1))
         (activities nil))
     (multiple-value-bind (status-callback flush-tranche)
-        (rlm--frame-budget-callback
+        (rlm/frame-budget-callback
          budget "nested activity"
          :activity-callback
          (lambda (activity)
@@ -315,7 +315,7 @@
                    (equal (mapcar #'second requests)
                           '("Task: Count the first kind." "Task: Count the second kind.")))
               "frames over the same views share their first message and differ in the task"))
-           (let ((index (rlm--trace-index-render configuration)))
+           (let ((index (rlm/trace-index-render configuration)))
              (test-assert
               (and (search "Count the first kind" index)
                    (search "Count the second kind" index))
@@ -346,7 +346,7 @@
             :turn-completion ':unspecified)))
     (unwind-protect
          (progn
-           (rlm--record-response conversation result)
+           (rlm/record-response conversation result)
            (let* ((records
                     (test-conversation-records
                      (conversation-pathname conversation)))
@@ -405,7 +405,7 @@
       (test-assert
        (handler-case
            (progn
-             (rlm--run-direct-inference "refuse an invalid item"
+             (rlm/run-direct-inference "refuse an invalid item"
                                         :request      "answer"
                                         :budget       budget
                                         :provider     provider
@@ -504,12 +504,12 @@ CACHED-TOKENS, when supplied, reports that share as prompt-cache reads."
 (-> test-rlm-value-preview () null)
 (defun test-rlm-value-preview ()
   "Test large value previews keep both ends around a dropped-middle marker."
-  (test-assert (string= (rlm--value-preview "short") "short")
+  (test-assert (string= (rlm/value-preview "short") "short")
                "short values pass through unchanged")
   (let* ((printed (with-output-to-string (stream)
                     (loop for index from 0 below 2000
                           do (format stream "item-~4,'0D " index))))
-         (preview (rlm--value-preview printed)))
+         (preview (rlm/value-preview printed)))
     (test-assert (<= (length preview)
                      (+ *rlm-tool-value-preview-characters* 64))
                  "previews stay near the configured bound")
@@ -662,7 +662,7 @@ CACHED-TOKENS, when supplied, reports that share as prompt-cache reads."
              (tool-decode-arguments
               (rlm-infer-tool-create)
               "{\"task\": \"x\", \"contract\": {\"type\": \"object\", \"properties\": {\"on\": {\"type\": \"boolean\", \"enum\": [true, false]}}, \"additionalProperties\": false}}"))
-           (contract (rlm--json-schema->contract
+           (contract (rlm/json-schema->contract
                       (gethash "contract" arguments))))
       (test-assert (json-false-p (gethash "additionalProperties" (gethash "contract" arguments)))
                    "rlm tool arguments keep JSON false distinct from null")
@@ -739,7 +739,7 @@ CACHED-TOKENS, when supplied, reports that share as prompt-cache reads."
       (tool-registry-register
        source
        (rlm-frame-test-tool (first specification) (second specification))))
-    (let* ((registry (rlm--frame-registry source provider budget))
+    (let* ((registry (rlm/frame-registry source provider budget))
            (names    (sort (mapcar #'tool-canonical-name
                                    (tool-registry-tools registry))
                            #'string<)))
@@ -749,7 +749,7 @@ CACHED-TOKENS, when supplied, reports that share as prompt-cache reads."
                    "frames gain nested rlm calls but never rlm.complete")
       (dolist (name '("infer" "map"))
         (let ((nested (tool-registry-find registry "rlm" name)))
-          (test-assert (eq (rlm-frame-tool--budget nested) budget)
+          (test-assert (eq (rlm-frame-tool/budget nested) budget)
                        "the nested rlm tools share the frame budget")))))
   nil)
 
@@ -786,7 +786,7 @@ CACHED-TOKENS, when supplied, reports that share as prompt-cache reads."
                     tool-decision)))
                (observer
                  (let ((*tool-lisp-context* context))
-                   (rlm--frame-observer nil))))
+                   (rlm/frame-observer nil))))
           (test-assert
            (eq (agent-observer-authorize-command observer "frame command" directory) decision)
            "frames preserve full-access, sandboxed and denied command decisions")
@@ -956,7 +956,7 @@ CACHED-TOKENS, when supplied, reports that share as prompt-cache reads."
                                   #'rlm-complete-tool-create))
           (let ((tool (funcall constructor :provider provider)))
             (multiple-value-bind (selected routed)
-                (rlm--tool-routing tool context (json-object "model" model "effort" effort))
+                (rlm/tool-routing tool context (json-object "model" model "effort" effort))
               (test-assert (eq selected provider) "the scripted provider handles the selected route")
               (test-assert (and (equal model (config :model routed))
                                 (equal effort (config :reasoning-effort routed)))
@@ -969,14 +969,14 @@ CACHED-TOKENS, when supplied, reports that share as prompt-cache reads."
                   (let* ((budget (rlm-budget-create :calls 4 :tokens 10000 :depth 2))
                          (nested (funcall nested-constructor :provider selected :budget budget)))
                     (multiple-value-bind (nested-provider inherited)
-                        (rlm--tool-routing nested nested-context (json-object))
+                        (rlm/tool-routing nested nested-context (json-object))
                       (test-assert (and (eq nested-provider selected) (eq inherited routed))
                                    "nested calls inherit the explicitly selected root route"))
                     (dolist (override (list (json-object "model" model)
                                             (json-object "effort" effort)))
                       (test-assert
                        (handler-case
-                           (progn (rlm--tool-routing nested nested-context override) nil)
+                           (progn (rlm/tool-routing nested nested-context override) nil)
                          (rlm-inference-error () t))
                        "nested calls cannot override either routing argument"))))))
             (dolist (arguments (list (json-object "model" 42)
@@ -986,14 +986,14 @@ CACHED-TOKENS, when supplied, reports that share as prompt-cache reads."
               (setf (rlm-routing-test-configurations provider) nil)
               (test-assert
                (handler-case
-                   (progn (rlm--tool-routing tool context arguments) nil)
+                   (progn (rlm/tool-routing tool context arguments) nil)
                  ((or rlm-inference-error setting-error) () t))
                "invalid routing is rejected")
               (test-assert (null (rlm-routing-test-configurations provider))
                            "invalid routing never reconfigures the provider"))
             (setf (rlm-routing-test-configurations provider) nil)
             (multiple-value-bind (selected routed)
-                (rlm--tool-routing tool context
+                (rlm/tool-routing tool context
                                    (json-object "model" model "effort" "unsupported-effort"))
               (test-assert (and (eq selected provider)
                                 (equal model (config :model routed))
@@ -1165,25 +1165,25 @@ CACHED-TOKENS, when supplied, reports that share as prompt-cache reads."
     :documentation "The total provider requests served across all threads.")
    (count-lock
     :initform      (make-lock "Autolith map test provider")
-    :reader        rlm-map-test-provider--count-lock
+    :reader        rlm-map-test-provider/count-lock
     :documentation "The lock serializing concurrent request counting."))
   (:documentation "A thread-safe provider answering from the request itself."))
 
-(-> rlm-map-test--trailing-user-text (list) (option string))
-(defun rlm-map-test--trailing-user-text (items)
+(-> rlm-map-test/trailing-user-text (list) (option string))
+(defun rlm-map-test/trailing-user-text (items)
   "Return the text of the user messages ending ITEMS, joined by blank lines.
 
 A frame sends its shared views and its task as consecutive user messages."
   (let ((texts (loop for item in (reverse items)
                      while (and (json-object-p item)
                                 (json-string= (json-get item "role") "user"))
-                     collect (context--message-text item))))
+                     collect (context/message-text item))))
     (and texts (format nil "~{~A~^~%~%~}" (reverse texts)))))
 
-(-> rlm-map-test--last-user-text (conversation) (option string))
-(defun rlm-map-test--last-user-text (conversation)
+(-> rlm-map-test/last-user-text (conversation) (option string))
+(defun rlm-map-test/last-user-text (conversation)
   "Return the newest user request text in CONVERSATION's request items."
-  (rlm-map-test--trailing-user-text (conversation-input-items-for-request conversation)))
+  (rlm-map-test/trailing-user-text (conversation-input-items-for-request conversation)))
 
 (defmethod provider-stream-turn
     ((provider rlm-map-test-provider)
@@ -1191,9 +1191,9 @@ A frame sends its shared views and its task as consecutive user messages."
      &key tool-namespaces event-callback goal-context compaction-p)
   "Echo the newest user request text back as the assistant answer."
   (declare (ignore tool-namespaces event-callback goal-context compaction-p))
-  (with-lock-held ((rlm-map-test-provider--count-lock provider))
+  (with-lock-held ((rlm-map-test-provider/count-lock provider))
     (incf (rlm-map-test-provider-request-count provider)))
-  (let ((text (or (rlm-map-test--last-user-text conversation) "")))
+  (let ((text (or (rlm-map-test/last-user-text conversation) "")))
     (when (search "explode" text)
       (error 'rlm-inference-error :message "scripted map explosion"))
     (make-instance 'provider-result
@@ -1290,8 +1290,8 @@ A frame sends its shared views and its task as consecutive user messages."
                "a malformed map element is refused before any frame runs")
   nil)
 
-(-> inference-tests--map-interruption (keyword (integer 1)) null)
-(defun inference-tests--map-interruption (mode concurrency)
+(-> inference-tests/map-interruption (keyword (integer 1)) null)
+(defun inference-tests/map-interruption (mode concurrency)
   "Interrupt a map with running and queued frames and verify complete cleanup."
   (let* ((owner-pool  (make-job-pool :maximum-concurrency 1 :start-threads-p nil))
          (create-pool (symbol-function 'make-job-pool))
@@ -1315,7 +1315,7 @@ A frame sends its shared views and its task as consecutive user messages."
              (list 'make-job-pool
                    (lambda (&rest arguments)
                      (setf map-pool (apply create-pool arguments))))
-             (list 'rlm-map--run-item
+             (list 'rlm-map/run-item
                    (lambda (&rest arguments)
                      (declare (ignore arguments))
                      (unwind-protect
@@ -1329,7 +1329,7 @@ A frame sends its shared views and its task as consecutive user messages."
                    (lambda (job &key timeout-seconds)
                      (if (eq mode ':escape)
                          (progn
-                           (test-assert (task-tests--wait-until #'ready-p 5)
+                           (test-assert (task-tests/wait-until #'ready-p 5)
                                         "frames enter before the caller escapes")
                            (throw 'map-caller-escape ':escaped))
                          (funcall await-job job :timeout-seconds timeout-seconds)))))
@@ -1347,7 +1347,7 @@ A frame sends its shared views and its task as consecutive user messages."
                                           (run-map))))))))
                     (unwind-protect
                          (progn
-                           (test-assert (task-tests--wait-until #'ready-p 5)
+                           (test-assert (task-tests/wait-until #'ready-p 5)
                                         "frames enter before the owner is cancelled")
                            (test-assert (= (job-pool-queued-count map-pool)
                                            (- 6 concurrency))
@@ -1379,10 +1379,10 @@ A frame sends its shared views and its task as consecutive user messages."
 (defun test-rlm-map-supervision ()
   "Test frame supervision and map cleanup on cancellation and nonlocal escape."
   (dolist (case '((:cancel 1) (:cancel 2) (:escape 2)))
-    (inference-tests--map-interruption (first case) (second case)))
+    (inference-tests/map-interruption (first case) (second case)))
   (test-call-with-function-replacements
    (list
-    (list 'rlm-map--run-item
+    (list 'rlm-map/run-item
           (lambda (item &rest arguments)
             (declare (ignore arguments))
             (cond
@@ -1426,7 +1426,7 @@ A frame sends its shared views and its task as consecutive user messages."
                      (test-assert (eq (rlm-map-shutdown-error-pool condition) pool)
                                   "an incomplete shutdown retains the pool for recovery")
                      (invoke-restart 'retry-close))))
-              (rlm-map--close-pool pool))
+              (rlm-map/close-pool pool))
             (test-assert (and (= attempts 2)
                               (eq (job-pool-lifecycle-state pool) ':closed))
                          "retry-close completes bounded shutdown")))
@@ -1651,7 +1651,7 @@ A frame sends its shared views and its task as consecutive user messages."
 (-> test-rlm-permission-classifier () null)
 (defun test-rlm-permission-classifier ()
   "Test automatic permission context, decisions, and fail-closed fallbacks."
-  (provider-selection-tests--with-providers
+  (provider-selection-tests/with-providers
    (lambda ()
      (with-test-configuration (base)
        (let* ((configuration (configuration-copy base :model "selection-a/shared" :reasoning-effort "high"))
@@ -1701,9 +1701,9 @@ A frame sends its shared views and its task as consecutive user messages."
                     ':enum)
               '("full" "deny"))
        "the model contract exposes only automatic permission outcomes")
-      (test-assert (null (permissions--model-decision-keyword "ask"))
+      (test-assert (null (permissions/model-decision-keyword "ask"))
                    "the decision parser rejects manual ask output")
-      (test-assert (null (permissions--model-decision-keyword "pick"))
+      (test-assert (null (permissions/model-decision-keyword "pick"))
                    "the decision parser rejects pick output")
       (let ((provider
               (make-instance
@@ -1725,7 +1725,7 @@ A frame sends its shared views and its task as consecutive user messages."
         (let* ((snapshot
                  (first
                   (rlm-inference-test-provider-input-snapshots provider)))
-               (request-text (rlm-map-test--trailing-user-text snapshot)))
+               (request-text (rlm-map-test/trailing-user-text snapshot)))
           (test-assert
            (search "current user instructions" request-text)
            "classification includes a labeled user-instruction view")
@@ -1846,14 +1846,14 @@ A frame sends its shared views and its task as consecutive user messages."
      &key tool-namespaces event-callback goal-context compaction-p)
   "Hold a slow task's request for thirty seconds, so only cancellation ends it early."
   (declare (ignore tool-namespaces event-callback goal-context compaction-p))
-  (when (search "slow" (or (rlm-map-test--last-user-text conversation) ""))
+  (when (search "slow" (or (rlm-map-test/last-user-text conversation) ""))
     (loop repeat 3000
           do (sleep 0.01))))
 
 (-> test-rlm-child-route-authority () null)
 (defun test-rlm-child-route-authority ()
   "Test that child routes respect the root provider and the ceiling on reasoning effort."
-  (let ((snapshot      (provider--registry-snapshot))
+  (let ((snapshot      (provider/registry-snapshot))
         (configuration (test-configuration)))
     (unwind-protect
          (progn
@@ -1899,7 +1899,7 @@ A frame sends its shared views and its task as consecutive user messages."
               (lambda ()
                 (flet ((route (model effort)
                          "Return the result of a local child request for MODEL and EFFORT."
-                         (rlm-map--run-item
+                         (rlm-map/run-item
                           (list :task "route" :model model :effort effort)
                           :provider      (make-instance 'rlm-map-test-provider)
                           :configuration configuration
@@ -1926,7 +1926,7 @@ A frame sends its shared views and its task as consecutive user messages."
             (equal "child-a" (provider-registration-name
                               (nth-value 1 (provider-resolve-model "child-shared"))))
             "Bare lookup prefers A while the root explicitly uses B.")
-           (let* ((resolve-environment (symbol-function 'rlm--resolve-environment))
+           (let* ((resolve-environment (symbol-function 'rlm/resolve-environment))
                   (provider            (make-instance 'rlm-map-test-provider))
                   (effective-route     nil)
                   (endpoint            (rlm-endpoint-start
@@ -1934,7 +1934,7 @@ A frame sends its shared views and its task as consecutive user messages."
                                         :budget (rlm-budget-create :calls 8 :tokens 100000 :depth 2))))
              (unwind-protect
                   (test-call-with-function-replacements
-                   (list (list 'rlm--resolve-environment
+                   (list (list 'rlm/resolve-environment
                                (lambda (&rest arguments)
                                  (multiple-value-bind (provider selected)
                                      (apply resolve-environment arguments)
@@ -1944,7 +1944,7 @@ A frame sends its shared views and its task as consecutive user messages."
                                    (values provider selected)))))
                    (lambda ()
                      (dolist (model '("child-shared" "child-b/child-shared"))
-                       (let ((result (rlm-map--run-item
+                       (let ((result (rlm-map/run-item
                                       (list :task "shared map route" :model model)
                                       :provider provider :configuration configuration
                                       :contract ':text :budget (rlm-budget-create))))
@@ -1963,7 +1963,7 @@ A frame sends its shared views and its task as consecutive user messages."
                                (equal effective-route '("child-shared" "child-b")))
                           "An endpoint child keeps B and the canonical model through inference configuration copying.")))))
                (rlm-endpoint-stop endpoint))))
-      (provider--registry-restore snapshot)))
+      (provider/registry-restore snapshot)))
   nil)
 
 (-> test-rlm-frame-set-queued-cancellation () null)
@@ -1979,7 +1979,7 @@ A frame sends its shared views and its task as consecutive user messages."
                          :completion-function
                          (lambda (handle result)
                            (with-lock-held (record-lock)
-                             (push (list* :handle handle (rlm-endpoint--child-record result)) records))))))
+                             (push (list* :handle handle (rlm-endpoint/child-record result)) records))))))
     (unwind-protect
          (let* ((handles (rlm-frame-set-submit frames '("slow blocker" "queued")))
                 (queued  (list (second handles))))
@@ -2154,7 +2154,7 @@ A frame sends its shared views and its task as consecutive user messages."
   "Route child frames to the root provider's models at no more than the root's effort."
   (let* ((configuration (test-configuration))
          (model         (config :model configuration))
-         (efforts       (configuration--reasoning-efforts-for
+         (efforts       (configuration/reasoning-efforts-for
                          model (config :model-provider configuration)))
          (lowest        (first efforts))
          (highest       (first (last efforts)))
@@ -2400,7 +2400,7 @@ A frame sends its shared views and its task as consecutive user messages."
             (lambda (activity)
               (push activity activities))))
          (retained-callback
-           (rlm-endpoint--operation-activity-callback endpoint ':infer))
+           (rlm-endpoint/operation-activity-callback endpoint ':infer))
          (stopped-p     nil))
     (unwind-protect
          (progn
@@ -2441,7 +2441,7 @@ A frame sends its shared views and its task as consecutive user messages."
 (defclass rlm-litmus-provider (model-provider)
   ((window-limit
     :initarg       :window-limit
-    :reader        rlm-litmus-provider--window-limit
+    :reader        rlm-litmus-provider/window-limit
     :type          (integer 1)
     :documentation "The simulated provider context window in request characters.")
    (largest-request
@@ -2456,12 +2456,12 @@ A frame sends its shared views and its task as consecutive user messages."
     :documentation "The total provider requests served.")
    (root-results
     :initarg       :root-results
-    :accessor      rlm-litmus-provider--root-results
+    :accessor      rlm-litmus-provider/root-results
     :type          list
     :documentation "The scripted root-model results in request order.")
    (lock
     :initform      (make-lock "Autolith litmus provider")
-    :reader        rlm-litmus-provider--lock
+    :reader        rlm-litmus-provider/lock
     :documentation "The lock guarding counters across handler threads."))
   (:documentation
    "A window-limited provider serving scripted root turns and computed sub-answers."))
@@ -2472,8 +2472,8 @@ A frame sends its shared views and its task as consecutive user messages."
   (declare (ignore configuration))
   provider)
 
-(-> rlm-litmus--count-occurrences (string string) (integer 0))
-(defun rlm-litmus--count-occurrences (needle text)
+(-> rlm-litmus/count-occurrences (string string) (integer 0))
+(defun rlm-litmus/count-occurrences (needle text)
   "Return how many times NEEDLE occurs in TEXT, overlapping included."
   (loop with start = 0
         with count = 0
@@ -2492,34 +2492,34 @@ A frame sends its shared views and its task as consecutive user messages."
   (let ((size (loop for item in (conversation-input-items-for-request
                                  conversation)
                     sum (length (json-encode item)))))
-    (with-lock-held ((rlm-litmus-provider--lock provider))
+    (with-lock-held ((rlm-litmus-provider/lock provider))
       (incf (rlm-litmus-provider-request-count provider))
       (setf (rlm-litmus-provider-largest-request provider)
             (max (rlm-litmus-provider-largest-request provider) size)))
-    (when (> size (rlm-litmus-provider--window-limit provider))
+    (when (> size (rlm-litmus-provider/window-limit provider))
       (error 'rlm-inference-error
              :message
              (format nil "A ~D character request exceeds the ~D window."
-                     size (rlm-litmus-provider--window-limit provider))))
-    (let* ((text       (or (rlm-map-test--last-user-text conversation) ""))
+                     size (rlm-litmus-provider/window-limit provider))))
+    (let* ((text       (or (rlm-map-test/last-user-text conversation) ""))
            (view-start (search "<view" text))
            (view-end   (search "</view" text :from-end t)))
       (if (and view-start view-end)
           (rlm-inference-test-result
            "litmus-sub"
            (format nil "~D"
-                   (rlm-litmus--count-occurrences
+                   (rlm-litmus/count-occurrences
                     "XYZZY" (subseq text view-start view-end)))
            40)
           (let ((result
-                  (with-lock-held ((rlm-litmus-provider--lock provider))
-                    (pop (rlm-litmus-provider--root-results provider)))))
+                  (with-lock-held ((rlm-litmus-provider/lock provider))
+                    (pop (rlm-litmus-provider/root-results provider)))))
             (unless result
               (error "The litmus provider has no remaining root result."))
             result)))))
 
-(-> rlm-litmus--corpus () string)
-(defun rlm-litmus--corpus ()
+(-> rlm-litmus/corpus () string)
+(defun rlm-litmus/corpus ()
   "Return a four-block corpus with markers never straddling slice edges."
   (with-output-to-string (stream)
     (dotimes (block-number 4)
@@ -2539,8 +2539,8 @@ A frame sends its shared views and its task as consecutive user messages."
 (defun test-rlm-litmus-completion ()
   "Test the defining RLM property over an input beyond the provider window."
   (let* ((configuration (test-configuration))
-         (corpus        (rlm-litmus--corpus))
-         (expected      (rlm-litmus--count-occurrences "XYZZY" corpus))
+         (corpus        (rlm-litmus/corpus))
+         (expected      (rlm-litmus/count-occurrences "XYZZY" corpus))
          (window-limit  60000)
          (code
            "(finish (loop for start from 0 below (context-length) by 40000 sum (parse-integer (infer \"Count the marker occurrences and reply with only the integer.\" :context (list (context-slice start (min (context-length) (+ start 40000))))))))")
@@ -2586,7 +2586,7 @@ A frame sends its shared views and its task as consecutive user messages."
                (search "infer · request" activity))
              activities)
        "root completion reports proxied sub-inference request progress")
-      (let ((trace (rlm--trace-content configuration trace-identifier)))
+      (let ((trace (rlm/trace-content configuration trace-identifier)))
         (test-assert (and trace (not (search "lorem" trace)))
                      "corpus content never entered the root conversation")
         (test-assert (search "context-slice" trace)
@@ -2596,8 +2596,8 @@ A frame sends its shared views and its task as consecutive user messages."
                      "the root trace carries the run's invocation ledger"))))
   nil)
 
-(-> rlm-environment-reuse--provider (string) rlm-litmus-provider)
-(defun rlm-environment-reuse--provider (form)
+(-> rlm-environment-reuse/provider (string) rlm-litmus-provider)
+(defun rlm-environment-reuse/provider (form)
   "Return a litmus provider scripting one root env.eval of FORM."
   (make-instance
    'rlm-litmus-provider
@@ -2625,7 +2625,7 @@ A frame sends its shared views and its task as consecutive user messages."
                 "Remember the base value."
                 :context       context
                 :budget        (rlm-budget-create :calls 2 :tokens 50000 :depth 1)
-                :provider      (rlm-environment-reuse--provider
+                :provider      (rlm-environment-reuse/provider
                                 "(progn (defvar *reuse-state* 41) (finish 41))")
                 :configuration configuration)
              (declare (ignore trace-identifier))
@@ -2636,7 +2636,7 @@ A frame sends its shared views and its task as consecutive user messages."
                 "Recall the base value."
                 :context       context
                 :budget        (rlm-budget-create :calls 2 :tokens 50000 :depth 1)
-                :provider      (rlm-environment-reuse--provider
+                :provider      (rlm-environment-reuse/provider
                                 "(finish (list (1+ *reuse-state*) (environment-names)))")
                 :configuration configuration)
              (test-assert (eql (first value) 42)
@@ -2645,7 +2645,7 @@ A frame sends its shared views and its task as consecutive user messages."
                                (member "*REUSE-STATE*" (second value)
                                        :test #'string=))
                           "environment-names lists names from earlier runs")
-             (let ((trace (rlm--trace-content configuration trace-identifier)))
+             (let ((trace (rlm/trace-content configuration trace-identifier)))
                (test-assert (search "persists from an earlier run" trace)
                             "the reused run's request notes the persistence")
                (test-assert (search "*REUSE-STATE*" trace)
@@ -2659,12 +2659,12 @@ A frame sends its shared views and its task as consecutive user messages."
                 "Start over."
                 :context       context
                 :budget        (rlm-budget-create :calls 2 :tokens 50000 :depth 1)
-                :provider      (rlm-environment-reuse--provider
+                :provider      (rlm-environment-reuse/provider
                                 "(finish (boundp (quote *reuse-state*)))")
                 :configuration configuration)
              (test-assert (null value)
                           "a dead pooled environment starts fresh")
-             (let ((trace (rlm--trace-content configuration trace-identifier)))
+             (let ((trace (rlm/trace-content configuration trace-identifier)))
                (test-assert (search "ended unexpectedly" trace)
                             "the fresh run notes the lost environment state")))
            (let ((*rlm-environment-pool-size* 0))
@@ -2672,7 +2672,7 @@ A frame sends its shared views and its task as consecutive user messages."
               "Define again."
               :context       context
               :budget        (rlm-budget-create :calls 2 :tokens 50000 :depth 1)
-              :provider      (rlm-environment-reuse--provider
+              :provider      (rlm-environment-reuse/provider
                               "(progn (defvar *reuse-state* 7) (finish 7))")
               :configuration configuration)
              (test-assert (null *rlm-environment-pool*)
@@ -2682,13 +2682,13 @@ A frame sends its shared views and its task as consecutive user messages."
                 "Recall after retirement."
                 :context       context
                 :budget        (rlm-budget-create :calls 2 :tokens 50000 :depth 1)
-                :provider      (rlm-environment-reuse--provider
+                :provider      (rlm-environment-reuse/provider
                                 "(finish (boundp (quote *reuse-state*)))")
                 :configuration configuration)
              (test-assert (null value)
                           "a retired environment's state is gone")
              (test-assert (search "retired to keep memory bounded"
-                                  (rlm--trace-content configuration trace-identifier))
+                                  (rlm/trace-content configuration trace-identifier))
                           "the next run is told the environment was retired")))
       (rlm-environment-pool-flush)))
   nil)
@@ -2697,7 +2697,7 @@ A frame sends its shared views and its task as consecutive user messages."
 (defun test-rlm-boundary-litmus ()
   "Test overlapping slices count evidence crossing naive slice boundaries."
   (let* ((configuration (test-configuration))
-         (corpus        (rlm-litmus--corpus))
+         (corpus        (rlm-litmus/corpus))
          (window-limit  60000)
          (code
            "(finish (let* ((size 40000) (overlap 100) (step (- size overlap))) (- (loop for start from 0 below (context-length) by step sum (parse-integer (infer \"Count the marker occurrences and reply with only the integer.\" :context (list (context-slice start (min (context-length) (+ start size))))))) (loop for start from step below (context-length) by step sum (parse-integer (infer \"Count the marker occurrences and reply with only the integer.\" :context (list (context-slice start (min (context-length) (+ start overlap))))))))))")
@@ -2717,9 +2717,9 @@ A frame sends its shared views and its task as consecutive user messages."
          (budget        (rlm-budget-create :calls 12 :tokens 100000 :depth 2)))
     (replace corpus "XYZZY" :start1 39998)
     (replace corpus "XYZZY" :start1 79998)
-    (let ((expected (rlm-litmus--count-occurrences "XYZZY" corpus))
+    (let ((expected (rlm-litmus/count-occurrences "XYZZY" corpus))
           (naive    (loop for start from 0 below (length corpus) by 40000
-                          sum (rlm-litmus--count-occurrences
+                          sum (rlm-litmus/count-occurrences
                                "XYZZY"
                                (subseq corpus start
                                        (min (length corpus) (+ start 40000)))))))
@@ -2926,11 +2926,11 @@ A frame sends its shared views and its task as consecutive user messages."
                                     :external-format ':utf-8)
           (write-string text stream))
         (test-assert
-         (string= text (rlm--tool-resource-content context "scratchpad:whole-view.txt"))
+         (string= text (rlm/tool-resource-content context "scratchpad:whole-view.txt"))
          "whole scratchpad views use conversation-specific roots beyond the workspace"))
       (world-register-conversation configuration conversation)
       (let* ((*conversation-resource-maximum-record-count* 2)
-             (content                                      (rlm--tool-resource-content context "channel:current"))
+             (content                                      (rlm/tool-resource-content context "channel:current"))
              (object                                       (rlm-context-intern configuration "ž界")))
         (test-assert (and (search first-text content) (search last-text content))
                      "whole conversation views include untruncated records across pages")
@@ -2938,7 +2938,7 @@ A frame sends its shared views and its task as consecutive user messages."
           (test-assert
            (string= (rlm-context-object-digest object)
                     (rlm-context-object-digest
-                     (rlm--tool-complete-object
+                     (rlm/tool-complete-object
                       context (json-object "object" (rlm-context-object-digest object)))))
            "stored root contexts use the root limit rather than the frame-view limit"))
         (dolist (case (list (list "channel:current" content)
@@ -2947,12 +2947,12 @@ A frame sends its shared views and its task as consecutive user messages."
           (destructuring-bind (uri expected) case
             (let ((bytes (length (utf8-string-to-octets expected))))
               (test-assert (equal expected
-                                  (rlm--tool-resource-content context uri :maximum-bytes bytes))
+                                  (rlm/tool-resource-content context uri :maximum-bytes bytes))
                            "a whole resource fits its exact UTF-8 byte limit")
               (test-assert
                (handler-case
                    (progn
-                     (rlm--tool-resource-content context uri :maximum-bytes (1- bytes))
+                     (rlm/tool-resource-content context uri :maximum-bytes (1- bytes))
                      nil)
                  (tool-error ()
                    t))
@@ -3046,7 +3046,7 @@ A frame sends its shared views and its task as consecutive user messages."
                             "useful but invalid JSON")
                      "useful assistant output survives exhaustion")
         (test-assert (search "useful but invalid JSON"
-                            (rlm--trace-content configuration (getf partial :trace)))
+                            (rlm/trace-content configuration (getf partial :trace)))
                      "the complete output is available through its durable trace")))
     (let* ((provider
              (make-instance 'rlm-inference-test-provider
@@ -3085,7 +3085,7 @@ A frame sends its shared views and its task as consecutive user messages."
                     (rlm-inference-test-result "draft" "unvalidated draft" 10)))))
       (tool-registry-register source (rlm-frame-test-tool "search" "content"))
       (let* ((result
-               (rlm--guarded-tool-result
+               (rlm/guarded-tool-result
                 (lambda ()
                   (infer "Inspect then answer with an integer."
                          :capabilities ':read :contract '(:type :integer)
@@ -3109,7 +3109,7 @@ A frame sends its shared views and its task as consecutive user messages."
 (defun test-rlm-budget-exhaustion-guidance ()
   "Tell the model how to recover when a frame subtree exhausts its budget."
   (let* ((result
-           (rlm--guarded-tool-result
+           (rlm/guarded-tool-result
             (lambda ()
               (error 'rlm-budget-exhausted
                      :dimension ':tokens
@@ -3139,7 +3139,7 @@ A frame sends its shared views and its task as consecutive user messages."
                        :context       context
                        :model         "gpt-5.6-luna"
                        :budget        (rlm-budget-create :calls 1 :tokens 50000 :depth 1)
-                       :provider      (rlm-environment-reuse--provider
+                       :provider      (rlm-environment-reuse/provider
                                        "(defparameter *partial-sentinel* 41)")
                        :configuration configuration)
                     (rlm-partial-result (condition)
@@ -3155,7 +3155,7 @@ A frame sends its shared views and its task as consecutive user messages."
                                 configuration (subseq (getf partial :context) 8))
                 :model         "gpt-5.6-luna"
                 :budget        (rlm-budget-create :calls 2 :tokens 50000 :depth 1)
-                :provider      (rlm-environment-reuse--provider
+                :provider      (rlm-environment-reuse/provider
                                 "(finish (1+ *partial-sentinel*))")
                 :configuration configuration)
                42)

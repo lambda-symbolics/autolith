@@ -11,8 +11,8 @@
 
 ;;; Text preparation
 
-(-> application--display-lines (string) list)
-(defun application--display-lines (text)
+(-> application/display-lines (string) list)
+(defun application/display-lines (text)
   "Return sanitized logical lines from TEXT without trailing blank rows."
   (let ((trimmed (string-right-trim '(#\Newline #\Return) text)))
     (when (plusp (length trimmed))
@@ -23,19 +23,19 @@
 
 ;;; Source previews
 
-(-> application--source-preview-rows
+(-> application/source-preview-rows
     (string &key (:path (option string)) (:language (option language))
                  (:prompt (option string)) (:limit (integer 1))
                  (:rainbow-parentheses-p boolean))
     list)
-(defun application--source-preview-rows
+(defun application/source-preview-rows
     (text &key path language prompt (limit *application-tool-call-lines*)
                rainbow-parentheses-p)
   "Return bounded syntax-highlighted source TEXT under one rail.
 
 PROMPT, when supplied, leads the first line and indents the following ones.
 RAINBOW-PARENTHESES-P enables nesting colors for dedicated Lisp displays."
-  (application--transcript-source-value
+  (application/transcript-source-value
    (list ':preview text path language prompt limit rainbow-parentheses-p)
    (lambda ()
      (render-source text
@@ -44,15 +44,15 @@ RAINBOW-PARENTHESES-P enables nesting colors for dedicated Lisp displays."
                     :prompt                 prompt
                     :line-limit             limit
                     :role-overlay-function  (when rainbow-parentheses-p
-                                              #'syntax--parenthesis-roles)
-                    :sanitize-line-function #'application--sanitize-change-line
-                    :span-function          #'syntax--terminal-span))))
+                                              #'syntax/parenthesis-roles)
+                    :sanitize-line-function #'application/sanitize-change-line
+                    :span-function          #'syntax/terminal-span))))
 
 
 ;;; Before-and-after viewer
 
-(-> application--sanitize-change-line (string) string)
-(defun application--sanitize-change-line (line)
+(-> application/sanitize-change-line (string) string)
+(defun application/sanitize-change-line (line)
   "Return one terminal-safe display line for the shared change viewer."
   (sanitize-text line :single-line-p t))
 
@@ -90,5 +90,5 @@ remain optional rather than being fabricated."
    :syntax-language        syntax-language
    :syntax-highlight-p     syntax-highlight-p
    :line-limit             line-limit
-   :sanitize-line-function #'application--sanitize-change-line
-   :span-function          #'syntax--terminal-span))
+   :sanitize-line-function #'application/sanitize-change-line
+   :span-function          #'syntax/terminal-span))

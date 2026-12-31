@@ -16,14 +16,14 @@
 The document contains the parameters and the documentation of the procedures."
   (let* ((configuration (application-configuration application))
          (entries       (knowledge-base-procedures (knowledge-base-read configuration)
-                                                   (knowledge--workspace configuration))))
+                                                   (knowledge/workspace configuration))))
     (if (null entries)
         (document-line (document-span ':hint "no procedures are defined yet"))
         (document (list (document-heading "procedures")
-                        (document-list (mapcar #'application-procedures--item entries)))))))
+                        (document-list (mapcar #'application-procedures/item entries)))))))
 
-(-> application-procedures--item (list) list)
-(defun application-procedures--item (entry)
+(-> application-procedures/item (list) list)
+(defun application-procedures/item (entry)
   "Return the list item of the procedure ENTRY."
   (handler-case
       (document-item (document-span ':title (procedure-signature entry))
@@ -64,7 +64,7 @@ The document contains the parameters and the documentation of the procedures."
 
 ;;;; -- Command Definitions --
 
-(define-application-command application--builtin-procedures-command
+(define-application-command application/builtin-procedures-command
     (:name              "procedures"
      :argument          nil
      :description       "list the procedures of this workspace."
@@ -75,7 +75,7 @@ The document contains the parameters and the documentation of the procedures."
   (application-present-document application (application-procedures-document application))
   ':continue)
 
-(define-application-command application--builtin-run-procedure-command
+(define-application-command application/builtin-run-procedure-command
     (:name              "run-procedure"
      :argument          "[ID] [NAME VALUE ...]"
      :description       "run a procedure without the model."
@@ -91,7 +91,7 @@ The document contains the parameters and the documentation of the procedures."
                       :level ':error)))
   ':continue)
 
-(define-application-command application--builtin-retire-procedure-command
+(define-application-command application/builtin-retire-procedure-command
     (:name              "retire-procedure"
      :argument          "[ID]"
      :description       "retire a procedure until it is defined again."
@@ -106,7 +106,7 @@ The document contains the parameters and the documentation of the procedures."
        (document-line "usage: (retire-procedure \"ID\"). Run (procedures) to list them." :level ':error)))
   ':continue)
 
-(define-application-command application--builtin-anneal-command
+(define-application-command application/builtin-anneal-command
     (:name              "anneal"
      :argument          nil
      :description       "review workspace experience and procedures in the background."

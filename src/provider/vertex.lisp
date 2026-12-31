@@ -16,9 +16,9 @@
   (declare (ignore manager))
   nil)
 
-(-> vertex--token-request (string &key (:headers list) (:content list))
+(-> vertex/token-request (string &key (:headers list) (:content list))
     (values string integer &optional))
-(defun vertex--token-request (url &key headers content)
+(defun vertex/token-request (url &key headers content)
   "Exchange a Google refresh grant under the provider response deadline."
   (provider-call-with-response-deadline
    60
@@ -39,7 +39,7 @@
   (handler-case
       (cl-llm-provider-api:google-cloud-user-credentials
        (cl-llm-provider-api:google-cloud-default-credentials-path)
-       #'vertex--token-request)
+       #'vertex/token-request)
     (cl-llm-provider-api:google-cloud-authentication-error (condition)
       (error 'authentication-error :message (princ-to-string condition)))))
 
@@ -97,8 +97,8 @@
   (declare (ignore provider))
   ':anthropic)
 
-(-> vertex--routing-initargs (configuration) list)
-(defun vertex--routing-initargs (configuration)
+(-> vertex/routing-initargs (configuration) list)
+(defun vertex/routing-initargs (configuration)
   "Read Vertex routing options without loading credentials."
   (let ((project (config :vertex-project configuration))
         (quota   (config :vertex-quota-project configuration)))
@@ -108,35 +108,35 @@
     (list :project project :location (config :vertex-location configuration)
           :quota-project (and (non-empty-string-p quota) quota))))
 
-(-> vertex--provider-create (configuration symbol) vertex-product-provider)
-(defun vertex--provider-create (configuration class)
+(-> vertex/provider-create (configuration symbol) vertex-product-provider)
+(defun vertex/provider-create (configuration class)
   "Create a Vertex provider without retaining credentials."
   (apply #'make-instance class
          :configuration      configuration
          :credential-manager (make-instance 'vertex-credential-manager)
          :session-id         (make-identifier)
-         (vertex--routing-initargs configuration)))
+         (vertex/routing-initargs configuration)))
 
 (-> vertex-gemini-provider-create
     (configuration &key (:reasoning-summaries-p boolean)) vertex-gemini-provider)
 (defun vertex-gemini-provider-create (configuration &key reasoning-summaries-p)
   "Create the registered Vertex Gemini transport."
   (declare (ignore reasoning-summaries-p))
-  (vertex--provider-create configuration 'vertex-gemini-provider))
+  (vertex/provider-create configuration 'vertex-gemini-provider))
 
 (-> vertex-anthropic-provider-create
     (configuration &key (:reasoning-summaries-p boolean)) vertex-anthropic-provider)
 (defun vertex-anthropic-provider-create (configuration &key reasoning-summaries-p)
   "Create the registered Vertex Claude transport."
   (declare (ignore reasoning-summaries-p))
-  (vertex--provider-create configuration 'vertex-anthropic-provider))
+  (vertex/provider-create configuration 'vertex-anthropic-provider))
 
 (defmethod provider-with-configuration
     ((provider vertex-product-provider) (configuration configuration))
   "Apply updated Vertex routing while preserving session identity."
   (apply #'make-instance (class-of provider)
          :configuration configuration
-         (append (vertex--routing-initargs configuration)
+         (append (vertex/routing-initargs configuration)
                  (provider-reconfiguration-initargs provider))))
 
 (defmethod provider-open-response-stream

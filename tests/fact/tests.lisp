@@ -2,10 +2,10 @@
 
 ;;;; -- Persistent Fact Tests --
 
-(-> fact-tests--configuration-in-workspace
+(-> fact-tests/configuration-in-workspace
     (configuration pathname)
     configuration)
-(defun fact-tests--configuration-in-workspace (configuration workspace)
+(defun fact-tests/configuration-in-workspace (configuration workspace)
   "Return CONFIGURATION's roots with WORKSPACE selected."
   (configuration-copy configuration :working-directory workspace))
 
@@ -15,7 +15,7 @@
   (let* ((configuration   (test-configuration))
          (root            (test-configuration-root configuration))
          (other-workspace (merge-pathnames "other-workspace/" root))
-         (other           (fact-tests--configuration-in-workspace
+         (other           (fact-tests/configuration-in-workspace
                            configuration
                            other-workspace)))
     (unwind-protect
@@ -197,7 +197,7 @@
                                                          :conversation  conversation
                                                          :world-server  (test-world-server configuration)))
            (observer                      (application-agent-observer application))
-           (callback                      (agent--provider-event-callback observer))
+           (callback                      (agent/provider-event-callback observer))
            (present                       (symbol-function 'application-present-document))
            (notices                       nil)
            (counts                        nil))

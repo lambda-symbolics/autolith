@@ -7,7 +7,7 @@
   "Return a notice document with the saved diagnoses and recent diagnosis cases of the workspace of APPLICATION."
   (let* ((configuration (application-configuration application))
          (base          (knowledge-base-read configuration))
-         (workspace     (knowledge--workspace configuration))
+         (workspace     (knowledge/workspace configuration))
          (saved         (knowledge-base-diagnoses base :workspace workspace))
          (cases         (knowledge-base-diagnosis-cases base workspace)))
     (if (and (null saved) (null cases))
@@ -35,10 +35,10 @@
                                                       (getf properties :probes)))))))
                (when cases
                  (document-list (loop for case in cases
-                                      append (application-diagnoses--case-items case)))))))))
+                                      append (application-diagnoses/case-items case)))))))))
 
-(-> application-diagnoses--case-items (list) list)
-(defun application-diagnoses--case-items (case)
+(-> application-diagnoses/case-items (list) list)
+(defun application-diagnoses/case-items (case)
   "Return the list items of one recorded diagnosis CASE and of the hypotheses that were ruled out in it."
   (let* ((remaining (getf case :remaining))
          (label     (format nil "~A~{ ~A=~A~}" (getf case :diagnosis)
@@ -69,7 +69,7 @@
 
 ;;;; -- Command Definitions --
 
-(define-application-command application--builtin-diagnoses-command
+(define-application-command application/builtin-diagnoses-command
     (:name              "diagnoses"
      :argument          nil
      :description       "list diagnoses and what decided their cases"

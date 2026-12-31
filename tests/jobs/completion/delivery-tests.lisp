@@ -2,8 +2,8 @@
 
 ;;;; -- Durable Completion Acceptance --
 
-(-> job-completion-tests--fixture (function) null)
-(defun job-completion-tests--fixture (function)
+(-> job-completion-tests/fixture (function) null)
+(defun job-completion-tests/fixture (function)
   "Run FUNCTION with an actual asynchronous runtime and isolated durable storage."
   (with-test-configuration (configuration root)
     (setf configuration (configuration-copy configuration :working-directory root))
@@ -12,15 +12,15 @@
            (parent   (agent-create :configuration configuration
                                    :provider      (make-instance 'task-test-provider)
                                    :tool-registry registry :worker nil))
-           (runtime  (task-completion--runtime parent)))
+           (runtime  (task-completion/runtime parent)))
       (conversation-append-user-message (agent-conversation parent) "Start asynchronous work.")
       (unwind-protect (funcall function parent runtime configuration)
         (task-orchestrator-close runtime))))
   nil)
 
-(-> job-completion-tests--start
+(-> job-completion-tests/start
     (agent task-orchestrator &key (:operation function)) tool-execution-job)
-(defun job-completion-tests--start
+(defun job-completion-tests/start
     (parent runtime &key (operation (lambda () (tool-success "completed"))))
   "Submit and watch a real tool job, with an optional deterministic outcome."
   (let ((job (task-orchestrator-start-execution-job
@@ -30,11 +30,11 @@
     (session-job-await job 5)
     ;; Await publication's notification callback, not merely its terminal state.
     (cl-jobpond:completion-subscription-refresh
-     (task-completion-service-subscription (task-completion--service parent)))
+     (task-completion-service-subscription (task-completion/service parent)))
     job))
 
-(-> job-completion-tests--fresh-agent (agent configuration) agent)
-(defun job-completion-tests--fresh-agent (parent configuration)
+(-> job-completion-tests/fresh-agent (agent configuration) agent)
+(defun job-completion-tests/fresh-agent (parent configuration)
   "Reconstruct the owning conversation with a fresh job runtime."
   (agent-create
    :configuration configuration
@@ -47,10 +47,10 @@
 (-> test-job-completion-checkpoint-resume () null)
 (defun test-job-completion-checkpoint-resume ()
   "Restore durable delivery and admit new work after checkpoint quiescence."
-  (job-completion-tests--fixture
+  (job-completion-tests/fixture
    (lambda (parent runtime configuration)
      (declare (ignore configuration))
-     (let* ((first-job (job-completion-tests--start parent runtime))
+     (let* ((first-job (job-completion-tests/start parent runtime))
             (first-id  (session-job-execution-identifier first-job)))
        (test-assert (task-orchestrator-close runtime)
                     "checkpoint quiescence closes the runtime")
@@ -58,13 +58,13 @@
        (task-completion-restore parent)
        (test-assert (= 1 (length (task-completion-deliver parent)))
                     "resumption restores the undelivered durable outcome")
-       (test-assert (task-completion--delivered-p (agent-conversation parent) first-id)
+       (test-assert (task-completion/delivered-p (agent-conversation parent) first-id)
                     "the restored outcome has a durable delivery receipt")
-       (let* ((second-job (job-completion-tests--start parent runtime))
+       (let* ((second-job (job-completion-tests/start parent runtime))
               (second-id  (session-job-execution-identifier second-job)))
          (test-assert (= 1 (length (task-completion-deliver parent)))
                       "new work can register and deliver its completion after resumption")
-         (test-assert (task-completion--delivered-p (agent-conversation parent) second-id)
+         (test-assert (task-completion/delivered-p (agent-conversation parent) second-id)
                       "the new outcome has its own durable receipt")
          (test-assert (null (task-completion-deliver parent))
                       "resuming the runtime does not duplicate delivered outcomes"))))))
@@ -72,14 +72,14 @@
 (-> test-job-completion-durable-delivery () null)
 (defun test-job-completion-durable-delivery ()
   "Persist outcomes before delivery and retain exactly-once receipts through compaction."
-  (job-completion-tests--fixture
+  (job-completion-tests/fixture
    (lambda (parent runtime configuration)
-     (let* ((job        (job-completion-tests--start
+     (let* ((job        (job-completion-tests/start
                          parent runtime
                          :operation (lambda ()
                                       (tool-success (make-string 1200 :initial-element #\x)))))
             (identifier (session-job-execution-identifier job))
-            (fresh      (job-completion-tests--fresh-agent parent configuration)))
+            (fresh      (job-completion-tests/fresh-agent parent configuration)))
        (unwind-protect
             (progn
               (task-completion-restore fresh)
@@ -87,13 +87,13 @@
                            "restart before delivery retains a completed outcome")
               (test-assert (= 1 (length (task-completion-deliver fresh)))
                            "restored outcome reaches durable conversation history")
-              (test-assert (task-completion--delivered-p (agent-conversation fresh) identifier)
+              (test-assert (task-completion/delivered-p (agent-conversation fresh) identifier)
                            "delivery stores a stable execution receipt")
               (let* ((conversation (agent-conversation fresh))
                      (record       (first (conversation-records-newest conversation 1)))
                      (properties   (rest record))
-                     (application  (application-tests--presenter :columns 100))
-                     (entry        (application-tests--client-entry application record))
+                     (application  (application-tests/presenter :columns 100))
+                     (entry        (application-tests/client-entry application record))
                      (text         (test-terminal-row-text entry)))
                 (test-assert
                  (and (getf properties :automatic-p)
@@ -112,55 +112,55 @@
               (test-assert (null (task-completion-deliver fresh))
                            "repeated wakeups do not append duplicate messages")
               (conversation-append-summary (agent-conversation fresh) (make-continuation :intent "Completed the asynchronous work."))
-              (let ((again (job-completion-tests--fresh-agent fresh configuration)))
+              (let ((again (job-completion-tests/fresh-agent fresh configuration)))
                 (unwind-protect
                      (progn
                        (task-completion-restore again)
-                       (test-assert (task-completion--delivered-p (agent-conversation again) identifier)
+                       (test-assert (task-completion/delivered-p (agent-conversation again) identifier)
                                     "compaction retains completion receipt history")
                        (test-assert (null (task-completion-pending again))
                                     "restart after compaction does not redeliver acknowledged work"))
-                  (task-orchestrator-close (task-completion--runtime again)))))
-         (task-orchestrator-close (task-completion--runtime fresh))))))
+                  (task-orchestrator-close (task-completion/runtime again)))))
+         (task-orchestrator-close (task-completion/runtime fresh))))))
   nil)
 
 (-> test-job-completion-delivery-crash-points () null)
 (defun test-job-completion-delivery-crash-points ()
   "Recover both sides of an uncertain delivery claim using durable append receipts."
   (dolist (append-first-p '(nil t))
-    (job-completion-tests--fixture
+    (job-completion-tests/fixture
      (lambda (parent runtime configuration)
-       (let* ((job          (job-completion-tests--start parent runtime))
-              (subscription (task-completion-service-subscription (task-completion--service parent)))
+       (let* ((job          (job-completion-tests/start parent runtime))
+              (subscription (task-completion-service-subscription (task-completion/service parent)))
               (message      (first (cl-jobpond:completion-subscription-collect subscription :limit 1)))
               (identifier   (session-job-execution-identifier job)))
          (when append-first-p
            (conversation-append-user-message
             (agent-conversation parent) "Completed before the crash."
-            :automatic-p t :pending-input-identifier (task-completion--receipt identifier)))
+            :automatic-p t :pending-input-identifier (task-completion/receipt identifier)))
          (test-assert (eq ':delivered (getf message :state)) "fixture has a durable unacknowledged claim")
-         (let ((fresh (job-completion-tests--fresh-agent parent configuration)))
+         (let ((fresh (job-completion-tests/fresh-agent parent configuration)))
            (unwind-protect
                 (progn
                   (task-completion-restore fresh)
                   (test-assert (= (if append-first-p 0 1) (length (task-completion-deliver fresh)))
                                "receipt distinguishes delivered from undelivered after restart")
-                  (test-assert (= 1 (count (task-completion--receipt identifier)
+                  (test-assert (= 1 (count (task-completion/receipt identifier)
                                           (conversation-pending-input-identifiers (agent-conversation fresh))
                                           :test #'equal))
                                "exactly one durable receipt exists after reconciliation")
                   (test-assert (null (task-completion-pending fresh)) "claim reconciliation finishes delivery"))
-             (task-orchestrator-close (task-completion--runtime fresh))))))))
+             (task-orchestrator-close (task-completion/runtime fresh))))))))
   nil)
 
 (-> test-job-completion-terminal-truth-and-reconstruction () null)
 (defun test-job-completion-terminal-truth-and-reconstruction ()
   "Report failure, cancellation and interrupted execution truthfully without retrying work."
-  (job-completion-tests--fixture
+  (job-completion-tests/fixture
    (lambda (parent runtime configuration)
-     (let* ((failed     (job-completion-tests--start
+     (let* ((failed     (job-completion-tests/start
                          parent runtime :operation (lambda () (tool-failure "expected failure"))))
-            (cancelled  (job-completion-tests--start
+            (cancelled  (job-completion-tests/start
                          parent runtime
                          :operation (lambda ()
                                       (error 'job-aborted :identifier "fixture"
@@ -169,16 +169,16 @@
             (identifier (make-identifier))
             (directory  (merge-pathnames
                          (format nil "~A/" identifier)
-                         (task--artifact-group-root configuration owner))))
+                         (task/artifact-group-root configuration owner))))
        (declare (ignore failed cancelled))
        (ensure-directories-exist (merge-pathnames "continuity.sexp" directory))
-       (task-continuity--write
+       (task-continuity/write
         (merge-pathnames "continuity.sexp" directory)
         (list :version 1 :job-id "interrupted" :execution-id identifier
               :root-conversation owner :owners nil :kind ':tool
               :created-at (get-universal-time) :detached-p t
               :completion-owner-conversation owner))
-       (let ((fresh (job-completion-tests--fresh-agent parent configuration)))
+       (let ((fresh (job-completion-tests/fresh-agent parent configuration)))
          (unwind-protect
               (progn
                 (task-completion-restore fresh)
@@ -188,48 +188,48 @@
                              "terminal outcomes preserve failure, cancellation and execution uncertainty")
                 (test-assert (= 3 (length (task-completion-deliver fresh)))
                              "all terminal outcome classes reach the owner")
-                (test-assert (null (task-orchestrator-list-jobs (task-completion--runtime fresh)))
+                (test-assert (null (task-orchestrator-list-jobs (task-completion/runtime fresh)))
                              "notification reconstruction never replays job side effects"))
-           (task-orchestrator-close (task-completion--runtime fresh)))))))
+           (task-orchestrator-close (task-completion/runtime fresh)))))))
   nil)
 
 (-> test-job-completion-outstanding-index () null)
 (defun test-job-completion-outstanding-index ()
   "Restore only indexed undelivered jobs, rebuilding a missing index from job history."
-  (job-completion-tests--fixture
+  (job-completion-tests/fixture
    (lambda (parent runtime configuration)
      (let* ((delivered (session-job-execution-identifier
-                        (job-completion-tests--start parent runtime)))
+                        (job-completion-tests/start parent runtime)))
             (owner     (conversation-identifier (agent-conversation parent)))
-            (root      (task--artifact-group-root configuration owner))
-            (index     (task-completion--index-path root owner))
+            (root      (task/artifact-group-root configuration owner))
+            (index     (task-completion/index-path root owner))
             (unindexed (make-identifier)))
        (task-completion-deliver parent)
        (flet ((restored-executions (agent)
                 (task-completion-restore agent)
                 (mapcar (lambda (notice) (getf notice :execution-id))
                         (task-completion-pending agent))))
-         (let* ((fresh   (job-completion-tests--fresh-agent parent configuration))
+         (let* ((fresh   (job-completion-tests/fresh-agent parent configuration))
                 (pending (session-job-execution-identifier
-                          (job-completion-tests--start fresh (task-completion--runtime fresh)))))
-           (task-continuity--write
+                          (job-completion-tests/start fresh (task-completion/runtime fresh)))))
+           (task-continuity/write
             (merge-pathnames (format nil "~A/continuity.sexp" unindexed) root)
             (list :version 1 :job-id "unindexed" :execution-id unindexed
                   :root-conversation owner :owners nil :kind ':tool
                   :created-at (get-universal-time) :detached-p t
                   :completion-owner-conversation owner))
-           (task-orchestrator-close (task-completion--runtime fresh))
-           (let ((again (job-completion-tests--fresh-agent fresh configuration)))
+           (task-orchestrator-close (task-completion/runtime fresh))
+           (let ((again (job-completion-tests/fresh-agent fresh configuration)))
              (unwind-protect
                   (progn
                     (test-assert (equal (list pending) (restored-executions again))
                                  "a complete index restores its jobs without reading other history")
                     (test-assert (equal (list pending)
-                                        (getf (task-completion--index-read index) :execution-ids))
+                                        (getf (task-completion/index-read index) :execution-ids))
                                  "restore drops delivered jobs from the index"))
-               (task-orchestrator-close (task-completion--runtime again))))
+               (task-orchestrator-close (task-completion/runtime again))))
            (delete-file index)
-           (let ((rebuilt (job-completion-tests--fresh-agent fresh configuration)))
+           (let ((rebuilt (job-completion-tests/fresh-agent fresh configuration)))
              (unwind-protect
                   (progn
                     (test-assert (null (set-exclusive-or (list pending unindexed)
@@ -237,16 +237,16 @@
                                                          :test #'equal))
                                  "a missing index is rebuilt from every job's continuity")
                     (test-assert (not (member delivered
-                                              (getf (task-completion--index-read index) :execution-ids)
+                                              (getf (task-completion/index-read index) :execution-ids)
                                               :test #'equal))
                                  "the rebuilt index omits delivered jobs"))
-               (task-orchestrator-close (task-completion--runtime rebuilt)))))))))
+               (task-orchestrator-close (task-completion/runtime rebuilt)))))))))
   nil)
 
 (-> test-job-completion-event-wakeup () null)
 (defun test-job-completion-event-wakeup ()
   "Receive a publication wakeup without invoking job polling or a model callback."
-  (job-completion-tests--fixture
+  (job-completion-tests/fixture
    (lambda (parent runtime configuration)
      (declare (ignore configuration))
      (let ((lock      (make-lock "Completion wakeup test"))
@@ -282,14 +282,14 @@
   "Deliver more than the mailbox history bound while preserving durable deduplication."
   (let ((*task-completion-capacity*      2)
         (*task-completion-history-limit* 4))
-    (job-completion-tests--fixture
+    (job-completion-tests/fixture
      (lambda (parent runtime configuration)
        (let ((jobs nil))
          (loop repeat 40
-               do (push (job-completion-tests--start parent runtime) jobs)
+               do (push (job-completion-tests/start parent runtime) jobs)
                   (task-completion-deliver parent))
-         (let ((service (task-completion--service parent)))
-           (test-assert (null (task-completion--messages service))
+         (let ((service (task-completion/service parent)))
+           (test-assert (null (task-completion/messages service))
                         "receipt-backed pruning frees the bounded mailbox history"))
          (dolist (job jobs) (task-completion-watch job parent))
          (test-assert (null (task-completion-pending parent))
@@ -297,19 +297,19 @@
          (test-assert (= 40 (length (conversation-pending-input-identifiers (agent-conversation parent))))
                       "every execution retains its durable deduplication proof")
          (conversation-append-summary (agent-conversation parent) (make-continuation :intent "Forty jobs completed."))
-         (let ((fresh (job-completion-tests--fresh-agent parent configuration)))
+         (let ((fresh (job-completion-tests/fresh-agent parent configuration)))
            (unwind-protect
                 (progn
                   (task-completion-restore fresh)
                   (test-assert (null (task-completion-pending fresh))
                                "pruned notification history reconstructs without redelivery"))
-             (task-orchestrator-close (task-completion--runtime fresh))))))))
+             (task-orchestrator-close (task-completion/runtime fresh))))))))
   nil)
 
-(-> job-completion-tests--held-cancellation (function) null)
-(defun job-completion-tests--held-cancellation (function)
+(-> job-completion-tests/held-cancellation (function) null)
+(defun job-completion-tests/held-cancellation (function)
   "Share real held jobs, controller, bounded entry and separate cleanup across cancellation tests."
-  (job-completion-tests--fixture
+  (job-completion-tests/fixture
    (lambda (parent runtime configuration)
      (let* ((*job-cancellation-warning-delay-seconds* 1)
             (application
@@ -364,7 +364,7 @@
 (-> test-job-cancellation-warning-once () null)
 (defun test-job-cancellation-warning-once ()
   "Own threshold, identity and once-only publication, including quick and native cancellation."
-  (job-completion-tests--held-cancellation
+  (job-completion-tests/held-cancellation
    (lambda (parent controller start)
      (declare (ignore controller))
      (dolist (mode '(:quick :accepted :native))
@@ -392,7 +392,7 @@
                  (test-assert (null (task-completion-deliver parent)) "model delivery receipted once"))))
          (funcall release)
          (test-assert (= 1 (length (task-completion-deliver parent))) "real terminal outcome is separate from warning")))
-     (let ((job (job-completion-tests--start parent (task-completion--runtime parent))))
+     (let ((job (job-completion-tests/start parent (task-completion/runtime parent))))
        (test-assert (and (not (session-job-cancel job ':late))
                          (null (session-job-cancellation-observation job))) "terminal rejection creates no acceptance record"))))
   nil)
@@ -400,7 +400,7 @@
 (-> test-job-cancellation-warning-controller () null)
 (defun test-job-cancellation-warning-controller ()
   "Test that disabled inference permits terminal maintenance without an automatic turn."
-  (job-completion-tests--held-cancellation
+  (job-completion-tests/held-cancellation
    (lambda (parent controller start)
      (declare (ignore parent))
      (let ((job (funcall start)) (presented nil))
@@ -414,18 +414,18 @@
                       (declare (ignore owner kind))
                       (push data presented))))
         (lambda ()
-          (let ((ticket (second (application-job-completions--take-maintenance controller))))
+          (let ((ticket (second (application-job-completions/take-maintenance controller))))
             (test-assert (getf ticket :cancellation-scan-p) "inference guard permits terminal ticket")
             (application-job-completions-maintain controller ticket)
             (test-assert (= 1 (length presented)) "inference guard permits presentation")
-            (test-assert (null (application-job-completions--take-work controller)) "inference guard denies turn")))))))
+            (test-assert (null (application-job-completions/take-work controller)) "inference guard denies turn")))))))
   nil)
 
 (-> test-job-cancellation-presentation-boundaries () null)
 (defun test-job-cancellation-presentation-boundaries ()
   "Own ticket and actual-output guards, with synchronized closure after handler admission."
   (dolist (boundary '(stopping-p failure queued-work-paused-p session-pause))
-    (job-completion-tests--held-cancellation
+    (job-completion-tests/held-cancellation
      (lambda (parent controller start)
        (let* ((job (funcall start)) (application (application-input-controller-application controller))
               (admitted (sb-thread:make-semaphore :count 0)) (proceed (sb-thread:make-semaphore :count 0))
@@ -439,7 +439,7 @@
                                 (when closed-p (if (eq boundary 'failure) (make-condition 'simple-error) t)))))))
            (session-job-cancel job ':boundary)
            (setf (getf (session-job-cancellation-observation job) :at) (- (get-internal-real-time) internal-time-units-per-second))
-           (let ((ticket (second (application-job-completions--take-maintenance controller))))
+           (let ((ticket (second (application-job-completions/take-maintenance controller))))
              (test-call-with-function-replacements
               (list (list 'task-cancellation-maintain
                           (lambda (owner &key (now (get-internal-real-time)))
@@ -449,7 +449,7 @@
                     (list 'application-transcript-local (lambda (owner &key kind data) (declare (ignore owner kind)) (push data presented))))
               (lambda ()
                 (close-boundary t)
-                (test-assert (null (application-job-completions--take-maintenance controller)) "closed guard issues no ticket")
+                (test-assert (null (application-job-completions/take-maintenance controller)) "closed guard issues no ticket")
                 (application-job-completions-maintain controller ticket)
                 (test-assert (null (task-completion-pending parent)) "stale ticket cannot claim warning")
                 (close-boundary nil)
@@ -477,9 +477,9 @@
 (-> test-job-cancellation-selected-delivery-presentation () null)
 (defun test-job-cancellation-selected-delivery-presentation ()
   "Own selected-delivery publication, interrupted output and independent retained model receipt."
-  (job-completion-tests--held-cancellation
+  (job-completion-tests/held-cancellation
    (lambda (parent controller start)
-     (let* ((job (funcall start)) (other (job-completion-tests--start parent (session-job-orchestrator job)))
+     (let* ((job (funcall start)) (other (job-completion-tests/start parent (session-job-orchestrator job)))
             (presented nil) (ticket (list :conversation (conversation-identifier (agent-conversation parent)) :cancellation-scan-p t)))
        (session-job-cancel job ':selected)
        (setf (getf (session-job-cancellation-observation job) :at) (- (get-internal-real-time) internal-time-units-per-second))
@@ -494,7 +494,7 @@
        (test-call-with-function-replacements
          (list (list 'application-transcript-local (lambda (owner &key kind data) (declare (ignore owner kind)) (push data presented))))
         (lambda ()
-          (application-job-completions-maintain controller (second (application-job-completions--take-maintenance controller)))
+          (application-job-completions-maintain controller (second (application-job-completions/take-maintenance controller)))
           (test-assert (= 1 (length presented)) "maintenance presents other-caller publication")
           (test-assert (= 1 (length (task-completion-deliver parent))) "presentation retained separate model receipt")
           (application-job-completions-maintain controller ticket)
@@ -504,7 +504,7 @@
 (-> test-job-completion-continuation-selection () null)
 (defun test-job-completion-continuation-selection ()
   "Select the warning prompt only when this turn actually delivers a warning."
-  (job-completion-tests--held-cancellation
+  (job-completion-tests/held-cancellation
    (lambda (parent controller start)
      (declare (ignore start))
      (let* ((*application-job-completion-continuation-prompt*   "completion branch")
@@ -513,7 +513,7 @@
             (raced-warning                                      nil)
             (inputs                                             nil))
        (test-call-with-function-replacements
-        (list (list 'application--run-turn
+        (list (list 'application/run-turn
                     (lambda (owner input &rest options)
                       (declare (ignore owner options)) (push input inputs)))
               (list 'task-completion-deliver
@@ -525,9 +525,9 @@
                       (apply deliver owner options))))
         (lambda ()
           (dolist (mode '(:completion :warning :raced-warning))
-            (job-completion-tests--start parent (task-completion--runtime parent))
+            (job-completion-tests/start parent (task-completion/runtime parent))
             (unless (eq mode ':completion)
-              (let ((service    (task-completion--service parent))
+              (let ((service    (task-completion/service parent))
                     (identifier (format nil "cancellation/prompt-selection/~A" mode)))
                 (with-lock-held ((task-completion-service-delivery-lock service))
                   (push (list :id identifier :kind ':cancellation-warning

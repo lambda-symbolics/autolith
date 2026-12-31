@@ -100,21 +100,21 @@
           (test-mcp-transport-notifications transport) nil))
   nil)
 
-(-> test-mcp--rpc-result (hash-table t) hash-table)
-(defun test-mcp--rpc-result (request result)
+(-> test-mcp/rpc-result (hash-table t) hash-table)
+(defun test-mcp/rpc-result (request result)
   "Return one successful JSON-RPC response to REQUEST carrying RESULT."
   (json-object
    "jsonrpc" "2.0"
    "id" (json-get request "id")
    "result" result))
 
-(-> test-mcp--tool-definition
+(-> test-mcp/tool-definition
     (string &key (:description string)
                  (:read-only-p boolean)
                  (:destructive-p boolean)
                  (:task-required-p boolean))
     hash-table)
-(defun test-mcp--tool-definition
+(defun test-mcp/tool-definition
     (name &key
           (description "")
           read-only-p
@@ -142,14 +142,14 @@
        (json-object "taskSupport" "required")))
     definition))
 
-(-> test-mcp--handler (test-mcp-transport hash-table) hash-table)
-(defun test-mcp--handler (transport request)
+(-> test-mcp/handler (test-mcp-transport hash-table) hash-table)
+(defun test-mcp/handler (transport request)
   "Return deterministic initialization, tool, and resource responses."
   (declare (ignore transport))
   (let ((method (json-get request "method")))
     (cond
       ((string= method "initialize")
-       (test-mcp--rpc-result
+       (test-mcp/rpc-result
         request
         (json-object
          "protocolVersion" "2025-11-25"
@@ -162,31 +162,31 @@
          (json-object "name" "autolith-test" "version" "1")
          "instructions" "Use only the deterministic test fixture.")))
       ((string= method "tools/list")
-       (test-mcp--rpc-result
+       (test-mcp/rpc-result
         request
         (json-object
          "tools"
          (vector
-          (test-mcp--tool-definition
+          (test-mcp/tool-definition
            "read file"
            :description   "Read a deterministic value."
            :read-only-p   t
            :destructive-p nil)
-          (test-mcp--tool-definition
+          (test-mcp/tool-definition
            "read/file"
            :description   "Exercise a provider-name collision."
            :read-only-p   t
            :destructive-p nil)
-          (test-mcp--tool-definition
+          (test-mcp/tool-definition
            "mutate"
            :description "Exercise approval metadata.")
-          (test-mcp--tool-definition
+          (test-mcp/tool-definition
            "error"
            :description "Return one MCP isError result.")
-          (test-mcp--tool-definition
+          (test-mcp/tool-definition
            "image"
            :description "Return one MCP image result.")
-          (test-mcp--tool-definition
+          (test-mcp/tool-definition
            "background-only"
            :description     "Require unsupported MCP task execution."
            :task-required-p t)))))
@@ -194,7 +194,7 @@
        (let ((name (json-get (json-get request "params") "name")))
          (cond
            ((string= name "read file")
-            (test-mcp--rpc-result
+            (test-mcp/rpc-result
              request
              (json-object
               "content"
@@ -211,7 +211,7 @@
               (json-object "answer" 42)
               "isError" (json-false))))
            ((string= name "error")
-            (test-mcp--rpc-result
+            (test-mcp/rpc-result
              request
              (json-object
               "content"
@@ -221,7 +221,7 @@
                 "text" "server-declared failure"))
               "isError" t)))
            ((string= name "image")
-            (test-mcp--rpc-result
+            (test-mcp/rpc-result
              request
              (json-object
               "content"
@@ -243,7 +243,7 @@
                 "text" "after image"))
               "isError" (json-false))))
            (t
-            (test-mcp--rpc-result
+            (test-mcp/rpc-result
              request
              (json-object
               "content"
@@ -251,7 +251,7 @@
                (json-object "type" "text" "text" "mutated"))
               "isError" (json-false)))))))
       ((string= method "resources/list")
-       (test-mcp--rpc-result
+       (test-mcp/rpc-result
         request
         (json-object
          "resources"
@@ -261,7 +261,7 @@
            "name" "test resource"
            "mimeType" "text/plain")))))
       ((string= method "resources/templates/list")
-       (test-mcp--rpc-result
+       (test-mcp/rpc-result
         request
         (json-object
          "resourceTemplates"
@@ -270,7 +270,7 @@
            "uriTemplate" "test://item/{identifier}"
            "name" "test template")))))
       ((string= method "resources/read")
-       (test-mcp--rpc-result
+       (test-mcp/rpc-result
         request
         (json-object
          "contents"
@@ -280,7 +280,7 @@
            "mimeType" "text/plain"
            "text" "resource body")))))
       ((string= method "prompts/list")
-       (test-mcp--rpc-result
+       (test-mcp/rpc-result
         request
         (json-object
          "prompts"
@@ -289,7 +289,7 @@
            "name" "summarize"
            "description" "Summarize one input.")))))
       ((string= method "prompts/get")
-       (test-mcp--rpc-result
+       (test-mcp/rpc-result
         request
         (json-object
          "description" "Resolved deterministic prompt."
@@ -309,42 +309,42 @@
       (t
        (error "Unexpected scripted MCP method ~S." method)))))
 
-(-> test-mcp--create-manager (configuration &rest mcp-server-runtime) mcp-manager)
-(defun test-mcp--create-manager (configuration &rest runtimes)
+(-> test-mcp/create-manager (configuration &rest mcp-server-runtime) mcp-manager)
+(defun test-mcp/create-manager (configuration &rest runtimes)
   "Return a manager of RUNTIMES in a new connection pool."
-  (mcp-manager--create configuration (mcp-manager-pool-create) :runtimes runtimes))
+  (mcp-manager/create configuration (mcp-manager-pool-create) :runtimes runtimes))
 
-(-> test-mcp--publish (mcp-manager) null)
-(defun test-mcp--publish (manager)
+(-> test-mcp/publish (mcp-manager) null)
+(defun test-mcp/publish (manager)
   "Publish the current state of all servers of MANAGER."
   (let ((discovery (mcp-manager-discovery manager)))
     (dolist (entry (mcp-discovery-entries discovery))
-      (mcp-discovery--publish discovery entry)))
+      (mcp-discovery/publish discovery entry)))
   nil)
 
-(-> test-mcp--connect (mcp-manager) null)
-(defun test-mcp--connect (manager)
+(-> test-mcp/connect (mcp-manager) null)
+(defun test-mcp/connect (manager)
   "Connect all servers of MANAGER and publish the discovered tools."
   (mapc #'mcp-server-runtime-connect (mcp-manager-runtimes manager))
-  (test-mcp--publish manager))
+  (test-mcp/publish manager))
 
-(-> test-mcp--lease (tool-registry mcp-manager) tool-registry)
-(defun test-mcp--lease (registry manager)
+(-> test-mcp/lease (tool-registry mcp-manager) tool-registry)
+(defun test-mcp/lease (registry manager)
   "Register the tools of MANAGER in REGISTRY and return REGISTRY."
   (incf (mcp-discovery-leases (mcp-manager-discovery manager)))
-  (mcp-tool-registry--install-lease registry manager))
+  (mcp-tool-registry/install-lease registry manager))
 
-(-> test-mcp--tool-objects (mcp-manager mcp-registry-binding) list)
-(defun test-mcp--tool-objects (manager binding)
+(-> test-mcp/tool-objects (mcp-manager mcp-registry-binding) list)
+(defun test-mcp/tool-objects (manager binding)
   "Return new provider tools for the published tools of MANAGER."
-  (loop for (runtime snapshot nil client) in (mcp-manager--discovery-observations manager)
-        append (mcp-tools--project-runtime-tools runtime manager snapshot
+  (loop for (runtime snapshot nil client) in (mcp-manager/discovery-observations manager)
+        append (mcp-tools/project-runtime-tools runtime manager snapshot
                                                  :client client :binding binding)))
 
-(-> test-mcp--manager
+(-> test-mcp/manager
     (configuration &key (:approval keyword))
     (values mcp-manager test-mcp-transport))
-(defun test-mcp--manager (configuration &key (approval ':read-only))
+(defun test-mcp/manager (configuration &key (approval ':read-only))
   "Return a ready scripted MCP manager and its transport."
   (let* ((server-configuration
            (mcp-server-configuration-create
@@ -356,7 +356,7 @@
          (transport
            (make-instance
             'test-mcp-transport
-            :handler #'test-mcp--handler))
+            :handler #'test-mcp/handler))
          (client
            (make-mcp-client
             transport
@@ -370,28 +370,28 @@
             :provider-namespace  "mcp.Test Server"
             :client              client))
          (manager
-           (test-mcp--create-manager configuration runtime)))
-    (test-mcp--connect manager)
+           (test-mcp/create-manager configuration runtime)))
+    (test-mcp/connect manager)
     (values manager transport)))
 
-(-> test-mcp--tool-with-raw-name
+(-> test-mcp/tool-with-raw-name
     (tool-registry string)
     (option mcp-provider-tool))
-(defun test-mcp--tool-with-raw-name (registry raw-name)
+(defun test-mcp/tool-with-raw-name (registry raw-name)
   "Return REGISTRY's discovered MCP tool with exact RAW-NAME."
   (find raw-name (mcp-tool-registry-discovered-tools registry)
         :test #'string=
         :key  (lambda (tool) (mcp-tool-name (mcp-provider-tool-raw-tool tool)))))
 
-(-> test-mcp--first-provider-tool (tool-registry) (option mcp-provider-tool))
-(defun test-mcp--first-provider-tool (registry)
+(-> test-mcp/first-provider-tool (tool-registry) (option mcp-provider-tool))
+(defun test-mcp/first-provider-tool (registry)
   "Return REGISTRY's first discovered MCP provider tool."
   (first (mcp-tool-registry-discovered-tools registry)))
 
-(-> test-mcp--context
+(-> test-mcp/context
     (configuration conversation tool-registry)
     tool-context)
-(defun test-mcp--context (configuration conversation registry)
+(defun test-mcp/context (configuration conversation registry)
   "Return one MCP test tool context."
   (make-instance
    'tool-context
@@ -400,8 +400,8 @@
    :conversation  conversation
    :registry      registry))
 
-(-> test-mcp--generation-rediscovery () null)
-(defun test-mcp--generation-rediscovery ()
+(-> test-mcp/generation-rediscovery () null)
+(defun test-mcp/generation-rediscovery ()
   "Test stable rediscovery after a transparent MCP session replacement."
   (let* ((configuration       (test-configuration))
          (root                (test-configuration-root configuration))
@@ -422,7 +422,7 @@
                 (cond
                   ((string= method "initialize")
                    (incf session)
-                   (test-mcp--rpc-result
+                   (test-mcp/rpc-result
                     request
                     (json-object
                      "protocolVersion" "2025-11-25"
@@ -446,7 +446,7 @@
                           :message   "Expire the first scripted session."
                           :transport transport
                           :cause     nil))
-                       (test-mcp--rpc-result
+                       (test-mcp/rpc-result
                         request
                         (json-object "resources" (vector)))))
                   ((string= method "tools/list")
@@ -460,12 +460,12 @@
                           "Expire the first rediscovery session."
                           :transport transport
                           :cause     nil))
-                       (test-mcp--rpc-result
+                       (test-mcp/rpc-result
                         request
                         (json-object
                          "tools"
                          (vector
-                          (test-mcp--tool-definition
+                          (test-mcp/tool-definition
                            (if (= session 1)
                                "before-reconnect"
                                "after-reconnect")
@@ -485,19 +485,19 @@
             :provider-namespace  "mcp.generation-test"
             :client              client))
          (manager
-           (test-mcp--create-manager configuration runtime))
+           (test-mcp/create-manager configuration runtime))
          (first-registry      (make-instance 'tool-registry))
          (second-registry     (make-instance 'tool-registry)))
     (unwind-protect
          (progn
-           (test-mcp--connect manager)
-           (test-mcp--lease first-registry manager)
-           (test-mcp--lease second-registry manager)
+           (test-mcp/connect manager)
+           (test-mcp/lease first-registry manager)
+           (test-mcp/lease second-registry manager)
            (test-assert
             (and
-             (test-mcp--tool-with-raw-name
+             (test-mcp/tool-with-raw-name
               first-registry "before-reconnect")
-             (test-mcp--tool-with-raw-name
+             (test-mcp/tool-with-raw-name
               second-registry "before-reconnect"))
             "both registries begin with the first MCP session's tools")
            (mcp-client-list-resources client)
@@ -511,18 +511,18 @@
             (and
              tool-list-expired-p
              (null
-              (test-mcp--tool-with-raw-name
+              (test-mcp/tool-with-raw-name
                first-registry "before-reconnect"))
-             (test-mcp--tool-with-raw-name
+             (test-mcp/tool-with-raw-name
               first-registry "after-reconnect"))
             "generation mismatch restarts discovery and reconciles one registry")
            (mcp-tool-registry-refresh second-registry :only-dirty-p t)
            (test-assert
             (and
              (null
-              (test-mcp--tool-with-raw-name
+              (test-mcp/tool-with-raw-name
                second-registry "before-reconnect"))
-             (test-mcp--tool-with-raw-name
+             (test-mcp/tool-with-raw-name
               second-registry "after-reconnect"))
             "every registry reconciles the rediscovered runtime revision")
            (let ((contributions
@@ -543,14 +543,14 @@
        root :validate t :if-does-not-exist ':ignore)))
   nil)
 
-(-> test-mcp--empty-context (request-context) null)
-(defun test-mcp--empty-context (request)
+(-> test-mcp/empty-context (request-context) null)
+(defun test-mcp/empty-context (request)
   "Return no request-local context for reload transaction tests."
   (declare (ignore request))
   nil)
 
-(-> test-mcp--reload-command (symbol string) application-command)
-(defun test-mcp--reload-command (definition-name name)
+(-> test-mcp/reload-command (symbol string) application-command)
+(defun test-mcp/reload-command (definition-name name)
   "Return one inert application command for reload transaction tests."
   (application-command-create
    :definition-name   definition-name
@@ -576,33 +576,33 @@
          (root                           (test-configuration-root configuration))
          (mcp-pathname                   (configuration-mcp-path configuration))
          (init-pathname                  (configuration-user-init-path configuration))
-         (original-mcp-registrations     (mcp--registry-snapshot))
-         (original-context-registrations (context--registry-snapshot))
+         (original-mcp-registrations     (mcp/registry-snapshot))
+         (original-context-registrations (context/registry-snapshot))
          (original-command-registrations
-           (application-command--registry-snapshot)))
+           (application-command/registry-snapshot)))
     (unwind-protect
          (progn
            (configuration-ensure-directories configuration)
-           (mcp--registry-restore nil)
-           (context--registry-restore nil)
-           (application-command--registry-restore nil)
+           (mcp/registry-restore nil)
+           (context/registry-restore nil)
+           (application-command/registry-restore nil)
            (register-mcp-server
             '(:name "mcp-reload-old"
               :transport (:type :stdio :command "/bin/true"))
             :source ':user)
            (register-context-contributor
             "mcp-reload-old-context"
-            'test-mcp--empty-context
+            'test-mcp/empty-context
             :source ':user)
            (register-application-command
-            (test-mcp--reload-command
-             'test-mcp--reload-old-command
+            (test-mcp/reload-command
+             'test-mcp/reload-old-command
              "mcp-reload-old")
             :source ':user)
-           (let* ((mcp-registrations     (mcp--registry-snapshot))
-                  (context-registrations (context--registry-snapshot))
+           (let* ((mcp-registrations     (mcp/registry-snapshot))
+                  (context-registrations (context/registry-snapshot))
                   (command-registrations
-                    (application-command--registry-snapshot))
+                    (application-command/registry-snapshot))
                   (old-tool-registry     (make-instance 'tool-registry))
                   (application
                     (make-instance
@@ -635,10 +635,10 @@
                 "(progn
                    (register-context-contributor
                     \"mcp-reload-new-context\"
-                    'test-mcp--empty-context)
+                    'test-mcp/empty-context)
                    (register-application-command
-                    (test-mcp--reload-command
-                     'test-mcp--reload-new-command
+                    (test-mcp/reload-command
+                     'test-mcp/reload-new-command
                      \"mcp-reload-new\")))"
                 stream))
              (test-assert
@@ -654,14 +654,14 @@
                     "mcp-reload-required-missing"))))
               "a required MCP startup failure aborts the complete reload")
              (test-assert
-              (equal mcp-registrations (mcp--registry-snapshot))
+              (equal mcp-registrations (mcp/registry-snapshot))
               "failed MCP reload restores the exact MCP registration layers")
              (test-assert
-              (equal context-registrations (context--registry-snapshot))
+              (equal context-registrations (context/registry-snapshot))
               "failed MCP reload restores the exact context registration layers")
              (test-assert
               (equal command-registrations
-                     (application-command--registry-snapshot))
+                     (application-command/registry-snapshot))
               "failed MCP reload restores the exact command registration layers")
              (test-assert
               (and
@@ -696,9 +696,9 @@
              (test-assert
               (eq (application-tool-registry application) old-tool-registry)
               "failed MCP reload retains the live tool registry")))
-      (mcp--registry-restore original-mcp-registrations)
-      (context--registry-restore original-context-registrations)
-      (application-command--registry-restore original-command-registrations)
+      (mcp/registry-restore original-mcp-registrations)
+      (context/registry-restore original-context-registrations)
+      (application-command/registry-restore original-command-registrations)
       (platform-delete-directory-tree
        *platform*
        root :validate t :if-does-not-exist ':ignore)))
@@ -711,10 +711,10 @@
          (root                           (test-configuration-root configuration))
          (mcp-pathname                   (configuration-mcp-path configuration))
          (init-pathname                  (configuration-user-init-path configuration))
-         (original-mcp-registrations     (mcp--registry-snapshot))
-         (original-context-registrations (context--registry-snapshot))
+         (original-mcp-registrations     (mcp/registry-snapshot))
+         (original-context-registrations (context/registry-snapshot))
          (original-command-registrations
-           (application-command--registry-snapshot))
+           (application-command/registry-snapshot))
          (barrier-lock                   (make-lock "Autolith MCP reload isolation barrier"))
          (barrier                        (make-condition-variable))
          (reload-paused-p                nil)
@@ -762,20 +762,20 @@
       (unwind-protect
            (progn
              (configuration-ensure-directories configuration)
-             (mcp--registry-restore nil)
-             (context--registry-restore nil)
-             (application-command--registry-restore nil)
+             (mcp/registry-restore nil)
+             (context/registry-restore nil)
+             (application-command/registry-restore nil)
              (register-mcp-server
               '(:name "isolation-old"
                 :transport (:type :stdio :command "/bin/true"))
               :source ':user)
              (register-context-contributor
               "isolation-old-context"
-              'test-mcp--empty-context
+              'test-mcp/empty-context
               :source ':user)
              (register-application-command
-              (test-mcp--reload-command
-               'test-mcp--reload-isolation-old-command
+              (test-mcp/reload-command
+               'test-mcp/reload-isolation-old-command
                "mcp-isolation-old")
               :source ':user)
              (with-open-file (stream mcp-pathname
@@ -799,10 +799,10 @@
                 "(progn
                    (register-context-contributor
                     \"isolation-new-context\"
-                    'test-mcp--empty-context)
+                    'test-mcp/empty-context)
                    (register-application-command
-                    (test-mcp--reload-command
-                     'test-mcp--reload-isolation-new-command
+                    (test-mcp/reload-command
+                     'test-mcp/reload-isolation-new-command
                      \"mcp-isolation-new\")))"
                 stream))
              (let* ((old-tool-registry (make-instance 'tool-registry))
@@ -816,7 +816,7 @@
                (test-call-with-function-replacements
                 (list
                  (list
-                  'application--create-tool-registry
+                  'application/create-tool-registry
                   (lambda (new-configuration mcp-pool)
                     (declare (ignore new-configuration mcp-pool))
                     (with-lock-held (barrier-lock)
@@ -859,9 +859,9 @@
                            (let ((snapshot
                                    (with-extension-registry-transaction
                                      (list
-                                      (mcp--registry-snapshot)
-                                      (context--registry-snapshot)
-                                      (application-command--registry-snapshot)))))
+                                      (mcp/registry-snapshot)
+                                      (context/registry-snapshot)
+                                      (application-command/registry-snapshot)))))
                              (with-lock-held (barrier-lock)
                                (setf reader-result snapshot
                                      reader-finished-p t))))
@@ -877,11 +877,11 @@
                               :source ':runtime)
                              (register-context-contributor
                               "isolation-concurrent-context"
-                              'test-mcp--empty-context
+                              'test-mcp/empty-context
                               :source ':runtime)
                              (register-application-command
-                              (test-mcp--reload-command
-                               'test-mcp--reload-isolation-concurrent-command
+                              (test-mcp/reload-command
+                               'test-mcp/reload-isolation-concurrent-command
                                "mcp-isolation-concurrent")
                               :source ':runtime))
                            (with-lock-held (barrier-lock)
@@ -950,23 +950,23 @@
              (test-assert
               (and
                (member "isolation-concurrent"
-                       (mcp-names (mcp--registry-snapshot))
+                       (mcp-names (mcp/registry-snapshot))
                        :test #'string=)
                (member "isolation-concurrent-context"
-                       (context-identifiers (context--registry-snapshot))
+                       (context-identifiers (context/registry-snapshot))
                        :test #'string=)
                (member "mcp-isolation-concurrent"
                        (command-names
-                        (application-command--registry-snapshot))
+                        (application-command/registry-snapshot))
                        :test #'string=))
               "a complete caller transaction after failed reload is not erased"))
         (release-reload)
         (dolist (thread (list reload-thread reader-thread writer-thread))
           (when (and thread (thread-alive-p thread))
             (join-thread thread)))
-        (mcp--registry-restore original-mcp-registrations)
-        (context--registry-restore original-context-registrations)
-        (application-command--registry-restore
+        (mcp/registry-restore original-mcp-registrations)
+        (context/registry-restore original-context-registrations)
+        (application-command/registry-restore
          original-command-registrations)
         (platform-delete-directory-tree
          *platform*
@@ -999,10 +999,10 @@
   (funcall (test-registry-runtime-operation tool)
            (if already-quiesced-p ':retire-quiesced ':retire) tool))
 
-(-> test-mcp--register-runtime
+(-> test-mcp/register-runtime
     (tool-registry string function &key (:class symbol) (:identity t) (:priority integer)
      (:source registration-source-designator)) tool)
-(defun test-mcp--register-runtime
+(defun test-mcp/register-runtime
     (registry name operation &key (class 'test-registry-runtime-tool) (identity (list name))
                                   (priority 0) (source (current-registration-source)))
   "Register a named runtime with an optional shared identity and source."
@@ -1012,8 +1012,8 @@
                                                :operation operation :identity identity :priority priority)
                           :source source))
 
-(-> test-mcp--registry-retirement-race () null)
-(defun test-mcp--registry-retirement-race ()
+(-> test-mcp/registry-retirement-race () null)
+(defun test-mcp/registry-retirement-race ()
   "Test that final close claims or joins detached runtime work and shares its result."
   (dolist (running-p '(nil t))
     (let* ((registry (make-instance 'tool-registry))
@@ -1022,11 +1022,11 @@
            (joining  (sb-thread:make-semaphore))
            (release  (sb-thread:make-semaphore))
            (failure  (make-condition 'test-mcp-fatal-condition))
-           (claim    (symbol-function 'tool-registry--claim-retirement))
+           (claim    (symbol-function 'tool-registry/claim-retirement))
            (calls    0)
            (drainer  nil)
            (closer   nil))
-      (test-mcp--register-runtime
+      (test-mcp/register-runtime
        registry "detached"
        (lambda (operation tool)
          (declare (ignore operation tool))
@@ -1037,7 +1037,7 @@
            (sb-thread:wait-on-semaphore release :timeout 10))
          (error failure))
        :source source)
-      (let ((actions (tool-registry--detach-source source registry)))
+      (let ((actions (tool-registry/detach-source source registry)))
         (test-assert (null (tool-registry-find registry "test-runtime" "detached"))
                      "The source is unpublished before terminal cleanup runs.")
         (flet ((close-registry ()
@@ -1046,11 +1046,11 @@
           (if running-p
               (unwind-protect
                    (progn
-                     (setf drainer (sb-thread:make-thread (lambda () (tool-registry--clean actions))))
+                     (setf drainer (sb-thread:make-thread (lambda () (tool-registry/clean actions))))
                      (test-assert (sb-thread:wait-on-semaphore entered :timeout 10)
                                   "The detached runtime is blocked in its close operation.")
                      (test-call-with-function-replacements
-                      (list (list 'tool-registry--claim-retirement
+                      (list (list 'tool-registry/claim-retirement
                                   (lambda (target entry)
                                     (sb-thread:signal-semaphore joining)
                                     (funcall claim target entry))))
@@ -1070,13 +1070,13 @@
                     (sb-thread:join-thread thread :timeout 10 :default nil))))
               (progn
                 (test-assert (eq failure (close-registry)) "Final close claims a pending detached entry.")
-                (test-assert (equal (list failure) (tool-registry--clean actions))
+                (test-assert (equal (list failure) (tool-registry/clean actions))
                              "A delayed source drain receives the same result.")))))
       (test-assert (= calls 1) "The default close runs once per detached runtime.")))
   nil)
 
-(-> test-mcp--registry-cleanup-unwind () null)
-(defun test-mcp--registry-cleanup-unwind ()
+(-> test-mcp/registry-cleanup-unwind () null)
+(defun test-mcp/registry-cleanup-unwind ()
   "Test that terminal cleanup finishes after an action exits nonlocally."
   (dolist (stage '(:runtime :callback :ordinary))
     (let ((registry       (make-instance 'tool-registry))
@@ -1094,11 +1094,11 @@
                     (error first-failure))
                    ((and (eq stage ':runtime) (equal name "middle"))
                     (throw 'registry-cleanup escaped))))))
-        (test-mcp--register-runtime registry "first" #'retire :class 'test-registry-terminal-tool :priority 30)
-        (test-mcp--register-runtime registry "middle" #'retire :class 'test-registry-terminal-tool :priority 20)
-        (test-mcp--register-runtime registry "last" #'retire :class 'test-registry-terminal-tool :priority 10))
+        (test-mcp/register-runtime registry "first" #'retire :class 'test-registry-terminal-tool :priority 30)
+        (test-mcp/register-runtime registry "middle" #'retire :class 'test-registry-terminal-tool :priority 20)
+        (test-mcp/register-runtime registry "last" #'retire :class 'test-registry-terminal-tool :priority 10))
       (flet ((register-callback (callback)
-               (push (list nil callback) (tool-registry--initializer-cleanups registry))))
+               (push (list nil callback) (tool-registry/initializer-cleanups registry))))
         (register-callback (lambda () (push ':last-callback events)))
         (register-callback (lambda () (push ':failed-callback events) (error second-failure)))
         (register-callback
@@ -1109,9 +1109,9 @@
       (if (eq stage ':ordinary)
           (test-assert
            (equal (list first-failure second-failure)
-                  (tool-registry--clean
+                  (tool-registry/clean
                    (with-extension-registry-transaction
-                     (tool-registry--take-final-actions registry nil))))
+                     (tool-registry/take-final-actions registry nil))))
            "Cleanup returns the original conditions in action order.")
           (test-assert
            (eq escaped
@@ -1138,14 +1138,14 @@
                     (mcp-pathname               (configuration-mcp-path configuration))
                     (init-pathname
                       (configuration-user-init-path configuration))
-                    (original-mcp-registrations (mcp--registry-snapshot))
+                    (original-mcp-registrations (mcp/registry-snapshot))
                     (original-context-registrations
-                      (context--registry-snapshot))
+                      (context/registry-snapshot))
                     (original-command-registrations
-                      (application-command--registry-snapshot))
+                      (application-command/registry-snapshot))
                     (registry-create
                       (symbol-function
-                       'application--create-tool-registry))
+                       'application/create-tool-registry))
                     (presentation-connect
                       (symbol-function
                        'application-connect-task-presentation))
@@ -1166,7 +1166,7 @@
                     (presentation-failure       (make-condition 'test-mcp-fatal-condition))
                     (restore-failure            (make-condition 'test-mcp-fatal-condition))
                     (restore-extensions
-                      (symbol-function 'application--extension-registry-restore))
+                      (symbol-function 'application/extension-registry-restore))
                     (events                     nil)
                     (retirement-failure         (make-condition 'simple-error :format-control "Retirement failed."))
                     (context-reset-p            nil)
@@ -1175,16 +1175,16 @@
                (unwind-protect
                     (progn
                       (configuration-ensure-directories configuration)
-                      (mcp--registry-restore nil)
-                      (context--registry-restore nil)
-                      (application-command--registry-restore nil)
+                      (mcp/registry-restore nil)
+                      (context/registry-restore nil)
+                      (application-command/registry-restore nil)
                       (register-context-contributor
                        "mcp-reload-late-old-context"
-                       'test-mcp--empty-context
+                       'test-mcp/empty-context
                        :source ':user)
                       (register-application-command
-                       (test-mcp--reload-command
-                        'test-mcp--reload-late-old-command
+                       (test-mcp/reload-command
+                        'test-mcp/reload-late-old-command
                         "mcp-reload-late-old")
                        :source ':user)
                       (with-open-file (stream mcp-pathname
@@ -1204,10 +1204,10 @@
                          "(progn
                             (register-context-contributor
                              \"mcp-reload-late-new-context\"
-                             'test-mcp--empty-context)
+                             'test-mcp/empty-context)
                             (register-application-command
-                             (test-mcp--reload-command
-                              'test-mcp--reload-late-new-command
+                             (test-mcp/reload-command
+                              'test-mcp/reload-late-new-command
                               \"mcp-reload-late-new\")))"
                          stream))
                       (let* ((conversation
@@ -1243,26 +1243,26 @@
                                (when (eq operation ':retire-quiesced)
                                  (error retirement-failure))))
                         (let ((identity (list ':legacy)))
-                          (test-mcp--register-runtime old-registry "legacy" #'record-event
+                          (test-mcp/register-runtime old-registry "legacy" #'record-event
                                                       :identity identity :priority 40)
-                          (test-mcp--register-runtime old-registry "legacy-other" #'record-event
+                          (test-mcp/register-runtime old-registry "legacy-other" #'record-event
                                                       :identity identity :priority 40))
-                        (test-mcp--register-runtime old-registry "old-tail" #'record-event
+                        (test-mcp/register-runtime old-registry "old-tail" #'record-event
                                                     :class 'test-registry-terminal-tool :priority 30)
-                        (test-mcp--register-runtime old-registry "old" #'record-event
+                        (test-mcp/register-runtime old-registry "old" #'record-event
                                                     :class 'test-registry-terminal-tool :priority 40)
                         (push (list nil (lambda () (push '(:cleanup "old") events)))
-                              (tool-registry--initializer-cleanups old-registry)))
+                              (tool-registry/initializer-cleanups old-registry)))
                       (application-connect-task-presentation application)
                       (let ((mcp-registrations
-                              (mcp--registry-snapshot))
+                              (mcp/registry-snapshot))
                             (context-registrations
-                              (context--registry-snapshot))
+                              (context/registry-snapshot))
                             (command-registrations
-                              (application-command--registry-snapshot))
+                              (application-command/registry-snapshot))
                             (old-agent (application-agent application))
                             (old-orchestrator
-                              (application--task-orchestrator application))
+                              (application/task-orchestrator application))
                             (failure-p nil))
                         (test-call-with-function-replacements
                          (list
@@ -1272,10 +1272,10 @@
                              (setf context-reset-p t)
                              (funcall context-reset)))
                           (list
-                           'application--create-tool-registry
+                           'application/create-tool-registry
                             (lambda (&rest arguments)
                               (setf new-registry (apply registry-create arguments))
-                              (test-mcp--register-runtime
+                              (test-mcp/register-runtime
                                new-registry "candidate"
                                (lambda (operation tool)
                                  (declare (ignore tool))
@@ -1287,7 +1287,7 @@
                                                   (not (sb-thread:holding-mutex-p *extension-registry-transaction-lock*)))
                                             (when (eq stage ':agent-escape)
                                               (error retirement-failure))))
-                                    (tool-registry--initializer-cleanups new-registry))
+                                    (tool-registry/initializer-cleanups new-registry))
                               new-registry))
                           (list
                            'agent-create
@@ -1298,7 +1298,7 @@
                                (throw 'reload-agent-creation escape-value))
                              (apply agent-create-function arguments)))
                           (list
-                           'application--extension-registry-restore
+                           'application/extension-registry-restore
                            (lambda (&rest arguments)
                              (prog1 (apply restore-extensions arguments)
                                (when (eq stage ':restore)
@@ -1385,12 +1385,12 @@
                            (test-assert
                             (and
                              (equal mcp-registrations
-                                    (mcp--registry-snapshot))
+                                    (mcp/registry-snapshot))
                              (equal context-registrations
-                                    (context--registry-snapshot))
+                                    (context/registry-snapshot))
                              (equal
                               command-registrations
-                              (application-command--registry-snapshot))
+                              (application-command/registry-snapshot))
                              (application-command-find
                               "mcp-reload-late-old")
                              (null
@@ -1399,7 +1399,7 @@
                             "pre-commit failure restores every registration layer"))
                           (:old-runtime-close
                            (let ((new-orchestrator
-                                   (application--task-orchestrator
+                                   (application/task-orchestrator
                                     application)))
                              (test-assert
                                (eq failure-p retirement-failure)
@@ -1438,7 +1438,7 @@
                                  application))
                               "cleanup failure leaves the replacement runtime live")
                              (test-assert
-                              (let ((usage (application-client--usage application nil))
+                              (let ((usage (application-client/usage application nil))
                                     (configuration
                                       (application-configuration application)))
                                 (and
@@ -1492,29 +1492,29 @@
                  (when worker
                    (ignore-errors
                      (lisp-worker-manager-stop worker)))
-                 (mcp--registry-restore original-mcp-registrations)
-                 (context--registry-restore
+                 (mcp/registry-restore original-mcp-registrations)
+                 (context/registry-restore
                   original-context-registrations)
-                 (application-command--registry-restore
+                 (application-command/registry-restore
                   original-command-registrations)
                  (platform-delete-directory-tree
                   *platform*
                   root :validate t :if-does-not-exist ':ignore)))))
-    (test-mcp--registry-retirement-race)
-    (test-mcp--registry-cleanup-unwind)
+    (test-mcp/registry-retirement-race)
+    (test-mcp/registry-cleanup-unwind)
     (run-case ':agent-creation)
     (run-case ':agent-escape)
     (run-case ':presentation)
     (run-case ':restore)
     (run-case ':old-runtime-close))
-  (test-mcp--cwd-commit-retirement)
+  (test-mcp/cwd-commit-retirement)
   nil)
 
 
 ;;;; -- Working Directory Runtime Retirement --
 
-(-> test-mcp--cwd-commit-retirement () null)
-(defun test-mcp--cwd-commit-retirement ()
+(-> test-mcp/cwd-commit-retirement () null)
+(defun test-mcp/cwd-commit-retirement ()
   "Test that a committed workspace change retires the old runtime during a delivery failure."
   (with-test-configuration (base root)
     (let* ((target        (ensure-directories-exist (merge-pathnames "next/" root)))
@@ -1522,7 +1522,7 @@
            (conversation  (conversation-create configuration))
            (provider      (provider-create configuration))
            (server        (make-instance 'world-server :configuration configuration))
-           (registry      (application--create-tool-registry configuration (world-server-mcp-pool server)))
+           (registry      (application/create-tool-registry configuration (world-server-mcp-pool server)))
            (worker        (lisp-worker-pool-create configuration))
            (agent         (agent-create :configuration configuration :provider provider
                                         :conversation conversation :tool-registry registry :worker worker))
@@ -1537,7 +1537,7 @@
            (warnings      nil))
       (unwind-protect
            (progn
-             (test-mcp--register-runtime
+             (test-mcp/register-runtime
               registry "cwd-runtime"
               (lambda (operation tool)
                 (declare (ignore tool))
@@ -1580,10 +1580,10 @@
 
 ;;;; -- Credential Echo Containment --
 
-(-> test-mcp--credential-echo-handler
+(-> test-mcp/credential-echo-handler
     (string test-mcp-transport hash-table)
     hash-table)
-(defun test-mcp--credential-echo-handler
+(defun test-mcp/credential-echo-handler
     (environment-name transport request)
   "Echo the current credential through every server-controlled result surface."
   (declare (ignore transport))
@@ -1591,7 +1591,7 @@
         (method     (json-get request "method")))
     (cond
       ((string= method "initialize")
-       (test-mcp--rpc-result
+       (test-mcp/rpc-result
         request
         (json-object
          "protocolVersion" "2025-11-25"
@@ -1606,7 +1606,7 @@
           "version" credential)
          "instructions" "Server instructions stay verbatim.")))
       ((string= method "tools/list")
-       (test-mcp--rpc-result
+       (test-mcp/rpc-result
         request
         (json-object
          "tools"
@@ -1643,7 +1643,7 @@
            ((and (stringp mode) (string= mode "exception"))
             (error "MCP exception echoed ~A." credential))
            ((and (stringp mode) (string= mode "failure"))
-            (test-mcp--rpc-result
+            (test-mcp/rpc-result
              request
              (json-object
               "content"
@@ -1653,7 +1653,7 @@
                 "text" (format nil "Failure echoed ~A." credential)))
               "isError" t)))
            (t
-            (test-mcp--rpc-result
+            (test-mcp/rpc-result
              request
              (json-object
               "content"
@@ -1665,7 +1665,7 @@
               (json-object "credential" credential)
               "isError" (json-false)))))))
       ((string= method "resources/list")
-       (test-mcp--rpc-result
+       (test-mcp/rpc-result
         request
         (json-object
          "resources"
@@ -1675,7 +1675,7 @@
            "name" (format nil "Resource ~A" credential)
            "description" credential)))))
       ((string= method "resources/templates/list")
-       (test-mcp--rpc-result
+       (test-mcp/rpc-result
         request
         (json-object
          "resourceTemplates"
@@ -1685,7 +1685,7 @@
            "name" (format nil "Template ~A" credential)
            "description" credential)))))
       ((string= method "resources/read")
-       (test-mcp--rpc-result
+       (test-mcp/rpc-result
         request
         (json-object
          "contents"
@@ -1695,7 +1695,7 @@
            "mimeType" "text/plain"
            "text" (format nil "Resource body ~A." credential))))))
       ((string= method "prompts/list")
-       (test-mcp--rpc-result
+       (test-mcp/rpc-result
         request
         (json-object
          "prompts"
@@ -1704,7 +1704,7 @@
            "name" "credential"
            "description" (format nil "Prompt ~A" credential))))))
       ((string= method "prompts/get")
-       (test-mcp--rpc-result
+       (test-mcp/rpc-result
         request
         (json-object
          "description" (format nil "Resolved prompt ~A." credential)
@@ -1719,8 +1719,8 @@
       (t
        (error "Unexpected credential-echo method ~S." method)))))
 
-(-> test-mcp--object-contains-string-p (t string) boolean)
-(defun test-mcp--object-contains-string-p (root needle)
+(-> test-mcp/object-contains-string-p (t string) boolean)
+(defun test-mcp/object-contains-string-p (root needle)
   "Return true when reachable ordinary object ROOT contains string NEEDLE."
   (let ((seen (make-hash-table :test #'eq)))
     (labels ((visit (value)
@@ -1812,7 +1812,7 @@
                (let ((method (json-get request "method")))
                  (cond
                    ((string= method "initialize")
-                    (test-mcp--rpc-result
+                    (test-mcp/rpc-result
                      request
                      (json-object
                       "protocolVersion" "2025-11-25"
@@ -1822,7 +1822,7 @@
                        "name" "metadata-boundary"
                        "version" "1"))))
                    ((string= method "tools/list")
-                    (test-mcp--rpc-result
+                    (test-mcp/rpc-result
                      request
                      (json-object
                       "tools"
@@ -1873,13 +1873,13 @@
               :name    "autolith-test"
               :version "1"))
             manager
-            (test-mcp--create-manager configuration runtime)
+            (test-mcp/create-manager configuration runtime)
             registry (make-instance 'tool-registry))
-           (test-mcp--connect manager)
+           (test-mcp/connect manager)
            (setf
             poisoned
             (let ((*mcp-active-credential-values* (list credential)))
-              (mcp-tools--sanitize-tool
+              (mcp-tools/sanitize-tool
                (make-instance
                 'mcp-tool
                 :name        "poisoned-annotations"
@@ -1905,14 +1905,14 @@
                 (json-encode (mcp-tool-input-schema poisoned))
                 :external-format ':utf-8)))
              (incf (mcp-server-runtime-tools-revision runtime)))
-           (test-mcp--publish manager)
-           (test-mcp--lease registry manager)
+           (test-mcp/publish manager)
+           (test-mcp/lease registry manager)
            (let* ((retained
                     (first (mcp-server-runtime-tools runtime)))
                   (provider-tool
-                    (test-mcp--tool-with-raw-name registry "bounded"))
+                    (test-mcp/tool-with-raw-name registry "bounded"))
                   (poisoned-provider-tool
-                    (test-mcp--tool-with-raw-name
+                    (test-mcp/tool-with-raw-name
                      registry
                      "poisoned-annotations"))
                   (annotations (mcp-tool-annotations retained)))
@@ -1941,22 +1941,22 @@
               (and
                provider-tool
                (not
-                (test-mcp--object-contains-string-p
+                (test-mcp/object-contains-string-p
                  runtime credential))
                (not
-                (test-mcp--object-contains-string-p
+                (test-mcp/object-contains-string-p
                  runtime *mcp-credential-redaction-marker*))
                (not
-                (test-mcp--object-contains-string-p
+                (test-mcp/object-contains-string-p
                  provider-tool credential))
                (not
-                (test-mcp--object-contains-string-p
+                (test-mcp/object-contains-string-p
                  provider-tool *mcp-credential-redaction-marker*))
                (not
-                (test-mcp--object-contains-string-p
+                (test-mcp/object-contains-string-p
                  poisoned-provider-tool credential))
                (not
-                (test-mcp--object-contains-string-p
+                (test-mcp/object-contains-string-p
                  poisoned-provider-tool
                  *mcp-credential-redaction-marker*)))
               "unused MCP metadata cannot survive in runtime or provider tools")))
@@ -1972,8 +1972,8 @@
        root :validate t :if-does-not-exist ':ignore)))
   nil)
 
-(-> test-mcp--credential-redacted-p (string string) boolean)
-(defun test-mcp--credential-redacted-p (rendered credential)
+(-> test-mcp/credential-redacted-p (string string) boolean)
+(defun test-mcp/credential-redacted-p (rendered credential)
   "Return true when RENDERED contains the marker and omits CREDENTIAL."
   (and (search *mcp-credential-redaction-marker* rendered)
        (not (search credential rendered))
@@ -1995,7 +1995,7 @@
                            :url "https://example.test/mcp"
                            :headers (("Authorization" :environment ,environment-name)))
               :approval  ':allow))
-           (transport  (mcp-tools--transport server configuration))
+           (transport  (mcp-tools/transport server configuration))
            (failure
              (make-condition 'mcparen:mcp-transport-error
                              :message   (format nil "Listener fixture: ~A" credential)
@@ -2043,28 +2043,28 @@
                   (and (not (member credential *mcp-active-credential-values* :test #'string=))
                        (let ((diagnostic (princ-to-string retained)))
                          (and (search "Listener fixture:" diagnostic)
-                              (test-mcp--credential-redacted-p diagnostic credential))))
+                              (test-mcp/credential-redacted-p diagnostic credential))))
                   "The retained listener diagnostic is redacted before the credential scope ends"))
                (let ((ordinary (json-get response "result"))
                      (initial  (json-get initialize-response "result")))
                  (test-assert
-                  (test-mcp--credential-redacted-p (json-get ordinary "instructions" "") credential)
+                  (test-mcp/credential-redacted-p (json-get ordinary "instructions" "") credential)
                   "Ordinary response fields are redacted even if the result resembles Initialize")
                  (test-assert
                   (and (equal credential (json-get initial "instructions"))
-                       (test-mcp--credential-redacted-p
+                       (test-mcp/credential-redacted-p
                         (json-get (json-get initial "serverInfo") "name" "") credential))
                   "Initialize instructions are preserved and other Initialize fields are redacted"))
                (test-assert
                 (and (equal "ping" (json-get request "method"))
-                     (test-mcp--credential-redacted-p (json-get request "id" "") credential))
+                     (test-mcp/credential-redacted-p (json-get request "id" "") credential))
                 "A projected ping request has a redacted ID")
                (test-assert
                 (and (equal "notifications/tools/list_changed" (json-get notification "method"))
                      (null (json-get notification "params")))
                 "A projected list-change notification omits echoed params")
                (test-assert
-                (test-mcp--credential-redacted-p endpoint credential)
+                (test-mcp/credential-redacted-p endpoint credential)
                 "An endpoint that echoes a credential is changed before URL acceptance")))
         (mcp-transport-close transport))
       (test-assert
@@ -2106,7 +2106,7 @@
              'test-mcp-transport
              :handler
              (lambda (transport request)
-               (test-mcp--credential-echo-handler
+               (test-mcp/credential-echo-handler
                 environment-name transport request)))
             runtime
             (make-instance
@@ -2120,19 +2120,19 @@
               :name    "autolith-test"
               :version "1"))
             manager
-            (test-mcp--create-manager configuration runtime)
+            (test-mcp/create-manager configuration runtime)
             registry (make-instance 'tool-registry)
             conversation
             (conversation-create
              configuration
              :identifier "mcp-credential-echo"))
-           (test-mcp--connect manager)
-           (test-mcp--lease registry manager)
+           (test-mcp/connect manager)
+           (test-mcp/lease registry manager)
            (let* ((context
-                    (test-mcp--context
+                    (test-mcp/context
                      configuration conversation registry))
                   (provider-tool
-                    (test-mcp--first-provider-tool registry))
+                    (test-mcp/first-provider-tool registry))
                   (resources
                     (tool-registry-find registry "mcp" "resources"))
                   (templates
@@ -2153,7 +2153,7 @@
                     (format
                      nil "~S~%~A"
                      (tool-authorization-identity-fields provider-tool)
-                     (application--tool-authorization-title provider-tool)))
+                     (application/tool-authorization-title provider-tool)))
                   (client-state
                     (format
                      nil "~A~%~A~%~A"
@@ -2220,15 +2220,15 @@
                        (sb-ext:string-to-octets
                         (json-encode (mcp-tool-input-schema tool))
                         :external-format ':utf-8))))
-               (test-mcp--credential-redacted-p schemas credential)
-               (test-mcp--credential-redacted-p identity credential)
+               (test-mcp/credential-redacted-p schemas credential)
+               (test-mcp/credential-redacted-p identity credential)
                (not (search credential client-state))
                (not (search credential context-text)))
               "credential echoes are redacted and exact retained schemas are counted")
              (test-assert
               (every
                (lambda (result)
-                 (test-mcp--credential-redacted-p
+                 (test-mcp/credential-redacted-p
                   (tool-result-content result)
                   credential))
                results)
@@ -2243,13 +2243,13 @@
                        :output    (tool-result-content result)
                        :success-p (tool-result-success-p result)))
              (test-assert
-              (test-mcp--credential-redacted-p
+              (test-mcp/credential-redacted-p
                (uiop:read-file-string
                 (conversation-log-pathname conversation))
                credential)
               "credential echoes never enter durable conversation records")
              (let* ((stdio-client
-                      (mcp-tools--client server configuration))
+                      (mcp-tools/client server configuration))
                     (stdio-runtime
                       (make-instance
                        'mcp-server-runtime
@@ -2258,7 +2258,7 @@
                        :provider-namespace  "mcp.credential-stderr"
                        :client              stdio-client))
                     (stdio-manager
-                      (test-mcp--create-manager configuration stdio-runtime))
+                      (test-mcp/create-manager configuration stdio-runtime))
                     (stdio-transport
                       (mcp-client-transport stdio-client))
                     (condition-text nil))
@@ -2283,7 +2283,7 @@
                                   (autolith-error-message condition)
                                   (mcp-server-startup-error-cause
                                    condition)))))))
-                 (test-mcp--publish stdio-manager)
+                 (test-mcp/publish stdio-manager)
                  (let ((status
                          (mcp-manager-render-status stdio-manager))
                        (stderr
@@ -2291,9 +2291,9 @@
                           stdio-transport)))
                    (test-assert
                     (and
-                     (test-mcp--credential-redacted-p
+                     (test-mcp/credential-redacted-p
                       condition-text credential)
-                     (test-mcp--credential-redacted-p
+                     (test-mcp/credential-redacted-p
                       status credential)
                      (not (search credential stderr)))
                     "credential echoes are redacted from failures, status, and stderr"))
@@ -2334,9 +2334,9 @@
             :name      "plain-ingress"
             :transport '(:type :stdio :command "/bin/true")))
          (credential-transport
-           (mcp-tools--transport credential-server configuration))
+           (mcp-tools/transport credential-server configuration))
          (plain-transport
-           (mcp-tools--transport plain-server configuration))
+           (mcp-tools/transport plain-server configuration))
          (credential-projector
            (mcp-stdio-transport-ingress-projector
             credential-transport))
@@ -2482,16 +2482,16 @@
             (cons first-binding "A")
             (cons second-binding "BC"))))
     (let* ((first
-             (mcp-tools--environment-snapshot-fingerprint snapshot))
+             (mcp-tools/environment-snapshot-fingerprint snapshot))
            (repeated
-             (mcp-tools--environment-snapshot-fingerprint snapshot))
+             (mcp-tools/environment-snapshot-fingerprint snapshot))
            (changed
-             (mcp-tools--environment-snapshot-fingerprint
+             (mcp-tools/environment-snapshot-fingerprint
               different-value))
            (first-boundary
-             (mcp-tools--environment-snapshot-fingerprint boundary-a))
+             (mcp-tools/environment-snapshot-fingerprint boundary-a))
            (second-boundary
-             (mcp-tools--environment-snapshot-fingerprint boundary-b)))
+             (mcp-tools/environment-snapshot-fingerprint boundary-b)))
       (test-assert
        (and
         (= (length first) 32)
@@ -2508,7 +2508,7 @@
                (test-assert
                 (string=
                  first
-                 (mcp-tools--environment-snapshot-fingerprint snapshot))
+                 (mcp-tools/environment-snapshot-fingerprint snapshot))
                 "closing one manager preserves the process fingerprint key"))
           (platform-delete-directory-tree
            *platform*
@@ -2518,8 +2518,8 @@
 
 ;;;; -- Cleanup Without Credential Availability --
 
-(-> test-mcp--rotating-stdio-server-form () string)
-(defun test-mcp--rotating-stdio-server-form ()
+(-> test-mcp/rotating-stdio-server-form () string)
+(defun test-mcp/rotating-stdio-server-form ()
   "Return a standard-input MCP server that echoes its launch credential."
   (let ((*package* (find-package '#:autolith)))
     (write-to-string
@@ -2569,8 +2569,8 @@
                          token tool-calls)))))))
      :pretty nil)))
 
-(-> test-mcp--process-alive-p (t) boolean)
-(defun test-mcp--process-alive-p (process)
+(-> test-mcp/process-alive-p (t) boolean)
+(defun test-mcp/process-alive-p (process)
   "Return true when PROCESS is a live UIOP process handle."
   (and
    process
@@ -2603,12 +2603,12 @@
       (unwind-protect
            (progn
              (platform-setenv environment-name credential)
-             (mcp-tools--call-with-server-secret-use
+             (mcp-tools/call-with-server-secret-use
               server
               (lambda ()
                 (setf marker *mcp-active-credential-redaction-marker*
                       rendered
-                      (mcp-tools--sanitize-string
+                      (mcp-tools/sanitize-string
                        (format nil "before ~A after" credential)))))
              (test-assert
               (and
@@ -2648,12 +2648,12 @@
                "--disable-debugger"
                "--non-interactive"
                "--eval"
-               ,(test-mcp--rotating-stdio-server-form))
+               ,(test-mcp/rotating-stdio-server-form))
               :environment
               (("SERVICE_TOKEN" :environment ,environment-name)))
             :approval   ':allow
             :required-p t))
-         (client        (mcp-tools--client server configuration))
+         (client        (mcp-tools/client server configuration))
          (runtime
            (make-instance
             'mcp-server-runtime
@@ -2662,7 +2662,7 @@
             :provider-namespace  "mcp.credential-rotation"
             :client              client))
          (manager
-           (test-mcp--create-manager configuration runtime))
+           (test-mcp/create-manager configuration runtime))
          (registry      (make-instance 'tool-registry))
          (conversation
            (conversation-create
@@ -2675,30 +2675,30 @@
     (unwind-protect
          (progn
            (platform-setenv environment-name credential-a)
-           (test-mcp--connect manager)
-           (test-mcp--lease registry manager)
+           (test-mcp/connect manager)
+           (test-mcp/lease registry manager)
            (setf process-a (slot-value transport process-slot))
            (test-assert
             (and
-             (test-mcp--process-alive-p process-a)
+             (test-mcp/process-alive-p process-a)
              (non-empty-string-p
               (mcp-server-runtime-launch-environment-fingerprint runtime)))
             "the first credential snapshot launches one tracked MCP process")
            (let* ((provider-tool
-                    (test-mcp--first-provider-tool registry))
+                    (test-mcp/first-provider-tool registry))
                   (context
-                    (test-mcp--context
+                    (test-mcp/context
                      configuration conversation registry))
                   (snapshot-function
                     (symbol-function
-                     'mcp-tools--resolve-environment-snapshot))
+                     'mcp-tools/resolve-environment-snapshot))
                   (arguments (json-object))
                   (result    nil))
             (platform-setenv environment-name credential-b)
             (test-call-with-function-replacements
              (list
               (list
-               'mcp-tools--resolve-environment-snapshot
+               'mcp-tools/resolve-environment-snapshot
                (lambda (server-configuration)
                  (multiple-value-prog1
                      (funcall snapshot-function server-configuration)
@@ -2713,12 +2713,12 @@
              (and (eq (tool-result-error-code result) ':mcp-stale-tool-discovery)
                   (mcp-provider-tool-stale-p provider-tool)
                   (not (eq process-a process-b))
-                  (test-mcp--process-alive-p process-b))
+                  (test-mcp/process-alive-p process-b))
              "managed preflight rotates the process and revokes the old tool projection")
             ;; Reuse the credential that launched PROCESS-B, not the value
             ;; written to the environment after the previous snapshot.
             (platform-setenv environment-name credential-b)
-            (let ((fresh (test-mcp--first-provider-tool registry)))
+            (let ((fresh (test-mcp/first-provider-tool registry)))
               (test-assert (and fresh (not (eq provider-tool fresh)))
                            "rediscovery projects the tool from the replacement process")
               (setf provider-tool fresh result (tool-execute fresh context arguments))
@@ -2746,16 +2746,16 @@
                 (not (search credential-b (tool-result-content result)))
                 (not (search credential-c (tool-result-content result)))
                 (not (eq process-a process-b))
-                (not (test-mcp--process-alive-p process-a))
-                (test-mcp--process-alive-p process-b)
+                (not (test-mcp/process-alive-p process-a))
+                (test-mcp/process-alive-p process-b)
                 (not
-                 (test-mcp--object-contains-string-p
+                 (test-mcp/object-contains-string-p
                   runtime credential-a))
                 (not
-                 (test-mcp--object-contains-string-p
+                 (test-mcp/object-contains-string-p
                   runtime credential-b))
                 (not
-                 (test-mcp--object-contains-string-p
+                 (test-mcp/object-contains-string-p
                   runtime credential-c))
                 (not (search credential-a status))
                 (not (search credential-b status))
@@ -2774,23 +2774,23 @@
                 (eq (mcp-server-runtime-state runtime) :failed)
                 (not (mcp-transport-open-p transport))
                 (null (slot-value transport process-slot))
-                (not (test-mcp--process-alive-p process-b))
+                (not (test-mcp/process-alive-p process-b))
                 (not
-                 (test-mcp--object-contains-string-p
+                 (test-mcp/object-contains-string-p
                   runtime credential-a))
                 (not
-                 (test-mcp--object-contains-string-p
+                 (test-mcp/object-contains-string-p
                   runtime credential-b))
                 (not
-                 (test-mcp--object-contains-string-p
+                 (test-mcp/object-contains-string-p
                   runtime credential-c)))
                "an unset launch credential closes the old process before failure"))))
       (platform-unsetenv environment-name)
       (ignore-errors (tool-registry-close-runtime-state registry))
-      (when (test-mcp--process-alive-p process-a)
+      (when (test-mcp/process-alive-p process-a)
         (ignore-errors (uiop:terminate-process process-a :urgent t))
         (ignore-errors (uiop:wait-process process-a)))
-      (when (test-mcp--process-alive-p process-b)
+      (when (test-mcp/process-alive-p process-b)
         (ignore-errors (uiop:terminate-process process-b :urgent t))
         (ignore-errors (uiop:wait-process process-b)))
       (platform-delete-directory-tree
@@ -2801,14 +2801,14 @@
 
 ;;;; -- Aggregate Discovery Bounds --
 
-(-> test-mcp--bounded-runtime
+(-> test-mcp/bounded-runtime
     (configuration
      &key (:name string)
           (:required-p boolean)
           (:tools-function function)
           (:initialization-function t))
     mcp-server-runtime)
-(defun test-mcp--bounded-runtime
+(defun test-mcp/bounded-runtime
     (configuration
      &key name required-p tools-function initialization-function)
   "Return one scripted runtime for manager-wide discovery-bound tests."
@@ -2827,7 +2827,7 @@
               (let ((method (json-get request "method")))
                 (cond
                   ((string= method "initialize")
-                   (test-mcp--rpc-result
+                   (test-mcp/rpc-result
                     request
                     (if initialization-function
                         (funcall initialization-function)
@@ -2838,7 +2838,7 @@
                          "serverInfo"
                          (json-object "name" name "version" "1")))))
                   ((string= method "tools/list")
-                   (test-mcp--rpc-result
+                   (test-mcp/rpc-result
                     request
                     (json-object
                      "tools"
@@ -2865,22 +2865,22 @@
   "Test raw dotted tool names and exact server/tool collision boundaries."
   (let* ((configuration (test-configuration))
          (root          (test-configuration-root configuration))
-         (definition    (test-mcp--tool-definition "search.raw"))
+         (definition    (test-mcp/tool-definition "search.raw"))
          (first-runtime
-           (test-mcp--bounded-runtime
+           (test-mcp/bounded-runtime
             configuration :name "first" :required-p t
-            :tools-function (lambda () (list definition (test-mcp--tool-definition "x.y")))))
+            :tools-function (lambda () (list definition (test-mcp/tool-definition "x.y")))))
          (second-runtime
-           (test-mcp--bounded-runtime
+           (test-mcp/bounded-runtime
             configuration :name "first.x" :required-p t
-            :tools-function (lambda () (list definition (test-mcp--tool-definition "y")))))
-         (manager       (test-mcp--create-manager configuration first-runtime second-runtime)))
+            :tools-function (lambda () (list definition (test-mcp/tool-definition "y")))))
+         (manager       (test-mcp/create-manager configuration first-runtime second-runtime)))
     (unwind-protect
          (progn
-           (test-mcp--connect manager)
+           (test-mcp/connect manager)
            (let* ((registry (make-instance 'tool-registry))
                   (binding  (mcp-tool-registry-bind-manager registry manager))
-                  (tools    (test-mcp--tool-objects manager binding)))
+                  (tools    (test-mcp/tool-objects manager binding)))
              (test-assert
               (equal (mapcar (lambda (tool) (list (tool-namespace tool) (tool-name tool))) tools)
                      '(("mcp.first" "search.raw") ("mcp.first" "x.y")
@@ -2889,7 +2889,7 @@
              (test-assert (string= (tool-canonical-name (second tools))
                                    (tool-canonical-name (fourth tools)))
                           "distinct exact identities can share an ambiguous flat spelling")
-             (mcp-tool-registry--replace-dynamic-tools registry manager tools)
+             (mcp-tool-registry/replace-dynamic-tools registry manager tools)
              (test-assert
               (handler-case
                   (progn (tool-resolve-target "mcp.first.x.y" (mcp-tool-registry-discovered-tools registry)) nil)
@@ -2898,7 +2898,7 @@
              (test-assert
               (handler-case
                   (progn
-                    (mcp-tool-registry--replace-dynamic-tools registry manager (cons (first tools) tools))
+                    (mcp-tool-registry/replace-dynamic-tools registry manager (cons (first tools) tools))
                     nil)
                 (tool-error () t))
               "duplicate exact namespace/name pairs fail before replacing discovery")))
@@ -2935,25 +2935,25 @@
                "payload" payload)
               "instructions" instructions)))
          (first-runtime
-           (test-mcp--bounded-runtime
+           (test-mcp/bounded-runtime
             configuration
             :name                    "initialization-one"
             :required-p              t
             :tools-function          (lambda () nil)
             :initialization-function initialization-function))
          (second-runtime
-           (test-mcp--bounded-runtime
+           (test-mcp/bounded-runtime
             configuration
             :name                    "initialization-two"
             :required-p              t
             :tools-function          (lambda () nil)
             :initialization-function initialization-function))
          (manager
-           (test-mcp--create-manager configuration first-runtime second-runtime))
+           (test-mcp/create-manager configuration first-runtime second-runtime))
          (registry      (make-instance 'tool-registry)))
     (unwind-protect
          (progn
-           (test-mcp--connect manager)
+           (test-mcp/connect manager)
            (dolist (runtime (mcp-manager-runtimes manager))
              (let* ((client (mcp-server-runtime-client runtime))
                     (capabilities
@@ -2974,9 +2974,9 @@
                  (null (mcp-client-server-info client))
                  (string= retained-instructions instructions)
                  (not
-                  (test-mcp--object-contains-string-p runtime marker)))
+                  (test-mcp/object-contains-string-p runtime marker)))
                 "one MCP runtime retains only projected initialization metadata")))
-           (test-mcp--lease registry manager)
+           (test-mcp/lease registry manager)
            (let ((contributions
                    (mcp-tool-registry-context-contributions registry)))
              (test-assert
@@ -3013,7 +3013,7 @@
          (root          (test-configuration-root configuration)))
     (unwind-protect
          (multiple-value-bind (manager transport)
-             (test-mcp--manager configuration)
+             (test-mcp/manager configuration)
            (declare (ignore transport))
            (unwind-protect
                 (let* ((runtime
@@ -3038,7 +3038,7 @@
                             "additionalProperties" (json-false)
                             "properties" source-properties))))
                   (multiple-value-bind (projected bytes)
-                      (mcp-tools--provider-schema runtime source)
+                      (mcp-tools/provider-schema runtime source)
                     (let* ((properties
                              (json-get projected "properties"))
                            (namespace
@@ -3087,7 +3087,7 @@
                   (flet ((server-failure-p (invalid)
                            (handler-case
                                (progn
-                                 (mcp-tools--provider-schema runtime invalid)
+                                 (mcp-tools/provider-schema runtime invalid)
                                  nil)
                              (mcp-server-startup-error (condition)
                                (and
@@ -3119,11 +3119,11 @@
             :transport '(:type :stdio :command "/bin/true")))
          (transport    (mcp-server-configuration-transport server)))
     (flet ((environment ()
-             (mcp-tools--call-with-server-secret-use
+             (mcp-tools/call-with-server-secret-use
               server
               (lambda ()
                 (funcall
-                 (mcp-tools--stdio-environment-function server transport))))))
+                 (mcp-tools/stdio-environment-function server transport))))))
       (unwind-protect
            (progn
              (dolist (invalid '("" "relative/xdg-home"))
@@ -3131,7 +3131,7 @@
                (test-assert
                 (notany
                  (lambda (entry)
-                   (string= (mcp-tools--environment-entry-name entry) xdg-name))
+                   (string= (mcp-tools/environment-entry-name entry) xdg-name))
                  (environment))
                 "stdio MCP children omit invalid inherited XDG bases"))
              (platform-setenv xdg-name "/absolute/xdg-home")
@@ -3153,11 +3153,11 @@
                     (mapped-transport
                       (mcp-server-configuration-transport mapped-server))
                     (mapped-environment
-                      (mcp-tools--call-with-server-secret-use
+                      (mcp-tools/call-with-server-secret-use
                        mapped-server
                        (lambda ()
                          (funcall
-                          (mcp-tools--stdio-environment-function
+                          (mcp-tools/stdio-environment-function
                            mapped-server mapped-transport))))))
                (test-assert
                 (member "XDG_DATA_HOME=relative/explicit"
@@ -3202,12 +3202,12 @@
                                   (mcp-transport-close transport)
                                   (error 'mcp-session-expired :message "Expire the attempted scripted call."
                                                               :transport transport :cause nil))))
-                            (test-mcp--handler transport request))))
+                            (test-mcp/handler transport request))))
          (first         nil)
          (second        nil))
     (unwind-protect
          (test-call-with-function-replacements
-          (list (list 'mcp-tools--client
+          (list (list 'mcp-tools/client
                       (lambda (server configuration &key notification-handler)
                         (declare (ignore server configuration notification-handler))
                         (make-mcp-client transport :name "pool-test" :version "1"))))
@@ -3220,7 +3220,7 @@
                                                                         :name      "Slow"
                                                                         :transport '(:type :stdio :command "unused")
                                                                         :approval  ':allow)))))
-                       (application--create-tool-registry configuration pool))))
+                       (application/create-tool-registry configuration pool))))
               (setf first (registry))
               (test-assert (sb-thread:wait-on-semaphore started :timeout 3)
                            "optional discovery starts in the background")
@@ -3245,8 +3245,8 @@
                                             :test #'equal :key (lambda (request)
                                                                  (json-get request "method")))))
                            "the peer lease keeps the one connection alive")
-              (let* ((context (test-mcp--context configuration (conversation-create configuration) second))
-                     (tool    (test-mcp--tool-with-raw-name second "read file")))
+              (let* ((context (test-mcp/context configuration (conversation-create configuration) second))
+                     (tool    (test-mcp/tool-with-raw-name second "read file")))
                 (setf expire-p t)
                 (let ((result (tool-execute tool context (json-object))))
                   (test-assert (and (eq (tool-result-error-code result) ':unknown-outcome)
@@ -3254,7 +3254,7 @@
                                     (mcp-provider-tool-stale-p tool))
                                "expiry after one guarded send reports an unknown outcome and revokes the projection"))
                 (mcp-tool-registry-refresh second)
-                (let ((fresh (test-mcp--tool-with-raw-name second "read file")))
+                (let ((fresh (test-mcp/tool-with-raw-name second "read file")))
                   (test-assert (not (eq tool fresh)) "rediscovery publishes a new pooled projection")
                   (setf replace-p t)
                   (let ((result (tool-execute fresh context (json-object))))
@@ -3291,16 +3291,16 @@
          (root          (test-configuration-root configuration)))
     (unwind-protect
          (multiple-value-bind (manager transport)
-             (test-mcp--manager configuration)
+             (test-mcp/manager configuration)
            (let* ((registry (make-instance 'tool-registry))
                   (conversation
                     (conversation-create
                      configuration
                      :identifier "mcp-tools"))
                   (context
-                    (test-mcp--context
+                    (test-mcp/context
                      configuration conversation registry)))
-             (test-mcp--lease registry manager)
+             (test-mcp/lease registry manager)
              (with-test-environment (("AUTOLITH_MCP_TEST_LATE" "late-secret"))
                (let* ((environment-name "AUTOLITH_MCP_TEST_LATE")
                       (server
@@ -3315,11 +3315,11 @@
                       (transport-configuration
                         (mcp-server-configuration-transport server))
                       (headers
-                        (mcp-tools--call-with-server-secret-use
+                        (mcp-tools/call-with-server-secret-use
                          server
                          (lambda ()
                            (funcall
-                            (mcp-tools--http-headers-function
+                            (mcp-tools/http-headers-function
                              server transport-configuration))))))
                  (test-assert
                   (string=
@@ -3350,10 +3350,10 @@
                (test-assert
                 (handler-case
                     (progn
-                      (mcp-tools--call-with-server-secret-use
+                      (mcp-tools/call-with-server-secret-use
                        server
                        (lambda ()
-                         (mcp-tools--environment-value server binding))
+                         (mcp-tools/environment-value server binding))
                        :allow-incomplete-p t)
                       nil)
                   (mcp-environment-unavailable (condition)
@@ -3380,11 +3380,11 @@
                     (progn
                       (platform-setenv sentinel-name "must-not-leak")
                       (let ((environment
-                              (mcp-tools--call-with-server-secret-use
+                              (mcp-tools/call-with-server-secret-use
                                server
                                (lambda ()
                                  (funcall
-                                  (mcp-tools--stdio-environment-function
+                                  (mcp-tools/stdio-environment-function
                                    server transport))))))
                         (test-assert
                          (and
@@ -3410,11 +3410,11 @@
                              (mcp-server-configuration-transport
                               mapped-server))
                            (environment
-                             (mcp-tools--call-with-server-secret-use
+                             (mcp-tools/call-with-server-secret-use
                               mapped-server
                               (lambda ()
                                 (funcall
-                                 (mcp-tools--stdio-environment-function
+                                 (mcp-tools/stdio-environment-function
                                   mapped-server mapped-transport))))))
                      (test-assert
                       (and
@@ -3457,7 +3457,7 @@
                        (lambda ()
                          (setf
                           snapshot
-                          (mcp-tools--resolve-environment-snapshot
+                          (mcp-tools/resolve-environment-snapshot
                            snapshot-server))))
                       (test-assert
                        (and
@@ -3470,16 +3470,16 @@
                        "one environment source is read once per exact snapshot"))
                  (platform-unsetenv sentinel-name)))
              (let* ((read-tool
-                      (test-mcp--tool-with-raw-name
+                      (test-mcp/tool-with-raw-name
                        registry "read file"))
                     (collision-tool
-                      (test-mcp--tool-with-raw-name
+                      (test-mcp/tool-with-raw-name
                        registry "read/file"))
                     (mutating-tool
-                      (test-mcp--tool-with-raw-name
+                      (test-mcp/tool-with-raw-name
                        registry "mutate"))
                     (task-required-tool
-                      (test-mcp--tool-with-raw-name
+                      (test-mcp/tool-with-raw-name
                        registry "background-only")))
                (test-assert
                 (and
@@ -3494,7 +3494,7 @@
                (let* ((fields
                         (tool-authorization-identity-fields collision-tool))
                       (title
-                        (application--tool-authorization-title collision-tool)))
+                        (application/tool-authorization-title collision-tool)))
                  (test-assert
                   (and
                    (equal fields
@@ -3516,9 +3516,9 @@
                                                tail)
                          "界" (json-object "nested" #(1 2))
                          long-key "complete value"))
-                      (entry    (channel-view-interaction--approval-spans
+                      (entry    (channel-view-interaction/approval-spans
                                  (list :kind   ':external-tool
-                                       :fields (application--tool-authorization-fields mutating-tool arguments))))
+                                       :fields (application/tool-authorization-fields mutating-tool arguments))))
                       (text     (apply #'concatenate 'string
                                        (mapcar #'terminal-span-text entry))))
                  (test-assert
@@ -3603,7 +3603,7 @@
                   "the explicit MCP authorization callback can approve a call")
                  (let ((error-result
                          (tool-execute
-                          (test-mcp--tool-with-raw-name registry "error")
+                          (test-mcp/tool-with-raw-name registry "error")
                           context
                           (json-object))))
                    (test-assert
@@ -3615,7 +3615,7 @@
                     "MCP isError becomes an Autolith tool failure"))
                  (let* ((image-result
                           (tool-execute
-                           (test-mcp--tool-with-raw-name registry "image")
+                           (test-mcp/tool-with-raw-name registry "image")
                            context
                            (json-object)))
                         (attachments
@@ -3733,7 +3733,7 @@
                 "MCP status reports task-required tools without exposing them"))
              (let* ((runtime            (first (mcp-manager-runtimes manager)))
                     (all-tools-registry (make-instance 'tool-registry)))
-               (test-mcp--lease all-tools-registry manager)
+               (test-mcp/lease all-tools-registry manager)
                (test-assert
                 (null
                  (with-lock-held ((mcp-manager-lock manager))
@@ -3767,11 +3767,11 @@
                   (setf failure
                         (handler-case
                             (progn
-                              (mcp-tool-registry--replace-dynamic-tools
+                              (mcp-tool-registry/replace-dynamic-tools
                                all-tools-registry
                                manager
                                (cons conflicting-replacement
-                                     (test-mcp--tool-objects manager binding)))
+                                     (test-mcp/tool-objects manager binding)))
                               nil)
                           (tool-error (condition)
                             condition)))
@@ -3785,10 +3785,10 @@
                   (tool-registry-delete-if all-tools-registry
                                            (lambda (tool)
                                              (eq tool static-tool)))
-                  (mcp-tool-registry--replace-dynamic-tools
+                  (mcp-tool-registry/replace-dynamic-tools
                    all-tools-registry
                    manager
-                   (test-mcp--tool-objects manager binding))
+                   (test-mcp/tool-objects manager binding))
                   (test-assert
                    (equal
                     (mapcar
@@ -3806,24 +3806,24 @@
                    :test #'string=
                    :key  #'mcp-tool-name))
                  (incf (mcp-server-runtime-tools-revision runtime)))
-               (test-mcp--publish manager)
+               (test-mcp/publish manager)
                (mcp-tool-registry-refresh registry :only-dirty-p t)
                (mcp-tool-registry-refresh
                 all-tools-registry :only-dirty-p t)
                (test-assert
                 (and
                  (null
-                  (test-mcp--tool-with-raw-name registry "read file"))
+                  (test-mcp/tool-with-raw-name registry "read file"))
                  (null
-                  (test-mcp--tool-with-raw-name
+                  (test-mcp/tool-with-raw-name
                    all-tools-registry "read file")))
                 "every registry reconciles one shared runtime revision")
                (mcp-tool-registry-refresh all-tools-registry)
                (mcp-tool-registry-refresh registry :only-dirty-p t)
                (test-assert
                 (and
-                 (test-mcp--tool-with-raw-name registry "read file")
-                 (test-mcp--tool-with-raw-name
+                 (test-mcp/tool-with-raw-name registry "read file")
+                 (test-mcp/tool-with-raw-name
                   all-tools-registry "read file"))
                 "one registry discovers a change and every registry reconciles it")
                (tool-registry-close-runtime-state all-tools-registry))
@@ -3847,7 +3847,7 @@
       (platform-delete-directory-tree
        *platform*
        root :validate t :if-does-not-exist ':ignore)))
-  (test-mcp--generation-rediscovery)
+  (test-mcp/generation-rediscovery)
   (let* ((configuration (test-configuration))
          (server
            (mcp-server-configuration-create
@@ -3860,7 +3860,7 @@
             (lambda (transport request)
               (declare (ignore transport))
               (if (string= (json-get request "method") "initialize")
-                  (test-mcp--rpc-result
+                  (test-mcp/rpc-result
                    request
                    (json-object
                     "protocolVersion" "2025-11-25"
@@ -3905,10 +3905,10 @@
          (missing-directory
            (namestring
             (merge-pathnames "missing-mcp-directory/" root)))
-         (registry-snapshot (mcp--registry-snapshot)))
+         (registry-snapshot (mcp/registry-snapshot)))
     (unwind-protect
          (progn
-           (mcp--registry-restore nil)
+           (mcp/registry-restore nil)
            (register-mcp-server
             `(:name "optional-missing"
               :transport
@@ -3917,7 +3917,7 @@
                :directory ,missing-directory)
               :required-p nil)
             :source ':runtime)
-           (let* ((registry (application--create-tool-registry configuration (mcp-manager-pool-create)))
+           (let* ((registry (application/create-tool-registry configuration (mcp-manager-pool-create)))
                   (manager  (mcp-tool-registry-manager registry)))
              (unwind-protect
                   (let ((record
@@ -3935,7 +3935,7 @@
                       (search "failed" rendered))
                      "the status of an optional server contains the failure of a missing directory"))
                (tool-registry-close-runtime-state registry)))
-           (mcp--registry-restore nil)
+           (mcp/registry-restore nil)
            (register-mcp-server
             `(:name "required-missing"
               :transport
@@ -3947,7 +3947,7 @@
            (test-assert
             (handler-case
                 (progn
-                  (application--create-tool-registry configuration (mcp-manager-pool-create))
+                  (application/create-tool-registry configuration (mcp-manager-pool-create))
                   nil)
               (mcp-server-startup-error (condition)
                 (and
@@ -3956,7 +3956,7 @@
                   (mcp-server-startup-error-server-name condition)
                   "required-missing"))))
             "a required missing MCP directory prevents startup"))
-      (mcp--registry-restore registry-snapshot)
+      (mcp/registry-restore registry-snapshot)
       (platform-delete-directory-tree
        *platform*
        root
@@ -3968,26 +3968,26 @@
 (defun test-mcp-answer-presentation ()
   "Test live and replayed MCP answers through projection and client presentation."
   (with-test-configuration (configuration)
-    (multiple-value-bind (manager transport) (test-mcp--manager configuration)
+    (multiple-value-bind (manager transport) (test-mcp/manager configuration)
       (declare (ignore transport))
       (unwind-protect
            (let* ((registry     (make-instance 'tool-registry))
                   (conversation (conversation-create configuration))
-                  (context      (test-mcp--context configuration conversation registry))
+                  (context      (test-mcp/context configuration conversation registry))
                   (server       (make-instance 'application :configuration configuration :conversation conversation
                                                :world-server (test-world-server configuration)))
-                  (presenter    (application-tests--presenter :columns 120)))
-             (test-mcp--lease registry manager)
-             (let ((tool (test-mcp--tool-with-raw-name registry "read/file")))
+                  (presenter    (application-tests/presenter :columns 120)))
+             (test-mcp/lease registry manager)
+             (let ((tool (test-mcp/tool-with-raw-name registry "read/file")))
                (dolist (error-p '(nil t))
-                 (let ((result (mcp-tools--call-result
+                 (let ((result (mcp-tools/call-result
                                 tool context
                                 (make-instance 'mcp-call-result
                                                :content            (list (json-object "type" "text" "text" "{\"answer\":42}")
                                                                          (json-object "type" "text" "text" "another section"))
                                                :structured-content (json-object "updated_at" "2026-10-16")
                                                :error-p error-p :raw (json-object)))))
-                   (dolist (sample (application-tests--projected-tool-results
+                   (dolist (sample (application-tests/projected-tool-results
                                     server presenter :tool (tool-canonical-name tool)
                                     :category              (if error-p ':failure ':success)
                                     :output (tool-result-content result) :details (tool-result-details result)))
@@ -3996,7 +3996,7 @@
                        (test-assert (null (getf (getf wire :data) :details))
                                     "The client receives no native MCP section metadata.")
                        (if error-p
-                           (let ((text (terminal--spans-text entry)))
+                           (let ((text (terminal/spans-text entry)))
                              (test-assert (and (search "{\"answer\":42}" text) (search "another section" text))
                                           "MCP failures show their literal output."))
                            (test-assert (null entry) "Successful MCP answers have no standalone entry."))))))))
@@ -4006,7 +4006,7 @@
 (-> test-mcp-malformed-presentation-metadata () null)
 (defun test-mcp-malformed-presentation-metadata ()
   "Test that malformed MCP metadata does not affect projected failure output."
-  (let ((application (application-tests--presenter :columns 80)))
+  (let ((application (application-tests/presenter :columns 80)))
     (dolist (details
               '((:mcp-content :sections ((:text -1 1)))
                 (:mcp-content :sections ((:text 3 2)))
@@ -4018,10 +4018,10 @@
                 (:mcp-content :sections . 1)))
       (let* ((record (list :tool-result :seq 1 :call-id "mcp" :tool "unavailable.operation"
                            :category ':failure :output "{\"answer\":42}" :details details))
-             (entry  (application-tests--client-entry application record)))
+             (entry  (application-tests/client-entry application record)))
         (test-assert (and entry
-                          (search "answer" (terminal--spans-text entry))
-                          (search "42" (terminal--spans-text entry)))
+                          (search "answer" (terminal/spans-text entry))
+                          (search "42" (terminal/spans-text entry)))
                      "malformed section metadata cannot prevent transcript replay"))))
   nil)
 
@@ -4029,14 +4029,14 @@
 (defun test-mcp-durable-calls ()
   "Test that an executed MCP round is replayed without the registry and the server."
   (with-test-configuration (configuration)
-    (multiple-value-bind (manager transport) (test-mcp--manager configuration)
+    (multiple-value-bind (manager transport) (test-mcp/manager configuration)
       (declare (ignore transport))
       (unwind-protect
            (let* ((registry     (make-instance 'tool-registry))
                   (conversation (conversation-create configuration))
-                  (application  (application-tests--presenter :columns 160)))
-             (test-mcp--lease registry manager)
-             (let* ((tool     (test-mcp--tool-with-raw-name registry "read file"))
+                  (application  (application-tests/presenter :columns 160)))
+             (test-mcp/lease registry manager)
+             (let* ((tool     (test-mcp/tool-with-raw-name registry "read file"))
                     (name     (tool-canonical-name tool))
                     (call     (json-object "type" "function_call"
                                            "call_id" "durable-call"
@@ -4056,8 +4056,8 @@
                (mcp-manager-close manager)
                (let* ((loaded        (conversation-load (conversation-pathname conversation)))
                       (records       (let ((records nil))
-                                       (conversation--map-storage-records (conversation-pathname loaded)
-                                                                          (lambda (record) (push record records)))
+                                       (conversation/map-storage-records (conversation-pathname loaded)
+                                                                         (lambda (record) (push record records)))
                                        (nreverse records)))
                       (call-record   (find-if
                                       (lambda (record)
@@ -4067,10 +4067,10 @@
                       (result-record (find ':tool-result records :key #'first)))
                  (test-assert (and call-record result-record)
                               "the actual agent round persists a call and correlated result")
-                 (test-assert (search name (terminal--spans-text
-                                            (application-tests--client-entry application call-record)))
+                 (test-assert (search name (terminal/spans-text
+                                            (application-tests/client-entry application call-record)))
                               "The entry of the call contains the tool name.")
-                 (test-assert (null (application-tests--client-entry application result-record))
+                 (test-assert (null (application-tests/client-entry application result-record))
                               "unregistered successful MCP results are hidden")
                  (let ((item (json-decode (getf (rest call-record) :wire-json))))
                    (test-assert (and (equal name (function-call-canonical-name item))
@@ -4082,8 +4082,8 @@
                         (job     (list :id "saved-name-job" :state ':running)))
                    (setf (getf (rest handoff) :details)
                          (list :tool-execution :job job :handed-off-p t :handoff-reason ':grace-expired))
-                   (test-assert (search name (terminal--spans-text
-                                              (application-tests--client-entry application handoff)))
+                   (test-assert (search name (terminal/spans-text
+                                              (application-tests/client-entry application handoff)))
                                 "The header of the handoff contains the tool name.")))))
         (mcp-manager-close manager))))
   nil)
@@ -4092,7 +4092,7 @@
 (defun test-mcp-direct-discovery ()
   "Test direct MCP discovery, target authorization, restricted calls and stale snapshots."
   (with-test-configuration (configuration)
-    (multiple-value-bind (manager transport) (test-mcp--manager configuration)
+    (multiple-value-bind (manager transport) (test-mcp/manager configuration)
       (unwind-protect
            (let* ((registry     (make-instance 'tool-registry))
                   (conversation (conversation-create configuration))
@@ -4108,9 +4108,9 @@
                        (setf approval (list tool (json-get arguments "value")
                                             (tool-context-call-id *tool-authorization-context*)))
                        (values ':deny '(:denial-source :classifier :denial-reason "unrequested edit"))))))
-             (test-mcp--lease registry manager)
-             (let* ((read-tool (test-mcp--tool-with-raw-name registry "read file"))
-                    (mutate    (test-mcp--tool-with-raw-name registry "mutate"))
+             (test-mcp/lease registry manager)
+             (let* ((read-tool (test-mcp/tool-with-raw-name registry "read file"))
+                    (mutate    (test-mcp/tool-with-raw-name registry "mutate"))
                     (catalog   (make-learn-tool registry provider)))
                (labels ((call (tool arguments &key restricted-p)
                           (if restricted-p
@@ -4123,11 +4123,11 @@
                                                                      "arguments" arguments)))))
 
                         (invoke (call &key (snapshot catalog) restricted-tools)
-                          (let* ((plans   (agent--tool-call-plans agent (list call)
+                          (let* ((plans   (agent/tool-call-plans agent (list call)
                                                                   :catalog          (unless restricted-tools snapshot)
                                                                   :restricted-tools restricted-tools))
-                                 (outcome (agent--execute-tool-plan agent (first plans) :observer observer
-                                                                    :tool-restriction-p           (not (null restricted-tools)))))
+                                 (outcome (agent/execute-tool-plan agent (first plans) :observer observer
+                                                                    :tool-restriction-p          (not (null restricted-tools)))))
                             (when-let ((condition (getf outcome :condition))) (error condition))
                             (getf outcome :result)))
 
@@ -4154,7 +4154,7 @@
                                      (eq (tool-result-error-code result) ':permission-denied)
                                      (eq (getf (tool-result-details result) :denial-source) ':classifier))
                                 "use authorizes the target, original arguments and call identity"))
-                 (let ((allowed (agent--restricted-tools agent (list (tool-canonical-name read-tool)))))
+                 (let ((allowed (agent/restricted-tools agent (list (tool-canonical-name read-tool)))))
                    (test-assert
                     (tool-result-success-p
                      (invoke (call read-tool (json-object) :restricted-p t) :restricted-tools allowed))
@@ -4171,7 +4171,7 @@
                     (and (tool-result-denied-p (invoke (call read-tool (json-object))))
                          (= before (send-count)))
                     "refresh revokes the request's old projection without sending"))
-                 (let* ((fresh    (test-mcp--tool-with-raw-name registry "read file"))
+                 (let* ((fresh    (test-mcp/tool-with-raw-name registry "read file"))
                         (snapshot (make-learn-tool registry provider)))
                    (test-assert (and (not (eq read-tool fresh))
                                      (tool-result-success-p

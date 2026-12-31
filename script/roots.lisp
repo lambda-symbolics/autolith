@@ -42,7 +42,7 @@ file SETUP if it exists and return :LOCKED. Return NIL if neither provides the
 dependencies."
   (cond
     ((autolith-script-inherited-dependencies-p)
-     (autolith-script--configure-inherited-asdf)
+     (autolith-script/configure-inherited-asdf)
      ':inherited)
     ((and setup (probe-file setup))
      (asdf:initialize-source-registry '(:source-registry :ignore-inherited-configuration))
@@ -79,7 +79,7 @@ Record each source directory for image provenance."
              :test #'equal))
   nil)
 
-(defun autolith-script--configure-inherited-asdf ()
+(defun autolith-script/configure-inherited-asdf ()
   "Configure ASDF from the environment for inherited dependencies.
 
 If ASDF names a file, load that ASDF, which compiled the provided FASLs. If

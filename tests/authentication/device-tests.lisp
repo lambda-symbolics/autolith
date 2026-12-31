@@ -3,8 +3,8 @@
 ;;;; -- ChatGPT Device Authentication Test Support --
 
 
-(-> device-authentication-test--manager () credential-manager)
-(defun device-authentication-test--manager ()
+(-> device-authentication-test/manager () credential-manager)
+(defun device-authentication-test/manager ()
   "Return a credential manager whose writable source records test credentials."
   (make-instance
    'credential-manager
@@ -15,8 +15,8 @@
    (make-instance 'codex-bootstrap-credential-source
                   :pathname #P"/tmp/autolith-device-authentication/codex-auth.json")))
 
-(-> device-authentication-test--base64url (string) string)
-(defun device-authentication-test--base64url (source)
+(-> device-authentication-test/base64url (string) string)
+(defun device-authentication-test/base64url (source)
   "Return SOURCE encoded as unpadded RFC 4648 Base64url text."
   (string-right-trim
    '(#\=)
@@ -26,22 +26,22 @@
                            #\+
                            (cl-base64:string-to-base64-string source)))))
 
-(-> device-authentication-test--jwt (json-object) string)
-(defun device-authentication-test--jwt (payload)
+(-> device-authentication-test/jwt (json-object) string)
+(defun device-authentication-test/jwt (payload)
   "Return an unsigned test JWT containing PAYLOAD."
   (format nil "~A.~A.signature"
-          (device-authentication-test--base64url "{\"alg\":\"none\"}")
-          (device-authentication-test--base64url (json-encode payload))))
+          (device-authentication-test/base64url "{\"alg\":\"none\"}")
+          (device-authentication-test/base64url (json-encode payload))))
 
 
 ;;;; -- ChatGPT Device Authentication Tests --
 
-(-> device-authentication-test--complete-flow () null)
-(defun device-authentication-test--complete-flow ()
+(-> device-authentication-test/complete-flow () null)
+(defun device-authentication-test/complete-flow ()
   "Exercise request, pending poll, exchange, display, and secure publication."
   (let* ((account-id                                     "account-test-123")
          (id-token
-           (device-authentication-test--jwt
+           (device-authentication-test/jwt
             (json-object
              "https://api.openai.com/auth"
              (json-object "chatgpt_account_id" account-id))))
@@ -112,7 +112,7 @@
                 :sleep-function   #'pause
                 :clock-function   #'now
                 :browser-function #'open-browser))
-             (manager          (device-authentication-test--manager))
+             (manager          (device-authentication-test/manager))
              (output
                (with-output-to-string (stream)
                  (test-assert
@@ -120,11 +120,11 @@
                   "the complete device flow succeeds")))
              (ordered-requests (nreverse requests))
              (code-request
-               (device-authentication-test--request
+               (device-authentication-test/request
                 ordered-requests
                 "/api/accounts/deviceauth/usercode"))
              (exchange-request
-               (device-authentication-test--request
+               (device-authentication-test/request
                 ordered-requests
                 "/oauth/token"))
              (saved            *device-authentication-test-saved-credentials*))
@@ -176,8 +176,8 @@
          "saved credentials are attributed to Autolith's private store")))
     nil))
 
-(-> device-authentication-test--protected-login () null)
-(defun device-authentication-test--protected-login ()
+(-> device-authentication-test/protected-login () null)
+(defun device-authentication-test/protected-login ()
   "Test that device sign-in only saves credentials after approval."
   (dolist (expected '(:authenticated :cancelled :disconnected))
     (with-test-configuration (configuration)
@@ -205,7 +205,7 @@
                                                         "user_code" code "interval" "1"))
                               200 nil))
                      ((uiop:string-suffix-p url "/oauth/token")
-                      (values (json-encode (json-object "id_token" (device-authentication-test--jwt
+                      (values (json-encode (json-object "id_token" (device-authentication-test/jwt
                                                                     (json-object "chatgpt_account_id" "device-account"))
                                                         "access_token" token "refresh_token" "synthetic-refresh-token"))
                               200 nil))
@@ -258,7 +258,7 @@
                          (test-assert (eq (getf (call ':auth-cancel fields) :status) expected)
                                       "The initiating client can cancel sign-in."))
                         (:disconnected
-                         (client-hub--route-cleanup application route ':test-disconnected))))
+                         (client-hub/route-cleanup application route ':test-disconnected))))
                  (application-client-hub-close application ':test-finished)
                  (when worker
                    (join-thread worker))))))
@@ -269,12 +269,12 @@
                 (test-assert (null saved) "abandoned authorization does not save a credential")))))))
   nil)
 
-(-> device-authentication-test--injected-poll () null)
-(defun device-authentication-test--injected-poll ()
+(-> device-authentication-test/injected-poll () null)
+(defun device-authentication-test/injected-poll ()
   "Verify high-level authentication accepts an injected polling effect."
   (let* ((account-id                                     "account-from-access")
          (access-token
-           (device-authentication-test--jwt
+           (device-authentication-test/jwt
             (json-object "chatgpt_account_id" account-id)))
          (*device-authentication-test-saved-credentials* nil))
     (flet ((request (&key method url headers content)
@@ -296,7 +296,7 @@
                  (json-encode
                   (json-object
                    "id_token"
-                   (device-authentication-test--jwt (json-object))
+                   (device-authentication-test/jwt (json-object))
                    "access_token" access-token
                    "refresh_token" "refresh-injected"))
                  200
@@ -333,7 +333,7 @@
         (with-output-to-string (stream)
           (device-authentication-login
            client
-           (device-authentication-test--manager)
+           (device-authentication-test/manager)
            :stream         stream
            :open-browser-p nil))
         (test-assert
@@ -343,8 +343,8 @@
          "account extraction falls back from the ID token to the access token")))
     nil))
 
-(-> device-authentication-test--timeout () null)
-(defun device-authentication-test--timeout ()
+(-> device-authentication-test/timeout () null)
+(defun device-authentication-test/timeout ()
   "Verify pending responses stop at the configured polling deadline."
   (let ((clock                                          0)
         (poll-count                                     0)
@@ -379,12 +379,12 @@
                 :clock-function   #'now
                 :poll-timeout     10))
              (authorization (device-authentication-request-code client)))
-        (device-authentication-test--signals
+        (device-authentication-test/signals
          (lambda ()
            (device-authentication-complete
             client
             authorization
-            (device-authentication-test--manager)))
+            (device-authentication-test/manager)))
          ':poll)
         (test-assert (= poll-count 2)
                      "pending authorization stops at its deadline")
@@ -392,8 +392,8 @@
                      "timed-out authentication publishes no credentials")))
     nil))
 
-(-> device-authentication-test--error-echo-containment () null)
-(defun device-authentication-test--error-echo-containment ()
+(-> device-authentication-test/error-echo-containment () null)
+(defun device-authentication-test/error-echo-containment ()
   "Verify device-flow failures cannot echo transient request credentials."
   (let ((device-id                                      "device-secret-echo")
         (user-code                                      "USER-SECRET-ECHO")
@@ -430,7 +430,7 @@
                      (device-authentication-complete
                       client
                       authorization
-                      (device-authentication-test--manager))
+                      (device-authentication-test/manager))
                      nil)
                  (device-authentication-error (failure)
                    failure))))
@@ -493,7 +493,7 @@
                      (device-authentication-complete
                       client
                       authorization
-                      (device-authentication-test--manager))
+                      (device-authentication-test/manager))
                      nil)
                  (device-authentication-error (failure)
                    failure))))
@@ -510,8 +510,8 @@
          "exchange failures redact echoed authorization and PKCE values"))))
   nil)
 
-(-> device-authentication-test--declined () null)
-(defun device-authentication-test--declined ()
+(-> device-authentication-test/declined () null)
+(defun device-authentication-test/declined ()
   "Verify a declined authorization exposes only its safe OAuth code."
   (let ((*device-authentication-test-saved-credentials* nil))
     (flet ((request (&key method url headers content)
@@ -539,12 +539,12 @@
                 :issuer           "https://issuer.test"
                 :request-function #'request))
              (authorization (device-authentication-request-code client)))
-        (device-authentication-test--signals
+        (device-authentication-test/signals
          (lambda ()
            (device-authentication-complete
             client
             authorization
-            (device-authentication-test--manager)))
+            (device-authentication-test/manager)))
          ':poll
          :status 401
          :code   "authorization_declined")
@@ -552,8 +552,8 @@
                      "declined authentication publishes no credentials")))
     nil))
 
-(-> device-authentication-test--missing-account () null)
-(defun device-authentication-test--missing-account ()
+(-> device-authentication-test/missing-account () null)
+(defun device-authentication-test/missing-account ()
   "Verify token exchange without an account identifier is never published."
   (let ((*device-authentication-test-saved-credentials* nil))
     (flet ((request (&key method url headers content)
@@ -585,9 +585,9 @@
                  (json-encode
                   (json-object
                    "id_token"
-                   (device-authentication-test--jwt (json-object))
+                   (device-authentication-test/jwt (json-object))
                    "access_token"
-                   (device-authentication-test--jwt (json-object))
+                   (device-authentication-test/jwt (json-object))
                    "refresh_token" "refresh-no-account"))
                  200
                  nil)))))
@@ -596,12 +596,12 @@
                 :issuer           "https://issuer.test"
                 :request-function #'request))
              (authorization (device-authentication-request-code client)))
-        (device-authentication-test--signals
+        (device-authentication-test/signals
          (lambda ()
            (device-authentication-complete
             client
             authorization
-            (device-authentication-test--manager)))
+            (device-authentication-test/manager)))
          ':credentials)
         (test-assert (null *device-authentication-test-saved-credentials*)
                      "an incomplete token exchange is never published")))

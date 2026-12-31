@@ -2,15 +2,15 @@
 
 ;;;; -- Lode Tests --
 
-(-> lode-tests--identity (string &key (:source string)) lode-identity)
-(defun lode-tests--identity (commit &key source)
+(-> lode-tests/identity (string &key (:source string)) lode-identity)
+(defun lode-tests/identity (commit &key source)
   "Return one resolved lode identity for the tests."
   (make-instance 'lode-identity :source source :commit commit))
 
 (-> test-lode-identity () null)
 (defun test-lode-identity ()
   "Test lode identity accessors and printed form."
-  (let ((identity (lode-tests--identity "a91c04f0"
+  (let ((identity (lode-tests/identity "a91c04f0"
                                         :source "github.com/example/utils")))
     (test-assert (string= (lode-identity-source identity)
                           "github.com/example/utils")
@@ -26,7 +26,7 @@
 (defun test-lode-store-paths ()
   "Test that lode storage uses the configured directory categories."
   (with-test-configuration (configuration)
-    (let* ((identity      (lode-tests--identity "a91c04f0"
+    (let* ((identity      (lode-tests/identity "a91c04f0"
                                                :source "github.com/example/utils"))
            (root          (lode-store-root configuration))
            (checkout-root (lode-store-checkout-root configuration))

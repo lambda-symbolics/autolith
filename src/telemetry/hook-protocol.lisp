@@ -17,14 +17,14 @@
 (defvar *telemetry-tool-name* nil
   "The current tool's local name, used only for structured repair metadata.")
 
-(-> telemetry--elapsed-milliseconds (integer) integer)
-(defun telemetry--elapsed-milliseconds (start)
+(-> telemetry/elapsed-milliseconds (integer) integer)
+(defun telemetry/elapsed-milliseconds (start)
   "Return elapsed monotonic milliseconds since START."
   (max 0 (round (* (- (get-internal-real-time) start) 1000)
                 internal-time-units-per-second)))
 
-(-> telemetry--call-safely (function) t)
-(defun telemetry--call-safely (function)
+(-> telemetry/call-safely (function) t)
+(defun telemetry/call-safely (function)
   "Isolate an optional metadata emission failure without printing its condition."
   (handler-case (funcall function)
     (error () nil)))
@@ -34,7 +34,7 @@
   "Project repair journal events without source, values or output.
 Evaluation events require an explicit incident link; ordinary probes are not repairs."
   (when *telemetry-run*
-    (telemetry--call-safely
+    (telemetry/call-safely
      (lambda ()
        (let* ((properties (rest record))
               (kind       (getf properties :kind))

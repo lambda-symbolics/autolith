@@ -18,8 +18,8 @@
       (error 'provider-error :message "Fixture provider failure.")
       (usage-export-test-provider-result provider)))
 
-(-> usage-export-tests--read (pathname) list)
-(defun usage-export-tests--read (path)
+(-> usage-export-tests/read (pathname) list)
+(defun usage-export-tests/read (path)
   "Decode each physical JSONL record in PATH."
   (with-open-file (stream path :external-format ':utf-8)
     (loop for line = (read-line stream nil) while line collect (json-decode line))))
@@ -35,15 +35,15 @@
            (provider                (make-instance 'usage-export-test-provider
                                                    :result result)))
       (with-test-environment (("ANALYTICS_EVENTS_FILE" nil))
-        (test-assert (null (llm-usage--destination)) "export requires a configured destination")
+        (test-assert (null (llm-usage/destination)) "export requires a configured destination")
         (test-assert (eq result (provider-stream-turn provider conversation))
                      "disabled export preserves the response"))
       (with-test-environment (("ANALYTICS_EVENTS_FILE" ""))
-        (test-assert (null (llm-usage--destination)) "an empty destination disables export"))
+        (test-assert (null (llm-usage/destination)) "an empty destination disables export"))
       (with-test-environment (("ANALYTICS_EVENTS_FILE" (namestring path)))
         (test-assert (eq result (provider-stream-turn provider conversation))
                      "runtime opt-in preserves the response")
-        (test-assert (= 1 (length (usage-export-tests--read path)))
+        (test-assert (= 1 (length (usage-export-tests/read path)))
                      "runtime opt-in exports one completed call"))))
   nil)
 
@@ -66,7 +66,7 @@
            (make-instance 'usage-export-test-provider
                           :result (agent-test-result "usage-result" nil :usage usage))
            conversation)))
-      (let* ((events       (usage-export-tests--read *llm-usage-events-file*))
+      (let* ((events       (usage-export-tests/read *llm-usage-events-file*))
              (first-event  (first events))
              (second-event (second events)))
         (test-assert (= 4 (length events)) "each completed call has one physical JSONL record")
@@ -92,7 +92,7 @@
                             '(7 3 2))
                      "Chat Completions usage is exported under the same names")))
     (test-assert (string= "2000-01-02T03:04:05Z"
-                          (llm-usage--iso-utc (encode-universal-time 5 4 3 2 1 2000 0)))
+                          (llm-usage/iso-utc (encode-universal-time 5 4 3 2 1 2000 0)))
                  "timestamps use UTC independently of the host timezone"))
   nil)
 
@@ -130,12 +130,12 @@
                                (make-thread
                                 (lambda ()
                                   (loop repeat 5
-                                        do (llm-usage--export conversation result
+                                        do (llm-usage/export conversation result
                                                               :destination path :wall-seconds 1d0)))))))
       (unwind-protect
            (progn
              (mapc #'join-thread threads)
-             (let ((events (usage-export-tests--read path)))
+             (let ((events (usage-export-tests/read path)))
                (test-assert (= 20 (length events)) "all concurrent calls produce a record")
                (test-assert (every (lambda (event) (= 1 (json-get event "requests"))) events)
                             "all concurrent records decode independently")))

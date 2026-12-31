@@ -67,8 +67,8 @@
                             :autolith "script/build-release-runtime.lisp"))
            (digest         (make-string 64 :initial-element #\0))
            (run-program    (symbol-function 'uiop:run-program))
-           (make           (or (release-archive--command-pathname "gmake")
-                               (release-archive--command-pathname "make"))))
+           (make           (or (release-archive/command-pathname "gmake")
+                               (release-archive/command-pathname "make"))))
       (test-write-text
        (merge-pathnames "sbcl.version" source) "2.6.6")
       (test-write-text
@@ -130,11 +130,11 @@
            "Only OpenBSD release builds opt generated Lisp code out of IBT")))))
   nil)
 
-(-> release-script-tests--run
+(-> release-script-tests/run
     (list &key (:directory (option pathname)) (:environment list)
                (:ignore-error-status boolean) (:output t))
     t)
-(defun release-script-tests--run
+(defun release-script-tests/run
     (command &key directory environment ignore-error-status (output ':string))
   "Run COMMAND with optional ENVIRONMENT assignments and return its output.
 
@@ -149,8 +149,8 @@ can assert on the exact failure message through the second return value."
    :output              output
    :error-output        (if ignore-error-status ':string ':output)))
 
-(-> release-script-tests--pty-command (string string) list)
-(defun release-script-tests--pty-command (command answer)
+(-> release-script-tests/pty-command (string string) list)
+(defun release-script-tests/pty-command (command answer)
   "Return a platform PTY command running shell COMMAND and submitting ANSWER."
   (if (member :darwin *features*)
       (list "env"
@@ -161,20 +161,20 @@ can assert on the exact failure message through the second return value."
             "set timeout 30; spawn -noecho /bin/sh -c \"$env(AUTOLITH_TEST_PTY_COMMAND)\"; expect -exact {[Y/n]}; send -- \"$env(AUTOLITH_TEST_PTY_ANSWER)\\r\"; expect eof; catch wait result; exit [lindex $result 3]")
       (list "env" "SHELL=/bin/sh" "script" "-q" "-e" "-c" command "/dev/null")))
 
-(-> release-script-tests--chmod (string pathname) null)
-(defun release-script-tests--chmod (mode pathname)
+(-> release-script-tests/chmod (string pathname) null)
+(defun release-script-tests/chmod (mode pathname)
   "Apply numeric or symbolic MODE to PATHNAME."
-  (release-script-tests--run
+  (release-script-tests/run
    (list "chmod" mode (namestring pathname))
    :output nil)
   nil)
 
-(-> release-script-tests--host-tool (string) string)
-(defun release-script-tests--host-tool (name)
+(-> release-script-tests/host-tool (string) string)
+(defun release-script-tests/host-tool (name)
   "Find NAME on PATH and return its absolute path quoted for a fixture shell."
   ;; Keep the name found on PATH so multicall tools dispatch to the right command.
   (uiop:escape-shell-token
-   (release-script-tests--run
+   (release-script-tests/run
     (list "/bin/sh" "-c"
           "path=$(command -v \"$1\") || exit
 case $path in
@@ -183,8 +183,8 @@ case $path in
 esac"
           "sh" name))))
 
-(-> release-script-tests--fixture-chmod () string)
-(defun release-script-tests--fixture-chmod ()
+(-> release-script-tests/fixture-chmod () string)
+(defun release-script-tests/fixture-chmod ()
   "Return a chmod shim that strips the option separator before calling host chmod."
   (format nil "#!/bin/sh
 recursive=
@@ -204,12 +204,12 @@ else
 fi
 exec ~A \"$@\"
 "
-          (release-script-tests--host-tool "chmod")))
+          (release-script-tests/host-tool "chmod")))
 
-(-> release-script-tests--record
+(-> release-script-tests/record
     (pathname string &key (:platform (option string)))
     pathname)
-(defun release-script-tests--record (pathname tag &key platform)
+(defun release-script-tests/record (pathname tag &key platform)
   "Write a fixture release record with TAG and optional PLATFORM to PATHNAME."
   (test-write-text
    pathname
@@ -219,16 +219,16 @@ exec ~A \"$@\"
            *release-script-tests-commit*
            platform)))
 
-(-> release-script-tests--fixture-curl () string)
-(defun release-script-tests--fixture-curl ()
+(-> release-script-tests/fixture-curl () string)
+(defun release-script-tests/fixture-curl ()
   "Return a curl substitute serving files from the test fixture root."
   (format nil
           "#!/bin/sh~%set -eu~%output=~%write_out=~%url=~%while [ \"$#\" -gt 0 ]; do~%  case $1 in~%    --output) output=$2; shift 2 ;;~%    --write-out) write_out=$2; shift 2 ;;~%    --retry|--proto) shift 2 ;;~%    --*) shift ;;~%    *) url=$1; shift ;;~%  esac~%done~%case $url in~%  */latest|*/latest/*)~%    [ -n \"$write_out\" ]~%    [ -z \"${AUTOLITH_TEST_LATEST_PATH:-}\" ] || [ \"${url#https://example.invalid}\" = \"$AUTOLITH_TEST_LATEST_PATH\" ]~%    printf \"%s\" \"https://example.invalid/releases/${AUTOLITH_TEST_LATEST_TAG:-v0.11.0}\"~%    exit 0~%    ;;~%esac~%cp \"$AUTOLITH_TEST_RELEASE_FIXTURE/${url##*/}\" \"$output\"~%"))
 
-(-> release-script-tests--install-linux-host-tools
+(-> release-script-tests/install-linux-host-tools
     (pathname &key (:architecture string) (:libc string))
     pathname)
-(defun release-script-tests--install-linux-host-tools
+(defun release-script-tests/install-linux-host-tools
     (directory &key (architecture "x86_64") (libc "glibc"))
   "Install fixture commands reporting and satisfying one Linux release target."
   (let* ((directory (uiop:ensure-directory-pathname directory))
@@ -262,7 +262,7 @@ printf '~A\\n'
     (test-write-text bwrap "#!/bin/sh
 exit 0
 ")
-    (test-write-text chmod (release-script-tests--fixture-chmod))
+    (test-write-text chmod (release-script-tests/fixture-chmod))
     (test-write-text
      move
      (format nil "#!/bin/sh
@@ -284,25 +284,25 @@ if [ -n \"$force\" ]; then
 fi
 exec ~A \"$@\"
 "
-             (release-script-tests--host-tool "rm")
-             (release-script-tests--host-tool "mv")))
+             (release-script-tests/host-tool "rm")
+             (release-script-tests/host-tool "mv")))
     (dolist (pathname (list uname ldd bwrap chmod move))
-      (release-script-tests--chmod "755" pathname))
+      (release-script-tests/chmod "755" pathname))
     directory))
 
-(-> release-script-tests--readlink (pathname) string)
-(defun release-script-tests--readlink (pathname)
+(-> release-script-tests/readlink (pathname) string)
+(defun release-script-tests/readlink (pathname)
   "Return the literal target stored in symbolic link PATHNAME."
   (string-trim
    '(#\Newline #\Return)
-   (release-script-tests--run
+   (release-script-tests/run
     (list "readlink" (namestring pathname)))))
 
-(-> release-script-tests--cleanup (pathname) null)
-(defun release-script-tests--cleanup (root)
+(-> release-script-tests/cleanup (pathname) null)
+(defun release-script-tests/cleanup (root)
   "Remove test ROOT after restoring write permissions."
   (when (uiop:directory-exists-p root)
-    (release-script-tests--run
+    (release-script-tests/run
      (list "chmod" "-R" "u+w" (namestring root))
      :ignore-error-status t
      :output              nil)
@@ -311,11 +311,11 @@ exec ~A \"$@\"
                                     :if-does-not-exist ':ignore))
   nil)
 
-(-> release-script-tests--make-release
+(-> release-script-tests/make-release
     (pathname pathname &key (:library-extension string)
                             (:platform (option string)))
     pathname)
-(defun release-script-tests--make-release
+(defun release-script-tests/make-release
     (source-root release-root &key (library-extension "so") (platform "x86_64-linux"))
   "Create a minimal packaged release fixture below RELEASE-ROOT."
   (dolist (relative
@@ -336,29 +336,29 @@ exec ~A \"$@\"
     (let ((launcher (merge-pathnames program release-root)))
       (ensure-directories-exist launcher)
       (uiop:copy-file (merge-pathnames "bin/autolith-release" source-root) launcher)
-      (release-script-tests--chmod "755" launcher)))
+      (release-script-tests/chmod "755" launcher)))
   (uiop:copy-file
    (merge-pathnames "script/install" source-root)
    (merge-pathnames "libexec/autolith/script/install" release-root))
   (uiop:copy-file
    (merge-pathnames "script/launcher-cli.sh" source-root)
    (merge-pathnames "libexec/autolith/script/launcher-cli.sh" release-root))
-  (release-script-tests--chmod
+  (release-script-tests/chmod
    "755" (merge-pathnames "libexec/autolith/script/install" release-root))
-  (release-script-tests--chmod
+  (release-script-tests/chmod
    "755" (merge-pathnames "runtime/bin/sbcl" release-root))
-  (release-script-tests--chmod
+  (release-script-tests/chmod
    "755" (merge-pathnames "libexec/cl-exec-sandbox-helper" release-root))
-  (release-script-tests--chmod
+  (release-script-tests/chmod
    "755" (merge-pathnames "libexec/cl-exec-sandbox-process-group" release-root))
-  (release-script-tests--record
+  (release-script-tests/record
    (merge-pathnames "RELEASE" release-root)
    (format nil "v~A" *release-script-tests-version*)
    :platform platform)
   release-root)
 
-(-> release-script-tests--syntax (pathname) null)
-(defun release-script-tests--syntax (source-root)
+(-> release-script-tests/syntax (pathname) null)
+(defun release-script-tests/syntax (source-root)
   "Check the remaining bootstrap shell boundaries and tracked Lisp programs."
   (dolist (relative '("bin/autolith"
                       "bin/autolithd"
@@ -373,11 +373,11 @@ exec ~A \"$@\"
                       "script/build-static-release-runtime"
                       "script/ci-package-release"
                       "script/validate-linux-release-artifact"))
-    (release-script-tests--run
+    (release-script-tests/run
      (list "bash" "-n" (namestring (merge-pathnames relative source-root)))
      :output nil))
   (dolist (relative '("script/install" "script/prepare-openbsd-release"))
-    (release-script-tests--run
+    (release-script-tests/run
      (list "sh" "-n" (namestring (merge-pathnames relative source-root)))
      :output nil))
   (dolist (relative '("script/build-release-runtime.lisp"
@@ -392,8 +392,8 @@ exec ~A \"$@\"
                  (format nil "release program ~A is readable Lisp" relative)))
   nil)
 
-(-> release-script-tests--darwin-fff-library-path (pathname pathname) null)
-(defun release-script-tests--darwin-fff-library-path (source-root root)
+(-> release-script-tests/darwin-fff-library-path (pathname pathname) null)
+(defun release-script-tests/darwin-fff-library-path (source-root root)
   "Exercise Darwin SDK library discovery before the fff Cargo build."
   (let* ((fixture          (merge-pathnames "darwin-fff-library-path/" root))
          (script-directory (merge-pathnames "script/" fixture))
@@ -452,9 +452,9 @@ printf '%s\\n' \"${LIBRARY_PATH:-}\" > \"${AUTOLITH_TEST_EVENT_LOG:?}\"
 : > target/release/libfff_c.dylib
 ")
     (dolist (pathname (list xcrun git cargo))
-      (release-script-tests--chmod "755" pathname))
+      (release-script-tests/chmod "755" pathname))
     (multiple-value-bind (output error-output status)
-        (release-script-tests--run
+        (release-script-tests/run
          (list (sbcl-command)
                "--noinform"
                "--no-sysinit"
@@ -493,8 +493,8 @@ printf '%s\\n' \"${LIBRARY_PATH:-}\" > \"${AUTOLITH_TEST_EVENT_LOG:?}\"
      "the Darwin fff build publishes its private library")
     nil))
 
-(-> release-script-tests--bootstrap-dependency-order (pathname pathname) null)
-(defun release-script-tests--bootstrap-dependency-order (source-root root)
+(-> release-script-tests/bootstrap-dependency-order (pathname pathname) null)
+(defun release-script-tests/bootstrap-dependency-order (source-root root)
   "Exercise bootstrap dependency order, subprocess output, and completion."
   (let* ((fixture             (merge-pathnames "bootstrap-dependency-order/" root))
          (script-directory    (merge-pathnames "script/" fixture))
@@ -651,7 +651,7 @@ case \"$2\" in
     ;;
 esac
 ")
-    (release-script-tests--chmod "755" fake-sbcl)
+    (release-script-tests/chmod "755" fake-sbcl)
     (test-write-text
      (merge-pathnames "sbcl.version" fixture)
      (format nil "~A~%" (lisp-implementation-version)))
@@ -666,7 +666,7 @@ esac
                                      (list "env" "SHELL=/bin/sh" "script" "-q" "-e" "-c"
                                            (uiop:escape-sh-command command) "/dev/null"))
                                  command)))
-               (release-script-tests--run command
+               (release-script-tests/run command
                 :environment
                 (list (format nil "HOME=~A" (namestring home))
                       (format nil "XDG_CACHE_HOME=~A" (namestring cache-home))
@@ -764,8 +764,8 @@ esac
                events))))
   nil)
 
-(-> release-script-tests--source-launcher (pathname pathname) null)
-(defun release-script-tests--source-launcher (source-root root)
+(-> release-script-tests/source-launcher (pathname pathname) null)
+(defun release-script-tests/source-launcher (source-root root)
   "Exercise source-image selection, bootstrap prompting, and forced source use."
   (let* ((fixture-root     (merge-pathnames "source-launcher/" root))
          (bin-directory    (merge-pathnames "bin/" fixture-root))
@@ -828,7 +828,7 @@ mkdir -p \"$active\"
 printf '(:SBCL-GENERATIONS-IMAGE-MANIFEST :VERSION 2\\n)\\n' > \"$active/manifest.sexp\"
 ")
     (dolist (pathname (list launcher fake-sbcl bootstrap))
-      (release-script-tests--chmod "755" pathname))
+      (release-script-tests/chmod "755" pathname))
     (let* ((environment
              (list (format nil "XDG_DATA_HOME=~A"
                                   (string-right-trim "/" (namestring data-home)))
@@ -838,7 +838,7 @@ printf '(:SBCL-GENERATIONS-IMAGE-MANIFEST :VERSION 2\\n)\\n' > \"$active/manifes
                    "AUTOLITH_RECOVERY_CORE="
                    (format nil "AUTOLITH_TEST_LOG=~A" (namestring log))))
            (source-output
-             (release-script-tests--run
+             (release-script-tests/run
               (list "sh" "-c" "umask 022; exec \"$@\"" "sh"
                     (namestring launcher) "--from-source" "fixture-argument")
               :environment environment)))
@@ -858,7 +858,7 @@ printf '(:SBCL-GENERATIONS-IMAGE-MANIFEST :VERSION 2\\n)\\n' > \"$active/manifes
                   pathname
                   (format nil "#!/bin/sh~%~Aprintf 'SELECTED=%s\\n' \"$0\"~%"
                           (test-fake-sbcl-version version)))
-                 (release-script-tests--chmod "755" pathname)))
+                 (release-script-tests/chmod "755" pathname)))
           (install-runtime pinned-runtime "2.6.6")
           (install-runtime other-runtime "2.6.7")
           (install-runtime path-runtime "2.6.6")
@@ -874,7 +874,7 @@ printf '(:SBCL-GENERATIONS-IMAGE-MANIFEST :VERSION 2\\n)\\n' > \"$active/manifes
                   (install-runtime managed-runtime "2.6.6")
                   (uiop:delete-file-if-exists managed-runtime))
               (multiple-value-bind (output error-output status)
-                  (release-script-tests--run
+                  (release-script-tests/run
                    (list (namestring launcher) "--from-source")
                    :environment
                    (cons (format nil "PATH=~A:~A"
@@ -901,7 +901,7 @@ printf '(:SBCL-GENERATIONS-IMAGE-MANIFEST :VERSION 2\\n)\\n' > \"$active/manifes
                      (format nil "AUTOLITH_SBCL=~A" (namestring fake-sbcl))
                      (format nil "AUTOLITH_TEST_LOG=~A" (namestring log))))
              (output
-               (release-script-tests--run
+               (release-script-tests/run
                 (list (namestring launcher) "--from-source")
                 :environment fallback-environment)))
         (test-assert
@@ -911,7 +911,7 @@ printf '(:SBCL-GENERATIONS-IMAGE-MANIFEST :VERSION 2\\n)\\n' > \"$active/manifes
                 (merge-pathnames "relative/state/autolith/" fixture-root))))
          "the source launcher falls back from relative XDG base directories"))
       (multiple-value-bind (output error-output status)
-          (release-script-tests--run
+          (release-script-tests/run
            (list (namestring launcher) "--from-source" "data" "import" "fixture-data-failure")
            :environment environment :ignore-error-status t)
         (declare (ignore error-output))
@@ -948,7 +948,7 @@ printf '(:SBCL-GENERATIONS-IMAGE-MANIFEST :VERSION 2\\n)\\n' > \"$active/manifes
                  (test-write-text log "")))
           (populate)
           (multiple-value-bind (output error-output status)
-              (release-script-tests--run
+              (release-script-tests/run
                (list (namestring launcher) "uninstall")
                :environment uninstall-environment :ignore-error-status t)
             (declare (ignore output))
@@ -959,7 +959,7 @@ printf '(:SBCL-GENERATIONS-IMAGE-MANIFEST :VERSION 2\\n)\\n' > \"$active/manifes
                   (zerop (length (uiop:read-file-string log))))
              "an unconfirmed uninstall without a terminal removes nothing"))
           (multiple-value-bind (output error-output status)
-              (release-script-tests--run
+              (release-script-tests/run
                (list (namestring launcher) "uninstall" "--yes")
                :environment uninstall-environment :ignore-error-status t)
             (declare (ignore output))
@@ -975,7 +975,7 @@ printf '(:SBCL-GENERATIONS-IMAGE-MANIFEST :VERSION 2\\n)\\n' > \"$active/manifes
              (format nil "a confirmed source uninstall removes artifacts and keeps user data: ~A"
                      error-output)))
           (multiple-value-bind (output error-output status)
-              (release-script-tests--run
+              (release-script-tests/run
                (list (namestring launcher) "uninstall" "--yes")
                :environment uninstall-environment :ignore-error-status t)
             (declare (ignore output error-output))
@@ -990,7 +990,7 @@ printf '(:SBCL-GENERATIONS-IMAGE-MANIFEST :VERSION 2\\n)\\n' > \"$active/manifes
                  (output
                    (with-input-from-string (input (format nil "n~%"))
                      (uiop:run-program
-                      (release-script-tests--pty-command command "n")
+                      (release-script-tests/pty-command command "n")
                       :input               input
                       :output              ':string
                       :error-output        ':output
@@ -1006,7 +1006,7 @@ printf '(:SBCL-GENERATIONS-IMAGE-MANIFEST :VERSION 2\\n)\\n' > \"$active/manifes
       (dolist (arguments '(("update") ("update" "extra")))
         (test-write-text log "")
         (multiple-value-bind (output error-output status)
-            (release-script-tests--run
+            (release-script-tests/run
              (cons (namestring launcher) arguments)
              :environment         (append environment
                                           '("AUTOLITH_INSTALLATION_KIND=release"))
@@ -1018,7 +1018,7 @@ printf '(:SBCL-GENERATIONS-IMAGE-MANIFEST :VERSION 2\\n)\\n' > \"$active/manifes
                 (zerop (length (uiop:read-file-string log))))
            "source update rejects before invoking Lisp despite a release environment marker")))
       (multiple-value-bind (output error-output status)
-          (release-script-tests--run
+          (release-script-tests/run
            (list (namestring launcher) "update" "--help")
            :environment environment :ignore-error-status t)
         (declare (ignore error-output))
@@ -1035,7 +1035,7 @@ printf '(:SBCL-GENERATIONS-IMAGE-MANIFEST :VERSION 2\\n)\\n' > \"$active/manifes
              (output
                (with-input-from-string (input (format nil "y~%"))
                  (uiop:run-program
-                  (release-script-tests--pty-command command "y")
+                  (release-script-tests/pty-command command "y")
                   :input               input
                   :output              ':string
                   :error-output        ':output
@@ -1050,7 +1050,7 @@ printf '(:SBCL-GENERATIONS-IMAGE-MANIFEST :VERSION 2\\n)\\n' > \"$active/manifes
                  "accepting the interactive prompt bootstraps and starts the new image:~%terminal: ~A~%events: ~A"
                  output events)))
       (let ((output
-              (release-script-tests--run
+              (release-script-tests/run
                (list (namestring launcher) "resume" "--pristine")
                :environment environment)))
         (test-assert
@@ -1061,7 +1061,7 @@ printf '(:SBCL-GENERATIONS-IMAGE-MANIFEST :VERSION 2\\n)\\n' > \"$active/manifes
       (dolist (arguments '(("--" "--recovery" "--from-source")
                            ("--model" "--from-source")
                            ("--model" "--recovery")))
-        (let ((output (release-script-tests--run
+        (let ((output (release-script-tests/run
                        (cons (namestring launcher) arguments)
                        :environment environment)))
           (test-assert
@@ -1072,7 +1072,7 @@ printf '(:SBCL-GENERATIONS-IMAGE-MANIFEST :VERSION 2\\n)\\n' > \"$active/manifes
       (test-write-text active-manifest
                        (format nil "(:SBCL-GENERATIONS-IMAGE-MANIFEST :VERSION 3~%)~%"))
       (let ((output
-              (release-script-tests--run
+              (release-script-tests/run
                (list (namestring launcher) "fixture-argument")
                :environment (append environment
                                     (list "AUTOLITH_INSTALLATION_KIND=nix"
@@ -1094,7 +1094,7 @@ printf '(:SBCL-GENERATIONS-IMAGE-MANIFEST :VERSION 2\\n)\\n' > \"$active/manifes
              (output
                (with-input-from-string (input (format nil "n~%"))
                  (uiop:run-program
-                  (release-script-tests--pty-command command "n")
+                  (release-script-tests/pty-command command "n")
                   :input               input
                   :output              ':string
                   :error-output        ':output
@@ -1109,8 +1109,8 @@ printf '(:SBCL-GENERATIONS-IMAGE-MANIFEST :VERSION 2\\n)\\n' > \"$active/manifes
                  output))))
    nil))
 
-(-> release-script-tests--launcher (pathname pathname) null)
-(defun release-script-tests--launcher (source-root root)
+(-> release-script-tests/launcher (pathname pathname) null)
+(defun release-script-tests/launcher (source-root root)
   "Exercise packaged launcher validation and its machine-readable probe."
   (let* ((release-root
            (merge-pathnames
@@ -1125,11 +1125,11 @@ printf '(:SBCL-GENERATIONS-IMAGE-MANIFEST :VERSION 2\\n)\\n' > \"$active/manifes
          (environment
            (list "AUTOLITH_NO_UPDATE_CHECK=1"
                  (format nil "PATH=~A" path))))
-    (release-script-tests--install-linux-host-tools host-bin)
-    (release-script-tests--make-release source-root release-root
+    (release-script-tests/install-linux-host-tools host-bin)
+    (release-script-tests/make-release source-root release-root
                                         :platform "x86_64-linux")
     (let ((output
-            (release-script-tests--run
+            (release-script-tests/run
              (list (namestring launcher) "--autolith-release-probe")
              :environment environment)))
       (dolist (line
@@ -1153,12 +1153,12 @@ printf '(:SBCL-GENERATIONS-IMAGE-MANIFEST :VERSION 2\\n)\\n' > \"$active/manifes
                                               :separator '(#\Newline #\Return))
                            :test #'string=)
                      (format nil "release probe reports ~A" line))))
-    (release-script-tests--record
+    (release-script-tests/record
      (merge-pathnames "RELEASE" release-root)
      (format nil "v~A" *release-script-tests-version*)
      :platform "aarch64-linux")
     (multiple-value-bind (output error-output status)
-        (release-script-tests--run
+        (release-script-tests/run
          (list (namestring launcher) "--autolith-release-probe")
          :environment         environment
          :ignore-error-status t)
@@ -1168,19 +1168,19 @@ printf '(:SBCL-GENERATIONS-IMAGE-MANIFEST :VERSION 2\\n)\\n' > \"$active/manifes
             (search "RELEASE platform aarch64-linux does not match host x86_64-linux."
                     error-output))
        "the release launcher rejects a mismatched platform record"))
-    (release-script-tests--install-linux-host-tools host-bin :libc "musl")
-    (release-script-tests--record
+    (release-script-tests/install-linux-host-tools host-bin :libc "musl")
+    (release-script-tests/record
      (merge-pathnames "RELEASE" release-root)
      (format nil "v~A" *release-script-tests-version*))
     (multiple-value-bind (output error-output status)
-        (release-script-tests--run
+        (release-script-tests/run
          (list (namestring launcher) "--autolith-release-probe")
          :environment         environment
          :ignore-error-status t)
       (declare (ignore output error-output))
       (test-assert (not (eql status 0)) "The launcher requires platform metadata."))
-    (release-script-tests--install-linux-host-tools host-bin)
-    (release-script-tests--record
+    (release-script-tests/install-linux-host-tools host-bin)
+    (release-script-tests/record
      (merge-pathnames "RELEASE" release-root)
      (format nil "v~A" *release-script-tests-version*)
      :platform "x86_64-linux")
@@ -1188,7 +1188,7 @@ printf '(:SBCL-GENERATIONS-IMAGE-MANIFEST :VERSION 2\\n)\\n' > \"$active/manifes
             (merge-pathnames "lib/libcolorlisp-tree-sitter.so" release-root)))
       (delete-file library)
       (multiple-value-bind (output error-output status)
-          (release-script-tests--run
+          (release-script-tests/run
            (list (namestring launcher) "--autolith-release-probe")
            :environment         environment
            :ignore-error-status t
@@ -1197,11 +1197,11 @@ printf '(:SBCL-GENERATIONS-IMAGE-MANIFEST :VERSION 2\\n)\\n' > \"$active/manifes
         (test-assert (not (eql status 0))
                      "the release launcher requires its private syntax library"))
       (test-write-text library ""))
-    (release-script-tests--record
+    (release-script-tests/record
      (merge-pathnames "RELEASE" release-root)
      "v0.12.0")
     (multiple-value-bind (output error-output status)
-        (release-script-tests--run
+        (release-script-tests/run
          (list (namestring launcher) "--autolith-release-probe")
          :environment         environment
          :ignore-error-status t)
@@ -1213,8 +1213,8 @@ printf '(:SBCL-GENERATIONS-IMAGE-MANIFEST :VERSION 2\\n)\\n' > \"$active/manifes
     (delete-file (merge-pathnames "RELEASE" release-root)))
   nil)
 
-(-> release-script-tests--launcher-darwin (pathname pathname) null)
-(defun release-script-tests--launcher-darwin (source-root root)
+(-> release-script-tests/launcher-darwin (pathname pathname) null)
+(defun release-script-tests/launcher-darwin (source-root root)
   "Exercise Darwin packaged launcher validation and its machine-readable probe."
   (let* ((release-root
            (merge-pathnames
@@ -1230,12 +1230,12 @@ printf '(:SBCL-GENERATIONS-IMAGE-MANIFEST :VERSION 2\\n)\\n' > \"$active/manifes
          (environment
            (list "AUTOLITH_NO_UPDATE_CHECK=1"
                  (format nil "PATH=~A" path))))
-    (release-script-tests--install-darwin-host-tools host-bin)
-    (release-script-tests--make-release source-root release-root
+    (release-script-tests/install-darwin-host-tools host-bin)
+    (release-script-tests/make-release source-root release-root
                                         :library-extension "dylib"
                                         :platform          "arm64-darwin")
     (let ((output
-            (release-script-tests--run
+            (release-script-tests/run
              (list (namestring launcher) "--autolith-release-probe")
              :environment environment)))
       (dolist (line
@@ -1260,22 +1260,22 @@ printf '(:SBCL-GENERATIONS-IMAGE-MANIFEST :VERSION 2\\n)\\n' > \"$active/manifes
                            :test #'string=)
                      (format nil "Darwin release probe reports ~A" line))))
     (dolist (translation '(:translated :native :unavailable :failed))
-      (release-script-tests--install-darwin-host-tools host-bin "x86_64" translation)
+      (release-script-tests/install-darwin-host-tools host-bin "x86_64" translation)
       (multiple-value-bind (output error-output status)
-          (release-script-tests--run
+          (release-script-tests/run
            (list (namestring launcher) "--autolith-release-probe")
            :environment environment :ignore-error-status t)
         (declare (ignore output))
         (test-assert (eq (zerop status) (eq translation ':translated))
                      (format nil "An arm64 release accepts a translated Intel caller, not a native Intel host (~A): ~A"
                              translation error-output))))
-    (release-script-tests--install-darwin-host-tools host-bin)
+    (release-script-tests/install-darwin-host-tools host-bin)
     (let ((library
             (merge-pathnames "lib/libcolorlisp-tree-sitter.dylib"
                              release-root)))
       (delete-file library)
       (multiple-value-bind (output error-output status)
-          (release-script-tests--run
+          (release-script-tests/run
            (list (namestring launcher) "--autolith-release-probe")
            :environment         environment
            :ignore-error-status t
@@ -1284,13 +1284,13 @@ printf '(:SBCL-GENERATIONS-IMAGE-MANIFEST :VERSION 2\\n)\\n' > \"$active/manifes
         (test-assert (not (eql status 0))
                      "the Darwin release launcher requires its private syntax library"))
       (test-write-text library ""))
-    (release-script-tests--install-darwin-host-tools host-bin "x86_64")
-    (release-script-tests--record
+    (release-script-tests/install-darwin-host-tools host-bin "x86_64")
+    (release-script-tests/record
      (merge-pathnames "RELEASE" release-root)
      (format nil "v~A" *release-script-tests-version*)
      :platform "x86_64-darwin")
     (let ((output
-            (release-script-tests--run
+            (release-script-tests/run
              (list (namestring launcher) "--autolith-release-probe")
              :environment environment)))
       (test-assert
@@ -1298,19 +1298,19 @@ printf '(:SBCL-GENERATIONS-IMAGE-MANIFEST :VERSION 2\\n)\\n' > \"$active/manifes
              (uiop:split-string output :separator '(#\Newline #\Return))
              :test #'string=)
        "the Darwin x86-64 release launcher reports its platform"))
-    (release-script-tests--install-darwin-host-tools host-bin "x86_64" ':translated)
+    (release-script-tests/install-darwin-host-tools host-bin "x86_64" ':translated)
     (multiple-value-bind (output error-output status)
-        (release-script-tests--run
+        (release-script-tests/run
          (list (namestring launcher) "--autolith-release-probe")
          :environment environment :ignore-error-status t)
       (declare (ignore output))
       (test-assert (zerop status)
                    (format nil "An Intel release also runs through Rosetta: ~A" error-output)))
-    (release-script-tests--record
+    (release-script-tests/record
      (merge-pathnames "RELEASE" release-root)
      "v0.12.0")
     (multiple-value-bind (output error-output status)
-        (release-script-tests--run
+        (release-script-tests/run
          (list (namestring launcher) "--autolith-release-probe")
          :environment         environment
          :ignore-error-status t)
@@ -1322,8 +1322,8 @@ printf '(:SBCL-GENERATIONS-IMAGE-MANIFEST :VERSION 2\\n)\\n' > \"$active/manifes
     (delete-file (merge-pathnames "RELEASE" release-root)))
   nil)
 
-(-> release-script-tests--installer (pathname pathname) null)
-(defun release-script-tests--installer (source-root root)
+(-> release-script-tests/installer (pathname pathname) null)
+(defun release-script-tests/installer (source-root root)
   "Exercise binary installer download, verification, link updates, and unsupported platform rejection."
   (let* ((tag            (format nil "v~A" *release-script-tests-version*))
          (next-tag       "v0.12.0")
@@ -1348,7 +1348,7 @@ printf '(:SBCL-GENERATIONS-IMAGE-MANIFEST :VERSION 2\\n)\\n' > \"$active/manifes
          (aui-command    (merge-pathnames "aui" bin-directory))
          (curl           (merge-pathnames "curl" fixture-bin))
          (installer      (merge-pathnames "script/install" source-root)))
-    (release-script-tests--make-release source-root release-root)
+    (release-script-tests/make-release source-root release-root)
     (uiop:ensure-all-directories-exist
      (list fixture-root fixture-source fixture-bin fixture-release))
     (let* ((uname (merge-pathnames "uname" fixture-bin))
@@ -1365,9 +1365,9 @@ case ${1:-} in
   *) exit 64 ;;
 esac
 ")
-        (release-script-tests--chmod "755" uname)
+        (release-script-tests/chmod "755" uname)
         (multiple-value-bind (output error-output status)
-            (release-script-tests--run
+            (release-script-tests/run
              (list "/bin/sh" "-c"
                    (format nil "~A --version ~A 2>&1"
                            (namestring installer)
@@ -1383,8 +1383,8 @@ esac
                  "binary releases currently support Linux x86-64, Linux aarch64, macOS x86-64, macOS arm64, FreeBSD x86-64, NetBSD x86-64, and OpenBSD x86-64 only."
                  output))
            "the binary installer rejects unsupported platforms")))
-    (release-script-tests--install-linux-host-tools fixture-bin)
-    (release-script-tests--run
+    (release-script-tests/install-linux-host-tools fixture-bin)
+    (release-script-tests/run
      (list "cp" "-a" (format nil "~A." (namestring release-root))
            (namestring fixture-release))
      :output nil)
@@ -1392,31 +1392,31 @@ esac
       (test-write-text aui "#!/bin/sh
 printf '%s\\n' \"$@\"
 ")
-      (release-script-tests--chmod "755" aui))
+      (release-script-tests/chmod "755" aui))
     (let ((runtime (merge-pathnames "runtime/bin/sbcl" fixture-release)))
       (test-write-text runtime (format nil "#!/bin/sh~%exit 0~%"))
-      (release-script-tests--chmod "755" runtime))
-    (release-script-tests--chmod "a-w" fixture-release)
-    (release-script-tests--run
+      (release-script-tests/chmod "755" runtime))
+    (release-script-tests/chmod "a-w" fixture-release)
+    (release-script-tests/run
      (list "tar" "-czf" (namestring archive)
            "-C" (namestring fixture-source) release-name)
      :output nil)
-    (if (release-archive--command-pathname "sha256sum")
-        (release-script-tests--run
+    (if (release-archive/command-pathname "sha256sum")
+        (release-script-tests/run
          (list "sha256sum" (file-namestring archive))
          :directory fixture-root
          :output    checksum)
         (let ((output
-                (release-script-tests--run
+                (release-script-tests/run
                  (list "shasum" "-a" "256" (file-namestring archive))
                  :directory fixture-root
                  :output    ':string)))
           (test-write-text checksum output)))
     (test-write-text
-     curl (release-script-tests--fixture-curl))
-    (release-script-tests--chmod "755" curl)
+     curl (release-script-tests/fixture-curl))
+    (release-script-tests/chmod "755" curl)
     ;; Test command ownership without inheriting independent commands on PATH.
-    (dolist (name (cons (if (release-archive--command-pathname "sha256sum")
+    (dolist (name (cons (if (release-archive/command-pathname "sha256sum")
                            "sha256sum"
                            "shasum")
                         '("awk" "basename" "bash" "cp" "dirname" "find" "git" "grep" "gzip"
@@ -1425,8 +1425,8 @@ printf '%s\\n' \"$@\"
       (let ((tool (merge-pathnames name fixture-bin)))
         (test-write-text tool
                          (format nil "#!/bin/sh~%exec ~A \"$@\"~%"
-                                 (release-script-tests--host-tool name)))
-        (release-script-tests--chmod "755" tool)))
+                                 (release-script-tests/host-tool name)))
+        (release-script-tests/chmod "755" tool)))
     (let ((base-environment
              (list
                 (format nil "PATH=~A" (namestring fixture-bin))
@@ -1437,7 +1437,7 @@ printf '%s\\n' \"$@\"
                       (string-right-trim "/" (namestring install-root)))
               (format nil "AUTOLITH_BIN_DIR=~A"
                       (string-right-trim "/" (namestring bin-directory))))))
-      (release-script-tests--run
+      (release-script-tests/run
        (list "sh" "-c" "umask 022; exec \"$@\"" "sh"
              (namestring installer) "--version" tag)
        :environment base-environment
@@ -1449,23 +1449,23 @@ printf '%s\\n' \"$@\"
           install-root))
        "the installer publishes the requested release")
       (test-assert
-       (string= (release-script-tests--readlink
+       (string= (release-script-tests/readlink
                  (merge-pathnames "current" install-root))
                 (format nil "releases/~A-x86_64-linux" tag))
        "the installer selects the requested version atomically")
       (test-assert
-       (string= (release-script-tests--readlink
+       (string= (release-script-tests/readlink
                  (merge-pathnames "autolith" bin-directory))
                 (namestring (merge-pathnames "current/bin/autolith"
                                              install-root)))
        "the installer publishes the user command link")
       (test-assert
-       (string= (release-script-tests--readlink aui-command)
+       (string= (release-script-tests/readlink aui-command)
                 (namestring (merge-pathnames "current/bin/aui"
                                              (platform-truename *platform* install-root))))
        "the installer links the bundled AUI through the selected release")
       (test-assert
-       (string= (release-script-tests--run (list (namestring aui-command) "two words"))
+       (string= (release-script-tests/run (list (namestring aui-command) "two words"))
                 (format nil "two words~%"))
        "the AUI command runs the selected executable")
       (let* ((fallback-home (merge-pathnames "installer-home/" root))
@@ -1484,7 +1484,7 @@ printf '%s\\n' \"$@\"
                       (format nil "AUTOLITH_BIN_DIR=~A"
                               (namestring bin-directory))))))
         (uiop:ensure-all-directories-exist (list fallback-home))
-        (release-script-tests--run
+        (release-script-tests/run
          (list "sh" "-c" "umask 022; exec \"$@\"" "sh"
                (namestring installer) "--version" tag)
          :environment fallback-environment
@@ -1502,8 +1502,8 @@ printf '%s\\n' \"$@\"
             (test-assert
              (= #o700 (test-fixture-file-mode *platform* directory))
              "the installer creates application roots privately under umask 022")
-            (release-script-tests--chmod "750" directory)))
-        (release-script-tests--run
+            (release-script-tests/chmod "750" directory)))
+        (release-script-tests/run
          (list "sh" "-c" "umask 022; exec \"$@\"" "sh"
                (namestring installer) "--version" tag)
          :environment fallback-environment
@@ -1515,13 +1515,13 @@ printf '%s\\n' \"$@\"
            (= #o750 (test-fixture-file-mode
                      *platform* (merge-pathnames relative fallback-home)))
            "the installer preserves modes on pre-existing application roots")))
-      (release-script-tests--run
+      (release-script-tests/run
        (list (namestring installer) "--version" tag)
        :environment base-environment
        :output      nil)
       (let ((next-target (merge-pathnames (format nil "releases/~A-x86_64-linux/" next-tag)
                                           install-root)))
-        (release-script-tests--run
+        (release-script-tests/run
          (list "cp" "-a"
                 (namestring
                  (merge-pathnames
@@ -1529,7 +1529,7 @@ printf '%s\\n' \"$@\"
                   install-root))
                (namestring next-target))
          :output nil)
-        (release-script-tests--run
+        (release-script-tests/run
          (list "chmod" "-R" "u+w" (namestring next-target))
          :output nil)
         (delete-file (merge-pathnames "bin/aui" next-target))
@@ -1560,33 +1560,33 @@ printf '%s\\n' \"$@\"
               (dolist (program '("bin/autolith" "bin/autolithd"))
                 (let ((launcher (merge-pathnames program directory)))
                   (test-write-text launcher (format nil "#!/bin/sh~%exit 0~%"))
-                  (release-script-tests--chmod "755" launcher)))
-              (release-script-tests--record (merge-pathnames "RELEASE" directory)
-                                            release-tag :platform platform)))
+                  (release-script-tests/chmod "755" launcher)))
+              (release-script-tests/record (merge-pathnames "RELEASE" directory)
+                                           release-tag :platform platform)))
           (test-write-text shared-core "shared recovery")
           (test-write-text obsolete "obsolete recovery")
-          (release-script-tests--run
+          (release-script-tests/run
            (list "ln" "-s" (namestring outside)
                  (namestring (merge-pathnames "releases/v0.0.1" install-root)))
            :output nil)
-          (release-script-tests--run
+          (release-script-tests/run
            (list "ln" "-s" (namestring outside)
                  (namestring (merge-pathnames "recovery/outside" oldest)))
            :output nil)
-          (release-script-tests--chmod "555" (merge-pathnames "recovery/" oldest))
+          (release-script-tests/chmod "555" (merge-pathnames "recovery/" oldest))
           (multiple-value-bind (output error-output status)
-              (release-script-tests--run
+              (release-script-tests/run
                (list (namestring selected) "update")
                :environment         (cons "AUTOLITH_TEST_LATEST_TAG=v0.99.0" environment)
                :ignore-error-status t)
             (declare (ignore output error-output))
             (test-assert (and (not (eql status 0))
                               (probe-file obsolete)
-                              (string= (release-script-tests--readlink
+                              (string= (release-script-tests/readlink
                                         (merge-pathnames "current" install-root))
                                        (format nil "releases/~A-x86_64-linux" tag)))
                          "a failed update leaves the current and older releases intact"))
-          (release-script-tests--run
+          (release-script-tests/run
            (list (namestring (merge-pathnames "autolith" bin-directory)) "update")
            :environment (cons (format nil "AUTOLITH_TEST_LATEST_TAG=~A" next-tag) environment)
            :output      nil)
@@ -1603,19 +1603,19 @@ printf '%s\\n' \"$@\"
                             (probe-file (merge-pathnames "RELEASE" outside)))
                        "retention leaves shared recovery, unknown directories and link targets alone")))
       (test-assert
-       (string= (release-script-tests--readlink
+       (string= (release-script-tests/readlink
                  (merge-pathnames "current" install-root))
                 (format nil "releases/~A-x86_64-linux" next-tag))
        "the installer replaces an existing selected release link")
       (test-assert
-       (string= (release-script-tests--readlink
+       (string= (release-script-tests/readlink
                  (merge-pathnames "autolith" bin-directory))
                 (namestring (merge-pathnames "current/bin/autolith"
                                              install-root)))
        "no-link publication preserves the existing command prefix")
       (test-assert
        (zerop (nth-value 2
-                         (release-script-tests--run
+                         (release-script-tests/run
                           (list "test" "!" "-L" (namestring aui-command))
                           :ignore-error-status t)))
        "switching to a release without AUI removes the owned link")
@@ -1623,20 +1623,20 @@ printf '%s\\n' \"$@\"
         (test-write-text independent-aui "#!/bin/sh
 exit 0
 ")
-        (release-script-tests--chmod "755" independent-aui)
-        (release-script-tests--run
+        (release-script-tests/chmod "755" independent-aui)
+        (release-script-tests/run
          (list "ln" "-s" (namestring independent-aui) (namestring aui-command))
          :output nil)
         (dolist (selected-tag (list tag next-tag))
-          (release-script-tests--run
+          (release-script-tests/run
            (list (namestring installer) "--version" selected-tag)
            :environment base-environment
            :output      nil)
           (test-assert
-           (string= (release-script-tests--readlink aui-command)
+           (string= (release-script-tests/readlink aui-command)
                     (namestring independent-aui))
            "selecting a release preserves an independent AUI link")))
-      (release-script-tests--run
+      (release-script-tests/run
        (list (namestring installer))
        :environment
        (append
@@ -1647,10 +1647,10 @@ exit 0
        :output nil)))
   nil)
 
-(-> release-script-tests--install-darwin-host-tools
+(-> release-script-tests/install-darwin-host-tools
     (pathname &optional string (member :native :translated :unavailable :failed))
     pathname)
-(defun release-script-tests--install-darwin-host-tools
+(defun release-script-tests/install-darwin-host-tools
     (directory &optional (architecture "arm64") (translation ':native))
   "Install fixture commands reporting and satisfying a Darwin release target."
   (let* ((directory (uiop:ensure-directory-pathname directory))
@@ -1674,7 +1674,7 @@ exit 0
                 "exit 0")
                (:failed
                 "exit 1"))))
-    (test-write-text chmod (release-script-tests--fixture-chmod))
+    (test-write-text chmod (release-script-tests/fixture-chmod))
     (test-write-text
      move
      (format nil "#!/bin/sh
@@ -1691,13 +1691,13 @@ if [ -n \"$force\" ]; then
 fi
 exec ~A \"$@\"
 "
-             (release-script-tests--host-tool "mv")))
+             (release-script-tests/host-tool "mv")))
     (dolist (command (list uname sysctl chmod move))
-      (release-script-tests--chmod "755" command))
+      (release-script-tests/chmod "755" command))
     directory))
 
-(-> release-script-tests--installer-darwin (pathname pathname) null)
-(defun release-script-tests--installer-darwin (source-root root)
+(-> release-script-tests/installer-darwin (pathname pathname) null)
+(defun release-script-tests/installer-darwin (source-root root)
   "Exercise Darwin binary installer download, verification, and link updates."
   (let* ((tag            (format nil "v~A" *release-script-tests-version*))
          (release-name
@@ -1731,60 +1731,60 @@ exec ~A \"$@\"
          (bin-directory  (merge-pathnames "darwin-bin/" root))
          (curl           (merge-pathnames "curl" fixture-bin))
          (installer      (merge-pathnames "script/install" source-root)))
-    (release-script-tests--make-release source-root release-root
+    (release-script-tests/make-release source-root release-root
                                         :library-extension "dylib"
                                         :platform          "arm64-darwin")
     (uiop:ensure-all-directories-exist
      (list fixture-root fixture-source fixture-bin fixture-release
            x86-fixture-release))
-    (release-script-tests--install-darwin-host-tools fixture-bin)
-    (release-script-tests--run
+    (release-script-tests/install-darwin-host-tools fixture-bin)
+    (release-script-tests/run
      (list "cp" "-a" (format nil "~A." (namestring release-root))
            (namestring fixture-release))
      :output nil)
-    (release-script-tests--run
+    (release-script-tests/run
      (list "cp" "-a" (format nil "~A." (namestring release-root))
            (namestring x86-fixture-release))
      :output nil)
-    (release-script-tests--record
+    (release-script-tests/record
      (merge-pathnames "RELEASE" x86-fixture-release)
      tag
      :platform "x86_64-darwin")
-    (release-script-tests--chmod "a-w" fixture-release)
-    (release-script-tests--chmod "a-w" x86-fixture-release)
-    (release-script-tests--run
+    (release-script-tests/chmod "a-w" fixture-release)
+    (release-script-tests/chmod "a-w" x86-fixture-release)
+    (release-script-tests/run
      (list "tar" "-czf" (namestring archive)
            "-C" (namestring fixture-source) release-name)
      :output nil)
-    (release-script-tests--run
+    (release-script-tests/run
      (list "tar" "-czf" (namestring x86-archive)
            "-C" (namestring fixture-source) x86-release-name)
      :output nil)
-    (if (release-archive--command-pathname "sha256sum")
-        (release-script-tests--run
+    (if (release-archive/command-pathname "sha256sum")
+        (release-script-tests/run
          (list "sha256sum" (file-namestring archive))
          :directory fixture-root
          :output    checksum)
         (let ((output
-                (release-script-tests--run
+                (release-script-tests/run
                  (list "shasum" "-a" "256" (file-namestring archive))
                  :directory fixture-root
                  :output    ':string)))
           (test-write-text checksum output)))
-    (if (release-archive--command-pathname "sha256sum")
-        (release-script-tests--run
+    (if (release-archive/command-pathname "sha256sum")
+        (release-script-tests/run
          (list "sha256sum" (file-namestring x86-archive))
          :directory fixture-root
          :output    x86-checksum)
         (let ((output
-                (release-script-tests--run
+                (release-script-tests/run
                  (list "shasum" "-a" "256" (file-namestring x86-archive))
                  :directory fixture-root
                  :output    ':string)))
           (test-write-text x86-checksum output)))
     (test-write-text
-     curl (release-script-tests--fixture-curl))
-    (release-script-tests--chmod "755" curl)
+     curl (release-script-tests/fixture-curl))
+    (release-script-tests/chmod "755" curl)
     (let* ((path (format nil "~A:~A"
                          (string-right-trim "/" (namestring fixture-bin))
                          (or (uiop:getenv "PATH") "")))
@@ -1799,7 +1799,7 @@ exec ~A \"$@\"
               (format nil "AUTOLITH_BIN_DIR=~A"
                       (string-right-trim "/" (namestring bin-directory))))))
       (multiple-value-bind (output error-output status)
-          (release-script-tests--run
+          (release-script-tests/run
            (list (namestring installer) "--musl" "--version" tag)
            :environment         base-environment
            :ignore-error-status t
@@ -1810,7 +1810,7 @@ exec ~A \"$@\"
               (search "libc selection is supported only on Linux."
                       error-output))
          "the Darwin installer rejects Linux libc selection"))
-      (release-script-tests--run
+      (release-script-tests/run
        (list (namestring installer))
        :environment (list* (format nil "AUTOLITH_TEST_LATEST_TAG=~A" tag)
                            "AUTOLITH_TEST_LATEST_PATH=/latest/arm64-darwin"
@@ -1823,22 +1823,22 @@ exec ~A \"$@\"
           install-root))
        "the Darwin installer publishes the requested release")
       (test-assert
-       (string= (release-script-tests--readlink
+       (string= (release-script-tests/readlink
                  (merge-pathnames "current" install-root))
                 (format nil "releases/~A-arm64-darwin" tag))
        "the Darwin installer selects the version from the arm64 latest URL")
       (test-assert
-       (string= (release-script-tests--readlink
+       (string= (release-script-tests/readlink
                  (merge-pathnames "autolith" bin-directory))
                 (namestring (merge-pathnames "current/bin/autolith"
                                              install-root)))
        "the Darwin installer publishes the user command link")
-      (release-script-tests--run
+      (release-script-tests/run
        (list (namestring installer) "--version" tag)
        :environment base-environment
        :output      nil)
-      (release-script-tests--install-darwin-host-tools fixture-bin "x86_64")
-      (release-script-tests--run
+      (release-script-tests/install-darwin-host-tools fixture-bin "x86_64")
+      (release-script-tests/run
        (list (namestring installer) "--version" tag)
        :environment base-environment
        :output      nil)
@@ -1849,26 +1849,26 @@ exec ~A \"$@\"
          install-root))
        "the Darwin x86-64 installer publishes the requested release")
       (test-assert
-       (string= (release-script-tests--readlink
+       (string= (release-script-tests/readlink
                  (merge-pathnames "current" install-root))
                 (format nil "releases/~A-x86_64-darwin" tag))
        "the Darwin x86-64 installer selects the requested version")
-      (release-script-tests--run
+      (release-script-tests/run
        (list (namestring installer) "--version" tag)
        :environment base-environment
        :output      nil)
-      (release-script-tests--install-darwin-host-tools fixture-bin "x86_64" ':translated)
-      (release-script-tests--run
+      (release-script-tests/install-darwin-host-tools fixture-bin "x86_64" ':translated)
+      (release-script-tests/run
        (list (namestring installer) "--version" tag)
        :environment base-environment :output nil)
       (test-assert
-       (string= (release-script-tests--readlink (merge-pathnames "current" install-root))
+       (string= (release-script-tests/readlink (merge-pathnames "current" install-root))
                 (format nil "releases/~A-arm64-darwin" tag))
        "An installer launched through Rosetta selects the native arm64 release.")))
   nil)
 
-(-> release-script-tests--update-handoff (pathname pathname) null)
-(defun release-script-tests--update-handoff (source-root root)
+(-> release-script-tests/update-handoff (pathname pathname) null)
+(defun release-script-tests/update-handoff (source-root root)
   "Exercise the update command and preservation of a custom installation prefix."
   (let* ((tag               (format nil "v~A" *release-script-tests-version*))
          (next-tag          "v0.12.0")
@@ -1888,10 +1888,10 @@ exec ~A \"$@\"
          (curl              (merge-pathnames "curl" fixture-bin))
          (updated-launcher  (merge-pathnames "updated-autolith" fixture-root))
          (log               (merge-pathnames "handoff.log" fixture-root)))
-    (release-script-tests--make-release source-root release-root)
+    (release-script-tests/make-release source-root release-root)
     (uiop:ensure-all-directories-exist
      (list bin-directory data-home state-home fixture-bin))
-    (release-script-tests--install-linux-host-tools fixture-bin)
+    (release-script-tests/install-linux-host-tools fixture-bin)
     (uiop:run-program
      (list "ln" "-s" (format nil "releases/~A-x86_64-linux" tag)
            (namestring (merge-pathnames "current" install-root))))
@@ -1959,7 +1959,7 @@ printf 'RUNTIME=%s\\n' \"$*\" >> \"$AUTOLITH_TEST_LOG\"
 ")
     (dolist (pathname (list inner-launcher bundled-installer updated-launcher
                             curl))
-      (release-script-tests--chmod "755" pathname))
+      (release-script-tests/chmod "755" pathname))
     (let* ((active-root   (merge-pathnames "autolith/active/" data-home))
            (recovery-root (merge-pathnames "autolith/recovery/" data-home)))
       (dolist (pathname (list (merge-pathnames "autolith-active.core" active-root)
@@ -1999,7 +1999,7 @@ printf 'RUNTIME=%s\\n' \"$*\" >> \"$AUTOLITH_TEST_LOG\"
                                          (discovered-p t) session-p)
                 (select-original)
                 (multiple-value-bind (output error-output status)
-                    (release-script-tests--run
+                    (release-script-tests/run
                      (cons (namestring command-link) arguments)
                      :environment
                      (append environment
@@ -2026,7 +2026,7 @@ printf 'RUNTIME=%s\\n' \"$*\" >> \"$AUTOLITH_TEST_LOG\"
                     (test-assert (not (search "RUNTIME=" events))
                                  "update-only never probes or rebuilds images")))
                 (test-assert
-                 (string= (release-script-tests--readlink current)
+                 (string= (release-script-tests/readlink current)
                           (format nil "releases/~A-x86_64-linux" (if installed-p next-tag tag)))
                  "successful installation selects the update; other outcomes preserve selection")))
         (delete-file image-marker)
@@ -2057,7 +2057,7 @@ printf 'RUNTIME=%s\\n' \"$*\" >> \"$AUTOLITH_TEST_LOG\"
                   (search (format nil "~{INNER_ARG=<~A>~%~}" arguments) events))
              "the release launcher preserves every original argument")))
         (select-original)
-        (release-script-tests--run
+        (release-script-tests/run
          (list (namestring launcher) "resume" "fixture-conversation")
          :environment (append environment
                               (list (format nil "AUTOLITH_TEST_LATEST_TAG=~A"
@@ -2073,13 +2073,13 @@ printf 'RUNTIME=%s\\n' \"$*\" >> \"$AUTOLITH_TEST_LOG\"
                     events))
        "only the selected packaged topology receives release provenance"))
     (test-assert
-     (string= (release-script-tests--readlink command-link)
+     (string= (release-script-tests/readlink command-link)
               (namestring (merge-pathnames "current/bin/autolith" install-root)))
      "a custom command prefix remains untouched across an update"))
   nil)
 
-(-> release-script-tests--uninstall (pathname pathname) null)
-(defun release-script-tests--uninstall (source-root root)
+(-> release-script-tests/uninstall (pathname pathname) null)
+(defun release-script-tests/uninstall (source-root root)
   "Exercise packaged-release removal through the command link with user data kept."
   (let* ((tag           (format nil "v~A" *release-script-tests-version*))
          (fixture-root  (merge-pathnames "uninstall/" root))
@@ -2120,9 +2120,9 @@ printf 'RUNTIME=%s\\n' \"$*\" >> \"$AUTOLITH_TEST_LOG\"
                  (format nil "XDG_CONFIG_HOME=~A" (namestring config-home))
                  (format nil "AUTOLITH_BIN_DIR=~A" (string-right-trim "/" (namestring bin-directory)))
                  (format nil "AUTOLITH_TEST_LOG=~A" (namestring log)))))
-    (release-script-tests--make-release source-root release-root)
+    (release-script-tests/make-release source-root release-root)
     (uiop:ensure-all-directories-exist (list bin-directory fixture-bin))
-    (release-script-tests--install-linux-host-tools fixture-bin)
+    (release-script-tests/install-linux-host-tools fixture-bin)
     (uiop:run-program
      (list "ln" "-s" (format nil "releases/~A-x86_64-linux" tag)
            (namestring (merge-pathnames "current" install-root))))
@@ -2137,20 +2137,20 @@ printf 'RUNTIME=%s\\n' \"$*\" >> \"$AUTOLITH_TEST_LOG\"
     (test-write-text other-target "#!/bin/sh
 exit 0
 ")
-    (release-script-tests--chmod "755" other-target)
+    (release-script-tests/chmod "755" other-target)
     (uiop:run-program (list "ln" "-s" (namestring other-target) (namestring other-aui)))
     (test-write-text
      (merge-pathnames "libexec/autolith/bin/autolith" release-root)
      "#!/bin/sh
 printf 'INNER\\n' >> \"$AUTOLITH_TEST_LOG\"
 ")
-    (release-script-tests--chmod
+    (release-script-tests/chmod
      "755" (merge-pathnames "libexec/autolith/bin/autolith" release-root))
     (dolist (pathname (append artifacts kept))
       (test-write-text pathname "x"))
     (test-write-text log "")
     (multiple-value-bind (output error-output status)
-        (release-script-tests--run
+        (release-script-tests/run
          (list (namestring command-link) "uninstall")
          :environment environment :ignore-error-status t)
       (declare (ignore output))
@@ -2158,11 +2158,11 @@ printf 'INNER\\n' >> \"$AUTOLITH_TEST_LOG\"
        (and (= status 64)
             (search "--yes" error-output)
             (probe-file command-link)
-            (release-script-tests--readlink aui-link)
+            (release-script-tests/readlink aui-link)
             (every #'probe-file artifacts))
        "an unconfirmed release uninstall without a terminal removes nothing"))
     (multiple-value-bind (output error-output status)
-        (release-script-tests--run
+        (release-script-tests/run
          (list (namestring command-link) "uninstall" "--yes")
          :environment environment :ignore-error-status t)
       (declare (ignore output))
@@ -2180,17 +2180,17 @@ printf 'INNER\\n' >> \"$AUTOLITH_TEST_LOG\"
                 error-output)))
     (test-assert
      (zerop (nth-value 2
-                       (release-script-tests--run
+                       (release-script-tests/run
                         (list "test" "!" "-L" (namestring aui-link))
                         :ignore-error-status t)))
      "uninstall removes the owned AUI link even if it is dangling")
     (test-assert
-     (string= (release-script-tests--readlink other-aui) (namestring other-target))
+     (string= (release-script-tests/readlink other-aui) (namestring other-target))
      "uninstall keeps the independent AUI command on PATH"))
   nil)
 
-(-> release-script-tests--musl-update-handoff (pathname pathname) null)
-(defun release-script-tests--musl-update-handoff (source-root root)
+(-> release-script-tests/musl-update-handoff (pathname pathname) null)
+(defun release-script-tests/musl-update-handoff (source-root root)
   "Exercise the update command on a platform-qualified musl installation."
   (let* ((tag               (format nil "v~A" *release-script-tests-version*))
          (next-tag          "v0.12.0")
@@ -2208,13 +2208,13 @@ printf 'INNER\\n' >> \"$AUTOLITH_TEST_LOG\"
          (curl              (merge-pathnames "curl" fixture-bin))
          (updated-launcher  (merge-pathnames "updated-autolith" fixture-root))
          (log               (merge-pathnames "handoff.log" fixture-root)))
-    (release-script-tests--make-release
+    (release-script-tests/make-release
      source-root release-root :platform platform)
     (uiop:ensure-all-directories-exist (list data-home fixture-bin))
-    (release-script-tests--install-linux-host-tools fixture-bin :libc "musl")
+    (release-script-tests/install-linux-host-tools fixture-bin :libc "musl")
     (test-write-text
-     curl (release-script-tests--fixture-curl))
-    (release-script-tests--chmod "755" curl)
+     curl (release-script-tests/fixture-curl))
+    (release-script-tests/chmod "755" curl)
     (sb-posix:symlink
      (format nil "releases/~A-~A" tag platform)
      (namestring (merge-pathnames "current" install-root)))
@@ -2244,7 +2244,7 @@ ln -s \"releases/${requested}-x86_64-linux-musl\" \"$temporary\"
 mv -Tf \"$temporary\" \"$AUTOLITH_INSTALL_ROOT/current\"
 ")
     (dolist (pathname (list bundled-installer updated-launcher))
-      (release-script-tests--chmod "755" pathname))
+      (release-script-tests/chmod "755" pathname))
     (let* ((active-root   (merge-pathnames "autolith/active/" data-home))
            (recovery-root (merge-pathnames "autolith/recovery/" data-home)))
       (dolist (pathname (list (merge-pathnames "autolith-active.core" active-root)
@@ -2260,7 +2260,7 @@ mv -Tf \"$temporary\" \"$AUTOLITH_INSTALL_ROOT/current\"
       (test-write-text
        (merge-pathnames "autolith/release-images" data-home)
        (format nil "~A:~A~%" tag platform)))
-    (release-script-tests--run
+    (release-script-tests/run
      (list (namestring launcher) "update")
      :environment
      (list
@@ -2283,14 +2283,14 @@ mv -Tf \"$temporary\" \"$AUTOLITH_INSTALL_ROOT/current\"
        "a musl release preserves its variant during an update"))
     (test-assert
      (string=
-      (release-script-tests--readlink
+      (release-script-tests/readlink
        (merge-pathnames "current" install-root))
       (format nil "releases/~A-~A" next-tag platform))
      "the musl updater selects the platform-qualified target"))
   nil)
 
-(-> release-script-tests--image-marker-platform (pathname pathname) null)
-(defun release-script-tests--image-marker-platform (source-root root)
+(-> release-script-tests/image-marker-platform (pathname pathname) null)
+(defun release-script-tests/image-marker-platform (source-root root)
   "Test that release images build quietly, report failures and rebuild for libc changes."
   (let* ((tag          (format nil "v~A" *release-script-tests-version*))
          (fixture-root (merge-pathnames "image-marker-platform/" root))
@@ -2304,10 +2304,10 @@ mv -Tf \"$temporary\" \"$AUTOLITH_INSTALL_ROOT/current\"
          (log          (merge-pathnames "sbcl.log" fixture-root))
          (temporary    (merge-pathnames "build-temp/" fixture-root))
          (marker       (merge-pathnames "autolith/release-images" data-home)))
-    (release-script-tests--make-release
+    (release-script-tests/make-release
      source-root release-root :platform "x86_64-linux")
     (uiop:ensure-all-directories-exist (list fixture-bin data-home temporary))
-    (release-script-tests--install-linux-host-tools fixture-bin)
+    (release-script-tests/install-linux-host-tools fixture-bin)
     (ensure-directories-exist inner-launcher)
     (uiop:copy-file (merge-pathnames "bin/autolith" source-root) inner-launcher)
     (uiop:copy-file (merge-pathnames "sbcl.version" source-root)
@@ -2350,7 +2350,7 @@ case \" $* \" in
 esac
 ")
     (dolist (pathname (list inner-launcher runtime))
-      (release-script-tests--chmod "755" pathname))
+      (release-script-tests/chmod "755" pathname))
     (labels ((environment ()
                (list
                 "AUTOLITH_NO_UPDATE_CHECK=1"
@@ -2369,7 +2369,7 @@ esac
                        count t
                        do (setf start (+ position 6))))))
       (multiple-value-bind (output diagnostics status)
-          (release-script-tests--run
+          (release-script-tests/run
            (list (namestring launcher))
            :environment         (cons "AUTOLITH_TEST_IMAGE_FAILURE=1" (environment))
            :ignore-error-status t)
@@ -2381,7 +2381,7 @@ esac
                           (null (uiop:directory-files temporary)))
                      "failed image builds retain diagnostics and status without marking success"))
       (test-write-text log "")
-      (let ((output (release-script-tests--run
+      (let ((output (release-script-tests/run
                      (list (namestring launcher))
                      :environment (environment))))
         (test-assert (and (search *release-script-tests-version* output)
@@ -2399,7 +2399,7 @@ esac
        "the first glibc launch builds and marks both saved images")
       (test-write-text log "")
       (test-assert
-       (and (zerop (length (release-script-tests--run
+       (and (zerop (length (release-script-tests/run
                             (list (namestring launcher))
                             :environment (environment))))
             (zerop (build-count)))
@@ -2410,12 +2410,12 @@ esac
                              calls))
               (= 1 (count-if (lambda (line) (search "--dynamic-space-size" line)) calls)))
          "a warm release launch probes the active image once and starts it once"))
-      (release-script-tests--record
+      (release-script-tests/record
        (merge-pathnames "RELEASE" release-root)
        tag
        :platform "x86_64-linux-musl")
-      (release-script-tests--install-linux-host-tools fixture-bin :libc "musl")
-      (release-script-tests--run
+      (release-script-tests/install-linux-host-tools fixture-bin :libc "musl")
+      (release-script-tests/run
        (list (namestring launcher))
        :environment (environment)
        :output      nil)
@@ -2427,8 +2427,8 @@ esac
        "switching one tag from glibc to musl rebuilds both saved images")))
   nil)
 
-(-> release-script-tests--runtime-adapter (pathname pathname) null)
-(defun release-script-tests--runtime-adapter (source-root root)
+(-> release-script-tests/runtime-adapter (pathname pathname) null)
+(defun release-script-tests/runtime-adapter (source-root root)
   "Test which runtime and SBCL source the runtime adapter selects and installs."
   (let* ((fixture-root      (merge-pathnames "runtime-adapter/" root))
          (tools-directory   (merge-pathnames "tools/" fixture-root))
@@ -2450,10 +2450,10 @@ esac
           do (ensure-directories-exist target)
              (uiop:copy-file (merge-pathnames name source-root) target))
     (sb-posix:symlink (namestring adapter-target) (namestring adapter))
-    (release-script-tests--write-uname tools-directory "FreeBSD" "amd64")
+    (release-script-tests/write-uname tools-directory "FreeBSD" "amd64")
     (loop for (name . body)
             in `(("readlink" . ,(format nil "case ${1-} in -f|--) exit 64 ;; esac~%exec ~A \"$@\""
-                                        (release-script-tests--host-tool "readlink")))
+                                        (release-script-tests/host-tool "readlink")))
                  ("curl" . "while [ \"$1\" != --output ]; do shift; done
 printf 'fixture archive\\n' > \"$2\"")
                  ("sha256sum" . "printf '%s  %s\\n' \"${AUTOLITH_TEST_SHA256:?}\" \"$1\"")
@@ -2462,7 +2462,7 @@ mkdir -p \"$2/sbcl-2.6.7\"
 printf '\"2.6.7\"\\n' > \"$2/sbcl-2.6.7/version.lisp-expr\""))
           for pathname = (merge-pathnames name tools-directory)
           do (test-write-text pathname (format nil "#!/bin/sh~%set -eu~%~A~%" body))
-             (release-script-tests--chmod "755" pathname))
+             (release-script-tests/chmod "755" pathname))
     (loop for (pathname version) in (list (list pinned-runtime "2.6.7") (list other-runtime "2.6.8"))
           do (test-write-text
               pathname
@@ -2473,7 +2473,7 @@ printf '\"2.6.7\"\\n' > \"$2/sbcl-2.6.7/version.lisp-expr\""))
      (format nil "#!/bin/sh~%set -eu~%mkdir -p \"$1/bin\"~%cp ~A \"$1/bin/sbcl\"~%"
              (uiop:escape-shell-token (namestring pinned-runtime))))
     (dolist (pathname (list adapter-target pinned-runtime other-runtime builder))
-      (release-script-tests--chmod "755" pathname))
+      (release-script-tests/chmod "755" pathname))
     (test-write-text (merge-pathnames "sbcl.version" fixture-root) (format nil "2.6.7~%"))
     (test-write-text (merge-pathnames "sbcl-source.sha256" fixture-root) source-sha256)
     (test-write-text (merge-pathnames "version.lisp-expr" matching-source) (format nil "~S~%" "2.6.7"))
@@ -2482,7 +2482,7 @@ printf '\"2.6.7\"\\n' > \"$2/sbcl-2.6.7/version.lisp-expr\""))
     (labels ((run-adapter (runtime &key install-p source (sha256 source-sha256))
                "Run the adapter with the configured RUNTIME and SOURCE and return its output and status."
                (multiple-value-bind (output error-output status)
-                   (release-script-tests--run
+                   (release-script-tests/run
                     (append (list (namestring adapter))
                             (when install-p '("--install"))
                             (list "--script" (namestring script)))
@@ -2532,8 +2532,8 @@ printf '\"2.6.7\"\\n' > \"$2/sbcl-2.6.7/version.lisp-expr\""))
                          managed-runtime managed-source nil))))
   nil)
 
-(-> release-script-tests--write-uname (pathname string string) pathname)
-(defun release-script-tests--write-uname (directory os architecture)
+(-> release-script-tests/write-uname (pathname string string) pathname)
+(defun release-script-tests/write-uname (directory os architecture)
   "Install a uname fixture reporting OS and ARCHITECTURE."
   (let ((uname (merge-pathnames "uname"
                                 (uiop:ensure-directory-pathname directory))))
@@ -2548,30 +2548,30 @@ case ${1:-} in
 esac
 "
              os architecture))
-    (release-script-tests--chmod "755" uname)
+    (release-script-tests/chmod "755" uname)
     uname))
 
-(-> release-script-tests--write-checksum (pathname pathname) pathname)
-(defun release-script-tests--write-checksum (archive checksum)
+(-> release-script-tests/write-checksum (pathname pathname) pathname)
+(defun release-script-tests/write-checksum (archive checksum)
   "Write the SHA-256 checksum of ARCHIVE to CHECKSUM."
-  (if (release-archive--command-pathname "sha256sum")
-      (release-script-tests--run
+  (if (release-archive/command-pathname "sha256sum")
+      (release-script-tests/run
        (list "sha256sum" (file-namestring archive))
        :directory (uiop:pathname-directory-pathname archive)
        :output    checksum)
       (let ((output
-              (release-script-tests--run
+              (release-script-tests/run
                (list "shasum" "-a" "256" (file-namestring archive))
                :directory (uiop:pathname-directory-pathname archive)
                :output    ':string)))
         (test-write-text checksum output)))
   checksum)
 
-(-> release-script-tests--write-release-archive
+(-> release-script-tests/write-release-archive
     (pathname pathname &key (:tag string) (:platform string)
                             (:record-platform (option string)))
     (values pathname pathname))
-(defun release-script-tests--write-release-archive
+(defun release-script-tests/write-release-archive
     (release-root fixture-root &key tag platform record-platform)
   "Package RELEASE-ROOT as TAG's PLATFORM archive below FIXTURE-ROOT."
   (let* ((release-name   (format nil "autolith-~A-~A" tag platform))
@@ -2583,32 +2583,32 @@ esac
          (checksum
            (merge-pathnames (format nil "~A.tar.gz.sha256" release-name)
                             fixture-root)))
-    (release-script-tests--cleanup fixture-release)
+    (release-script-tests/cleanup fixture-release)
     (dolist (pathname (list archive checksum))
       (when (probe-file pathname)
         (delete-file pathname)))
     (uiop:ensure-all-directories-exist (list fixture-root fixture-source))
-    (release-script-tests--run
+    (release-script-tests/run
      (list "cp" "-a" (format nil "~A." (namestring release-root))
            (namestring fixture-release))
      :output nil)
-    (release-script-tests--run
+    (release-script-tests/run
      (list "chmod" "-R" "u+w" (namestring fixture-release))
      :output nil)
-    (release-script-tests--record
+    (release-script-tests/record
      (merge-pathnames "RELEASE" fixture-release)
      tag
      :platform record-platform)
-    (release-script-tests--chmod "a-w" fixture-release)
-    (release-script-tests--run
+    (release-script-tests/chmod "a-w" fixture-release)
+    (release-script-tests/run
      (list "tar" "-czf" (namestring archive)
            "-C" (namestring fixture-source) release-name)
      :output nil)
-    (release-script-tests--write-checksum archive checksum)
+    (release-script-tests/write-checksum archive checksum)
     (values archive checksum)))
 
-(-> release-script-tests--installer-platform-identity (pathname pathname) null)
-(defun release-script-tests--installer-platform-identity (source-root root)
+(-> release-script-tests/installer-platform-identity (pathname pathname) null)
+(defun release-script-tests/installer-platform-identity (source-root root)
   "Exercise installer platform validation and same-tag Linux variant isolation."
   (let* ((tag           (format nil "v~A" *release-script-tests-version*))
          (release-root  (merge-pathnames "identity-release/" root))
@@ -2618,12 +2618,12 @@ esac
          (bin-directory (merge-pathnames "identity-command-bin/" root))
          (curl          (merge-pathnames "curl" fixture-bin))
          (installer     (merge-pathnames "script/install" source-root)))
-    (release-script-tests--make-release source-root release-root)
+    (release-script-tests/make-release source-root release-root)
     (uiop:ensure-all-directories-exist
      (list fixture-root fixture-bin install-root bin-directory))
     (test-write-text
-     curl (release-script-tests--fixture-curl))
-    (release-script-tests--chmod "755" curl)
+     curl (release-script-tests/fixture-curl))
+    (release-script-tests/chmod "755" curl)
     (labels ((environment ()
                (list
                 (format nil "PATH=~A:~A"
@@ -2639,7 +2639,7 @@ esac
 
              (install-fails (arguments diagnostic description)
                (multiple-value-bind (output error-output status)
-                   (release-script-tests--run
+                   (release-script-tests/run
                     (append (list (namestring installer)) arguments)
                     :environment         (environment)
                     :ignore-error-status t
@@ -2649,61 +2649,61 @@ esac
                   (and (not (eql status 0))
                        (search diagnostic error-output))
                   description))))
-      (release-script-tests--write-release-archive
+      (release-script-tests/write-release-archive
        release-root fixture-root
        :tag      tag
        :platform "aarch64-linux")
-      (release-script-tests--install-linux-host-tools
+      (release-script-tests/install-linux-host-tools
        fixture-bin :architecture "aarch64")
       (install-fails
        (list "--version" tag)
        "unexpected platform identity or layout"
        "Linux aarch64 rejects a legacy archive without platform identity")
-      (release-script-tests--write-release-archive
+      (release-script-tests/write-release-archive
        release-root fixture-root
        :tag             tag
        :platform        "x86_64-linux"
        :record-platform "aarch64-linux")
-      (release-script-tests--install-linux-host-tools fixture-bin)
+      (release-script-tests/install-linux-host-tools fixture-bin)
       (install-fails
        (list "--version" tag)
        "unexpected platform identity or layout"
        "the installer rejects extracted platform metadata that mismatches the archive")
-      (release-script-tests--write-release-archive
+      (release-script-tests/write-release-archive
        release-root fixture-root
        :tag             tag
        :platform        "x86_64-linux"
        :record-platform "x86_64-linux")
-      (release-script-tests--run
+      (release-script-tests/run
        (list (namestring installer) "--version" tag)
        :environment (environment)
        :output      nil)
-      (release-script-tests--write-release-archive
+      (release-script-tests/write-release-archive
        release-root fixture-root
        :tag      tag
        :platform "x86_64-linux-musl")
-      (release-script-tests--install-linux-host-tools fixture-bin :libc "musl")
+      (release-script-tests/install-linux-host-tools fixture-bin :libc "musl")
       (install-fails
        (list "--musl" "--version" tag)
        "unexpected platform identity or layout"
        "musl rejects a legacy archive without platform identity")
-      (release-script-tests--write-release-archive
+      (release-script-tests/write-release-archive
        release-root fixture-root
        :tag             tag
        :platform        "x86_64-linux-musl"
        :record-platform "x86_64-linux-musl")
-      (release-script-tests--install-linux-host-tools fixture-bin)
+      (release-script-tests/install-linux-host-tools fixture-bin)
       (install-fails
        (list "--musl" "--version" tag)
        "requested libc musl does not match detected libc glibc"
        "the installer rejects musl selection on a glibc host")
-      (release-script-tests--install-linux-host-tools fixture-bin :libc "unknown")
+      (release-script-tests/install-linux-host-tools fixture-bin :libc "unknown")
       (install-fails
        (list "--version" tag)
        "Linux libc could not be identified as glibc or musl"
        "the installer fails closed on unknown Linux libc output")
-      (release-script-tests--install-linux-host-tools fixture-bin :libc "musl")
-      (release-script-tests--run
+      (release-script-tests/install-linux-host-tools fixture-bin :libc "musl")
+      (release-script-tests/run
        (list (namestring installer) "--musl" "--version" tag)
        :environment (environment)
        :output      nil)
@@ -2718,25 +2718,25 @@ esac
           (format nil "releases/~A-x86_64-linux-musl/bin/autolith" tag)
           install-root))
         (string=
-         (release-script-tests--readlink
+         (release-script-tests/readlink
           (merge-pathnames "current" install-root))
          (format nil "releases/~A-x86_64-linux-musl" tag)))
        "glibc and musl installations of one tag remain distinct")
-      (release-script-tests--install-linux-host-tools fixture-bin)
-      (release-script-tests--run
+      (release-script-tests/install-linux-host-tools fixture-bin)
+      (release-script-tests/run
        (list (namestring installer) "--version" tag)
        :environment (environment)
        :output      nil)
       (test-assert
        (string=
-        (release-script-tests--readlink
+        (release-script-tests/readlink
          (merge-pathnames "current" install-root))
         (format nil "releases/~A-x86_64-linux" tag))
        "the installer can reselect the glibc variant without collision")))
   nil)
 
-(-> release-script-tests--platform-ids () null)
-(defun release-script-tests--platform-ids ()
+(-> release-script-tests/platform-ids () null)
+(defun release-script-tests/platform-ids ()
   "Exercise canonical release platform identifiers."
   (dolist (case '(("Linux" "x86_64" "x86_64-linux")
                   ("Linux" "aarch64" "aarch64-linux")
@@ -2747,30 +2747,30 @@ esac
                   ("OpenBSD" "x86_64" "x86_64-openbsd")))
     (destructuring-bind (os architecture expected) case
       (test-assert
-       (string= (release-archive--platform-id os architecture) expected)
+       (string= (release-archive/platform-id os architecture) expected)
        (format nil "~A/~A maps to ~A" os architecture expected))))
   (test-assert
-   (string= (release-archive--platform-id "Linux" "x86_64" ':musl)
+   (string= (release-archive/platform-id "Linux" "x86_64" ':musl)
             "x86_64-linux-musl")
    "Linux/x86_64 with musl maps to x86_64-linux-musl")
   (test-assert
-   (string= (release-archive--platform-id "Linux" "aarch64" ':musl)
+   (string= (release-archive/platform-id "Linux" "aarch64" ':musl)
             "aarch64-linux-musl")
    "Linux/aarch64 with musl maps to aarch64-linux-musl")
   (test-assert
-   (eq (release-archive--linux-libc-output->identity
+   (eq (release-archive/linux-libc-output->identity
         "/lib/ld-musl-x86_64.so.1")
        ':musl)
    "musl ldd output establishes musl identity")
   (test-assert
-   (eq (release-archive--linux-libc-output->identity
+   (eq (release-archive/linux-libc-output->identity
         "libc.so.6 => /lib/x86_64-linux-gnu/libc.so.6")
        ':glibc)
    "glibc ldd output establishes glibc identity")
   (test-assert
    (handler-case
        (progn
-         (release-archive--linux-libc-output->identity "unknown")
+         (release-archive/linux-libc-output->identity "unknown")
          nil)
      (release-archive-error (condition)
        (search "Could not identify the Linux C library"
@@ -2782,7 +2782,7 @@ esac
       (test-assert
        (handler-case
            (progn
-             (release-archive--platform-id os architecture)
+             (release-archive/platform-id os architecture)
              nil)
          (release-archive-error (condition)
            (and (eq (release-archive-error-stage condition) ':prerequisites)
@@ -2796,7 +2796,7 @@ esac
            (test-assert
             (handler-case
                 (progn
-                  (release-archive--platform)
+                  (release-archive/platform)
                   nil)
               (release-archive-error (condition)
                 (search "AUTOLITH_RELEASE_PLATFORM names"
@@ -2807,7 +2807,7 @@ esac
           (platform-unsetenv "AUTOLITH_RELEASE_PLATFORM"))))
   (when (string-equal (software-type) "Linux")
     (let* ((old-libc (uiop:getenv "AUTOLITH_LIBC"))
-           (detected (release-archive--linux-libc))
+           (detected (release-archive/linux-libc))
            (mismatch (if (eq detected ':musl) "glibc" "musl")))
       (unwind-protect
            (progn
@@ -2815,7 +2815,7 @@ esac
              (test-assert
               (handler-case
                   (progn
-                    (release-archive--linux-libc)
+                    (release-archive/linux-libc)
                     nil)
                 (release-archive-error (condition)
                   (search "but this host uses"
@@ -2826,8 +2826,8 @@ esac
             (platform-unsetenv "AUTOLITH_LIBC")))))
   nil)
 
-(-> release-script-tests--launcher-bsd (pathname pathname) null)
-(defun release-script-tests--launcher-bsd (source-root root)
+(-> release-script-tests/launcher-bsd (pathname pathname) null)
+(defun release-script-tests/launcher-bsd (source-root root)
   "Exercise BSD packaged launcher validation without Bubblewrap."
   (dolist (spec '(("FreeBSD" "x86_64-freebsd")
                   ("NetBSD" "x86_64-netbsd")
@@ -2843,11 +2843,11 @@ esac
              (environment
                (list "AUTOLITH_NO_UPDATE_CHECK=1"
                      (format nil "PATH=~A" path))))
-        (release-script-tests--write-uname host-bin os "amd64")
-        (release-script-tests--make-release
+        (release-script-tests/write-uname host-bin os "amd64")
+        (release-script-tests/make-release
          source-root release-root :platform platform)
         (let ((output
-                (release-script-tests--run
+                (release-script-tests/run
                  (list (namestring launcher) "--autolith-release-probe")
                  :environment environment)))
           (test-assert
@@ -2859,7 +2859,7 @@ esac
                 (merge-pathnames "lib/libcolorlisp-tree-sitter.so" release-root)))
           (delete-file library)
           (multiple-value-bind (output error-output status)
-              (release-script-tests--run
+              (release-script-tests/run
                (list (namestring launcher) "--autolith-release-probe")
                :environment         environment
                :ignore-error-status t
@@ -2875,7 +2875,7 @@ esac
                                  release-root)))
           (delete-file helper)
           (multiple-value-bind (output error-output status)
-              (release-script-tests--run
+              (release-script-tests/run
                (list (namestring launcher) "--autolith-release-probe")
                :environment         environment
                :ignore-error-status t)
@@ -2888,16 +2888,16 @@ esac
                      "the ~A release launcher requires its packaged process-group helper"
                      os)))
           (test-write-text helper "")
-          (release-script-tests--chmod "755" helper)))))
+          (release-script-tests/chmod "755" helper)))))
   nil)
 
-(-> release-script-tests--installer-bsd (pathname pathname) null)
-(defun release-script-tests--installer-bsd (source-root root)
+(-> release-script-tests/installer-bsd (pathname pathname) null)
+(defun release-script-tests/installer-bsd (source-root root)
   "Exercise FreeBSD, NetBSD, and OpenBSD amd64 installer publication."
   (let* ((tag          (format nil "v~A" *release-script-tests-version*))
          (release-root (merge-pathnames "bsd-release/" root))
          (installer    (merge-pathnames "script/install" source-root)))
-    (release-script-tests--make-release source-root release-root)
+    (release-script-tests/make-release source-root release-root)
     (dolist (spec '(("FreeBSD" "amd64" "x86_64-freebsd")
                     ("NetBSD" "amd64" "x86_64-netbsd")
                     ("OpenBSD" "amd64" "x86_64-openbsd")))
@@ -2927,22 +2927,22 @@ esac
                (curl         (merge-pathnames "curl" fixture-bin)))
           (uiop:ensure-all-directories-exist
            (list fixture-root fixture-source fixture-bin fixture-release))
-          (release-script-tests--write-uname fixture-bin os architecture)
-          (release-script-tests--run
+          (release-script-tests/write-uname fixture-bin os architecture)
+          (release-script-tests/run
            (list "cp" "-a" (format nil "~A." (namestring release-root))
                  (namestring fixture-release))
            :output nil)
-          (release-script-tests--record (merge-pathnames "RELEASE" fixture-release) tag :platform platform)
-          (release-script-tests--chmod "a-w" fixture-release)
-          (release-script-tests--run
+          (release-script-tests/record (merge-pathnames "RELEASE" fixture-release) tag :platform platform)
+          (release-script-tests/chmod "a-w" fixture-release)
+          (release-script-tests/run
            (list "tar" "-czf" (namestring archive)
                  "-C" (namestring fixture-source) release-name)
            :output nil)
-          (release-script-tests--write-checksum archive checksum)
+          (release-script-tests/write-checksum archive checksum)
           (test-write-text
-           curl (release-script-tests--fixture-curl))
-          (release-script-tests--chmod "755" curl)
-          (release-script-tests--run
+           curl (release-script-tests/fixture-curl))
+          (release-script-tests/chmod "755" curl)
+          (release-script-tests/run
            (list (namestring installer) "--version" tag)
            :environment
            (list
@@ -2964,14 +2964,14 @@ esac
               install-root))
            (format nil "the ~A installer publishes the requested release" os))
           (test-assert
-           (string= (release-script-tests--readlink
+           (string= (release-script-tests/readlink
                      (merge-pathnames "current" install-root))
                     (format nil "releases/~A-~A" tag platform))
            (format nil "the ~A installer selects the requested version" os))))))
   nil)
 
-(-> release-script-tests--portable-copy (pathname) null)
-(defun release-script-tests--portable-copy (root)
+(-> release-script-tests/portable-copy (pathname) null)
+(defun release-script-tests/portable-copy (root)
   "Exercise recursive copy that preserves symbolic links."
   (let* ((source           (merge-pathnames "copy-source" root))
          (target           (merge-pathnames "copy-target" root))
@@ -2981,7 +2981,7 @@ esac
          (link             (merge-pathnames "link.txt" source-directory)))
     (test-write-text file "payload")
     (sb-posix:symlink "file.txt" (namestring link))
-    (release-archive--copy source target)
+    (release-archive/copy source target)
     (test-assert
      (probe-file (merge-pathnames "file.txt" target-directory))
      "portable copy preserves regular files")
@@ -2992,13 +2992,13 @@ esac
      "portable copy preserves symbolic links without dereferencing them"))
   nil)
 
-(-> release-script-tests--checksum-format (pathname) null)
-(defun release-script-tests--checksum-format (root)
+(-> release-script-tests/checksum-format (pathname) null)
+(defun release-script-tests/checksum-format (root)
   "Exercise GNU-format SHA-256 checksum publication."
   (let* ((file     (merge-pathnames "payload.bin" root))
          (checksum (merge-pathnames "payload.bin.sha256" root)))
     (test-write-text file "autolith")
-    (release-archive--checksum-file file checksum)
+    (release-archive/checksum-file file checksum)
     (let* ((line   (string-trim '(#\Newline #\Return)
                                 (uiop:read-file-string checksum)))
            (digest (first (uiop:split-string line :separator '(#\Space))))
@@ -3009,12 +3009,12 @@ esac
                    "checksum names the archived file")
       (test-assert (search "  " line)
                    "checksum uses GNU two-space format")
-      (test-assert (string= digest (release-archive--sha256-digest file))
+      (test-assert (string= digest (release-archive/sha256-digest file))
                    "checksum matches the computed digest")))
   nil)
 
-(-> release-script-tests--runtime-bootstrap (pathname pathname) null)
-(defun release-script-tests--runtime-bootstrap (source-root root)
+(-> release-script-tests/runtime-bootstrap (pathname pathname) null)
+(defun release-script-tests/runtime-bootstrap (source-root root)
   "Test that SBCL is compiled by the pinned Autolith runtime and not by an SBCL of the host."
   (let* ((fixture      (merge-pathnames "runtime-bootstrap/" root))
          (bin          (merge-pathnames "bin/" fixture))
@@ -3035,7 +3035,7 @@ printf '#!/bin/sh\\necho \"COMPILER=$0 $*\" >> \"$AUTOLITH_TEST_LOG\"\\n' > \"$4
 chmod 755 \"$4/$5/bin/sbcl\""))
           for pathname = (merge-pathnames name bin)
           do (test-write-text pathname (format nil "#!/bin/sh~%set -eu~%~A~%" body))
-             (release-script-tests--chmod "755" pathname))
+             (release-script-tests/chmod "755" pathname))
     (dolist (case '(("Linux" "x86_64" "libc.so.6" "x86_64-linux")
                     ("Linux" "x86_64" "musl libc" "x86_64-linux-musl")
                     ("Linux" "aarch64" "libc.so.6" "aarch64-linux")
@@ -3048,10 +3048,10 @@ chmod 755 \"$4/$5/bin/sbcl\""))
                     ("OpenBSD" "amd64" "" "x86_64-openbsd" :corrupt)
                     ("SunOS" "amd64" "" nil)))
       (destructuring-bind (os architecture libc platform &optional corrupt) case
-        (release-script-tests--write-uname bin os architecture)
+        (release-script-tests/write-uname bin os architecture)
         (test-write-text log "")
         (multiple-value-bind (output error-output status)
-            (release-script-tests--run
+            (release-script-tests/run
              (list (namestring script) (namestring installation))
              :environment
              (list (format nil "PATH=~A:~A" (namestring bin) (uiop:getenv "PATH"))
@@ -3074,16 +3074,16 @@ chmod 755 \"$4/$5/bin/sbcl\""))
                      case commands output error-output)))))))
   nil)
 
-(-> release-script-tests--archive-helpers (pathname) null)
-(defun release-script-tests--archive-helpers (root)
+(-> release-script-tests/archive-helpers (pathname) null)
+(defun release-script-tests/archive-helpers (root)
   "Exercise SHA-256 and GNU tar release helpers."
-  (test-assert (not (release-archive--gnu-tar-required-p "Linux"))
+  (test-assert (not (release-archive/gnu-tar-required-p "Linux"))
                "Linux may use system tar for reproducible archives")
   (dolist (os '("Darwin" "FreeBSD" "NetBSD" "OpenBSD"))
-    (test-assert (release-archive--gnu-tar-required-p os)
+    (test-assert (release-archive/gnu-tar-required-p os)
                  (format nil "~A requires GNU tar for reproducible archives" os)))
   (let ((record (merge-pathnames "release-record" root)))
-    (release-archive--write-record
+    (release-archive/write-record
      record
      :version  "0.11.0"
      :tag      "v0.11.0"
@@ -3094,7 +3094,7 @@ chmod 755 \"$4/$5/bin/sbcl\""))
              (uiop:read-file-string record))
      "release records preserve the exact archive platform"))
   (let ((missing (merge-pathnames "no-sandbox/" root)))
-    (test-assert (null (release-archive--sandbox-helper missing))
+    (test-assert (null (release-archive/sandbox-helper missing))
                  "sandbox helper lookup is silent for an unrelated source root")
     (let* ((source-directory (symbol-function 'asdf:system-source-directory))
            (source-root      (asdf:system-source-directory :autolith))
@@ -3113,21 +3113,21 @@ chmod 755 \"$4/$5/bin/sbcl\""))
        (lambda ()
          (test-assert
           (equal
-           (platform-truename *platform* (release-archive--sandbox-helper source-root))
+           (platform-truename *platform* (release-archive/sandbox-helper source-root))
            (platform-truename *platform* helper))
           "sandbox helper lookup uses the locked ASDF dependency")
          (test-assert
           (equal
-           (platform-truename *platform* (release-archive--process-group-helper source-root))
+           (platform-truename *platform* (release-archive/process-group-helper source-root))
            (platform-truename *platform* process-group))
           "process-group helper lookup uses the locked ASDF dependency"))))
-    (test-assert (null (release-archive--process-group-helper missing))
+    (test-assert (null (release-archive/process-group-helper missing))
                  "process-group helper lookup is silent for an unrelated source root")
     (with-test-environment
         (("AUTOLITH_RELEASE_PROCESS_GROUP_HELPER"
           (namestring (merge-pathnames "release-record" root))))
       (test-assert
-       (equal (platform-truename *platform* (release-archive--process-group-helper missing))
+       (equal (platform-truename *platform* (release-archive/process-group-helper missing))
               (platform-truename *platform* (merge-pathnames "release-record" root)))
        "process-group helper lookup honours its environment override")))
   (let* ((bin    (merge-pathnames "sha256-only/" root))
@@ -3136,17 +3136,17 @@ chmod 755 \"$4/$5/bin/sbcl\""))
          (saved  (or (uiop:getenv "PATH") "")))
     (uiop:ensure-all-directories-exist (list bin empty))
     (test-write-text sha256 "#!/bin/sh\nexit 0\n")
-    (release-script-tests--chmod "755" sha256)
+    (release-script-tests/chmod "755" sha256)
     (unwind-protect
          (progn
            (platform-setenv "PATH" (string-right-trim "/" (namestring bin)))
-           (test-assert (string= (release-archive--sha256-command) "sha256")
+           (test-assert (string= (release-archive/sha256-command) "sha256")
                         "sha256 helper accepts sha256")
            (platform-setenv "PATH" (string-right-trim "/" (namestring empty)))
            (test-assert
             (handler-case
                 (progn
-                  (release-archive--sha256-command)
+                  (release-archive/sha256-command)
                   nil)
               (release-archive-error (condition)
                 (and (eq (release-archive-error-stage condition) ':prerequisites)
@@ -3167,28 +3167,28 @@ chmod 755 \"$4/$5/bin/sbcl\""))
     (uiop:ensure-all-directories-exist (list bin extra empty))
     (test-write-text gtar "#!/bin/sh\nexit 0\n")
     (test-write-text gnutar "#!/bin/sh\nexit 0\n")
-    (release-script-tests--chmod "755" gtar)
-    (release-script-tests--chmod "755" gnutar)
+    (release-script-tests/chmod "755" gtar)
+    (release-script-tests/chmod "755" gnutar)
     (unwind-protect
          (progn
            (platform-setenv "PATH" (string-right-trim "/" (namestring bin)))
            (test-assert
-            (equal (namestring (truename (release-archive--gnu-tar-command)))
+            (equal (namestring (truename (release-archive/gnu-tar-command)))
                    (namestring (truename gtar)))
             "gnu tar lookup finds gtar on PATH")
            (platform-setenv "PATH" (string-right-trim "/" (namestring empty)))
            (let ((*release-archive-extra-command-directories*
                    (list (string-right-trim "/" (namestring extra)))))
              (test-assert
-              (equal (namestring (truename (release-archive--gnu-tar-command)))
+              (equal (namestring (truename (release-archive/gnu-tar-command)))
                      (namestring (truename gnutar)))
               "gnu tar lookup finds gnutar outside PATH"))
            (let ((*release-archive-extra-command-directories* '()))
-             (test-assert (null (release-archive--gnu-tar-command))
+             (test-assert (null (release-archive/gnu-tar-command))
                           "gnu tar lookup is silent when gtar is absent"))
            (platform-setenv "PATH" (string-right-trim "/" (namestring bin)))
            (let ((command
-                   (release-archive--tar-command
+                   (release-archive/tar-command
                     (merge-pathnames "release.tar" root)
                     :working-dir  root
                     :release-name "autolith-v0.0.0-x86_64-openbsd"
@@ -3196,7 +3196,7 @@ chmod 755 \"$4/$5/bin/sbcl\""))
              (test-assert (and (stringp (first command))
                                (plusp (length (first command))))
                           "tar command starts with a command pathname")
-             (when (release-archive--gnu-tar-required-p (software-type))
+             (when (release-archive/gnu-tar-required-p (software-type))
                (test-assert
                 (string= (namestring (platform-truename
                                       *platform*
@@ -3206,8 +3206,8 @@ chmod 755 \"$4/$5/bin/sbcl\""))
         (platform-setenv "PATH" saved)))
   nil)
 
-(-> release-script-tests--linux-release-validator (pathname pathname) null)
-(defun release-script-tests--linux-release-validator (source-root root)
+(-> release-script-tests/linux-release-validator (pathname pathname) null)
+(defun release-script-tests/linux-release-validator (source-root root)
   "Exercise fail-closed Linux release artifact validation boundaries."
   (let* ((validator
            (merge-pathnames "script/validate-linux-release-artifact" source-root))
@@ -3232,7 +3232,7 @@ chmod 755 \"$4/$5/bin/sbcl\""))
           for launcher = (merge-pathnames relative release-root)
           do (ensure-directories-exist launcher)
              (uiop:copy-file (merge-pathnames source source-root) launcher)
-             (release-script-tests--chmod "755" launcher))
+             (release-script-tests/chmod "755" launcher))
     (test-write-text runtime "ELF fixture")
     (test-write-text
      file-command
@@ -3264,7 +3264,7 @@ case $1 in
 esac
 ")
     (dolist (pathname (list runtime file-command readelf-command))
-      (release-script-tests--chmod "755" pathname))
+      (release-script-tests/chmod "755" pathname))
     (labels ((archive-path (case-name &optional (name release-name))
                (merge-pathnames
                 (format nil "~A/~A.tar.gz" case-name name)
@@ -3274,7 +3274,7 @@ esac
                                            (name release-name))
                (let ((archive (archive-path case-name name)))
                  (ensure-directories-exist archive)
-                 (release-script-tests--run
+                 (release-script-tests/run
                   (append (list "tar" "-czf" (namestring archive)
                                 "-C" (namestring fixture-root) name)
                           (when extra-top-level
@@ -3283,7 +3283,7 @@ esac
                  archive))
 
              (validate (archive &key extra-environment)
-               (release-script-tests--run
+               (release-script-tests/run
                 (list (namestring validator) (namestring archive)
                       "x86_64-linux" "x86_64"
                       "/lib64/ld-linux-x86-64.so.2")
@@ -3292,7 +3292,7 @@ esac
 
              (validate-static (archive &key extra-environment
                                             (platform "x86_64-linux"))
-               (release-script-tests--run
+               (release-script-tests/run
                 (list (namestring validator) (namestring archive)
                       platform "x86_64" "static")
                 :environment         (append extra-environment environment)
@@ -3310,14 +3310,14 @@ esac
         (assert-failure
          missing "Linux artifact validation rejects a missing archive")
         (multiple-value-bind (output error-output status)
-            (release-script-tests--run
+            (release-script-tests/run
              (list (namestring validator) (namestring unsupported)
                    "sparc64-linux" "sparc64" "/lib/ld-linux.so.2")
              :ignore-error-status t)
           (declare (ignore output error-output))
           (test-assert (not (zerop status))
                        "Linux artifact validation rejects an unsupported architecture")))
-      (release-script-tests--record
+      (release-script-tests/record
        release-record "v0.11.0" :platform "x86_64-linux")
       (let ((valid (make-archive "valid")))
         (multiple-value-bind (output error-output status)
@@ -3336,7 +3336,7 @@ esac
       (assert-failure
        (make-archive "extra-top-level" :extra-top-level "rogue")
        "Linux artifact validation rejects extra top-level members")
-      (release-script-tests--record
+      (release-script-tests/record
        release-record "v0.11.0" :platform "x86_64-linux")
       (with-open-file (stream release-record
                               :direction ':output
@@ -3345,12 +3345,12 @@ esac
       (assert-failure
        (make-archive "duplicate-platform")
        "Linux artifact validation rejects duplicate platform fields")
-      (release-script-tests--record
+      (release-script-tests/record
        release-record "v0.11.0" :platform "aarch64-linux")
       (assert-failure
        (make-archive "mismatched-platform")
        "Linux artifact validation rejects mismatched platform metadata")
-      (release-script-tests--record
+      (release-script-tests/record
        release-record "v0.11.0" :platform "x86_64-linux-musl")
       (multiple-value-bind (output error-output status)
           (validate-static
@@ -3362,16 +3362,16 @@ esac
         (declare (ignore output error-output))
         (test-assert (not (zerop status))
                      "static validation rejects a mismatched archive root"))
-      (release-script-tests--record
+      (release-script-tests/record
        release-record "v0.11.0" :platform "x86_64-linux")
       (let* ((musl-name   "autolith-v0.11.0-x86_64-linux-musl")
              (musl-root
                (merge-pathnames (format nil "~A/" musl-name) fixture-root))
              (musl-record (merge-pathnames "RELEASE" musl-root)))
-        (release-script-tests--run
+        (release-script-tests/run
          (list "cp" "-RPp" (namestring release-root) (namestring musl-root))
          :output nil)
-        (release-script-tests--record
+        (release-script-tests/record
          musl-record "v0.11.0" :platform "x86_64-linux-musl")
         (let ((static (make-archive "static" :name musl-name)))
           (multiple-value-bind (output error-output status)
@@ -3403,7 +3403,7 @@ esac
               (native    (merge-pathnames "share/aui/native-manifest" musl-root)))
           (dolist (file (list launcher image library))
             (test-write-text file "ELF fixture")
-            (release-script-tests--chmod "755" file))
+            (release-script-tests/chmod "755" file))
           (test-write-text manifest (format nil "bin/aui~%libexec/aui/aui~%lib/aui/liblightfast.so~%"))
           (test-write-text native (format nil "format=1~%lib/aui/libcolorlisp-tree-sitter.so~%"))
           (labels ((check-aui (name expected &key (static-headers "1") extra-environment)
@@ -3431,16 +3431,16 @@ esac
             (test-write-text native (format nil "format=1~%lib/aui/libcolorlisp-tree-sitter.so~%"))
             (delete-file library)
             (check-aui "missing-private-aui-library" nil)
-            (release-script-tests--run (list "ln" "-s" "../../libexec/aui/aui" (namestring library))
-                                       :output nil)
+            (release-script-tests/run (list "ln" "-s" "../../libexec/aui/aui" (namestring library))
+                                      :output nil)
             (check-aui "symlinked-private-aui-library" nil)
             (delete-file library))
           (dolist (file (list launcher image colorlisp manifest native))
             (delete-file file))
           (dolist (directory '("libexec/aui/" "lib/aui/" "share/aui/"))
-            (release-script-tests--run (list "rmdir" (namestring (merge-pathnames directory musl-root)))
-                                       :output nil)))
-        (release-script-tests--run
+            (release-script-tests/run (list "rmdir" (namestring (merge-pathnames directory musl-root)))
+                                      :output nil)))
+        (release-script-tests/run
          (list "ln" "-s" "/bin/sh"
                (namestring (merge-pathnames "escaped-runtime" musl-root)))
          :output nil)
@@ -3456,8 +3456,8 @@ esac
                        "static validation rejects escaping symbolic links")))
      nil)))
 
-(-> release-script-tests--directory-name-agreement (pathname) null)
-(defun release-script-tests--directory-name-agreement (source-root)
+(-> release-script-tests/directory-name-agreement (pathname) null)
+(defun release-script-tests/directory-name-agreement (source-root)
   "Check that the shell launchers and the runtime accept the same AUTOLITH_DIRECTORY_NAME values."
   (let ((helper (namestring (merge-pathnames "script/launcher-cli.sh" source-root))))
     (dolist (name (list "" "iilith" "Agent-2.next_1" "." ".." ".hidden" "-flag" "a/b"
@@ -3469,7 +3469,7 @@ esac
                   (platform-error ()
                     nil)))))
         (multiple-value-bind (output error-output status)
-            (release-script-tests--run
+            (release-script-tests/run
              (list "bash" "-c" "source \"$1\"; autolith_directory_name" "launcher-test" helper)
              :environment         (list (format nil "AUTOLITH_DIRECTORY_NAME=~A" name))
              :ignore-error-status t)
@@ -3483,12 +3483,12 @@ esac
                    name output error-output)))))
     nil))
 
-(-> release-script-tests--launcher-preflight (pathname) null)
-(defun release-script-tests--launcher-preflight (source-root)
+(-> release-script-tests/launcher-preflight (pathname) null)
+(defun release-script-tests/launcher-preflight (source-root)
   "Check shared launcher argument handling against the live Clingon catalog."
   (let ((helper (namestring (merge-pathnames "script/launcher-cli.sh" source-root))))
     (labels ((run-preflight (arguments &optional (kind "source"))
-               (release-script-tests--run
+               (release-script-tests/run
                 (append
                  (list "bash" "-c"
                        "set -eu; source \"$1\"; shift; autolith_launcher_parse \"$@\"; printf '%s\\n' \"$recovery_requested\" \"$from_source_requested\" \"$update_requested\"; if [ \"${#remaining_arguments[@]}\" -gt 0 ]; then printf '%s\\n' \"${remaining_arguments[@]}\"; fi"
@@ -3525,7 +3525,7 @@ esac
                          (check-forwarding arguments :forwarded arguments))))))
                (dolist (child (clingon:command-sub-commands command))
                  (check-command child))))
-      (check-command (main--top-level-command))
+      (check-command (main/top-level-command))
       (check-forwarding nil)
       (dolist (arguments '(("--" "--recovery" "--from-source")
                            ("resume" "update")
@@ -3583,12 +3583,12 @@ esac
              "well-formed uninstall requests parse without acting"))))))
   nil)
 
-(-> release-script-tests--update-dispatch () null)
-(defun release-script-tests--update-dispatch ()
+(-> release-script-tests/update-dispatch () null)
+(defun release-script-tests/update-dispatch ()
   "Verify update catalog discovery and safe dispatch when a launcher is bypassed."
   (let ((started-p nil))
     (test-assert
-     (find "update" (clingon:command-sub-commands (main--top-level-command))
+     (find "update" (clingon:command-sub-commands (main/top-level-command))
            :test #'string= :key #'command-name)
      "update is a discoverable Clingon command")
     (test-call-with-function-replacements
@@ -3597,7 +3597,7 @@ esac
                          (declare (ignore urgent))
                          (throw 'update-dispatch-exit status)))
       (list 'worker-main (lambda () (setf started-p t)))
-      (list 'main--start-session (lambda (&rest arguments)
+      (list 'main/start-session (lambda (&rest arguments)
                                   (declare (ignore arguments))
                                   (setf started-p t))))
      (lambda ()
@@ -3618,7 +3618,7 @@ esac
                      (main-dispatch (cons "update" tail))))
             "direct dispatch supports update help")))))
     (test-assert
-     (find "uninstall" (clingon:command-sub-commands (main--top-level-command))
+     (find "uninstall" (clingon:command-sub-commands (main/top-level-command))
            :test #'string= :key #'command-name)
      "uninstall is a discoverable Clingon command")
     (test-call-with-function-replacements
@@ -3627,7 +3627,7 @@ esac
                          (declare (ignore urgent))
                          (throw 'update-dispatch-exit status)))
       (list 'worker-main (lambda () (setf started-p t)))
-      (list 'main--start-session (lambda (&rest arguments)
+      (list 'main/start-session (lambda (&rest arguments)
                                   (declare (ignore arguments))
                                   (setf started-p t))))
      (lambda ()
@@ -3647,8 +3647,8 @@ esac
     (test-assert (not started-p) "update and uninstall never fall through to a session"))
   nil)
 
-(-> release-script-tests--models-command () null)
-(defun release-script-tests--models-command ()
+(-> release-script-tests/models-command () null)
+(defun release-script-tests/models-command ()
     "Verify the non-interactive model catalog command."
   (let* ((output (with-output-to-string (*standard-output*)
                     (main-dispatch '("models"))))
@@ -3674,8 +3674,8 @@ esac
      "models emits one plain identifier per line"))
   nil)
 
-(-> release-script-tests--dependency-snapshot (pathname pathname) null)
-(defun release-script-tests--dependency-snapshot (source-root root)
+(-> release-script-tests/dependency-snapshot (pathname pathname) null)
+(defun release-script-tests/dependency-snapshot (source-root root)
   "Check snapshot reuse, invalidation, and fallback through the packaged script."
   (let* ((script (merge-pathnames "script/release-dependencies.lisp" source-root))
          (first  (merge-pathnames "dependencies/first/" root))
@@ -3720,12 +3720,12 @@ esac
                      "a modified cached snapshot falls back to the bundled sources"))))
   nil)
 
-(-> release-script-tests--musl-package-routing (pathname pathname) null)
-(defun release-script-tests--musl-package-routing (source-root root)
+(-> release-script-tests/musl-package-routing (pathname pathname) null)
+(defun release-script-tests/musl-package-routing (source-root root)
   "Test that the musl package wrapper builds AUI with the dynamic builder."
   (let* ((fixture (merge-pathnames "musl-package-routing/" root))
          (script  (merge-pathnames "script/ci-package-release" fixture))
-         (tools   (release-script-tests--install-linux-host-tools
+         (tools   (release-script-tests/install-linux-host-tools
                    (merge-pathnames "tools/" fixture) :libc "musl"))
          (home    (merge-pathnames "home/" fixture))
          (data    (merge-pathnames ".cache/package/data/" fixture))
@@ -3739,7 +3739,7 @@ esac
     (test-write-text (merge-pathnames "static-build/libsbcl.a" runtime) "")
     (dolist (pathname (list server builder))
       (test-write-text pathname (format nil "#!/bin/sh~%exit 1~%"))
-      (release-script-tests--chmod "755" pathname))
+      (release-script-tests/chmod "755" pathname))
     (loop for (name . body)
             in '(("build-release-runtime" . "exit 1")
                  ("bootstrap" . "printf 'bootstrap=%s\\n' \"$AUTOLITH_SBCL\"")
@@ -3748,8 +3748,8 @@ esac
                  ("build-release" . "[ -d \"$AUTOLITH_RELEASE_AUI_STAGE\" ]; printf 'archive=%s:%s:%s\\n' \"$1\" \"$AUTOLITH_STATIC_MUSL\" \"$AUTOLITH_BUILD_STATIC_NATIVE\""))
           for pathname = (merge-pathnames (format nil "script/~A" name) fixture)
           do (test-write-text pathname (format nil "#!/bin/sh~%set -eu~%~A~%" body))
-             (release-script-tests--chmod "755" pathname))
-    (let* ((output   (release-script-tests--run
+             (release-script-tests/chmod "755" pathname))
+    (let* ((output   (release-script-tests/run
                       (list "env" (format nil "PATH=~A:~A" (namestring tools) (uiop:getenv "PATH"))
                             (format nil "HOME=~A" (namestring home))
                             (format nil "TMPDIR=~A" (namestring fixture))
@@ -3889,13 +3889,13 @@ esac
       (dolist (command commands)
         (let ((file (merge-pathnames command tools)))
           (test-write-text file mock)
-          (release-script-tests--chmod "755" file)))
+          (release-script-tests/chmod "755" file)))
       (dolist (command '("cat" "awk"))
         (let ((file (merge-pathnames command tools)))
           (test-write-text file
                            (format nil "#!/bin/sh~%exec ~A \"$@\"~%"
-                                   (release-script-tests--host-tool command)))
-          (release-script-tests--chmod "755" file)))
+                                   (release-script-tests/host-tool command)))
+          (release-script-tests/chmod "755" file)))
       ;; These pairs come from the signed 7.9 amd64 RELEASE packing lists.
       ;; Each parity case varies only the entries for PCRE2.
       (dolist (scenario '(("no-acknowledgement" nil nil 1 0 "Usage:")
@@ -3972,7 +3972,7 @@ wayland-1.24.0p2 wayland/wayland
 xz-5.8.3 archivers/xz
 ~{~A~%~}" pcre-packages))
           (multiple-value-bind (output error-output status)
-              (release-script-tests--run
+              (release-script-tests/run
                (append (list "/usr/bin/env" "-i" (format nil "PATH=~A" path)
                              (format nil "CASE=~A" name)
                              "PKG_PATH=https://example.invalid/packages-stable/")
@@ -4021,34 +4021,34 @@ xz-5.8.3 archivers/xz
              (uiop:temporary-directory)))))
     (unwind-protect
          (progn
-              (release-script-tests--syntax source-root)
-              (release-script-tests--launcher-preflight source-root)
-              (release-script-tests--directory-name-agreement source-root)
-              (release-script-tests--update-dispatch)
-              (release-script-tests--models-command)
-              (release-script-tests--bootstrap-dependency-order source-root root)
-              (release-script-tests--darwin-fff-library-path
+              (release-script-tests/syntax source-root)
+              (release-script-tests/launcher-preflight source-root)
+              (release-script-tests/directory-name-agreement source-root)
+              (release-script-tests/update-dispatch)
+              (release-script-tests/models-command)
+              (release-script-tests/bootstrap-dependency-order source-root root)
+              (release-script-tests/darwin-fff-library-path
                source-root root)
-              (release-script-tests--linux-release-validator source-root root)
-           (release-script-tests--musl-package-routing source-root root)
-           (release-script-tests--runtime-adapter source-root root)
-           (release-script-tests--runtime-bootstrap source-root root)
-           (release-script-tests--source-launcher source-root root)
-           (release-script-tests--platform-ids)
-           (release-script-tests--archive-helpers root)
-           (release-script-tests--portable-copy root)
-           (release-script-tests--checksum-format root)
-           (release-script-tests--launcher source-root root)
-           (release-script-tests--launcher-darwin source-root root)
-           (release-script-tests--launcher-bsd source-root root)
-           (release-script-tests--update-handoff source-root root)
-           (release-script-tests--musl-update-handoff source-root root)
-           (release-script-tests--uninstall source-root root)
-           (release-script-tests--image-marker-platform source-root root)
-           (release-script-tests--dependency-snapshot source-root root)
-           (release-script-tests--installer source-root root)
-           (release-script-tests--installer-platform-identity source-root root)
-           (release-script-tests--installer-darwin source-root root)
-           (release-script-tests--installer-bsd source-root root))
-      (release-script-tests--cleanup root)))
+              (release-script-tests/linux-release-validator source-root root)
+           (release-script-tests/musl-package-routing source-root root)
+           (release-script-tests/runtime-adapter source-root root)
+           (release-script-tests/runtime-bootstrap source-root root)
+           (release-script-tests/source-launcher source-root root)
+           (release-script-tests/platform-ids)
+           (release-script-tests/archive-helpers root)
+           (release-script-tests/portable-copy root)
+           (release-script-tests/checksum-format root)
+           (release-script-tests/launcher source-root root)
+           (release-script-tests/launcher-darwin source-root root)
+           (release-script-tests/launcher-bsd source-root root)
+           (release-script-tests/update-handoff source-root root)
+           (release-script-tests/musl-update-handoff source-root root)
+           (release-script-tests/uninstall source-root root)
+           (release-script-tests/image-marker-platform source-root root)
+           (release-script-tests/dependency-snapshot source-root root)
+           (release-script-tests/installer source-root root)
+           (release-script-tests/installer-platform-identity source-root root)
+           (release-script-tests/installer-darwin source-root root)
+           (release-script-tests/installer-bsd source-root root))
+      (release-script-tests/cleanup root)))
   nil)

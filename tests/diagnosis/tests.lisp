@@ -8,39 +8,39 @@
     ("credentials" . "service.rotate-credentials"))
   "The repair tool each remote-service cause calls for.")
 
-(defclass diagnosis-tests--world ()
+(defclass diagnosis-tests/world ()
   ((fault
     :initarg       :fault
-    :accessor      diagnosis-tests--world-fault
+    :accessor      diagnosis-tests/world-fault
     :documentation "What is wrong: unavailable, stale-endpoint, credentials, or NIL.")
    (registry
     :initarg       :registry
-    :reader        diagnosis-tests--world-registry
+    :reader        diagnosis-tests/world-registry
     :documentation "The registry holding the service tools."))
   (:documentation "A remote service with one fault and the tools that probe and repair it."))
 
-(defclass diagnosis-tests--scripted-tool (tool)
+(defclass diagnosis-tests/scripted-tool (tool)
   ((respond
     :initarg       :respond
-    :reader        diagnosis-tests--scripted-tool-respond
+    :reader        diagnosis-tests/scripted-tool-respond
     :type          function
     :documentation "A function that takes the arguments and returns a JSON object or a failure message."))
   (:documentation "A scripted tool."))
 
-(defmethod tool-execute ((tool diagnosis-tests--scripted-tool) (context tool-context)
+(defmethod tool-execute ((tool diagnosis-tests/scripted-tool) (context tool-context)
                          (arguments hash-table))
   "Return a tool result from the scripted response."
   (declare (ignore context))
-  (let ((answer (funcall (diagnosis-tests--scripted-tool-respond tool) arguments)))
+  (let ((answer (funcall (diagnosis-tests/scripted-tool-respond tool) arguments)))
     (if (stringp answer)
         (tool-failure answer)
         (tool-success (json-encode answer)))))
 
-(-> diagnosis-tests--tool (tool-registry string function) diagnosis-tests--scripted-tool)
-(defun diagnosis-tests--tool (registry tool respond)
+(-> diagnosis-tests/tool (tool-registry string function) diagnosis-tests/scripted-tool)
+(defun diagnosis-tests/tool (registry tool respond)
   "Register a scripted tool in REGISTRY under the NAMESPACE.NAME string TOOL. RESPOND is the response function."
   (let* ((dot      (position #\. tool))
-         (instance (make-instance 'diagnosis-tests--scripted-tool
+         (instance (make-instance 'diagnosis-tests/scripted-tool
                                   :namespace (subseq tool 0 dot) :name (subseq tool (1+ dot))
                                   :description "A scripted tool."
                                   :parameters  (json-object "type" "object" "additionalProperties" t)
@@ -48,48 +48,48 @@
     (tool-registry-register registry instance)
     instance))
 
-(-> diagnosis-tests--world-create
+(-> diagnosis-tests/world-create
     (configuration (option string) &key (:config-p boolean))
-    diagnosis-tests--world)
-(defun diagnosis-tests--world-create (configuration fault &key (config-p t))
+    diagnosis-tests/world)
+(defun diagnosis-tests/world-create (configuration fault &key (config-p t))
   "Return a world under CONFIGURATION that contains a service with FAULT.
 
 The endpoint of the service cannot be read if CONFIG-P is NIL."
   (let* ((registry (make-default-tool-registry :configuration configuration))
-         (world    (make-instance 'diagnosis-tests--world :fault fault :registry registry)))
+         (world    (make-instance 'diagnosis-tests/world :fault fault :registry registry)))
     (flet ((fault-p (name)
-             (equal (diagnosis-tests--world-fault world) name)))
-      (diagnosis-tests--tool registry "service.ping"
+             (equal (diagnosis-tests/world-fault world) name)))
+      (diagnosis-tests/tool registry "service.ping"
                             (lambda (arguments)
                               (declare (ignore arguments))
                               (json-object "reachable" (if (fault-p "unavailable") (json-false) t))))
       (when config-p
-        (diagnosis-tests--tool registry "service.config"
+        (diagnosis-tests/tool registry "service.config"
                               (lambda (arguments)
                                 (declare (ignore arguments))
                                 (json-object "current" (if (fault-p "stale-endpoint") (json-false) t)))))
-      (diagnosis-tests--tool registry "service.auth"
+      (diagnosis-tests/tool registry "service.auth"
                             (lambda (arguments)
                               (declare (ignore arguments))
                               (json-object "accepted" (if (fault-p "credentials") (json-false) t))))
-      (diagnosis-tests--tool registry "service.check"
+      (diagnosis-tests/tool registry "service.check"
                             (lambda (arguments)
                               (declare (ignore arguments))
-                              (json-object "healthy" (if (diagnosis-tests--world-fault world)
+                              (json-object "healthy" (if (diagnosis-tests/world-fault world)
                                                          (json-false)
                                                          t))))
       (loop for (cause . tool) in *diagnosis-tests-repairs*
             do (let ((cause cause))
-                 (diagnosis-tests--tool registry tool
+                 (diagnosis-tests/tool registry tool
                                        (lambda (arguments)
                                          (declare (ignore arguments))
                                          (when (fault-p cause)
-                                           (setf (diagnosis-tests--world-fault world) nil))
+                                           (setf (diagnosis-tests/world-fault world) nil))
                                          (json-object "done" t))))))
     world))
 
-(-> diagnosis-tests--define-vocabulary (configuration) null)
-(defun diagnosis-tests--define-vocabulary (configuration)
+(-> diagnosis-tests/define-vocabulary (configuration) null)
+(defun diagnosis-tests/define-vocabulary (configuration)
   "Define the service predicates and the contracts turning probe results into facts."
   (loop for (predicate value) in '(("service.reachable" "reachable")
                                    ("endpoint.current" "current")
@@ -112,8 +112,8 @@ The endpoint of the service cannot be read if CONFIG-P is NIL."
                                                                (format nil "$result.~A" field))))))
   nil)
 
-(-> diagnosis-tests--definition () json-object)
-(defun diagnosis-tests--definition ()
+(-> diagnosis-tests/definition () json-object)
+(defun diagnosis-tests/definition ()
   "Return the remote-service diagnosis as diagnosis.run arguments that save it."
   (json-decode "{\"save_as\": \"remote-service\", \"parameters\": [\"service\"],
   \"bindings\": {\"service\": \"billing\"},
@@ -132,48 +132,48 @@ The endpoint of the service cannot be read if CONFIG-P is NIL."
     {\"tool\": \"service.config\", \"arguments\": {\"service\": \"?service\"}},
     {\"tool\": \"service.auth\", \"arguments\": {\"service\": \"?service\"}, \"cost\": 2}]}"))
 
-(-> diagnosis-tests--context (configuration diagnosis-tests--world) tool-context)
-(defun diagnosis-tests--context (configuration world)
+(-> diagnosis-tests/context (configuration diagnosis-tests/world) tool-context)
+(defun diagnosis-tests/context (configuration world)
   "Return a tool context running WORLD's tools under CONFIGURATION with approval."
   (make-instance 'tool-context
                  :configuration configuration :worker nil
-                 :registry                       (diagnosis-tests--world-registry world)
+                 :registry                       (diagnosis-tests/world-registry world)
                  :conversation                   (conversation-create configuration)
                  :command-authorization-function (lambda (command directory)
                                                    (declare (ignore command directory))
                                                    ':full-access)))
 
-(-> diagnosis-tests--diagnose (configuration diagnosis-tests--world json-object) string)
-(defun diagnosis-tests--diagnose (configuration world arguments)
+(-> diagnosis-tests/diagnose (configuration diagnosis-tests/world json-object) string)
+(defun diagnosis-tests/diagnose (configuration world arguments)
   "Run diagnosis.run with ARGUMENTS in WORLD and return its report."
   (let ((result (tool-registry-execute-call
-                 (diagnosis-tests--world-registry world)
+                 (diagnosis-tests/world-registry world)
                  (json-object "namespace" "diagnosis" "name" "run"
                               "arguments" (json-encode arguments))
-                 (diagnosis-tests--context configuration world))))
+                 (diagnosis-tests/context configuration world))))
     (unless (tool-result-success-p result)
       (error "diagnosis.run failed: ~A" (tool-result-content result)))
     (tool-result-content result)))
 
-(-> diagnosis-tests--call (configuration diagnosis-tests--world string) json-object)
-(defun diagnosis-tests--call (configuration world tool)
+(-> diagnosis-tests/call (configuration diagnosis-tests/world string) json-object)
+(defun diagnosis-tests/call (configuration world tool)
   "Call TOOL on the billing service in WORLD and return its decoded result."
   (let ((dot (position #\. tool)))
     (json-decode
      (tool-result-content
       (tool-registry-execute-call
-       (diagnosis-tests--world-registry world)
+       (diagnosis-tests/world-registry world)
        (json-object "namespace" (subseq tool 0 dot) "name" (subseq tool (1+ dot))
                     "arguments" (json-encode (json-object "service" "billing")))
-       (diagnosis-tests--context configuration world))))))
+       (diagnosis-tests/context configuration world))))))
 
-(-> diagnosis-tests--call-with (string function) null)
-(defun diagnosis-tests--call-with (label function)
+(-> diagnosis-tests/call-with (string function) null)
+(defun diagnosis-tests/call-with (label function)
   "Call FUNCTION with a configuration that runs diagnoses, asserting no provider request."
   (with-test-configuration (base root)
     (let ((configuration (configuration-copy base :working-directory root :diagnosis-p t))
           (requests      0))
-      (diagnosis-tests--define-vocabulary configuration)
+      (diagnosis-tests/define-vocabulary configuration)
       (test-call-with-function-replacements
        (list (list 'provider-stream-turn
                    (lambda (&rest arguments)
@@ -188,11 +188,11 @@ The endpoint of the service cannot be read if CONFIG-P is NIL."
 (-> test-diagnosis-missing-probe-budget () null)
 (defun test-diagnosis-missing-probe-budget ()
   "Test unavailable probes do not exhaust the run budget before a usable probe."
-  (diagnosis-tests--call-with
+  (diagnosis-tests/call-with
    "missing probes"
    (lambda (configuration)
-     (let* ((world      (diagnosis-tests--world-create configuration "unavailable"))
-            (definition (diagnosis-tests--definition))
+     (let* ((world      (diagnosis-tests/world-create configuration "unavailable"))
+            (definition (diagnosis-tests/definition))
             (missing
               (loop for index below 3
                     for tool = (format nil "missing.ping~D" index)
@@ -204,10 +204,10 @@ The endpoint of the service cannot be read if CONFIG-P is NIL."
                                          "arguments" (json-object "service" "?service")))))
        (setf (gethash "probes" definition)
              (concatenate 'vector missing (gethash "probes" definition)))
-       (diagnosis-tests--diagnose configuration world definition)
+       (diagnosis-tests/diagnose configuration world definition)
        (let ((case (first (knowledge-base-diagnosis-cases
                            (knowledge-base-read configuration)
-                           (knowledge--workspace configuration)))))
+                           (knowledge/workspace configuration)))))
          (test-assert (equal (getf case :remaining) '("unavailable"))
                       "the available probe identifies the cause after three missing candidates")
          (test-assert (equal (mapcar (lambda (probe) (getf probe :tool)) (getf case :probes))
@@ -220,11 +220,11 @@ The endpoint of the service cannot be read if CONFIG-P is NIL."
   "Test probes settle hypotheses that each predict one fact the others leave open."
   (loop for fault in '("unavailable" "stale-endpoint" "credentials")
         do (let ((fault fault))
-             (diagnosis-tests--call-with
+             (diagnosis-tests/call-with
               (format nil "~A from single-fact hypotheses" fault)
               (lambda (configuration)
-                (let* ((world  (diagnosis-tests--world-create configuration fault))
-                       (report (diagnosis-tests--diagnose
+                (let* ((world  (diagnosis-tests/world-create configuration fault))
+                       (report (diagnosis-tests/diagnose
                                 configuration world
                                 (json-decode "{\"parameters\": [\"service\"],
   \"bindings\": {\"service\": \"billing\"},
@@ -243,12 +243,12 @@ The endpoint of the service cannot be read if CONFIG-P is NIL."
 (-> test-diagnosis-predictions () null)
 (defun test-diagnosis-predictions ()
   "Test deciding predictions from facts and validating diagnoses."
-  (diagnosis-tests--call-with
+  (diagnosis-tests/call-with
    "predictions"
    (lambda (configuration)
-     (knowledge-tests--said configuration "service.reachable" '("billing" :true)
+     (knowledge-tests/said configuration "service.reachable" '("billing" :true)
                             :quote "billing answers")
-     (knowledge-tests--said configuration "auth.accepted" '("billing" :false)
+     (knowledge-tests/said configuration "auth.accepted" '("billing" :false)
                             :quote "billing never rejects us" :negated t)
      (knowledge-assert configuration '("endpoint.current" "billing" :true)
                        :basis ':model-proposal)
@@ -265,7 +265,7 @@ The endpoint of the service cannot be read if CONFIG-P is NIL."
                              (format nil "~S is ~(~A~)" prediction expected))))
      (let ((schema-function (lambda (predicate)
                               (knowledge-base-schema (knowledge-base-read configuration) predicate
-                                                     :workspace (knowledge--workspace
+                                                     :workspace (knowledge/workspace
                                                                  configuration)))))
        (loop for (description hypotheses) in
              `(("five hypotheses are too many"
@@ -290,15 +290,15 @@ The endpoint of the service cannot be read if CONFIG-P is NIL."
     (loop for (fault expected-probes) in '(("unavailable" ("service.ping"))
                                            ("stale-endpoint" ("service.ping" "service.config"))
                                            ("credentials" ("service.ping" "service.config")))
-          do (diagnosis-tests--call-with
+          do (diagnosis-tests/call-with
               fault
               (lambda (configuration)
-                (let* ((world  (diagnosis-tests--world-create configuration fault))
-                       (report (diagnosis-tests--diagnose configuration world
-                                                          (diagnosis-tests--definition)))
+                (let* ((world  (diagnosis-tests/world-create configuration fault))
+                       (report (diagnosis-tests/diagnose configuration world
+                                                          (diagnosis-tests/definition)))
                        (case   (first (knowledge-base-diagnosis-cases
                                        (knowledge-base-read configuration)
-                                       (knowledge--workspace configuration)))))
+                                       (knowledge/workspace configuration)))))
                   (test-assert (and (equal (getf case :remaining) (list fault))
                                     (equal (mapcar (lambda (probe) (getf probe :tool))
                                                    (getf case :probes))
@@ -308,50 +308,50 @@ The endpoint of the service cannot be read if CONFIG-P is NIL."
                                (format nil "~A is found with ~{~A~^ then ~}" fault expected-probes))
                   (test-assert (= (1- 3) (length (getf case :eliminated)))
                                (format nil "~A's case records the facts ruling out the others" fault))
-                  (diagnosis-tests--call configuration world
+                  (diagnosis-tests/call configuration world
                                          (rest (assoc fault *diagnosis-tests-repairs*
                                                       :test #'string=)))
-                  (test-assert (eq t (json-get (diagnosis-tests--call configuration world
+                  (test-assert (eq t (json-get (diagnosis-tests/call configuration world
                                                                       "service.check")
                                                "healthy"))
                                (format nil "the repair ~A's diagnosis names fixes it" fault))))))
-  (diagnosis-tests--call-with
+  (diagnosis-tests/call-with
    "ambiguous"
    (lambda (configuration)
-     (let* ((world     (diagnosis-tests--world-create configuration "stale-endpoint" :config-p nil))
-            (arguments (diagnosis-tests--definition)))
+     (let* ((world     (diagnosis-tests/world-create configuration "stale-endpoint" :config-p nil))
+            (arguments (diagnosis-tests/definition)))
        ;; Without service.auth, only the missing service.config could distinguish the pair.
        (setf (gethash "probes" arguments) (subseq (gethash "probes" arguments) 0 2))
-       (diagnosis-tests--diagnose configuration world arguments)
+       (diagnosis-tests/diagnose configuration world arguments)
        (let ((case (first (knowledge-base-diagnosis-cases
                            (knowledge-base-read configuration)
-                           (knowledge--workspace configuration)))))
+                           (knowledge/workspace configuration)))))
          (test-assert (and (equal (getf case :remaining) '("stale-endpoint" "credentials"))
                            (equal (mapcar (lambda (probe) (getf probe :tool)) (getf case :probes))
                                   '("service.ping"))
                            (null (getf case :repair)))
                       "a case no available probe can settle stays open and names no repair")))))
-  (diagnosis-tests--call-with
+  (diagnosis-tests/call-with
    "reuse"
    (lambda (configuration)
-     (let ((world (diagnosis-tests--world-create configuration "stale-endpoint")))
-       (diagnosis-tests--diagnose configuration world (diagnosis-tests--definition))
-       (setf (diagnosis-tests--world-fault world) "credentials")
+     (let ((world (diagnosis-tests/world-create configuration "stale-endpoint")))
+       (diagnosis-tests/diagnose configuration world (diagnosis-tests/definition))
+       (setf (diagnosis-tests/world-fault world) "credentials")
        (let* ((arguments (json-object "diagnosis" "remote-service"
                                       "bindings" (json-object "service" "billing")))
-              (report    (diagnosis-tests--diagnose configuration world arguments))
+              (report    (diagnosis-tests/diagnose configuration world arguments))
               (case      (first (knowledge-base-diagnosis-cases (knowledge-base-read configuration)
-                                                                (knowledge--workspace configuration)))))
+                                                                (knowledge/workspace configuration)))))
          (test-assert (and (equal (mapcar (lambda (probe) (getf probe :tool)) (getf case :probes))
                                   nil)
                            (equal (getf case :remaining) '("stale-endpoint")))
                       "facts still holding are reused, so the saved diagnosis runs no probe")
          (test-assert (search "Diagnosis remote-service: stale-endpoint" report)
                       "a saved diagnosis runs by name with new bindings")))))
-  (diagnosis-tests--call-with
+  (diagnosis-tests/call-with
    "literal-observation"
    (lambda (configuration)
-     (let ((world (diagnosis-tests--world-create configuration nil)))
+     (let ((world (diagnosis-tests/world-create configuration nil)))
        (knowledge-define-schema configuration
                                 (knowledge-make-schema
                                  :predicate "service.measurement"
@@ -362,11 +362,11 @@ The endpoint of the service cannot be read if CONFIG-P is NIL."
         configuration :id "measure-service" :tool "service.measure"
         :observes (vector (json-object "predicate" "service.measurement"
                                        "arguments" #("billing" 42))))
-       (diagnosis-tests--tool (diagnosis-tests--world-registry world) "service.measure"
+       (diagnosis-tests/tool (diagnosis-tests/world-registry world) "service.measure"
                              (lambda (arguments)
                                (declare (ignore arguments))
                                (json-object)))
-       (let* ((report (diagnosis-tests--diagnose
+       (let* ((report (diagnosis-tests/diagnose
                        configuration world
                        (json-object
                         "save_as" "measurement"
@@ -377,7 +377,7 @@ The endpoint of the service cannot be read if CONFIG-P is NIL."
                         "probes" (vector (json-object "tool" "service.measure"
                                                        "arguments" (json-object))))))
               (case   (first (knowledge-base-diagnosis-cases (knowledge-base-read configuration)
-                                                             (knowledge--workspace configuration)))))
+                                                             (knowledge/workspace configuration)))))
          (test-assert (and (equal (getf case :remaining) '("measured"))
                            (eq (getf (first (getf case :probes)) :status) ':ok)
                            (search "service.measurement(billing, 42)" report))
@@ -404,17 +404,17 @@ The endpoint of the service cannot be read if CONFIG-P is NIL."
 (-> test-diagnosis-commands () null)
 (defun test-diagnosis-commands ()
   "Test listing saved diagnoses and recent cases with what decided them."
-  (diagnosis-tests--call-with
+  (diagnosis-tests/call-with
    "commands"
    (lambda (configuration)
      (let ((application (make-instance 'application :configuration configuration
                                                     :conversation  (conversation-create configuration)))
-           (world       (diagnosis-tests--world-create configuration "stale-endpoint")))
+           (world       (diagnosis-tests/world-create configuration "stale-endpoint")))
        (flet ((text (document)
                 (document-text document)))
          (test-assert (search "no diagnoses yet" (text (application-diagnoses-document application)))
                       "(diagnoses) says when there are none")
-         (diagnosis-tests--diagnose configuration world (diagnosis-tests--definition))
+         (diagnosis-tests/diagnose configuration world (diagnosis-tests/definition))
          (let ((listing (text (application-diagnoses-document application))))
            (test-assert (and (search "diagnoses 1 saved, 1 recent case" listing)
                              (search "remote-service  unavailable, stale-endpoint, credentials  service.ping, service.config, service.auth"
@@ -434,7 +434,7 @@ The endpoint of the service cannot be read if CONFIG-P is NIL."
                 (listing (text (application-diagnoses-document application))))
            (test-assert (and (tool-result-success-p result)
                              (null (knowledge-base-diagnosis base "remote-service"
-                                                            :workspace (knowledge--workspace configuration)))
+                                                            :workspace (knowledge/workspace configuration)))
                              (search "0 saved, 1 recent case" listing)
                              (search "[done] remote-service service=billing → stale-endpoint" listing))
                         "retirement removes a saved diagnosis from lookup but preserves recent cases"))))))

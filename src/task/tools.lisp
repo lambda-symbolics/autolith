@@ -2,13 +2,13 @@
 
 ;;;; -- Task Provider Tools --
 
-(-> task--repair-prose (t) t)
-(defun task--repair-prose (value)
+(-> task/repair-prose (t) t)
+(defun task/repair-prose (value)
   "Repair a provider string that was JSON-encoded one extra time."
   (if (not (stringp value))
       value
       (loop with current = value
-            for trimmed = (task--trim current)
+            for trimmed = (task/trim current)
             repeat 2
             if (and (> (length trimmed) 1)
                     (char= (char trimmed 0) #\QUOTATION_MARK)
@@ -22,8 +22,8 @@
                  (error nil (return current))) else return current
             finally (return current))))
 
-(-> task--validate-json-fields (json-object list string) null)
-(defun task--validate-json-fields (object allowed-fields location)
+(-> task/validate-json-fields (json-object list string) null)
+(defun task/validate-json-fields (object allowed-fields location)
   "Reject fields outside ALLOWED-FIELDS in task JSON OBJECT at LOCATION."
   (loop for field being the hash-keys of object
         unless (member field allowed-fields :test #'string=)
@@ -33,15 +33,15 @@
                             field location)))
   nil)
 
-(-> task--normalize-item (t) list)
-(defun task--normalize-item (object)
+(-> task/normalize-item (t) list)
+(defun task/normalize-item (object)
   "Validate and normalize one child channel request."
   (unless (json-object-p object)
     (error 'task-error :message "child.spawn requires an object."))
-  (task--validate-json-fields object '("name" "task" "context" "isolation") "child.spawn")
-  (let ((task    (task--repair-prose (json-get object "task")))
+  (task/validate-json-fields object '("name" "task" "context" "isolation") "child.spawn")
+  (let ((task    (task/repair-prose (json-get object "task")))
         (name    (json-get object "name"))
-        (context (task--repair-prose (json-get object "context"))))
+        (context (task/repair-prose (json-get object "context"))))
     (unless (non-empty-string-p task)
       (error 'task-error :message "Every child requires a non-empty task assignment."))
     (when (and name (not (non-empty-string-p name)))
@@ -60,7 +60,7 @@
 (-> task-normalize-arguments (hash-table) list)
 (defun task-normalize-arguments (arguments)
   "Return the validated child description shared by execution and presentation."
-  (task--normalize-item arguments))
+  (task/normalize-item arguments))
 
 (-> task-tool-result
     (t t &key (:success-p t) (:code (option keyword)) (:denied-p t))
@@ -79,8 +79,8 @@
                  :denied-p   denied-p
                  :details    details))
 
-(-> task--validate-tool-arguments (t list string) null)
-(defun task--validate-tool-arguments (arguments allowed-fields tool-name)
+(-> task/validate-tool-arguments (t list string) null)
+(defun task/validate-tool-arguments (arguments allowed-fields tool-name)
   "Require an object with only ALLOWED-FIELDS for TOOL-NAME."
   (unless (json-object-p arguments)
     (error 'task-error
@@ -92,8 +92,8 @@
                     (format nil "Unknown ~A field ~S." tool-name field)))
   nil)
 
-(-> task--validate-job-identifier (t string) non-empty-string)
-(defun task--validate-job-identifier (value tool-name)
+(-> task/validate-job-identifier (t string) non-empty-string)
+(defun task/validate-job-identifier (value tool-name)
   "Return bounded non-empty job identifier VALUE for TOOL-NAME."
   (unless (and (non-empty-string-p value)
                (<= (length value) *task-identifier-maximum-characters*))
@@ -111,10 +111,10 @@
    "anyOf" (vector (tool-string-property "The full session job identifier.")
                    (json-object "type" "integer" "minimum" 0))))
 
-(-> task--numbered-job-identifier
+(-> task/numbered-job-identifier
     ((integer 0) &key (:orchestrator task-orchestrator) (:viewer agent))
     non-empty-string)
-(defun task--numbered-job-identifier (number &key orchestrator viewer)
+(defun task/numbered-job-identifier (number &key orchestrator viewer)
   "Return the one visible job identifier ending in :NUMBER, such as exec:NUMBER.
 
 A bare number is shorthand only while it is unambiguous: no match or several
@@ -135,10 +135,10 @@ matches signal a TASK-ERROR naming the candidates."
               :message (format nil "Job number ~D is ambiguous among ~{~A~^, ~}; use the full id."
                                number (sort matches #'string<)))))))
 
-(-> task--resolve-numbered-job-argument
+(-> task/resolve-numbered-job-argument
     (hash-table &key (:orchestrator task-orchestrator) (:viewer agent))
     hash-table)
-(defun task--resolve-numbered-job-argument (arguments &key orchestrator viewer)
+(defun task/resolve-numbered-job-argument (arguments &key orchestrator viewer)
   "Return ARGUMENTS with a numeric \"id\" replaced by the job identifier it names."
   (let ((value (gethash "id" arguments)))
     (if (typep value '(integer 0))
@@ -147,13 +147,13 @@ matches signal a TASK-ERROR naming the candidates."
                      (setf (gethash key resolved) entry))
                    arguments)
           (setf (gethash "id" resolved)
-                (task--numbered-job-identifier value :orchestrator orchestrator
-                                                     :viewer       viewer))
+                (task/numbered-job-identifier value :orchestrator orchestrator
+                                                     :viewer      viewer))
           resolved)
         arguments)))
 
-(-> task--safe-owner-path (configuration pathname) pathname)
-(defun task--safe-owner-path (configuration path)
+(-> task/safe-owner-path (configuration pathname) pathname)
+(defun task/safe-owner-path (configuration path)
   "Reject links and special-file ancestors within configured private storage."
   (let ((root (uiop:ensure-directory-pathname (config :data-root configuration))))
     (unless (uiop:subpathp path root)
@@ -170,43 +170,43 @@ matches signal a TASK-ERROR naming the candidates."
           when (equal current root) do (return)))
   path)
 
-(-> task--owner-conversation-identity (configuration t t) pathname)
-(defun task--owner-conversation-identity (configuration root owner)
+(-> task/owner-conversation-identity (configuration t t) pathname)
+(defun task/owner-conversation-identity (configuration root owner)
   "Resolve exact OWNER storage under ROOT, without falling back from task to primary storage."
-  (unless (every #'shell-log--component-p (list root owner))
+  (unless (every #'shell-log/component-p (list root owner))
     (error 'task-error :message "Invalid task owner conversation identifier."))
-  (task--safe-owner-path
+  (task/safe-owner-path
    configuration
    (if (equal owner root)
        (conversation-pathname-for-id configuration owner)
        (merge-pathnames (make-pathname :name owner :type "sexp")
                         (merge-pathnames (format nil "~A/" owner)
-                                         (task--artifact-group-root configuration root))))))
+                                         (task/artifact-group-root configuration root))))))
 
-(-> task--receipt-index (list) hash-table)
-(defun task--receipt-index (receipts)
+(-> task/receipt-index (list) hash-table)
+(defun task/receipt-index (receipts)
   "Index exact durable RECEIPTS for constant-time delivery checks."
   (let ((index (make-hash-table :test #'equal)))
     (dolist (receipt receipts index)
       (setf (gethash receipt index) t))))
 
-(-> task--owner-receipts (configuration t t) (option hash-table))
-(defun task--owner-receipts (configuration root owner)
+(-> task/owner-receipts (configuration t t) (option hash-table))
+(defun task/owner-receipts (configuration root owner)
   "Return the identifiers of the pending inputs that OWNER has received.
 
 OWNER is a conversation that belongs to the primary conversation ROOT. Read only
 the active chunk, because the header of a chunk repeats all earlier identifiers.
 Return NIL if the conversation cannot be read."
   (handler-case
-      (let ((identity (task--owner-conversation-identity configuration root owner)))
-        (task--safe-owner-path configuration (conversation-storage-directory-pathname identity))
+      (let ((identity (task/owner-conversation-identity configuration root owner)))
+        (task/safe-owner-path configuration (conversation-storage-directory-pathname identity))
         (when-let ((active (conversation-storage-active-pathname identity)))
-          (task--safe-owner-path configuration active)
-          (task--safe-owner-path configuration (conversation-picker-source-lock-pathname identity))
-          (let* ((header       (conversation--peek-segment-header active))
-                 (conversation (conversation--from-header identity active header))
-                 (found        (task--receipt-index (conversation-pending-input-identifiers conversation))))
-            (conversation--map-storage-records-reverse
+          (task/safe-owner-path configuration active)
+          (task/safe-owner-path configuration (conversation-picker-source-lock-pathname identity))
+          (let* ((header       (conversation/peek-segment-header active))
+                 (conversation (conversation/from-header identity active header))
+                 (found        (task/receipt-index (conversation-pending-input-identifiers conversation))))
+            (conversation/map-storage-records-reverse
              identity
              (lambda (record)
                (when (eq (first record) :message)
@@ -217,11 +217,11 @@ Return NIL if the conversation cannot be read."
             found)))
     (error () nil)))
 
-(-> task--artifact-field
+(-> task/artifact-field
     (t keyword &key (:preview-limit integer)
                     (:artifact-available-p boolean))
     t)
-(defun task--artifact-field
+(defun task/artifact-field
     (value field &key preview-limit artifact-available-p)
   "Return VALUE inline, a bounded newest progress tail, or an artifact descriptor."
   (cond
@@ -239,18 +239,18 @@ Return NIL if the conversation cannot be read."
              (list :in-artifact :field field :characters (length value))
              (list :omitted :field field :characters (length value)))))
     (t
-     (let ((characters (length (task--write-readable-sexp value))))
+     (let ((characters (length (task/write-readable-sexp value))))
        (if (<= characters preview-limit)
            value
            (if artifact-available-p
                (list :in-artifact :field field :characters characters)
                (list :omitted :field field :characters characters)))))))
 
-(-> task--retained-result-field
+(-> task/retained-result-field
     (list keyword &key (:preview-limit integer)
                        (:artifact-available-p boolean))
     t)
-(defun task--retained-result-field
+(defun task/retained-result-field
     (result field &key preview-limit artifact-available-p)
   "Return RESULT FIELD, respecting terminal compaction metadata."
   (let* ((storage-field
@@ -288,28 +288,28 @@ Return NIL if the conversation cannot be read."
                 (list :field field :characters characters)))
          (if (and (stringp value) (plusp preview-limit))
              (list :preview
-                   (task--retained-prefix value preview-limit)
+                   (task/retained-prefix value preview-limit)
                    (if artifact-p :in-artifact :omitted)
                    descriptor)
              (if artifact-p
                  (list :in-artifact :field field :characters characters)
                  (list :omitted :field field :characters characters)))))
       (t
-       (task--artifact-field (getf result field)
-                             field
-                             :preview-limit        preview-limit
-                             :artifact-available-p artifact-available-p)))))
+       (task/artifact-field (getf result field)
+                            field
+                            :preview-limit        preview-limit
+                            :artifact-available-p artifact-available-p)))))
 
-(-> task--job-native-record
+(-> task/job-native-record
     (list &key (:artifact-path (option string))
                (:preview-limit integer)
                (:include-progress-p boolean))
     list)
-(defun task--job-native-record
+(defun task/job-native-record
        (snapshot &key artifact-path (preview-limit 0) include-progress-p)
   "Return one bounded native job record from SNAPSHOT."
   (let* ((state                (getf snapshot :state))
-         (terminal-p           (task--terminal-state-p state))
+         (terminal-p           (task/terminal-state-p state))
          (result               (getf snapshot :result))
          (progress             (getf snapshot :progress))
          (artifact-available-p (and terminal-p result (getf result :output-path) t))
@@ -319,25 +319,25 @@ Return NIL if the conversation cannot be read."
          (result-record
           (and result
                (list :status (getf result :status) :error
-                     (task--retained-result-field result :error :preview-limit
+                     (task/retained-result-field result :error :preview-limit
                                                   preview-limit :artifact-available-p
                                                   artifact-available-p)
                      :label
-                     (task--retained-result-field result :label :preview-limit
+                     (task/retained-result-field result :label :preview-limit
                                                   preview-limit :artifact-available-p
                                                   artifact-available-p)
                      :output
-                     (task--retained-result-field result :output :preview-limit
+                     (task/retained-result-field result :output :preview-limit
                                                   preview-limit :artifact-available-p
                                                   artifact-available-p)
                      :usage
-                     (task--retained-result-field result :usage :preview-limit
+                     (task/retained-result-field result :usage :preview-limit
                                                   preview-limit :artifact-available-p
                                                   artifact-available-p)
                      :duration-ms (getf result :duration-ms) :model (getf result :model)
                      :worktree (getf result :worktree) :worktree-artifact-path
                      (getf result :worktree-artifact-path) :worktree-error
-                     (task--retained-result-field result :worktree-error :preview-limit
+                     (task/retained-result-field result :worktree-error :preview-limit
                                                   preview-limit :artifact-available-p
                                                   artifact-available-p)
                      :artifact artifact))))
@@ -355,34 +355,34 @@ Return NIL if the conversation cannot be read."
              (list :status (getf progress :status) :current-tool
                    (getf progress :current-tool) :recent-tools
                    (getf progress :recent-tools) :recent-output
-                   (task--artifact-field (getf progress :recent-output) :progress-output
+                   (task/artifact-field (getf progress :recent-output) :progress-output
                                          :preview-limit preview-limit
                                          :artifact-available-p nil)
                    :request-count (getf progress :request-count) :usage
-                   (task--artifact-field (getf progress :usage) :usage       :preview-limit
+                   (task/artifact-field (getf progress :usage) :usage        :preview-limit
                                          preview-limit :artifact-available-p nil)
                    :duration-ms (getf progress :duration-ms) :model
                    (getf progress :model)))))))
 
-(-> task--live-tool-artifact-path (tool-execution-job agent) (option string))
-(defun task--live-tool-artifact-path (job viewer)
+(-> task/live-tool-artifact-path (tool-execution-job agent) (option string))
+(defun task/live-tool-artifact-path (job viewer)
   "Return the pathname of the saved result of JOB as a string, or NIL."
   (let ((path (merge-pathnames
                (format nil "~A/terminal.sexp" (session-job-execution-identifier job))
-               (task--artifact-group-root (agent-configuration viewer)
-                                          (session-job-root-conversation-identifier job)))))
+               (task/artifact-group-root (agent-configuration viewer)
+                                         (session-job-root-conversation-identifier job)))))
     (when (probe-file path)
       (namestring path))))
 
-(-> task--live-tool-result-field (t keyword integer &key (:artifact-path (option string))) t)
-(defun task--live-tool-result-field (value field limit &key artifact-path)
+(-> task/live-tool-result-field (t keyword integer &key (:artifact-path (option string))) t)
+(defun task/live-tool-result-field (value field limit &key artifact-path)
   "Return VALUE inline if it fits in LIMIT characters. Otherwise return an omission record."
   (if (if (stringp value)
           (<= (length value) limit)
-          (or (null value) (task--bounded-readable-sexp value limit)))
+          (or (null value) (task/bounded-readable-sexp value limit)))
       value
       (append (when (and (eq field ':content) (stringp value))
-                (list :preview (task--retained-prefix value limit)))
+                (list :preview (task/retained-prefix value limit)))
               (list (if artifact-path ':in-artifact ':omitted)
                     (append (list :field field)
                             (when (stringp value) (list :characters (length value)))
@@ -399,7 +399,7 @@ Return NIL if the conversation cannot be read."
   (let* ((progress      (getf snapshot :progress))
          (result        (getf snapshot :result))
          (artifact-path (and result preview-limit
-                             (task--live-tool-artifact-path job viewer))))
+                             (task/live-tool-artifact-path job viewer))))
     (append
      (list :id                  (getf snapshot :job-id)
            :execution-id        (getf snapshot :execution-id)
@@ -416,12 +416,12 @@ Return NIL if the conversation cannot be read."
            (and result
                 (list :status      (getf result :status)
                       :content     (if preview-limit
-                                       (task--live-tool-result-field (getf result :content) ':content
+                                       (task/live-tool-result-field (getf result :content) ':content
                                                                      preview-limit
                                                                      :artifact-path artifact-path)
                                        (getf result :content))
                       :details     (if preview-limit
-                                       (task--live-tool-result-field (getf result :details) ':details
+                                       (task/live-tool-result-field (getf result :details) ':details
                                                                      preview-limit
                                                                      :artifact-path artifact-path)
                                        (getf result :details))
@@ -434,29 +434,29 @@ Return NIL if the conversation cannot be read."
        (list :progress
              (list :duration-ms (getf progress :duration-ms)))))))
 
-(-> task--durable-tool-native-record (list pathname integer) list)
-(defun task--durable-tool-native-record (snapshot artifact-path preview-limit)
+(-> task/durable-tool-native-record (list pathname integer) list)
+(defun task/durable-tool-native-record (snapshot artifact-path preview-limit)
   "Project a durable tool SNAPSHOT with bounded content and retained shell logs."
   (let ((result (getf snapshot :result)))
     (list :id (getf snapshot :job-id) :execution-id (getf snapshot :execution-id)
           :type ':tool :tool (getf snapshot :tool) :state (getf snapshot :state)
           :detached (getf snapshot :detached) :shell-logs (getf result :shell-logs)
           :result (list :status      (getf result :status)
-                        :content     (task--artifact-field (getf result :content) :content
+                        :content     (task/artifact-field (getf result :content) :content
                                                            :preview-limit preview-limit
                                                            :artifact-available-p t)
-                        :details     (task--artifact-field (getf result :details) :details
+                        :details     (task/artifact-field (getf result :details) :details
                                                            :preview-limit preview-limit
                                                            :artifact-available-p t)
                         :shell-logs  (getf result :shell-logs)
                         :duration-ms (getf result :duration-ms)
                         :artifact    (namestring artifact-path)))))
 
-(-> task--job-native-form
+(-> task/job-native-form
     ((option session-job) list agent &key (:preview-limit integer)
      (:artifact-path (option pathname)) (:wrapper (option function)))
     (values list string))
-(defun task--job-native-form
+(defun task/job-native-form
     (job snapshot viewer &key (preview-limit 6000) artifact-path wrapper)
   "Fit a canonical live or durable SNAPSHOT into a bounded native tool result."
   (when artifact-path
@@ -471,24 +471,24 @@ Return NIL if the conversation cannot be read."
                         (session-job-native-record job snapshot viewer
                                                    :preview-limit limit :include-progress-p t))
                        ((eq (getf snapshot :type) :tool)
-                        (task--durable-tool-native-record snapshot artifact-path limit))
+                        (task/durable-tool-native-record snapshot artifact-path limit))
                        (t
-                        (task--job-native-record snapshot :artifact-path (namestring artifact-path)
+                        (task/job-native-record snapshot :artifact-path  (namestring artifact-path)
                                                           :preview-limit limit)))
         for form = (if wrapper (funcall wrapper record) (list :job record))
         for content = (if tool-p
-                          (task--bounded-readable-sexp form *task-tool-content-limit* :pretty-p t)
-                          (task--write-readable-sexp form :pretty-p t))
+                          (task/bounded-readable-sexp form *task-tool-content-limit* :pretty-p t)
+                          (task/write-readable-sexp form :pretty-p t))
         when (and content (<= (length content) *task-tool-content-limit*))
           return (values form content)
         when (eql limit 0)
           do (error 'task-error
                     :message "The mandatory job snapshot exceeds its native result bound.")))
 
-(-> task--durable-job-result
+(-> task/durable-job-result
     (agent string)
     (values (option list) (option pathname) (option list) (option keyword)))
-(defun task--durable-job-result (viewer identifier)
+(defun task/durable-job-result (viewer identifier)
   "Return an owned durable result and its identity and terminal state.
 
 Ambiguous identifiers are refused."
@@ -503,18 +503,18 @@ Ambiguous identifiers are refused."
              (error 'task-error :message "Ambiguous durable job; use its execution ID." :task-id identifier))
            (setf match entry)))))
     (unless match
-      (return-from task--durable-job-result (values nil nil nil nil)))
+      (return-from task/durable-job-result (values nil nil nil nil)))
     (let* ((directory     (uiop:pathname-directory-pathname (getf match :path)))
            (result-path   (merge-pathnames "result.sexp" directory))
            (terminal-path (merge-pathnames "terminal.sexp" directory)))
       (handler-case
           (cond
             ((probe-file terminal-path)
-             (let ((terminal (task-continuity--read terminal-path)))
+             (let ((terminal (task-continuity/read terminal-path)))
                (values (getf terminal :result) terminal-path (getf match :record)
                        (getf terminal :state))))
             ((probe-file result-path)
-             (values (task--read-result-artifact result-path) result-path
+             (values (task/read-result-artifact result-path) result-path
                      (getf match :record) nil))
             (t
              (values nil nil nil nil)))
@@ -543,7 +543,7 @@ jobs return three NIL values; each frontend owns its error and presentation."
                       #'session-job-identifier :test #'string=))))
     (values (session-job-snapshot job) job nil)
     (multiple-value-bind (result path identity terminal-state)
-        (task--durable-job-result viewer identifier)
+        (task/durable-job-result viewer identifier)
       (values
        (when result
          (list :job-id (getf identity :job-id) :execution-id (getf identity :execution-id)
@@ -567,7 +567,7 @@ jobs return three NIL values; each frontend owns its error and presentation."
 
 REASON says why the job runs in the background. Every presentation of a
 handoff reads this form, whoever started the job."
-  (task--job-native-form
+  (task/job-native-form
    job (session-job-snapshot job) viewer
    :wrapper
    (lambda (record)
@@ -576,10 +576,10 @@ handoff reads this form, whoever started the job."
            :handoff-reason reason
            :job            record))))
 
-(-> task--tool-execution-handoff-result
+(-> task/tool-execution-handoff-result
     (tool-execution-job agent keyword)
     task-tool-result)
-(defun task--tool-execution-handoff-result (job viewer reason)
+(defun task/tool-execution-handoff-result (job viewer reason)
   "Detach JOB and return its inspectable identity with handoff REASON.
 
 The content opens with how the result will reach VIEWER, so the model does not
@@ -587,11 +587,11 @@ poll a job whose completion will wake it."
   (task-completion-watch job viewer)
   (multiple-value-bind (form content) (session-job-handoff-form job viewer reason)
     (task-tool-result
-     (format nil "~A~%~A" (task--handoff-guidance job viewer) content)
+     (format nil "~A~%~A" (task/handoff-guidance job viewer) content)
      form)))
 
-(-> task--handoff-guidance (session-job agent) string)
-(defun task--handoff-guidance (job viewer)
+(-> task/handoff-guidance (session-job agent) string)
+(defun task/handoff-guidance (job viewer)
   "Return one sentence telling VIEWER how detached JOB's result will arrive."
   (let ((identifier (session-job-identifier job)))
     (cond
@@ -624,23 +624,23 @@ poll a job whose completion will wake it."
             (lambda (job state result report)
               (when (and abandon-function (not (eq state ':completed)))
                 (funcall abandon-function))
-              (tool-execution-job--terminal-record job :state state :result result :report report))
+              (tool-execution-job/terminal-record job :state state :result result :report report))
             :detached-p     async-p
             :parent-call-id parent-call-id)))
     (if async-p
-        (task--tool-execution-handoff-result job parent ':requested)
+        (task/tool-execution-handoff-result job parent ':requested)
         (multiple-value-bind (snapshot terminal-p)
             (session-job-await job *tool-execution-blocking-grace-seconds*)
           (declare (ignore snapshot))
           (if terminal-p
               (tool-execution-job-result->tool-result job)
-              (task--tool-execution-handoff-result
+              (task/tool-execution-handoff-result
                job parent ':grace-expired))))))
 
-(-> task--bounded-page (list integer integer
+(-> task/bounded-page (list integer integer
                          &key (:tag keyword) (:entry-key keyword) (:project function) (:message string))
     (values list string))
-(defun task--bounded-page (entries offset limit &key tag entry-key (project #'identity) message)
+(defun task/bounded-page (entries offset limit &key tag entry-key (project #'identity) message)
   "Return a native page and its text, stopping before the content bound."
   (let* ((total      (length entries))
          (end        (min total (+ offset limit)))
@@ -654,17 +654,17 @@ poll a job whose completion will wake it."
                      :next-offset (and (< next total) next) entry-key rows))))
       (dolist (entry candidates)
         (let* ((trial   (append selected (list (funcall project entry))))
-               (content (task--write-readable-sexp (page-form trial) :pretty-p t)))
+               (content (task/write-readable-sexp (page-form trial) :pretty-p t)))
           (if (<= (length content) *task-tool-content-limit*)
               (setf selected trial)
               (return))))
       (when (and candidates (null selected))
         (error 'task-error :message message))
       (let ((form (page-form selected)))
-        (values form (task--write-readable-sexp form :pretty-p t))))))
+        (values form (task/write-readable-sexp form :pretty-p t))))))
 
-(-> task--job-list-summary (list) list)
-(defun task--job-list-summary (snapshot)
+(-> task/job-list-summary (list) list)
+(defun task/job-list-summary (snapshot)
   "Return the compact job-list summary of SNAPSHOT."
   (append (list :id (getf snapshot :job-id) :type (getf snapshot :type))
           (when (getf snapshot :tool)
@@ -672,13 +672,13 @@ poll a job whose completion will wake it."
           (list :state (getf snapshot :state) :detached (and (getf snapshot :detached) t)
                 :status (getf (getf snapshot :result) :status))))
 
-(-> task--job-list-page (list integer integer) (values list string))
-(defun task--job-list-page (snapshots offset limit)
+(-> task/job-list-page (list integer integer) (values list string))
+(defun task/job-list-page (snapshots offset limit)
   "Return a content-aware native page of compact job summaries."
-  (task--bounded-page snapshots offset limit
+  (task/bounded-page snapshots offset limit
                       :tag       ':job-list
                       :entry-key ':jobs
-                      :project   #'task--job-list-summary
+                      :project   #'task/job-list-summary
                       :message   "One job summary exceeds the native result bound."))
 
 (defmethod tool-execute ((tool task-run-tool) (context tool-context) arguments)
@@ -712,7 +712,7 @@ poll a job whose completion will wake it."
                     (setf child (world-child-create parent :name            (getf item :name)
                                                            :identifier      identifier
                                                            :configuration   configuration
-                                                           :permission-mode (task-child--permission-mode context)
+                                                           :permission-mode (task-child/permission-mode context)
                                                            :lease           lease)))
                (when (and isolation (null child))
                  (handler-case
@@ -738,7 +738,7 @@ poll a job whose completion will wake it."
              (delivered-p (not (null (member identifier (getf receipt :channels) :test #'string=))))
              (form        (list :child-spawn :channel identifier :name handle :message-id (getf receipt :id)
                                              :delivery (if delivered-p ':delivered ':pending))))
-        (task-tool-result (task--write-readable-sexp form :pretty-p t) form)))))
+        (task-tool-result (task/write-readable-sexp form :pretty-p t) form)))))
 
 (defmethod tool-execute ((tool task-job-tool) (context tool-context) arguments)
   "Execute the job operation named by TOOL."
@@ -748,12 +748,12 @@ poll a job whose completion will wake it."
     (unless (typep viewer 'agent)
       (error 'task-error
              :message "Job tools require an executing agent context."))
-    (setf arguments (task--resolve-numbered-job-argument
+    (setf arguments (task/resolve-numbered-job-argument
                      arguments :orchestrator orchestrator
                                :viewer       viewer))
     (case operation
       (:list
-       (task--validate-tool-arguments arguments '("offset" "limit")
+       (task/validate-tool-arguments arguments '("offset" "limit")
                                       "job.list")
        (let ((offset (tool-integer-argument arguments "offset" :fallback 0))
              (limit  (tool-integer-argument
@@ -765,12 +765,12 @@ poll a job whose completion will wake it."
                   (task-orchestrator-list-visible-jobs orchestrator viewer))
                 (snapshots (mapcar #'session-job-snapshot jobs)))
            (multiple-value-bind (form content)
-               (task--job-list-page snapshots offset limit)
+               (task/job-list-page snapshots offset limit)
              (task-tool-result content form)))))
       (:get
-       (task--validate-tool-arguments arguments '("id") "job.get")
+       (task/validate-tool-arguments arguments '("id") "job.get")
        (let* ((identifier
-                (task--validate-job-identifier
+                (task/validate-job-identifier
                  (tool-argument arguments "id" :required t)
                  "job.get")))
           (multiple-value-bind (snapshot job path)
@@ -781,7 +781,7 @@ poll a job whose completion will wake it."
                                       identifier)
                      :task-id identifier))
             (multiple-value-bind (form content)
-                (task--job-native-form
+                (task/job-native-form
                  job snapshot viewer
                  :artifact-path path
                  :preview-limit (if job 6000 *task-result-preview-limit*)
@@ -790,14 +790,14 @@ poll a job whose completion will wake it."
               (task-tool-result content form)))))
       (:cancel
        (let ((tool-name (tool-canonical-name tool)))
-         (task--validate-tool-arguments arguments '("id") tool-name)
-         (let* ((identifier (task--validate-job-identifier
+         (task/validate-tool-arguments arguments '("id") tool-name)
+         (let* ((identifier (task/validate-job-identifier
                              (tool-argument arguments "id" :required t) tool-name))
                 (job        (task-orchestrator-find-visible-job
                              orchestrator identifier :viewer viewer)))
            (multiple-value-bind (accepted-p cancelled-descendants) (session-job-cancel job :user)
              (multiple-value-bind (form content)
-                 (task--job-native-form
+                 (task/job-native-form
                   job (session-job-snapshot job) viewer
                   :wrapper (lambda (record)
                              (list :job-cancel :id identifier :accepted-p (and accepted-p t)

@@ -5,9 +5,9 @@
 (-> test-lsp-result-visibility () null)
 (defun test-lsp-result-visibility ()
   "Hide successful diagnostics and display failed transport output literally."
-  (let ((application (application-tests--presenter :columns 120)))
+  (let ((application (application-tests/presenter :columns 120)))
     (dolist (severity '(1 2 3 4))
-      (let* ((output (lsp-tool--render
+      (let* ((output (lsp-tool/render
                       (vector (json-object "server" "working" "result"
                                            (json-object "diagnostics"
                                                         (vector (json-object "severity" severity

@@ -9,7 +9,7 @@
     (let* ((configuration (configuration-copy base-configuration :working-directory root))
            (relative      "example +.txt")
            (absolute      (merge-pathnames relative (config :working-directory configuration)))
-           (uri           (format nil "workspace:~A" (workspace-file--encode-identifier relative)))
+           (uri           (format nil "workspace:~A" (workspace-file/encode-identifier relative)))
            (registry      (make-default-tool-registry))
            (conversation  (conversation-create configuration :identifier "resolved-preview"))
            (context       (make-instance 'tool-context :configuration configuration :worker nil
@@ -50,8 +50,8 @@
                                     (test-conversation-records (conversation-pathname conversation)))))
         (test-assert (= (length records) 3) "each edit call is recorded")
         (dolist (record records)
-          (let* ((entry    (application-tests--client-entry (application-tests--presenter :columns 100) record))
-                 (text     (uiop:split-string (terminal--spans-text entry) :separator '(#\Newline)))
+          (let* ((entry    (application-tests/client-entry (application-tests/presenter :columns 100) record))
+                 (text     (uiop:split-string (terminal/spans-text entry) :separator '(#\Newline)))
                  (inserted (position-if (lambda (row) (search "inserted" row)) text))
                  (removed  (position-if (lambda (row) (search "bravo" row)) text))
                  (replaced (position-if (lambda (row) (search "replacement" row)) text)))
@@ -77,7 +77,7 @@
              (entry     (conversation-record-entry
                          (make-instance 'transcript-presenter)
                          (list :tool-call :name "resource.edit" :arguments arguments)))
-             (rows      (uiop:split-string (terminal--spans-text entry) :separator '(#\Newline)))
+             (rows      (uiop:split-string (terminal/spans-text entry) :separator '(#\Newline)))
              (removed   (find-if (lambda (row) (search " unavailable" row)) rows))
              (added     (remove-if-not (lambda (row) (and (position #\│ row) (find #\+ row))) rows))
              (columns   (mapcar (lambda (row) (position #\│ row)) (cons removed added))))

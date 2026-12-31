@@ -52,21 +52,21 @@
               :documentation "Condition caught at the worker boundary."))
   (:documentation "Result cell for a bounded inference worker."))
 
-(-> mission-inference-test--application (configuration model-provider) application)
-(defun mission-inference-test--application (configuration provider)
+(-> mission-inference-test/application (configuration model-provider) application)
+(defun mission-inference-test/application (configuration provider)
   "Create a mission application and replace its provider with PROVIDER."
-  (let ((application (mission-test--application configuration)))
+  (let ((application (mission-test/application configuration)))
     (setf (application-provider application) provider)
     application))
 
-(-> mission-inference-test--call (model-provider conversation) provider-result)
-(defun mission-inference-test--call (provider conversation)
+(-> mission-inference-test/call (model-provider conversation) provider-result)
+(defun mission-inference-test/call (provider conversation)
   "Call PROVIDER through the executable streaming protocol."
   (provider-stream-turn provider conversation :tool-namespaces #()
                         :event-callback                        #'identity))
 
-(-> mission-inference-test--start (function) mission-inference-test-thread)
-(defun mission-inference-test--start (thunk)
+(-> mission-inference-test/start (function) mission-inference-test-thread)
+(defun mission-inference-test/start (thunk)
   "Run THUNK in a worker while retaining returned values and conditions."
   (let ((cell (make-instance 'mission-inference-test-thread :thread nil)))
     (setf (slot-value cell 'thread)
@@ -79,8 +79,8 @@
                  (setf (mission-inference-test-thread-condition cell) caught))))))
     cell))
 
-(-> mission-inference-test--join (list bordeaux-threads:semaphore (integer 0)) list)
-(defun mission-inference-test--join (cells release count)
+(-> mission-inference-test/join (list bordeaux-threads:semaphore (integer 0)) list)
+(defun mission-inference-test/join (cells release count)
   "Release COUNT calls and join CELLS, returning their result cells."
   (dotimes (i count)
     (declare (ignorable i))
@@ -101,24 +101,24 @@
            (release      (bordeaux-threads:make-semaphore :count 0))
            (provider     (make-instance 'mission-inference-test-provider
                                         :entered entered :release release
-                                        :result (mission-test--result "done")))
-           (application  (mission-inference-test--application configuration provider))
+                                        :result (mission-test/result "done")))
+           (application  (mission-inference-test/application configuration provider))
            (context      nil)
            (parent       (application-conversation application))
            (first-child  (conversation-create configuration :parent-identifier (conversation-identifier parent)))
            (second-child (conversation-create configuration :parent-identifier (conversation-identifier parent)))
            (cells        nil))
-      (application-mission-start application (mission-test--specification :turns 4 :tokens 100))
+      (application-mission-start application (mission-test/specification :turns 4 :tokens 100))
       (setf context (mission-context-find parent))
       (mission-context-bind-child parent first-child)
       (mission-context-bind-child parent second-child)
       (unwind-protect
            (progn
              (setf cells
-                   (list (mission-inference-test--start
-                          (lambda () (mission-inference-test--call provider first-child)))
-                         (mission-inference-test--start
-                          (lambda () (mission-inference-test--call provider second-child)))))
+                   (list (mission-inference-test/start
+                          (lambda () (mission-inference-test/call provider first-child)))
+                         (mission-inference-test/start
+                          (lambda () (mission-inference-test/call provider second-child)))))
              (test-assert (bordeaux-threads:wait-on-semaphore entered :timeout 5)
                           "first provider call entered")
              (test-assert (bordeaux-threads:wait-on-semaphore entered :timeout 5)
@@ -127,7 +127,7 @@
                (test-assert (= (getf goal :requests-outstanding) 2) "exactly two provider requests are outstanding")
                (test-assert (= (getf goal :tokens-reserved) 50) "each request reserves its remaining-turn share")
                (test-assert (= (getf goal :turns-used) 2) "each provider call reserves one turn")))
-        (mission-inference-test--join cells release 2))
+        (mission-inference-test/join cells release 2))
       (test-assert (every (lambda (cell) (null (mission-inference-test-thread-condition cell))) cells)
                    "both provider calls complete normally")
       (let ((goal (mission-context-goal context)))
@@ -144,26 +144,26 @@
            (release     (bordeaux-threads:make-semaphore :count 0))
            (provider    (make-instance 'mission-inference-test-provider
                                        :entered entered :release release
-                                       :result (mission-test--result "done")))
-           (application (mission-inference-test--application configuration provider))
+                                       :result (mission-test/result "done")))
+           (application (mission-inference-test/application configuration provider))
            (context nil) (conversation (application-conversation application))
            (cell nil) (caught nil))
-      (application-mission-start application (mission-test--specification :turns 1 :tokens 100))
+      (application-mission-start application (mission-test/specification :turns 1 :tokens 100))
       (setf context (mission-context-find conversation))
       (unwind-protect
            (progn
-             (setf cell (mission-inference-test--start
-                         (lambda () (mission-inference-test--call provider conversation))))
+             (setf cell (mission-inference-test/start
+                         (lambda () (mission-inference-test/call provider conversation))))
              (test-assert (bordeaux-threads:wait-on-semaphore entered :timeout 5)
                           "first request entered")
              (handler-case
-                 (mission-inference-test--call provider conversation)
+                 (mission-inference-test/call provider conversation)
                (mission-error (condition) (setf caught condition)))
              (test-assert (and caught (eq ':exhausted (mission-error-reason caught)))
                           "turn contention rejects without cancelling the live request")
              (test-assert (eq ':active (getf (mission-context-goal context) :status))
                           "turn contention preserves the admitted request"))
-        (mission-inference-test--join (list cell) release 1)))))
+        (mission-inference-test/join (list cell) release 1)))))
 
 (-> test-mission-inference-verification-pending () null)
 (defun test-mission-inference-verification-pending ()
@@ -173,23 +173,23 @@
            (release      (bordeaux-threads:make-semaphore :count 0))
            (provider     (make-instance 'mission-inference-test-provider
                                         :entered entered :release release
-                                        :result (mission-test--result "done")))
-           (application  (mission-inference-test--application configuration provider))
+                                        :result (mission-test/result "done")))
+           (application  (mission-inference-test/application configuration provider))
            (conversation (application-conversation application))
            (context nil) (cell nil))
-      (application-mission-start application (mission-test--specification))
+      (application-mission-start application (mission-test/specification))
       (setf context (mission-context-find conversation))
       (unwind-protect
            (progn
-             (setf cell (mission-inference-test--start
-                         (lambda () (mission-inference-test--call provider conversation))))
+             (setf cell (mission-inference-test/start
+                         (lambda () (mission-inference-test/call provider conversation))))
              (test-assert (bordeaux-threads:wait-on-semaphore entered :timeout 5)
                           "request entered")
              (application-mission-verify application)
              (test-assert (find ':pending-work (getf (mission-context-goal context) :evidence)
                                 :key (lambda (entry) (getf entry :kind)))
                           "verification records outstanding inference"))
-        (mission-inference-test--join (list cell) release 1)))))
+        (mission-inference-test/join (list cell) release 1)))))
 
 (-> test-mission-inference-review-accounting () null)
 (defun test-mission-inference-review-accounting ()
@@ -199,12 +199,12 @@
            (release      (bordeaux-threads:make-semaphore :count 0))
            (provider     (make-instance 'mission-inference-test-provider
                                         :entered entered :release release
-                                        :result (mission-test--result "review")))
-           (application  (mission-inference-test--application configuration provider))
+                                        :result (mission-test/result "review")))
+           (application  (mission-inference-test/application configuration provider))
            (conversation (application-conversation application))
            (reviewer     (conversation-create configuration))
            (context nil) (policy nil) (cells nil))
-      (application-mission-start application (mission-test--specification :turns 4 :tokens 100))
+      (application-mission-start application (mission-test/specification :turns 4 :tokens 100))
       (setf context (mission-context-find conversation)
             policy (list :id "review" :turn-limit 2 :token-limit 50 :turns-used 0
                          :tokens-used 0 :tokens-reserved 0 :requests-outstanding 0))
@@ -213,17 +213,17 @@
       (unwind-protect
            (progn
              (setf cells
-                   (list (mission-inference-test--start
-                          (lambda () (mission-inference-test--call provider conversation)))
-                         (mission-inference-test--start
-                          (lambda () (mission-inference-test--call provider reviewer)))))
+                   (list (mission-inference-test/start
+                          (lambda () (mission-inference-test/call provider conversation)))
+                         (mission-inference-test/start
+                          (lambda () (mission-inference-test/call provider reviewer)))))
              (test-assert (bordeaux-threads:wait-on-semaphore entered :timeout 5)
                           "ordinary provider call entered")
              (test-assert (bordeaux-threads:wait-on-semaphore entered :timeout 5)
                           "bound reviewer provider call entered")
              (test-assert (= (getf (mission-context-goal context) :requests-outstanding) 2)
                           "ordinary and reviewer calls overlap"))
-        (mission-inference-test--join cells release 2))
+        (mission-inference-test/join cells release 2))
       (test-assert (every (lambda (cell) (null (mission-inference-test-thread-condition cell))) cells)
                    "ordinary and reviewer calls complete normally")
       (test-assert (= 10 (getf (mission-context-goal context) :tokens-used))
@@ -240,13 +240,13 @@
     (let* ((provider     (make-instance 'mission-inference-test-provider
                                         :entered (bordeaux-threads:make-semaphore :count 0)
                                         :release (bordeaux-threads:make-semaphore :count 1)
-                                        :blocked-p nil :result (mission-test--result "unknown" :usage (json-object))))
-           (application  (mission-inference-test--application configuration provider))
+                                        :blocked-p nil :result (mission-test/result "unknown" :usage (json-object))))
+           (application  (mission-inference-test/application configuration provider))
            (conversation (application-conversation application))
            (context      nil))
-      (application-mission-start application (mission-test--specification))
+      (application-mission-start application (mission-test/specification))
       (setf context (mission-context-find conversation))
-      (mission-inference-test--call provider conversation)
+      (mission-inference-test/call provider conversation)
       (let ((goal (mission-context-goal context)))
         (test-assert (eq ':blocked (getf goal :status)) "unknown usage blocks the mission")
         (test-assert (zerop (getf goal :tokens-reserved)) "unknown usage releases reservation")
@@ -255,41 +255,41 @@
            (release      (bordeaux-threads:make-semaphore :count 0))
            (provider     (make-instance 'mission-inference-test-provider
                                         :entered entered :release release
-                                        :result (mission-test--result "cancelled")))
-           (application  (mission-inference-test--application configuration provider))
+                                        :result (mission-test/result "cancelled")))
+           (application  (mission-inference-test/application configuration provider))
            (conversation (application-conversation application))
            (context nil) (cell nil))
-      (application-mission-start application (mission-test--specification))
+      (application-mission-start application (mission-test/specification))
       (setf context (mission-context-find conversation))
       (unwind-protect
            (progn
-             (setf cell (mission-inference-test--start
-                         (lambda () (mission-inference-test--call provider conversation))))
+             (setf cell (mission-inference-test/start
+                         (lambda () (mission-inference-test/call provider conversation))))
              (test-assert (bordeaux-threads:wait-on-semaphore entered :timeout 5)
                           "cancellable request entered")
              (application-mission-stop application ':cancelled "test cancellation"))
-        (mission-inference-test--join (list cell) release 1))
+        (mission-inference-test/join (list cell) release 1))
       (test-assert (eq ':cancelled (getf (mission-context-goal context) :status))
                    "cancellation is retained while the call settles")
       (test-assert (zerop (getf (mission-context-goal context) :tokens-reserved))
                    "cancellation releases output reservation"))
-    (let* ((application (mission-inference-test--application
+    (let* ((application (mission-inference-test/application
                          configuration
                          (make-instance 'mission-inference-test-provider
                                          :entered (bordeaux-threads:make-semaphore :count 0)
                                          :release (bordeaux-threads:make-semaphore :count 1)
-                                         :blocked-p nil :result (mission-test--result "error"))))
+                                         :blocked-p nil :result (mission-test/result "error"))))
            (context nil) (caught nil))
-      (application-mission-start application (mission-test--specification))
+      (application-mission-start application (mission-test/specification))
       (setf context (mission-context-find (application-conversation application)))
       (catch ':test-interrupted
-        (mission--account-inference context (lambda () (throw ':test-interrupted t)) #'identity))
+        (mission/account-inference context (lambda () (throw ':test-interrupted t)) #'identity))
       (test-assert (eq ':blocked (getf (mission-context-goal context) :status))
                    "a caught nonlocal provider exit blocks the mission")
-      (application-mission-start application (mission-test--specification))
+      (application-mission-start application (mission-test/specification))
       (setf context (mission-context-find (application-conversation application)))
       (handler-case
-          (mission--account-inference context (lambda () (mission-test--result "usage"))
+          (mission/account-inference context (lambda () (mission-test/result "usage"))
                                       (lambda (values) (declare (ignore values))
                                         (error "usage failure")))
         (error (condition) (setf caught condition)))
@@ -304,13 +304,13 @@
     (let* ((provider    (make-instance 'mission-inference-test-provider
                                        :entered (bordeaux-threads:make-semaphore :count 0)
                                        :release (bordeaux-threads:make-semaphore :count 1)
-                                       :blocked-p nil :result (mission-test--result "capped")))
-           (application (mission-inference-test--application configuration provider))
+                                       :blocked-p nil :result (mission-test/result "capped")))
+           (application (mission-inference-test/application configuration provider))
            (context     nil))
-      (application-mission-start application (mission-test--specification :turns 4 :tokens 100))
+      (application-mission-start application (mission-test/specification :turns 4 :tokens 100))
       (setf context (mission-context-find (application-conversation application)))
       (let ((*provider-maximum-output-tokens* 7))
-        (mission-inference-test--call provider (application-conversation application)))
+        (mission-inference-test/call provider (application-conversation application)))
       (let ((goal (mission-context-goal context)))
         (test-assert (member 7 (mission-inference-test-provider-seen-output-cap provider))
                      "provider observes the reserved explicit output cap")
@@ -321,8 +321,8 @@
 (defun test-mission-inference-reservation-recovery ()
   "Replay old counters and conservatively recover shared reviewer reservations."
   (with-test-configuration (configuration)
-    (let ((application (mission-test--application configuration)))
-      (application-mission-start application (mission-test--specification))
+    (let ((application (mission-test/application configuration)))
+      (application-mission-start application (mission-test/specification))
       (application-mission-review-configure
        application '(:id "review" :phase :final-acceptance :inputs ("artifact")
                      :context "Inspect the artifact." :turn-limit 2 :token-limit 50 :run-limit 1))
@@ -334,8 +334,8 @@
               (getf policy :tokens-reserved) 25
               (getf policy :requests-outstanding) 1)
         (remf goal :tokens-reserved)
-        (application--record-goal application))
-      (application--load-goal application)
+        (application/record-goal application))
+      (application/load-goal application)
       (let* ((goal   (application-goal application))
              (policy (first (getf goal :reviews))))
         (test-assert (eq ':blocked (getf goal :status)) "interrupted inference restores as blocked")
@@ -346,7 +346,7 @@
                           (zerop (getf policy :tokens-reserved))
                           (zerop (getf policy :requests-outstanding)))
                      "recovery releases goal and reviewer reservations"))
-      (application--load-goal application)
+      (application/load-goal application)
       (test-assert (= 2 (getf (application-goal application) :unknown-usage))
                    "a second replay does not charge interrupted requests twice"))))
 
@@ -358,20 +358,20 @@
            (release     (bt:make-semaphore :count 0))
            (provider    (make-instance 'mission-inference-test-provider
                                        :entered entered :release release
-                                       :result (mission-test--result "done")))
-           (application (mission-inference-test--application configuration provider))
+                                       :result (mission-test/result "done")))
+           (application (mission-inference-test/application configuration provider))
            (parent      (application-conversation application))
            (child       (conversation-create configuration :parent-identifier (conversation-identifier parent)))
            (cell        nil))
-      (application-mission-start application (mission-test--specification))
+      (application-mission-start application (mission-test/specification))
       (mission-context-bind-child parent child)
       (unwind-protect
            (progn
-             (setf cell (mission-inference-test--start
-                         (lambda () (mission-inference-test--call provider child))))
+             (setf cell (mission-inference-test/start
+                         (lambda () (mission-inference-test/call provider child))))
              (test-assert (bt:wait-on-semaphore entered :timeout 5) "child inference entered")
              (handler-case
-                 (mission--account-inference
+                 (mission/account-inference
                   (mission-context-find parent) (lambda () (error "provider disconnected")) #'first)
                (error () nil))
              (test-assert (eq ':blocked (getf (application-goal application) :status))
@@ -380,7 +380,7 @@
                (test-assert (handler-case (progn (mission-context-bind-child child next) nil)
                               (mission-error (condition) (eq ':blocked (mission-error-reason condition))))
                             "blocked child cannot admit new work"))
-             (mission-inference-test--join (list cell) release 1)
+             (mission-inference-test/join (list cell) release 1)
              (test-assert (null (mission-inference-test-thread-condition cell))
                           "the admitted child request completes")
              (let ((goal (application-goal application)))
@@ -396,14 +396,14 @@
 (defun test-mission-inference-cancelling-block-refuses-continuation ()
   "Test that an explicit block refuses child inference and new child binding."
   (with-test-configuration (configuration)
-    (let* ((application (mission-test--application configuration))
+    (let* ((application (mission-test/application configuration))
            (parent      (application-conversation application))
            (child       (conversation-create configuration :parent-identifier (conversation-identifier parent))))
-      (application-mission-start application (mission-test--specification))
+      (application-mission-start application (mission-test/specification))
       (mission-context-bind-child parent child)
       (application-mission-stop application ':blocked "Explicit blocker.")
       (test-assert (handler-case
-                       (progn (mission--admit (mission-context-find child)) nil)
+                       (progn (mission/admit (mission-context-find child)) nil)
                      (mission-error (condition) (eq ':blocked (mission-error-reason condition))))
                    "child inference is refused")
       (let ((next (conversation-create configuration :parent-identifier (conversation-identifier child))))
@@ -419,10 +419,10 @@
     (let* ((provider    (make-instance 'mission-inference-test-provider
                                     :entered (bt:make-semaphore :count 0)
                                     :release (bt:make-semaphore :count 0)
-                                    :blocked-p nil :result (mission-test--result "unused")))
-           (application (mission-inference-test--application configuration provider))
+                                    :blocked-p nil :result (mission-test/result "unused")))
+           (application (mission-inference-test/application configuration provider))
            (run-inline  (symbol-function 'job-run-inline)))
-      (application-mission-start application (mission-test--specification))
+      (application-mission-start application (mission-test/specification))
       (test-call-with-function-replacements
        (list (list 'job-run-inline
                    (lambda (job)
@@ -431,7 +431,7 @@
        (lambda ()
          (test-assert
           (handler-case
-              (progn (mission-inference-test--call provider (application-conversation application)) nil)
+              (progn (mission-inference-test/call provider (application-conversation application)) nil)
             (mission-error () t))
           "the cancelled inline request is refused")))
       (let ((goal (application-goal application)))
@@ -454,11 +454,11 @@
   "Test child attribution, interruption and subsequent mission spending."
   (dolist (mode '(:numeric :unknown :error :root))
     (with-test-configuration (configuration)
-      (let* ((application (mission-test--application configuration))
+      (let* ((application (mission-test/application configuration))
              (parent      (application-conversation application))
              (child       (conversation-create configuration :parent-identifier (conversation-identifier parent)))
              (reservation nil))
-        (application-mission-start application (mission-test--specification))
+        (application-mission-start application (mission-test/specification))
         (mission-context-bind-child parent child)
         (let* ((context    (mission-context-find parent))
                (goal       (application-goal application))
@@ -466,7 +466,7 @@
                                 (mission-context-child-p context child)
                                 (conversation-identifier child))))
           (handler-case
-              (mission--account-inference
+              (mission/account-inference
                context
                (lambda ()
                  (setf reservation *provider-mission-output-allowance*)
@@ -499,7 +499,7 @@
                                                  :test #'equal)))
                                (zerop (getf goal :unknown-usage)))
                           "bounded unknown usage is charged to the exact child")
-             (mission--account-inference context (lambda () (json-object "input_tokens" 2 "output_tokens" 3)) #'first)
+             (mission/account-inference context (lambda () (json-object "input_tokens" 2 "output_tokens" 3)) #'first)
              (test-assert (= (+ reservation 5) (getf goal :tokens-used))
                           "known work continues after bounded child usage")))))))
   nil)
@@ -511,22 +511,22 @@
     (let* ((entered     (bt:make-semaphore :count 0))
            (release     (bt:make-semaphore :count 0))
            (provider    (make-instance 'mission-inference-test-provider
-                                       :entered entered :release release :result (mission-test--result "done")))
-           (application (mission-inference-test--application configuration provider))
+                                       :entered entered :release release :result (mission-test/result "done")))
+           (application (mission-inference-test/application configuration provider))
            (parent      (application-conversation application))
            (child       (conversation-create configuration :parent-identifier (conversation-identifier parent)))
            (context     nil)
            (cell        nil))
-      (application-mission-start application (mission-test--specification))
+      (application-mission-start application (mission-test/specification))
       (mission-context-bind-child parent child)
       (setf context (mission-context-find parent))
       (unwind-protect
            (progn
-             (setf cell (mission-inference-test--start
-                         (lambda () (mission-inference-test--call
+             (setf cell (mission-inference-test/start
+                         (lambda () (mission-inference-test/call
                                      provider (application-conversation application)))))
              (test-assert (bt:wait-on-semaphore entered :timeout 5) "the other real request owns a reservation")
-             (mission--account-inference context (lambda () (json-object)) #'first
+             (mission/account-inference context (lambda () (json-object)) #'first
                                          :originating-child (and (mission-context-child-p context child)
                                                                  (conversation-identifier child)))
              (let ((goal (application-goal application)))
@@ -534,7 +534,7 @@
                                  (plusp (getf goal :tokens-reserved))
                                  (zerop (getf goal :unknown-usage)) (eq ':active (getf goal :status)))
                             "the child's settlement does not release the other request's reservation")
-               (mission-inference-test--join (list cell) release 1)
+               (mission-inference-test/join (list cell) release 1)
                (test-assert (null (mission-inference-test-thread-condition cell)) "already-reserved work settles")
                (test-assert (and (= (+ 5 (getf goal :reservation-charged-tokens)) (getf goal :tokens-used)) (zerop (getf goal :unknown-usage))
                                  (zerop (getf goal :tokens-reserved))
@@ -542,8 +542,8 @@
                             "draining charges only known usage and retains uncertainty")
                ;; Crash recovery cannot prove ownership of an outstanding request.
                (setf (getf goal :requests-outstanding) 1)
-               (application--record-goal application)
-               (application--load-goal application)
+               (application/record-goal application)
+               (application/load-goal application)
                (let ((restored (application-goal application)))
                  (test-assert (and (eq ':blocked (getf restored :status))
                                    (= 1 (getf restored :unknown-usage))
@@ -554,7 +554,7 @@
                   (handler-case (progn (application-mission-resume application) nil)
                     (mission-error (condition) (eq ':unknown-usage (mission-error-reason condition))))
                   "explicit resume cannot erase uncertain spend"))
-               (application--load-goal application)
+               (application/load-goal application)
                (test-assert (= 1 (getf (application-goal application) :unknown-usage))
                             "repeated crash restore does not add the same uncertainty twice")))
         (bt:signal-semaphore release)
@@ -571,16 +571,16 @@
                                          :release   (bt:make-semaphore :count 0)
                                          :blocked-p nil
                                          :result    (if unknown-p
-                                                        (mission-test--result "done" :usage (json-object))
-                                                        (mission-test--result "done"))))
-             (application (mission-inference-test--application configuration provider))
+                                                        (mission-test/result "done" :usage (json-object))
+                                                        (mission-test/result "done"))))
+             (application (mission-inference-test/application configuration provider))
              (parent      (application-conversation application))
              (child       (conversation-create configuration :parent-identifier (conversation-identifier parent)))
              (nested      (conversation-create configuration :parent-identifier (conversation-identifier child))))
-        (application-mission-start application (mission-test--specification))
+        (application-mission-start application (mission-test/specification))
         (mission-context-bind-child parent child)
         (mission-context-bind-child child nested)
-        (mission-inference-test--call provider nested)
+        (mission-inference-test/call provider nested)
         (let ((goal (application-goal application)))
           (test-assert (and (zerop (getf goal :requests-outstanding))
                             (zerop (getf goal :tokens-reserved)))
@@ -602,20 +602,20 @@
   "Test bounded child usage against mission and reviewer limits."
   (dolist (review-p '(nil t))
     (with-test-configuration (configuration)
-      (let* ((application                      (mission-test--application configuration))
+      (let* ((application                      (mission-test/application configuration))
              (parent                           (application-conversation application))
              (child                            (conversation-create configuration :parent-identifier (conversation-identifier parent)))
              (allowance                        (when review-p
                                                  (list :turn-limit 2 :token-limit 10 :turns-used 0 :tokens-used 0)))
              (*provider-maximum-output-tokens* 10))
-        (application-mission-start application (mission-test--specification :tokens 100))
+        (application-mission-start application (mission-test/specification :tokens 100))
         (mission-context-bind-child parent child)
         (let* ((context    (mission-context-find parent))
                (goal       (application-goal application))
                (identifier (and (mission-context-child-p context child)
                                 (conversation-identifier child))))
           (handler-case
-              (mission--account-inference context (lambda () (json-object)) #'first
+              (mission/account-inference context (lambda () (json-object)) #'first
                                           :allowance allowance :originating-child identifier)
             (mission-error (condition)
               (unless (and review-p (eq ':review-budget (mission-error-reason condition)))
@@ -636,30 +636,30 @@
 
 ;;;; -- Explicit Unknown Usage Policy --
 
-(-> mission-inference-test--policy-specification (t &key (:limit integer)) list)
-(defun mission-inference-test--policy-specification (policy &key (limit 100))
+(-> mission-inference-test/policy-specification (t &key (:limit integer)) list)
+(defun mission-inference-test/policy-specification (policy &key (limit 100))
   "Build a finite policy fixture, omitting the new key for legacy behavior."
-  (append (mission-test--specification :turns limit :tokens limit)
+  (append (mission-test/specification :turns limit :tokens limit)
           (unless (eq policy ':missing) (list :unknown-usage-policy policy))))
 
-(-> mission-inference-test--policy-provider (&key (:failure (or null function)) (:unknown-p boolean)) model-provider)
-(defun mission-inference-test--policy-provider (&key failure unknown-p)
+(-> mission-inference-test/policy-provider (&key (:failure (or null function)) (:unknown-p boolean)) model-provider)
+(defun mission-inference-test/policy-provider (&key failure unknown-p)
   "Return a nonblocking provider for actual mission admission and settlement."
   (make-instance 'mission-inference-test-provider
                  :entered (bordeaux-threads:make-semaphore :count 0)
                  :release (bordeaux-threads:make-semaphore :count 0)
                  :blocked-p nil :failure failure
                  :result  (if unknown-p
-                              (mission-test--result "unknown" :usage (json-object))
-                              (mission-test--result "known"))))
+                              (mission-test/result "unknown" :usage (json-object))
+                              (mission-test/result "known"))))
 
 (-> test-mission-unknown-usage-policy-validation () null)
 (defun test-mission-unknown-usage-policy-validation ()
   "Only explicit supported policies are accepted; omission selects blocking."
   (with-test-configuration (configuration)
-    (let ((application (mission-test--application configuration)))
+    (let ((application (mission-test/application configuration)))
       (dolist (policy '(:missing :block :record))
-        (application-mission-start application (mission-inference-test--policy-specification policy))
+        (application-mission-start application (mission-inference-test/policy-specification policy))
         (test-assert (eq (if (eq policy ':missing) ':block policy)
                          (getf (application-goal application) :unknown-usage-policy))
                      "the selected policy is present in the durable goal"))
@@ -668,7 +668,7 @@
           (test-assert (handler-case
                            (progn
                              (application-mission-start application
-                                                        (mission-inference-test--policy-specification policy))
+                                                        (mission-inference-test/policy-specification policy))
                              nil)
                          (mission-error (condition) (eq ':invalid (mission-error-reason condition))))
                        "invalid policy is rejected")
@@ -683,20 +683,20 @@
     (dolist (mode '(:result :error :nonlocal))
       (dolist (limit (list 100 most-positive-fixnum))
         (with-test-configuration (configuration)
-          (let* ((provider     (mission-inference-test--policy-provider
+          (let* ((provider     (mission-inference-test/policy-provider
                                 :unknown-p t
                                 :failure   (case mode
                                              (:error
                                               (lambda () (error "Scripted transport failure.")))
                                              (:nonlocal
                                               (lambda () (throw 'policy-interruption ':interrupted))))))
-                 (application  (mission-inference-test--application configuration provider))
+                 (application  (mission-inference-test/application configuration provider))
                  (conversation (application-conversation application))
                  (caught       nil))
             (application-mission-start application
-                                       (mission-inference-test--policy-specification policy :limit limit))
+                                       (mission-inference-test/policy-specification policy :limit limit))
             (catch 'policy-interruption
-              (handler-case (mission-inference-test--call provider conversation)
+              (handler-case (mission-inference-test/call provider conversation)
                 (mission-error () (setf caught t))))
             (test-assert (eq caught (eq mode ':error)) "provider errors still propagate")
             (let ((goal (application-goal application)))
@@ -715,18 +715,18 @@
                   (mission-context-inherit conversation child)
                   (test-assert (eq (mission-context-find child) (mission-context-find conversation))
                                "children share the same policy and accounting")
-                  (mission-inference-test--call (mission-inference-test--policy-provider) child))
+                  (mission-inference-test/call (mission-inference-test/policy-provider) child))
                 (test-assert (and (= 2 (getf goal :turns-used)) (= 5 (getf goal :tokens-used))
                                   (= 1 (getf goal :unknown-usage)))
                              "the next inherited request is admitted and known usage charged")
-                (mission--transition (mission-context-find conversation) ':paused "User paused the fixture.")
+                (mission/transition (mission-context-find conversation) ':paused "User paused the fixture.")
                 (application-mission-resume application)
                 (test-assert (eq ':active (getf goal :status)) "explicit resume retains recorded unknown usage")
                 (test-assert (= 1 (getf goal :unknown-usage)) "resume never clears unknown usage")
-                (mission--transition (mission-context-find conversation) ':blocked "An unrelated blocker.")
+                (mission/transition (mission-context-find conversation) ':blocked "An unrelated blocker.")
                 (test-assert (eq ':mission-stopped
                                  (tool-result-error-code
-                                  (mission--stopped-tool-result (mission-context-find conversation))))
+                                  (mission/stopped-tool-result (mission-context-find conversation))))
                              "an unrelated blocker is not reported as unknown-usage quarantine"))))))))
   nil)
 
@@ -735,24 +735,24 @@
   "Recording unknowns does not waive finite turns, reported tokens or deadlines."
   (dolist (budget '(:turn :token :deadline))
     (with-test-configuration (configuration)
-      (let* ((provider      (mission-inference-test--policy-provider :unknown-p t))
-             (application   (mission-inference-test--application configuration provider))
+      (let* ((provider      (mission-inference-test/policy-provider :unknown-p t))
+             (application   (mission-inference-test/application configuration provider))
              (conversation  (application-conversation application))
-             (specification (mission-inference-test--policy-specification ':record)))
+             (specification (mission-inference-test/policy-specification ':record)))
         (setf (getf specification :turn-limit) (if (eq budget ':turn) 1 10)
               (getf specification :token-limit) (if (eq budget ':token) 5 100))
         (application-mission-start application specification)
-        (mission-inference-test--call provider conversation)
+        (mission-inference-test/call provider conversation)
         (let ((goal (application-goal application)))
           (test-assert (eq ':active (getf goal :status)) "recorded unknown usage alone is not exhaustion")
           (when (eq (getf goal :status) ':active)
             (when (eq budget ':token)
-              (mission-inference-test--call (mission-inference-test--policy-provider) conversation))
+              (mission-inference-test/call (mission-inference-test/policy-provider) conversation))
             (when (eq budget ':deadline)
               (setf (getf goal :deadline) (1- (get-universal-time))))
             (let ((before (copy-tree goal)))
               (test-assert (handler-case
-                               (progn (mission-inference-test--call provider conversation) nil)
+                               (progn (mission-inference-test/call provider conversation) nil)
                              (mission-error (condition) (eq ':exhausted (mission-error-reason condition))))
                            "the exhausted budget refuses the next request")
               (test-assert (= (getf before :turns-used) (getf goal :turns-used))
@@ -766,26 +766,26 @@
   (dolist (policy '(:missing :block :record))
     (dolist (status '(:active :paused :blocked :failed))
       (with-test-configuration (configuration)
-        (let* ((application  (mission-test--application configuration))
+        (let* ((application  (mission-test/application configuration))
                (conversation (application-conversation application))
                (restored     nil)
                (provider
-                 (mission-inference-test--policy-provider
+                 (mission-inference-test/policy-provider
                   :failure
                   (lambda ()
                     ;; Admission has already persisted one outstanding request.
                     (unless (eq status ':active)
-                      (mission--transition (mission-context-find conversation) status "Unrelated fixture stop."
+                      (mission/transition (mission-context-find conversation) status "Unrelated fixture stop."
                                            :cancel-p nil))
-                    (setf restored (mission-test--application configuration))
+                    (setf restored (mission-test/application configuration))
                     (setf (application-conversation restored)
                           (conversation-load-by-id configuration (conversation-identifier conversation)))
-                    (application--load-goal restored)
+                    (application/load-goal restored)
                     ;; Model process death: do not let the superseded request write again.
                     (setf (application-goal application) nil)
                     (throw 'policy-restart ':restarted)))))
-          (application-mission-start application (mission-inference-test--policy-specification policy))
-          (catch 'policy-restart (mission-inference-test--call provider conversation))
+          (application-mission-start application (mission-inference-test/policy-specification policy))
+          (catch 'policy-restart (mission-inference-test/call provider conversation))
           (let* ((goal     (application-goal restored))
                  (expected (if (and (not (eq policy ':record))
                                     (member status '(:active :paused :blocked)))
@@ -797,13 +797,13 @@
                               (zerop (getf goal :requests-outstanding)))
                          "startup preserves the admitted turn and clears its reservation")
             (when (and (eq policy ':record) (eq (getf goal :status) ':active))
-              (mission-inference-test--call (mission-inference-test--policy-provider)
-                                            (application-conversation restored))
+              (mission-inference-test/call (mission-inference-test/policy-provider)
+                                           (application-conversation restored))
               (test-assert (and (= 2 (getf goal :turns-used)) (= 5 (getf goal :tokens-used)))
                            "a subsequent request uses the restored budget"))
             (setf (application-conversation restored)
                   (conversation-load-by-id configuration (conversation-identifier conversation)))
-            (application--load-goal restored)
+            (application/load-goal restored)
             (test-assert (= 1 (getf (application-goal restored) :unknown-usage))
                          "a second disk reload does not charge the interruption twice")
             (test-assert (eq expected (getf (application-goal restored) :status))
@@ -816,9 +816,9 @@
   (dolist (policy '(:missing nil :ignore "record"))
     (dolist (restore-p '(nil t))
       (with-test-configuration (configuration)
-        (let* ((application  (mission-test--application configuration))
+        (let* ((application  (mission-test/application configuration))
                (conversation (application-conversation application)))
-          (application-mission-start application (mission-test--specification))
+          (application-mission-start application (mission-test/specification))
           ;; Simulate an old or malformed goal record, never alter usage counters.
           (let ((goal (application-goal application)))
             (if (eq policy ':missing)
@@ -827,14 +827,14 @@
                   (unless (member :unknown-usage-policy goal)
                     (nconc goal (list :unknown-usage-policy ':block)))
                   (setf (getf goal :unknown-usage-policy) policy))))
-          (application--record-goal application)
-          (let ((provider (mission-inference-test--policy-provider
+          (application/record-goal application)
+          (let ((provider (mission-inference-test/policy-provider
                            :unknown-p t
                            :failure   (when restore-p
                                         (lambda ()
-                                          (application--load-goal application)
+                                          (application/load-goal application)
                                           (throw 'legacy-restart ':restarted))))))
-            (catch 'legacy-restart (mission-inference-test--call provider conversation)))
+            (catch 'legacy-restart (mission-inference-test/call provider conversation)))
           (test-assert (eq ':blocked (getf (application-goal application) :status))
                        "only the exact record keyword can bypass unknown-usage quarantine")
           (test-assert (= 1 (getf (application-goal application) :unknown-usage))
@@ -848,15 +848,15 @@
 (defun test-mission-inference-unknown-usage-policy-review ()
   "Opt-in missions still refuse independent reviews with missing usage."
   (with-test-configuration (configuration)
-    (let* ((application (mission-test--application configuration))
+    (let* ((application (mission-test/application configuration))
            (allowance   (list :turn-limit 10 :token-limit 100 :turns-used 0 :tokens-used 0
                               :tokens-reserved 0 :requests-outstanding 0)))
-      (application-mission-start application (mission-inference-test--policy-specification ':record))
+      (application-mission-start application (mission-inference-test/policy-specification ':record))
       (test-assert (handler-case
                        (progn
-                         (mission--account-inference
+                         (mission/account-inference
                           (mission-context-find (application-conversation application))
-                          (lambda () (mission-test--result "unknown" :usage (json-object)))
+                          (lambda () (mission-test/result "unknown" :usage (json-object)))
                           (lambda (results) (provider-result-usage (first results)))
                           :allowance allowance)
                          nil)

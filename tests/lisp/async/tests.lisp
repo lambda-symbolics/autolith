@@ -11,10 +11,10 @@
 (defvar *async-lisp-test-value* 42
   "The active-image value queried without a parenthesized form.")
 
-(-> async-lisp-tests--call-with-application (function) null)
-(defun async-lisp-tests--call-with-application (function)
+(-> async-lisp-tests/call-with-application (function) null)
+(defun async-lisp-tests/call-with-application (function)
   "Call FUNCTION with a temporary application and its initialized job owner."
-  (multiple-value-bind (application root) (lisp-machine-tests--application)
+  (multiple-value-bind (application root) (lisp-machine-tests/application)
     (unwind-protect
          (progn
            (task-augment-tool-registry (application-tool-registry application))
@@ -30,19 +30,19 @@
                                       :validate t :if-does-not-exist ':ignore)))
   nil)
 
-(-> async-lisp-tests--entry (keyword list) list)
-(defun async-lisp-tests--entry (kind data)
+(-> async-lisp-tests/entry (keyword list) list)
+(defun async-lisp-tests/entry (kind data)
   "Return the TUI entry of one local record of KIND with DATA."
   (terminal-channel-records-lisp-entry (make-instance 'transcript-presenter) (list :kind kind :data data) (or (getf data :text) "")))
 
-(-> async-lisp-tests--last-job (application) tool-execution-job)
-(defun async-lisp-tests--last-job (application)
+(-> async-lisp-tests/last-job (application) tool-execution-job)
+(defun async-lisp-tests/last-job (application)
   "Return APPLICATION's most recently admitted execution."
   (first (last (task-orchestrator-list-jobs
-                (application--task-orchestrator application)))))
+                (application/task-orchestrator application)))))
 
-(-> async-lisp-tests--wait (tool-execution-job) list)
-(defun async-lisp-tests--wait (job)
+(-> async-lisp-tests/wait (tool-execution-job) list)
+(defun async-lisp-tests/wait (job)
   "Wait a bounded interval for JOB and return its retained result."
   (let ((deadline (+ (get-internal-real-time)
                      (* 10 internal-time-units-per-second))))
@@ -55,7 +55,7 @@
 (-> test-application-async-lisp-evaluation () null)
 (defun test-application-async-lisp-evaluation ()
   "Test bare symbols, values, conditions, and every standard output binding."
-  (async-lisp-tests--call-with-application
+  (async-lisp-tests/call-with-application
    (lambda (application)
      (dolist (case '(("? *async-lisp-test-value*" "42" :completed)
                      ("? (values 1 2)" "⇒ 2" :completed)
@@ -67,8 +67,8 @@
          (test-assert (eq (application-run-async-lisp-input application source)
                           ':continue)
                       "submission returns without taking terminal ownership")
-         (let* ((job    (async-lisp-tests--last-job application))
-                (record (async-lisp-tests--wait job)))
+         (let* ((job    (async-lisp-tests/last-job application))
+                (record (async-lisp-tests/wait job)))
            (test-assert (and (eq (job-state job) state)
                              (search expected (getf record :content)
                                      :test #'char-equal))
@@ -76,7 +76,7 @@
      (application-run-async-lisp-input
       application
       "? (progn (write-string \"stdout\" *standard-output*) (write-string \"stderr\" *error-output*) (write-string \"trace\" *trace-output*) (write-string \"query\" *query-io*) (write-string \"terminal\" *terminal-io*) (write-string \"debug\" *debug-io*) :done)")
-     (let ((record (async-lisp-tests--wait (async-lisp-tests--last-job application))))
+     (let ((record (async-lisp-tests/wait (async-lisp-tests/last-job application))))
        (test-assert
         (every (lambda (text) (search text (getf record :content)))
                '("stdout" "stderr" "trace" "query" "terminal" "debug" ":DONE"))
@@ -86,7 +86,7 @@
 (-> test-application-async-lisp-concurrency () null)
 (defun test-application-async-lisp-concurrency ()
   "Test responsive submission, independent evaluations, cancellation, and ownership."
-  (async-lisp-tests--call-with-application
+  (async-lisp-tests/call-with-application
    (lambda (application)
      (setf *async-lisp-test-gate* (sb-thread:make-semaphore)
            *async-lisp-test-started* (sb-thread:make-semaphore))
@@ -96,7 +96,7 @@
               (application-run-async-lisp-input
                application
                "? (progn (write-line \"before blocking\") (sb-thread:signal-semaphore *async-lisp-test-started*) (sb-thread:wait-on-semaphore *async-lisp-test-gate*) :unblocked)")
-              (let ((blocked (async-lisp-tests--last-job application)))
+              (let ((blocked (async-lisp-tests/last-job application)))
                 (test-assert
                  (sb-thread:wait-on-semaphore *async-lisp-test-started* :timeout 5)
                  "the submitted form starts in the background")
@@ -104,15 +104,15 @@
                              "the caller regained control before evaluation finished")
                 (application-run-async-lisp-input application (format nil "? ~(~A~)" '*async-lisp-test-value*))
                 (test-assert
-                 (search "42" (getf (async-lisp-tests--wait
-                                     (async-lisp-tests--last-job application)) :content))
+                 (search "42" (getf (async-lisp-tests/wait
+                                     (async-lisp-tests/last-job application)) :content))
                  "a blocked form does not prevent another asynchronous query")
                 (setf (application-conversation application)
                       (conversation-create (application-configuration application)
                                            :identifier (make-identifier)))
                 (sb-thread:signal-semaphore *async-lisp-test-gate*)
                 (test-assert
-                 (search ":UNBLOCKED" (getf (async-lisp-tests--wait blocked) :content))
+                 (search ":UNBLOCKED" (getf (async-lisp-tests/wait blocked) :content))
                  "completion retains the result after a session switch")
                 (test-assert
                  (zerop (length (conversation-input-items
@@ -125,18 +125,18 @@
 (-> test-application-async-lisp-cancellation () null)
 (defun test-application-async-lisp-cancellation ()
   "Test terminal capture and session delivery after job cancellation."
-  (async-lisp-tests--call-with-application
+  (async-lisp-tests/call-with-application
    (lambda (application)
      (setf *async-lisp-test-started* (sb-thread:make-semaphore))
      (application-run-async-lisp-input
       application
       "? (progn (write-line \"cancelled output\") (sb-thread:signal-semaphore *async-lisp-test-started*) (sleep 60))")
-     (let ((job (async-lisp-tests--last-job application)))
+     (let ((job (async-lisp-tests/last-job application)))
        (test-assert
         (sb-thread:wait-on-semaphore *async-lisp-test-started* :timeout 5)
         "the cancellable job entered its form")
        (session-job-cancel job ':user)
-       (let ((record (async-lisp-tests--wait job)))
+       (let ((record (async-lisp-tests/wait job)))
          (test-assert (and (eq (job-state job) ':aborted)
                            (search "cancelled output" (getf record :content)))
                       "cancellation preserves captured output and a terminal result")))))
@@ -145,7 +145,7 @@
 (-> test-application-async-lisp-cancel-call () null)
 (defun test-application-async-lisp-cancel-call ()
   "Offer the job.cancel call when a background evaluation starts, as an agent's handoff does."
-  (async-lisp-tests--call-with-application
+  (async-lisp-tests/call-with-application
    (lambda (application)
      (let ((present (symbol-function 'application-transcript-local))
            (entries nil))
@@ -153,14 +153,14 @@
        (test-call-with-function-replacements
         (list (list 'application-transcript-local
                     (lambda (owner &rest arguments &key kind data)
-                      (push (async-lisp-tests--entry kind data) entries)
+                      (push (async-lisp-tests/entry kind data) entries)
                       (apply present owner arguments))))
         (lambda ()
           (application-run-async-lisp-input
            application
            "? (progn (sb-thread:signal-semaphore *async-lisp-test-started*) (sleep 60))")))
-       (let* ((job     (async-lisp-tests--last-job application))
-              (call    (terminal-ui--job-cancel-text (session-job-identifier job)))
+       (let* ((job     (async-lisp-tests/last-job application))
+              (call    (terminal-ui/job-cancel-text (session-job-identifier job)))
               (entry   (find-if (lambda (entry)
                                   (and (listp entry) (some #'termdown:widget-p entry)))
                                 entries))
@@ -168,13 +168,13 @@
          (test-assert (sb-thread:wait-on-semaphore *async-lisp-test-started* :timeout 5)
                       "the background form started")
          (test-assert (and widgets
-                           (string= call (terminal--spans-text widgets))
+                           (string= call (terminal/spans-text widgets))
                            (every (lambda (widget)
                                     (equal (list ':insert call) (termdown:widget-action widget)))
                                   widgets))
                       "the submission offers a clickable job.cancel call for its job")
          (session-job-cancel job ':user)
-         (async-lisp-tests--wait job)))))
+         (async-lisp-tests/wait job)))))
   nil)
 
 (-> test-application-async-lisp-routing () null)
@@ -192,9 +192,9 @@
   (dolist (source '("??" "?text" "?" " ? *package*"))
     (test-assert (equal source (input-message source))
                  "only an initial question mark followed by whitespace selects async Lisp"))
-  (async-lisp-tests--call-with-application
+  (async-lisp-tests/call-with-application
    (lambda (application)
-     (let ((controller (lisp-machine-tests--controller application))
+     (let ((controller (lisp-machine-tests/controller application))
            (ui         (terminal-ui-create :terminal (make-instance 'recording-terminal)))
            (submitted  nil))
        (test-assert
@@ -227,7 +227,7 @@
 (-> test-application-async-lisp-readable-results () null)
 (defun test-application-async-lisp-readable-results ()
   "Retain native data and string contracts through asynchronous job snapshots."
-  (async-lisp-tests--call-with-application
+  (async-lisp-tests/call-with-application
    (lambda (application)
      (let ((execute (symbol-function 'tool-execute))
            (native  nil)
@@ -248,17 +248,17 @@
           (dolist
               (result
                (list nil
-                     (application-operation-tests--native-result
+                     (application-operation-tests/native-result
                       '(:goal :id "async" :status :active :gates nil) :mission-p t)
-                     (application-operation-tests--native-result nil)))
+                     (application-operation-tests/native-result nil)))
             (setf fixture result)
             (dolist
                 (source
                  '("? (job.list :limit 1)" "? (list (job.list :limit 1))"
                    "? (copy-seq (job.list :limit 1))"))
               (application-run-async-lisp-input application source)
-              (let* ((job    (async-lisp-tests--last-job application))
-                     (record (async-lisp-tests--wait job))
+              (let* ((job    (async-lisp-tests/last-job application))
+                     (record (async-lisp-tests/wait job))
                      (text   (getf record :content))
                      (value
                       (let ((*read-eval* nil))
@@ -279,10 +279,10 @@
 (-> test-application-async-lisp-styled-reports () null)
 (defun test-application-async-lisp-styled-reports ()
   "Retain Lisp styles and plain report text through asynchronous completion."
-  (async-lisp-tests--call-with-application
+  (async-lisp-tests/call-with-application
    (lambda (application)
      (let ((execute (symbol-function 'tool-execute))
-           (present (symbol-function 'application-async-lisp--present))
+           (present (symbol-function 'application-async-lisp/present))
            (entries nil)
            (report  (format nil "first \"quoted\" line~%second line"))
            (plain-p nil))
@@ -293,19 +293,19 @@
                  (if plain-p
                      (tool-success report)
                      (apply execute arguments))))
-         (list 'application-async-lisp--present
+         (list 'application-async-lisp/present
                (lambda (application conversation &key kind data)
-                 (push (async-lisp-tests--entry kind data) entries)
+                 (push (async-lisp-tests/entry kind data) entries)
                  (funcall present application conversation :kind kind :data data))))
         (lambda ()
           (dolist (plain '(nil t))
             (setf plain-p plain
                   entries nil)
             (application-run-async-lisp-input application "? (job.list :limit 1)")
-            (let* ((job    (async-lisp-tests--last-job application))
-                   (record (async-lisp-tests--wait job))
+            (let* ((job    (async-lisp-tests/last-job application))
+                   (record (async-lisp-tests/wait job))
                    (entry
-                    (find-if (lambda (entry) (search "⇒ " (terminal--spans-text entry)))
+                    (find-if (lambda (entry) (search "⇒ " (terminal/spans-text entry)))
                              entries)))
               (test-assert (eq ':completed (job-state job))
                            "Styled asynchronous results complete successfully.")

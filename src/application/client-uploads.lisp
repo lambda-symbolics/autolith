@@ -33,15 +33,15 @@
   "Create an empty image upload store for CONFIGURATION."
   (make-instance 'application-client-upload-store :configuration configuration))
 
-(-> application-client-upload--root (configuration) pathname)
-(defun application-client-upload--root (configuration)
+(-> application-client-upload/root (configuration) pathname)
+(defun application-client-upload/root (configuration)
   "Return the upload staging directory for CONFIGURATION."
   (merge-pathnames "client-uploads/" (world-endpoint-directory configuration)))
 
 (-> application-client-upload-reap (configuration) null)
 (defun application-client-upload-reap (configuration)
   "Remove the upload staging directory for CONFIGURATION under the exclusive world lease."
-  (platform-delete-directory-tree *platform* (application-client-upload--root configuration)
+  (platform-delete-directory-tree *platform* (application-client-upload/root configuration)
                                   :validate t :if-does-not-exist ':ignore)
   nil)
 
@@ -73,11 +73,11 @@
                  entries))))
   nil)
 
-(-> application-client-upload--decode (string &key (:empty-p boolean)) (vector (unsigned-byte 8)))
-(defun application-client-upload--decode (content &key empty-p)
+(-> application-client-upload/decode (string &key (:empty-p boolean)) (vector (unsigned-byte 8)))
+(defun application-client-upload/decode (content &key empty-p)
   "Decode strict base64 within the per-request byte limit, optionally accepting zero bytes."
   (when (and empty-p (zerop (length content)))
-    (return-from application-client-upload--decode
+    (return-from application-client-upload/decode
       (make-array 0 :element-type '(unsigned-byte 8))))
   (unless (and (plusp (length content))
                (<= (length content) (* 4 (ceiling *application-client-upload-chunk-limit* 3)))
@@ -91,10 +91,10 @@
       (world-mux-reject ':invalid-arguments "Invalid base64 upload chunk."))
     bytes))
 
-(-> application-client-upload--stage (configuration string function) pathname)
-(defun application-client-upload--stage (configuration identifier writer)
+(-> application-client-upload/stage (configuration string function) pathname)
+(defun application-client-upload/stage (configuration identifier writer)
   "Create a private staging file and call WRITER with the octet stream."
-  (let* ((root      (application-client-upload--root configuration))
+  (let* ((root      (application-client-upload/root configuration))
          (target    (merge-pathnames (make-pathname :name identifier :type "upload") root))
          (created-p nil)
          (kept-p    nil))
@@ -114,10 +114,10 @@
       (when (and created-p (not kept-p))
         (application-client-upload-release-pathnames (list target))))))
 
-(-> application-client-upload--mime (pathname (option string)) string)
-(defun application-client-upload--mime (pathname expected)
+(-> application-client-upload/mime (pathname (option string)) string)
+(defun application-client-upload/mime (pathname expected)
   "Return the detected MIME type and check the declared MIME, if supplied."
-  (let* ((format (handler-case (image-input--inspect pathname)
+  (let* ((format (handler-case (image-input/inspect pathname)
                    (image-input-error ()
                      (world-mux-reject ':invalid-arguments "The uploaded image format is invalid."))))
          (actual (yolokuva:image-mime-type format)))
@@ -125,8 +125,8 @@
       (world-mux-reject ':invalid-arguments "The uploaded image does not match the MIME type."))
     actual))
 
-(-> application-client-upload--append (application-client-upload-entry (vector (unsigned-byte 8))) null)
-(defun application-client-upload--append (entry bytes)
+(-> application-client-upload/append (application-client-upload-entry (vector (unsigned-byte 8))) null)
+(defun application-client-upload/append (entry bytes)
   "Append BYTES exactly at the last accepted offset of ENTRY."
   (with-open-file (stream (application-client-upload-entry-pathname entry)
                           :direction ':output :if-exists ':append :if-does-not-exist ':error
@@ -165,16 +165,16 @@
           (world-mux-reject ':conflict "Use the byte count from the last upload reply as the next offset."
                             (list :size (application-client-upload-entry-size entry)))))
       (let* ((file-p (eq (if entry (application-client-upload-entry-kind entry) kind) ':file))
-             (bytes  (application-client-upload--decode content :empty-p (and file-p (not resource-id) (not more-p))))
+             (bytes  (application-client-upload/decode content :empty-p (and file-p (not resource-id) (not more-p))))
              (size   (+ (or offset 0) (length bytes)))
              (kept-p nil))
         (unwind-protect
              (progn
                (if entry
-                   (application-client-upload--append entry bytes)
+                   (application-client-upload/append entry bytes)
                    (setf entry (make-application-client-upload-entry
                                 :channel channel-id :name name :mime mime :kind (or kind ':image)
-                                :pathname (application-client-upload--stage
+                                :pathname (application-client-upload/stage
                                            (or (application-client-upload-store-configuration store)
                                                (application-configuration application))
                                            identifier (lambda (stream) (write-sequence bytes stream))))))
@@ -182,8 +182,8 @@
                  (setf (application-client-upload-entry-mime entry)
                        (if file-p
                            (or (application-client-upload-entry-mime entry) "application/octet-stream")
-                           (application-client-upload--mime (application-client-upload-entry-pathname entry)
-                                                            (application-client-upload-entry-mime entry)))))
+                           (application-client-upload/mime (application-client-upload-entry-pathname entry)
+                                                           (application-client-upload-entry-mime entry)))))
                (setf (application-client-upload-entry-size entry)   size
                      (application-client-upload-entry-more-p entry) more-p
                      (gethash identifier entries)                   entry
@@ -243,8 +243,8 @@ available again unless the store is closed."
                 (dolist (entry reserved)
                   (setf (application-client-upload-entry-reserved-p entry) nil)))))))))
 
-(-> application-client-upload--copy (pathname stream) null)
-(defun application-client-upload--copy (pathname output)
+(-> application-client-upload/copy (pathname stream) null)
+(defun application-client-upload/copy (pathname output)
   "Copy one queued attachment using bounded memory."
   (handler-case
       (with-open-file (input pathname :element-type '(unsigned-byte 8))
@@ -263,8 +263,8 @@ available again unless the store is closed."
       (world-mux-reject ':not-found "A queued file is no longer available.")))
   nil)
 
-(-> application-client-upload--retain (configuration application-client-upload-entry) pathname)
-(defun application-client-upload--retain (configuration entry)
+(-> application-client-upload/retain (configuration application-client-upload-entry) pathname)
+(defun application-client-upload/retain (configuration entry)
   "Save ENTRY beneath the durable attachment directory and return its pathname."
   (let* ((root      (merge-pathnames "attachments/" (config :data-root configuration)))
          (source    (application-client-upload-entry-pathname entry))
@@ -276,7 +276,7 @@ available again unless the store is closed."
          (created-p nil)
          (kept-p    nil))
     (when (uiop:subpathp source root)
-      (return-from application-client-upload--retain source))
+      (return-from application-client-upload/retain source))
     (ensure-directories-exist target)
     (platform-make-private *platform* root)
     (unwind-protect
@@ -285,7 +285,7 @@ available again unless the store is closed."
                                           :element-type '(unsigned-byte 8))
              (setf created-p t)
              (platform-make-private *platform* target)
-             (application-client-upload--copy source stream))
+             (application-client-upload/copy source stream))
            (setf (application-client-upload-entry-pathname entry) target
                  kept-p t)
            (application-client-upload-release-pathnames (list source))
@@ -306,7 +306,7 @@ available again unless the store is closed."
                             (application-client-upload-entry-name entry)
                             (application-client-upload-entry-mime entry)
                             (application-client-upload-entry-size entry)
-                            (namestring (application-client-upload--retain configuration entry)))
+                            (namestring (application-client-upload/retain configuration entry)))
                     (push (application-client-upload-entry-pathname entry) images))))))
       (user-message-input-create :text content :image-pathnames (nreverse images) :submission submission))))
 
@@ -329,9 +329,9 @@ available again unless the store is closed."
              (progn
                (dolist (pathname pathnames)
                  (let* ((identifier (make-identifier))
-                        (copy       (application-client-upload--stage
+                        (copy       (application-client-upload/stage
                                      (or (application-client-upload-store-configuration store) configuration)
-                                     identifier (lambda (stream) (application-client-upload--copy pathname stream)))))
+                                     identifier (lambda (stream) (application-client-upload/copy pathname stream)))))
                    (push (list identifier copy) created)))
                (setf created (nreverse created))
                (loop for (identifier pathname) in created

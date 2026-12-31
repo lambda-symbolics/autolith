@@ -5,8 +5,8 @@
 (defparameter *interpreter-discipline-policy* (komissar:default-policy)
   "The Komissar policy used for tool requests in the current turn.")
 
-(-> interpreter-discipline--history-entries (json-object timestamp) list)
-(defun interpreter-discipline--history-entries (item timestamp)
+(-> interpreter-discipline/history-entries (json-object timestamp) list)
+(defun interpreter-discipline/history-entries (item timestamp)
   "Return tool and parsed shell entries for a function-call ITEM at TIMESTAMP."
   (when (equal (json-get item "type") "function_call")
     (let* ((name      (function-call-canonical-name item))
@@ -25,26 +25,26 @@
                          :source command :commands (komissar:parse-shell-command command)))
                 (komissar:shell-parse-error () nil)))))))
 
-(-> interpreter-discipline--read-history (conversation) list)
-(defun interpreter-discipline--read-history (conversation)
+(-> interpreter-discipline/read-history (conversation) list)
+(defun interpreter-discipline/read-history (conversation)
   "Rebuild the turn from durable records when the transcript tail has a gap."
   (let ((history nil))
     (block turn
       (conversation-map-records-reverse
        conversation
        (lambda (record)
-         (when (conversation-replay--user-turn-record-p record)
+         (when (conversation-replay/user-turn-record-p record)
            (return-from turn nil))
          (when (eq (first record) ':provider-item)
            (let* ((fields (rest record))
                   (item   (json-decode (getf fields :wire-json))))
-             (dolist (entry (reverse (interpreter-discipline--history-entries
+             (dolist (entry (reverse (interpreter-discipline/history-entries
                                       item (getf fields :time))))
                (push entry history)))))))
     history))
 
-(-> interpreter-discipline--turn-history (conversation) list)
-(defun interpreter-discipline--turn-history (conversation)
+(-> interpreter-discipline/turn-history (conversation) list)
+(defun interpreter-discipline/turn-history (conversation)
   "Extend the last inspected turn from the contiguous in-memory transcript suffix."
   (let (through history records complete-p)
     (with-recursive-lock-held ((conversation-append-lock conversation))
@@ -56,7 +56,7 @@
               for record = (first (deque-ref tail index))
               while (and (> expected (or (first cached) 0))
                          (= expected (getf (rest record) :seq)))
-              do (when (conversation-replay--user-turn-record-p record)
+              do (when (conversation-replay/user-turn-record-p record)
                    (setf complete-p t)
                    (return))
                  (when (eq (first record) ':provider-item)
@@ -69,9 +69,9 @@
         (dolist (record records)
           (let* ((fields (rest record))
                  (item   (json-decode (getf fields :wire-json))))
-            (dolist (entry (interpreter-discipline--history-entries item (getf fields :time)))
+            (dolist (entry (interpreter-discipline/history-entries item (getf fields :time)))
               (push entry history))))
-        (setf history (nreverse (interpreter-discipline--read-history conversation))))
+        (setf history (nreverse (interpreter-discipline/read-history conversation))))
     (with-recursive-lock-held ((conversation-append-lock conversation))
       (when (= through (1- (conversation-next-sequence conversation)))
         (setf (conversation-discipline-history conversation) (cons through history))))
@@ -83,7 +83,7 @@
   (unless (request-context-compaction-p request)
     (loop for reprimand in
           (komissar:inspect-history
-           (interpreter-discipline--turn-history (request-context-conversation request))
+           (interpreter-discipline/turn-history (request-context-conversation request))
            :model   (config :model (request-context-configuration request))
            :context request
            :policy  *interpreter-discipline-policy*)

@@ -44,34 +44,34 @@
 (defvar *mission-schedule-services-lock* (make-lock "Mission schedule services")
   "Protects creation and lookup of application schedulers.")
 
-(-> mission-schedule--read (pathname) t)
-(defun mission-schedule--read (path)
+(-> mission-schedule/read (pathname) t)
+(defun mission-schedule/read (path)
   "Return the snapshot that is stored at PATH, or NIL if the file does not exist."
   (when (probe-file path)
     (multiple-value-bind (record complete-p)
-        (snapshot-read path :grammar (task--result-grammar))
-      (unless complete-p (mission--reject ':schedule-storage "Incomplete schedule snapshot."))
+        (snapshot-read path :grammar (task/result-grammar))
+      (unless complete-p (mission/reject ':schedule-storage "Incomplete schedule snapshot."))
       record)))
 
-(-> mission-schedule--write (pathname t) pathname)
-(defun mission-schedule--write (path record)
+(-> mission-schedule/write (pathname t) pathname)
+(defun mission-schedule/write (path record)
   "Atomically publish RECORD before changing visible scheduler state."
   (ensure-directories-exist path)
-  (snapshot-write-text path (format nil "~A~%" (task--write-readable-sexp record))))
+  (snapshot-write-text path (format nil "~A~%" (task/write-readable-sexp record))))
 
-(-> mission-schedule--queue (application string) boolean)
-(defun mission-schedule--queue (application form)
+(-> mission-schedule/queue (application string) boolean)
+(defun mission-schedule/queue (application form)
   "Admit a native wakeup FORM noninteractively through the primary input queue."
   (let ((controller (application-input-controller application)))
-    (when (and controller (application-input-controller--enqueue controller ':native-lisp form))
-      (application-input-controller--persist-pending controller)
+    (when (and controller (application-input-controller/enqueue controller ':native-lisp form))
+      (application-input-controller/persist-pending controller)
       t)))
 
-(-> mission-schedule--run (application string) t)
-(defun mission-schedule--run (application content)
+(-> mission-schedule/run (application string) t)
+(defun mission-schedule/run (application content)
   "Run CONTENT as a mission continuation, preserving ordinary mission budget checks."
   (flet ((run (take acknowledge)
-           (let ((result (nth-value 1 (application--run-turn
+           (let ((result (nth-value 1 (application/run-turn
                                        application content :continuation-p t
                                        :steering-function take :steering-persisted-function acknowledge))))
              (cond
@@ -94,7 +94,7 @@
                  (:notify (option function)) (:enqueue function) (:run function)) mission-schedule-service)
 (defun mission-schedule-service-create
     (application &key path (clock #'get-universal-time) notify
-                 (enqueue #'mission-schedule--queue) (run #'mission-schedule--run))
+                 (enqueue #'mission-schedule/queue) (run #'mission-schedule/run))
   "Restore APPLICATION's scheduler; interrupted claims become explicit UNKNOWN outcomes."
   (let* ((conversation (application-conversation application))
          (path         (or path (make-pathname :type    "mission-schedules.sexp"
@@ -104,9 +104,9 @@
                                      :notice-conversation                    conversation
                                      :notify notify :enqueue enqueue :run run)))
     (setf (mission-schedule-scheduler service)
-          (cl-jobpond:make-scheduler :clock clock :snapshot (mission-schedule--read path)
+          (cl-jobpond:make-scheduler :clock clock :snapshot (mission-schedule/read path)
                                     :capacity 1024
-                                    :store    (lambda (record) (mission-schedule--write path record))))
+                                    :store    (lambda (record) (mission-schedule/write path record))))
     service))
 
 (-> application-mission-schedules (application) mission-schedule-service)
@@ -125,22 +125,22 @@
                      (setf (gethash application *mission-schedule-services*) replacement))))
             (if service
                 (with-recursive-lock-held ((mission-schedule-lock service))
-                  (mission-schedule--require-quiescent service)
+                  (mission-schedule/require-quiescent service)
                   (replace-service))
                 (replace-service)))))))
 
-(-> mission-schedule--require-active (mission-schedule-service) null)
-(defun mission-schedule--require-active (service)
+(-> mission-schedule/require-active (mission-schedule-service) null)
+(defun mission-schedule/require-active (service)
   "Refuse operations holding an obsolete service across reconstruction."
   (when (mission-schedule-retired-p service)
-    (mission--reject ':schedule-retired "The scheduler service was reconstructed."))
+    (mission/reject ':schedule-retired "The scheduler service was reconstructed."))
   nil)
 
-(-> mission-schedule--require-quiescent (mission-schedule-service) null)
-(defun mission-schedule--require-quiescent (service)
+(-> mission-schedule/require-quiescent (mission-schedule-service) null)
+(defun mission-schedule/require-quiescent (service)
   "Refuse to replace SERVICE while an admitted operation can still produce effects."
   (when (plusp (hash-table-count (mission-schedule-executing service)))
-    (mission--reject ':schedule-executing "A live wakeup prevents scheduler reconstruction."))
+    (mission/reject ':schedule-executing "A live wakeup prevents scheduler reconstruction."))
   nil)
 
 (-> application-mission-schedules-recover (application &key (:startup-p boolean)) null)
@@ -156,37 +156,37 @@
                  (setf (gethash application *mission-schedule-services*) replacement))))
         (if previous
             (with-recursive-lock-held ((mission-schedule-lock previous))
-              (unless startup-p (mission-schedule--require-quiescent previous))
+              (unless startup-p (mission-schedule/require-quiescent previous))
               (restore))
             (restore)))))
-  (mission-schedule--announce (application-mission-schedules application))
+  (mission-schedule/announce (application-mission-schedules application))
   nil)
 
-(-> mission-schedule--notify (mission-schedule-service) null)
-(defun mission-schedule--notify (service)
+(-> mission-schedule/notify (mission-schedule-service) null)
+(defun mission-schedule/notify (service)
   "Notify the existing host event loop without running a separate scheduler thread."
   (when (mission-schedule-notify service) (funcall (mission-schedule-notify service)))
   nil)
 
-(-> mission-schedule--identity (application) list)
-(defun mission-schedule--identity (application)
+(-> mission-schedule/identity (application) list)
+(defun mission-schedule/identity (application)
   "Install durable identity/version fields on the exact current mission when needed."
   (let ((goal    (application-goal application))
         (context (mission-context-find (application-conversation application))))
     (unless (and context (eq goal (mission-context-goal context))
                  (mission-goal-p goal) (eq (getf goal :status) ':active))
-      (mission--reject ':schedule-mission "Schedules require the current active mission."))
+      (mission/reject ':schedule-mission "Schedules require the current active mission."))
     (with-recursive-lock-held ((mission-context-lock context))
       (unless (and (stringp (getf goal :schedule-identity)) (stringp (getf goal :schedule-version)))
         (when (or (getf goal :schedule-identity) (getf goal :schedule-version))
-          (mission--reject ':schedule-identity "The mission scheduling identity is incomplete."))
+          (mission/reject ':schedule-identity "The mission scheduling identity is incomplete."))
         ;; Preserve the exact goal cons identity shared by admitted mission work.
         (nconc goal (list :schedule-identity (make-identifier) :schedule-version (make-identifier)))
-        (mission--record context))
+        (mission/record context))
       (list :mission (getf goal :schedule-identity) :version (getf goal :schedule-version)))))
 
-(-> mission-schedule--disposition (mission-schedule-service list) keyword)
-(defun mission-schedule--disposition (service payload)
+(-> mission-schedule/disposition (mission-schedule-service list) keyword)
+(defun mission-schedule/disposition (service payload)
   "Separate obsolete mission authority from temporarily unavailable mission work."
   (let ((goal (application-goal (mission-schedule-application service))))
     (cond
@@ -207,39 +207,39 @@
     (application &key id content at interval event (missed-policy ':latest))
   "Attach an immutable explicit wakeup to the current mission version."
   (unless (and (non-empty-string-p content) (<= (length content) 8192))
-    (mission--reject ':schedule-payload "Wakeup content must contain 1 to 8192 characters."))
+    (mission/reject ':schedule-payload "Wakeup content must contain 1 to 8192 characters."))
   (let ((service (application-mission-schedules application)))
     (prog1
         (with-recursive-lock-held ((mission-schedule-lock service))
-          (mission-schedule--require-active service)
-          (let* ((identity (mission-schedule--identity application))
+          (mission-schedule/require-active service)
+          (let* ((identity (mission-schedule/identity application))
                  (payload  (append identity (list :content content))))
             (cl-jobpond:scheduler-add (mission-schedule-scheduler service)
                                       :id id :version (getf identity :version) :payload payload
                                       :at at :interval interval :event event :missed-policy missed-policy)))
-      (mission-schedule--notify service))))
+      (mission-schedule/notify service))))
 
-(-> mission-schedule--settle (mission-schedule-service list &key (:outcome keyword) (:result t)) list)
-(defun mission-schedule--settle (service wakeup &key outcome result)
+(-> mission-schedule/settle (mission-schedule-service list &key (:outcome keyword) (:result t)) list)
+(defun mission-schedule/settle (service wakeup &key outcome result)
   "Durably settle WAKEUP with its exact claim token."
   (cl-jobpond:scheduler-ack (mission-schedule-scheduler service)
                            :id (getf wakeup :id) :token (getf wakeup :token)
                            :outcome outcome :result result))
 
-(-> mission-schedule--withhold (mission-schedule-service list keyword) list)
-(defun mission-schedule--withhold (service wakeup disposition)
+(-> mission-schedule/withhold (mission-schedule-service list keyword) list)
+(defun mission-schedule/withhold (service wakeup disposition)
   "Settle unavailable work without withdrawing a suspended mission's schedule."
   (when (eq disposition ':stale)
     (cl-jobpond:scheduler-cancel (mission-schedule-scheduler service)
                                 :id (getf wakeup :schedule) :version (getf wakeup :version)))
   ;; The scheduler's acknowledgement states do not include SKIPPED.
-  (mission-schedule--settle
+  (mission-schedule/settle
    service wakeup :outcome ':cancelled
    :result                 (if (eq disposition ':stale) ':stale-mission
                                (list :skipped (getf (application-goal (mission-schedule-application service)) :status)))))
 
-(-> mission-schedule--present-outcomes (application list) list)
-(defun mission-schedule--present-outcomes (application wakeups)
+(-> mission-schedule/present-outcomes (application list) list)
+(defun mission-schedule/present-outcomes (application wakeups)
   "Persist and display skipped or cancelled outcomes outside the schedule lock."
   (dolist (wakeup wakeups)
     (let ((result (getf wakeup :result)))
@@ -254,29 +254,29 @@
                   (if (eq result ':stale-mission) "stale mission" (second result))))))))
   wakeups)
 
-(-> mission-schedule--admit (mission-schedule-service) list)
-(defun mission-schedule--admit (service)
+(-> mission-schedule/admit (mission-schedule-service) list)
+(defun mission-schedule/admit (service)
   "Claim pending occurrences before admission; never repeat an uncertain admission."
-  (mission-schedule--require-active service)
+  (mission-schedule/require-active service)
   (let ((scheduler (mission-schedule-scheduler service)) (results nil))
     ;; Claim one at a time so cancellation can settle pending siblings.
     (loop for wakeup = (cl-jobpond:scheduler-claim-next scheduler)
           while wakeup
-          do (let ((disposition (mission-schedule--disposition service (getf wakeup :payload))))
+          do (let ((disposition (mission-schedule/disposition service (getf wakeup :payload))))
                (cond
                  ((not (eq disposition ':runnable))
-                  (push (mission-schedule--withhold service wakeup disposition) results))
+                  (push (mission-schedule/withhold service wakeup disposition) results))
                  (t
                   (handler-case
                       (let ((accepted-p
                               (funcall (mission-schedule-enqueue service)
                                        (mission-schedule-application service)
-                                       (task--write-readable-sexp
+                                       (task/write-readable-sexp
                                         (list 'mission-wakeup
                                               (list 'quote
                                                     (list :id (getf wakeup :id) :token (getf wakeup :token))))))))
                         (push (if accepted-p wakeup
-                                  (mission-schedule--settle service wakeup :outcome ':failed :result ':admission-refused)) results))
+                                  (mission-schedule/settle service wakeup :outcome ':failed :result ':admission-refused)) results))
                     (error ()
                       (push (cl-jobpond:scheduler-resolve scheduler :id (getf wakeup :id)
                                                          :token (getf wakeup :token) :action ':unknown) results)))))))
@@ -287,36 +287,36 @@
   "Materialize due times and enqueue only proven current pending mission work."
   (let ((service (application-mission-schedules application)))
     (prog1
-        (mission-schedule--present-outcomes
+        (mission-schedule/present-outcomes
          application
          (with-recursive-lock-held ((mission-schedule-lock service))
-           (mission-schedule--require-active service)
+           (mission-schedule/require-active service)
            (cl-jobpond:scheduler-wake (mission-schedule-scheduler service) :now now)
-           (mission-schedule--admit service)))
-      (mission-schedule--announce service))))
+           (mission-schedule/admit service)))
+      (mission-schedule/announce service))))
 
 (-> application-mission-schedule-event (application string string &key (:payload t)) list)
 (defun application-mission-schedule-event (application event id &key payload)
   "Deliver one stable external event and admit its current mission occurrences."
   (let ((service (application-mission-schedules application)))
     (prog1
-        (mission-schedule--present-outcomes
+        (mission-schedule/present-outcomes
          application
          (with-recursive-lock-held ((mission-schedule-lock service))
-           (mission-schedule--require-active service)
+           (mission-schedule/require-active service)
            (cl-jobpond:scheduler-event (mission-schedule-scheduler service) :event event :id id :payload payload)
-           (mission-schedule--admit service)))
-      (mission-schedule--announce service)
-      (mission-schedule--notify service))))
+           (mission-schedule/admit service)))
+      (mission-schedule/announce service)
+      (mission-schedule/notify service))))
 
 (-> application-mission-schedule-cancel (application string) list)
 (defun application-mission-schedule-cancel (application id)
   "Cancel future/pending occurrences without erasing uncertain claims or dedup history."
   (let ((service (application-mission-schedules application)))
     (prog1 (with-recursive-lock-held ((mission-schedule-lock service))
-             (mission-schedule--require-active service)
+             (mission-schedule/require-active service)
              (cl-jobpond:scheduler-cancel (mission-schedule-scheduler service) :id id))
-      (mission-schedule--notify service))))
+      (mission-schedule/notify service))))
 
 (-> application-mission-schedules-next-time (application) (option integer))
 (defun application-mission-schedules-next-time (application)
@@ -367,23 +367,23 @@ neither is awaited."
          (wakeup    nil)
          (withheld  nil))
     (with-recursive-lock-held ((mission-schedule-lock service))
-      (mission-schedule--require-active service)
+      (mission-schedule/require-active service)
       (setf wakeup (find (getf ticket :id) (getf (cl-jobpond:scheduler-snapshot scheduler) :wakeups)
                          :key (lambda (entry) (getf entry :id)) :test #'equal))
       (unless (and wakeup (eq (getf wakeup :state) ':claimed)
                    (eql (getf ticket :token) (getf wakeup :token)))
-        (mission--reject ':schedule-ticket "Wakeup ticket is stale or requires explicit recovery."))
+        (mission/reject ':schedule-ticket "Wakeup ticket is stale or requires explicit recovery."))
       (let ((disposition (if (getf wakeup :cancelled) ':stale
-                            (mission-schedule--disposition service (getf wakeup :payload)))))
+                            (mission-schedule/disposition service (getf wakeup :payload)))))
         (if (eq disposition ':runnable)
             (progn
               ;; Durable UNKNOWN prevents implicit replay after a crash or a copied command.
               (cl-jobpond:scheduler-resolve scheduler :id (getf wakeup :id)
                                                     :token (getf wakeup :token) :action ':unknown)
               (setf (gethash (getf wakeup :id) (mission-schedule-executing service)) t))
-            (setf withheld (mission-schedule--withhold service wakeup disposition)))))
+            (setf withheld (mission-schedule/withhold service wakeup disposition)))))
     (when withheld
-      (mission-schedule--present-outcomes application (list withheld))
+      (mission-schedule/present-outcomes application (list withheld))
       (return-from application-mission-schedule-execute withheld))
     (multiple-value-prog1
         (unwind-protect
@@ -393,9 +393,9 @@ neither is awaited."
                    (with-recursive-lock-held ((mission-schedule-lock service))
                      (case (mission-schedule-outcome-state outcome)
                        (:completed
-                        (mission-schedule--settle service wakeup :outcome ':completed :result ':executed))
+                        (mission-schedule/settle service wakeup :outcome ':completed :result ':executed))
                        (:failed
-                        (mission-schedule--settle
+                        (mission-schedule/settle
                          service wakeup :outcome ':failed
                          :result                 (if (eq (mission-schedule-outcome-reason outcome) ':provider-failed)
                                                      ':provider-failed ':runner-failed)))
@@ -404,18 +404,18 @@ neither is awaited."
                (serious-condition (condition)
                  (let ((cause (if (and (typep condition 'mission-error) (mission-error-cause condition))
                                   (mission-error-cause condition) condition)))
-                   (when (application-lisp--control-condition-p cause)
+                   (when (application-lisp/control-condition-p cause)
                      (error cause)))
                  ;; HANDLER-CASE runs only after terminal unwind, not at a recoverable signal.
-                 (when (mission-schedule--provider-failure-p condition)
+                 (when (mission-schedule/provider-failure-p condition)
                    (with-recursive-lock-held ((mission-schedule-lock service))
-                     (mission-schedule--settle service wakeup :outcome ':failed :result ':provider-failed)))
+                     (mission-schedule/settle service wakeup :outcome ':failed :result ':provider-failed)))
                  (error condition)))
           (with-recursive-lock-held ((mission-schedule-lock service))
             (remhash (getf wakeup :id) (mission-schedule-executing service))))
       ;; Publish only after normal return. Every nonlocal exit retains its durable
       ;; FAILED/UNKNOWN outcome for recovery without risking a second exit here.
-      (mission-schedule--announce service))))
+      (mission-schedule/announce service))))
 
 (-> application-mission-schedule-resolve
     (application list &key (:token integer) (:action keyword)) list)
@@ -424,9 +424,9 @@ neither is awaited."
   (let ((service (application-mission-schedules application)))
     (prog1
         (with-recursive-lock-held ((mission-schedule-lock service))
-          (mission-schedule--require-active service)
+          (mission-schedule/require-active service)
           (when (gethash id (mission-schedule-executing service))
-            (mission--reject ':schedule-executing "A live wakeup cannot be resolved or retried concurrently."))
+            (mission/reject ':schedule-executing "A live wakeup cannot be resolved or retried concurrently."))
           (case action
             ((:completed :failed)
              (cl-jobpond:scheduler-ack (mission-schedule-scheduler service)
@@ -435,8 +435,8 @@ neither is awaited."
              (cl-jobpond:scheduler-resolve (mission-schedule-scheduler service)
                                           :id id :token token :action ':retry))
             (otherwise
-             (mission--reject ':schedule-resolution "Expected completed, failed or retry."))))
-      (mission-schedule--notify service))))
+             (mission/reject ':schedule-resolution "Expected completed, failed or retry."))))
+      (mission-schedule/notify service))))
 
 (-> application-mission-wakeup-command (application t &rest t) null)
 (defun application-mission-wakeup-command (application ticket &rest extra)
@@ -446,21 +446,21 @@ neither is awaited."
                       (plist-keys ticket))
                (proper-list-p (getf ticket :id)) (getf ticket :id)
                (integerp (getf ticket :token)) (plusp (getf ticket :token)))
-    (mission--reject ':schedule-ticket "Expected a ticket with :id and a positive integer :token."))
+    (mission/reject ':schedule-ticket "Expected a ticket with :id and a positive integer :token."))
   (unless (eq application
-              (mission-schedule--application (application-operation--tool-context application)))
-    (mission--reject ':schedule-authority "Only the owning primary application may consume a wakeup."))
+              (mission-schedule/application (application-operation/tool-context application)))
+    (mission/reject ':schedule-authority "Only the owning primary application may consume a wakeup."))
   (cond
     ((eq *application-boundary-command-application* application)
      ;; A wakeup starts its own budgeted turn. Leave the ticket unclaimed until
      ;; the controller can run that turn without nesting it in the current one.
-     (unless (mission-schedule--queue application (format nil "(mission-wakeup '~S)" ticket))
-       (mission--reject ':schedule-ticket "Could not queue the wakeup for execution.")))
+     (unless (mission-schedule/queue application (format nil "(mission-wakeup '~S)" ticket))
+       (mission/reject ':schedule-ticket "Could not queue the wakeup for execution.")))
     (t
      (application-mission-schedule-execute application ticket)))
   nil)
 
-(define-application-command application--builtin-mission-wakeup-command
+(define-application-command application/builtin-mission-wakeup-command
     (:name              "mission-wakeup"
      :argument          "TICKET"
      :description       "consume an admitted durable mission wakeup"
@@ -471,21 +471,21 @@ neither is awaited."
   (apply #'application-mission-wakeup-command application ticket extra)
   ':continue)
 
-(-> mission-schedule--provider-failure-p (serious-condition) boolean)
-(defun mission-schedule--provider-failure-p (condition)
+(-> mission-schedule/provider-failure-p (serious-condition) boolean)
+(defun mission-schedule/provider-failure-p (condition)
   "Classify terminal provider provenance, never a generic mission failure or report."
   (or (typep condition 'provider-error)
       (and (typep condition 'mission-error)
            (eq (mission-error-reason condition) ':failed)
            (typep (mission-error-cause condition) 'provider-error))))
 
-(-> mission-schedule--append-notice (mission-schedule-service string list) list)
-(defun mission-schedule--append-notice (service source document)
+(-> mission-schedule/append-notice (mission-schedule-service string list) list)
+(defun mission-schedule/append-notice (service source document)
   "Append the notice DOCUMENT to the captured owner. Return the durable record without presenting it."
   (application-side-status-append (mission-schedule-notice-conversation service) source document))
 
-(-> mission-schedule--notice-current-p (mission-schedule-service list) boolean)
-(defun mission-schedule--notice-current-p (service wakeup)
+(-> mission-schedule/notice-current-p (mission-schedule-service list) boolean)
+(defun mission-schedule/notice-current-p (service wakeup)
   "Recheck a notice snapshot while holding SERVICE's reservation lock."
   (let ((current (find (getf wakeup :id)
                        (getf (cl-jobpond:scheduler-snapshot (mission-schedule-scheduler service)) :wakeups)
@@ -497,8 +497,8 @@ neither is awaited."
          (eq (getf current :state) (getf wakeup :state))
          (equal (getf current :result) (getf wakeup :result)))))
 
-(-> mission-schedule--notice-document (keyword) list)
-(defun mission-schedule--notice-document (reason)
+(-> mission-schedule/notice-document (keyword) list)
+(defun mission-schedule/notice-document (reason)
   "Return a notice document with the terminal outcome for REASON."
   (let ((body (ecase reason
                 (:provider-failed
@@ -511,8 +511,8 @@ neither is awaited."
                  "scheduled work interrupted; outcome unknown; effects may be partial"))))
     (document-line (format nil "scheduled occurrence: ~A" body) :level ':error)))
 
-(-> mission-schedule--publish-notices (mission-schedule-service list) null)
-(defun mission-schedule--publish-notices (service pending)
+(-> mission-schedule/publish-notices (mission-schedule-service list) null)
+(defun mission-schedule/publish-notices (service pending)
   "Check PENDING against history once, then revalidate missing notices before append."
   (let* ((conversation (mission-schedule-notice-conversation service))
          (missing      (make-hash-table :test #'equal))
@@ -523,25 +523,25 @@ neither is awaited."
                              do (setf (gethash source missing) entry)
                              collect source)))
     (with-recursive-lock-held (*mission-schedule-notice-lock*)
-      (conversation--map-record-window
+      (conversation/map-record-window
        conversation
        (lambda (record)
          (when (and (eq (first record) :side-status)
                     (remhash (getf (rest record) :source) missing)
                     (zerop (hash-table-count missing)))
-           (return-from mission-schedule--publish-notices nil))))
+           (return-from mission-schedule/publish-notices nil))))
       (dolist (source sources)
         (when-let ((entry (gethash source missing)))
           (remhash source missing)
           (with-recursive-lock-held ((mission-schedule-lock service))
-            (when (mission-schedule--notice-current-p service (first entry))
+            (when (mission-schedule/notice-current-p service (first entry))
               (with-recursive-lock-held ((conversation-append-lock conversation))
-                (mission-schedule--append-notice
-                 service source (mission-schedule--notice-document (rest entry))))))))))
+                (mission-schedule/append-notice
+                 service source (mission-schedule/notice-document (rest entry))))))))))
   nil)
 
-(-> mission-schedule--announce (mission-schedule-service) null)
-(defun mission-schedule--announce (service)
+(-> mission-schedule/announce (mission-schedule-service) null)
+(defun mission-schedule/announce (service)
   "Reconcile retained FAILED/UNKNOWN occurrences with durable notice history.
 Jobpond retains terminal wakeups and results without eviction. Publication rechecks
 snapshots under the reservation lock; terminal presentation runs outside that lock."
@@ -562,5 +562,5 @@ snapshots under the reservation lock; terminal presentation runs outside that lo
                                    (otherwise
                                     ':runner-failed))) pending)))))))
     (when pending
-      (mission-schedule--publish-notices service (nreverse pending))))
+      (mission-schedule/publish-notices service (nreverse pending))))
   nil)

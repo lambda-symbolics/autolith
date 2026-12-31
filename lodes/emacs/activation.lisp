@@ -1,14 +1,14 @@
 (in-package #:autolith)
 
-(-> emacs--initialize-registry (tool-registry (option configuration)) null)
-(defun emacs--initialize-registry (registry configuration)
+(-> emacs/initialize-registry (tool-registry (option configuration)) null)
+(defun emacs/initialize-registry (registry configuration)
   "Register Emacs operations when CONFIGURATION names an available socket."
   (when (emacs-server-available-p configuration)
     (emacs-register-tools registry))
   nil)
 
-(-> emacs--initialize-world (world-server) (option function))
-(defun emacs--initialize-world (server)
+(-> emacs/initialize-world (world-server) (option function))
+(defun emacs/initialize-world (server)
   "Start Slynk outside the extension lock and return cleanup for this world."
   (let ((configuration (world-server-configuration server)))
     (when (config :slynk-directory configuration)
@@ -26,14 +26,14 @@
           (unwind-protect
                (with-recursive-lock-held (*slynk-lock*)
                  (setf cancelled-p t)
-                 (slynk--stop-owner owner))
+                 (slynk/stop-owner owner))
             (unless (eq thread (current-thread))
               (join-thread thread))))))))
 
-(-> emacs--slynk-action (configuration t t) string)
-(defun emacs--slynk-action (configuration action owner)
+(-> emacs/slynk-action (configuration t t) string)
+(defun emacs/slynk-action (configuration action owner)
   "Apply ACTION to Slynk and return the status text. OWNER identifies the lode run."
-  (application--control-choice action '(:start :stop :status))
+  (application/control-choice action '(:start :stop :status))
   (cond
     ((eq action ':stop)
      (slynk-stop)
@@ -57,7 +57,7 @@
         (active-p t))
     (register-application-command
      (application-command-create
-      :definition-name   'emacs--slynk-command
+      :definition-name   'emacs/slynk-command
       :name              "slynk"
       :description       "serve this image to sly"
       :tip               "Use `(slynk)` to start Slynk and show its port for M-x sly-connect, or `(slynk :stop)` to close it."
@@ -69,13 +69,13 @@
                            (let ((text (with-recursive-lock-held (*slynk-lock*)
                                          (unless active-p
                                            (error 'configuration-error :message "The Emacs lode is no longer active."))
-                                         (emacs--slynk-action (application-configuration application) action owner))))
+                                         (emacs/slynk-action (application-configuration application) action owner))))
                              (application-present-document application (document-line text)))
                            ':continue)))
     (register-context-contributor "slynk-shared-image" 'slynk-shared-image)
-    (tool-registry-register-initializer 'emacs #'emacs--initialize-registry)
-    (world-ready-register-initializer 'emacs #'emacs--initialize-world)
+    (tool-registry-register-initializer 'emacs #'emacs/initialize-registry)
+    (world-ready-register-initializer 'emacs #'emacs/initialize-world)
     (lambda ()
       (with-recursive-lock-held (*slynk-lock*)
         (setf active-p nil)
-        (slynk--stop-owner owner)))))
+        (slynk/stop-owner owner)))))

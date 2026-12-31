@@ -2,12 +2,12 @@
 
 ;;;; -- World-Terminal Tests --
 
-(-> test-world-terminal--show-rows
+(-> test-world-terminal/show-rows
     (world-terminal-screen list
      &key (:height integer) (:width integer) (:cursor-row integer) (:cursor-column integer)
           (:cursor-visible-p t) (:whole-screen-p t))
     null)
-(defun test-world-terminal--show-rows
+(defun test-world-terminal/show-rows
     (screen rows
      &key height width (cursor-row 0) (cursor-column 0) (cursor-visible-p t) whole-screen-p)
   "Show ROWS, a pane's display rows from its top, as SCREEN's frame of HEIGHT by WIDTH."
@@ -29,7 +29,7 @@
 
            (show (&rest rows)
              "Show ROWS as the pane's frame."
-             (test-world-terminal--show-rows screen rows :height 8 :width 40
+             (test-world-terminal/show-rows screen rows :height 8 :width 40
                                                      :cursor-row 3 :cursor-column 1)))
       (test-assert (and (not (world-terminal-screen-active-p screen))
                         (zerop (length (output))))
@@ -59,7 +59,7 @@
   (dolist (phase '(:enter :leave))
     (let* ((terminal (make-instance 'recording-terminal :columns 40 :rows 8))
            (screen   (world-terminal-screen-create :terminal terminal))
-           (write    (symbol-function 'terminal--write))
+           (write    (symbol-function 'terminal/write))
            (failure  (make-condition 'terminal-error :operation ':write
                                                      :message   "Injected screen transition failure."))
            (control  (ecase phase
@@ -68,7 +68,7 @@
                        (:leave
                         (alternate-screen-leave-sequence)))))
       (test-call-with-function-replacements
-       (list (list 'terminal--write
+       (list (list 'terminal/write
                    (lambda (destination text)
                      (funcall write destination text)
                      (when (string= control text)
@@ -78,7 +78,7 @@
           (eq failure
               (handler-case
                   (progn
-                    (test-world-terminal--show-rows screen '("hello") :height 8 :width 40)
+                    (test-world-terminal/show-rows screen '("hello") :height 8 :width 40)
                     (when (eq phase ':leave)
                       (world-terminal-screen-close screen)))
                 (terminal-error (condition) condition)))
@@ -143,7 +143,7 @@
            (name     "Ada 雪"))
       (unwind-protect
            (progn
-             (test-world-terminal--show-rows screen '("previous" "" "" "old row")
+             (test-world-terminal/show-rows screen '("previous" "" "" "old row")
                                          :height 8 :width columns :whole-screen-p t)
              (setf (recording-terminal-chunks terminal) nil)
              (world-terminal-screen-show-loading screen text :agent-name name)
@@ -159,7 +159,7 @@
                           "the pending operation is painted before a channel can answer")
              (world-terminal-screen-show-loading screen text :step 4 :description "initializing"
                                                         :agent-name name)
-             (let* ((rows    (clinedi:frame-snapshot-rows (world-terminal-screen--loading-frame screen)))
+             (let* ((rows    (clinedi:frame-snapshot-rows (world-terminal-screen/loading-frame screen)))
                     (heading (find-if (lambda (row) (search text row)) rows)))
                (test-assert (some (lambda (row) (find #\━ row)) rows)
                             "completed milestones fill the loading bar")
@@ -179,10 +179,10 @@
              (test-assert (and (recording-terminal-chunks terminal)
                                (null (world-terminal-screen-frame screen))
                                (= 24 (clinedi:frame-snapshot-width
-                                      (world-terminal-screen--loading-frame screen))))
+                                      (world-terminal-screen/loading-frame screen))))
                           "resizing repaints loading without establishing a channel frame")
              (multiple-value-bind (height width) (world-terminal-screen-pane-size screen)
-               (test-world-terminal--show-rows screen '("ready") :height height :width width)
+               (test-world-terminal/show-rows screen '("ready") :height height :width width)
                (test-assert (equalp (clinedi:frame-snapshot-rows (world-terminal-screen-frame screen))
                                     #("ready" "" "" "" "" "" "" ""))
                             "the new channel replaces loading without rows from the previous channel")
@@ -250,7 +250,7 @@
                                      (world-terminal-screen-active-p screen)
                                      (search "Latest progress" (recording-terminal-output terminal)))
                                 "Readiness is consumed and the latest boot frame is shown")
-                   (test-world-terminal--show-rows screen '("before editor") :height 12 :width 80)
+                   (test-world-terminal/show-rows screen '("before editor") :height 12 :width 80)
                    (test-assert
                     (eq (world-terminal-screen-call-with-editor
                          screen
@@ -258,7 +258,7 @@
                            (test-assert (not (terminal-started-p terminal))
                                         "Stop native input before entering the editor")
                            (recording-terminal-reset terminal)
-                           (test-world-terminal--show-rows screen '("after editor") :height 12 :width 80)
+                           (test-world-terminal/show-rows screen '("after editor") :height 12 :width 80)
                            (test-assert (zerop (length (recording-terminal-output terminal)))
                                         "Cache incoming frames without painting over the editor")
                            ':edited))
@@ -295,12 +295,12 @@
                         (not (world-terminal-screen-take-resize screen))
                         (equal (pane) '(6 80)))
                    "a streamed toggle changes neither panel preference nor prompt geometry")
-      (test-world-terminal--show-rows screen '("initial fullscreen") :height 6 :width 80)
+      (test-world-terminal/show-rows screen '("initial fullscreen") :height 6 :width 80)
       (test-assert (and (world-terminal-screen-active-p screen)
                         (equal (pane) '(6 69))
                         (world-terminal-screen-take-resize screen))
                    "entering fullscreen reserves the sidebar and requests matching session dimensions")
-      (test-world-terminal--show-rows screen '("host row" "second")
+      (test-world-terminal/show-rows screen '("host row" "second")
                                   :height 6 :width 69 :cursor-row 1 :cursor-column 2)
       (let ((painted (output)))
         (test-assert (and (search "PANEL-A   ▕host row" painted)
@@ -345,22 +345,22 @@
                         (null (world-terminal-screen-filter-event screen ':toggle-sidebar)))
                    "the focus key shows a hidden panel and moves to it")
       (world-terminal-screen-take-resize screen)
-      (test-world-terminal--show-rows screen '("wide channel")
+      (test-world-terminal/show-rows screen '("wide channel")
                                   :height 6 :width 80 :cursor-row 1 :cursor-column 2)
       (test-assert (equal (world-terminal-screen-filter-event screen '(:click 5 2)) '(:click 5 2))
                    "with the panel hidden clicks keep their columns")
       (world-terminal-screen-filter-event screen ':toggle-sidebar)
       (world-terminal-screen-take-resize screen)
-      (test-world-terminal--show-rows screen '("boot screen")
+      (test-world-terminal/show-rows screen '("boot screen")
                                   :height 6 :width 69 :cursor-visible-p nil :whole-screen-p t)
       (test-assert (and (equal (pane) '(6 80))
                         (world-terminal-screen-take-resize screen))
                    "a frame asking for the whole screen hides the panel and resizes the pane")
-      (test-world-terminal--show-rows screen '("listener") :height 6 :width 80)
+      (test-world-terminal/show-rows screen '("listener") :height 6 :width 80)
       (test-assert (and (equal (pane) '(6 69))
                         (world-terminal-screen-take-resize screen))
                    "the next ordinary frame brings the panel back")
-      (test-world-terminal--show-rows screen '("docked channel") :height 6 :width 69)
+      (test-world-terminal/show-rows screen '("docked channel") :height 6 :width 69)
       (world-terminal-screen-close screen)
       (test-assert (and (equal (pane) '(6 80))
                         (world-terminal-screen-take-resize screen)
@@ -368,7 +368,7 @@
                         (eq (world-terminal-screen-filter-event screen ':toggle-sidebar) ':toggle-sidebar)
                         (equal (world-terminal-screen-filter-event screen '(:click 20 2)) '(:click 20 2)))
                    "leaving fullscreen restores full-width streamed input despite the cached painted layout")
-      (test-world-terminal--show-rows screen '("fullscreen again") :height 6 :width 80)
+      (test-world-terminal/show-rows screen '("fullscreen again") :height 6 :width 80)
       (test-assert (and (equal (pane) '(6 69)) (world-terminal-screen-take-resize screen))
                    "a later fullscreen attachment restores the saved sidebar preference")
       (terminal-set-dimensions terminal 50 :rows 6)
@@ -388,7 +388,7 @@
            (screen   (world-terminal-screen-create :terminal terminal :panel sidebar)))
       (labels ((send-frame (width text &key whole-p (height 8))
                  "Show a frame with an explicit geometry and whole-screen hint."
-                 (test-world-terminal--show-rows screen (list text)
+                 (test-world-terminal/show-rows screen (list text)
                                              :height           height
                                              :width            width
                                              :cursor-row       1
@@ -465,7 +465,7 @@
            (terminal-set-dimensions left-terminal 91 :rows 15)
            (world-terminal-screen-resized left-screen)
            (let ((*terminal-resize-pending-p* nil))
-             (channel-view--follow-size left))
+             (channel-view/follow-size left))
            (test-assert (= 91 (terminal-columns (terminal-ui-terminal ui)))
                         "The resized terminal uses its new pane width.")
            (test-assert (= 120 (terminal-columns (terminal-ui-terminal (channel-view-ui right))))
@@ -473,15 +473,15 @@
            (terminal-ui-start ui)
            (channel-subscription-present-event left '(:event :topic :state :data (:turn-state :running)))
            (recording-terminal-reset left-terminal)
-           (channel-view--finish left '(:switch :session-id "other"))
-           (channel-view--release left nil t)
+           (channel-view/finish left '(:switch :session-id "other"))
+           (channel-view/release left nil t)
            (let ((output (recording-terminal-output left-terminal)))
-             (test-assert (and (search (terminal--program-status-sequence ':idle) output)
-                               (not (search (terminal--program-status-sequence ':error) output)))
+             (test-assert (and (search (terminal/program-status-sequence ':idle) output)
+                               (not (search (terminal/program-status-sequence ':error) output)))
                           "Switching away from a running turn clears the working status without reporting failure."))
            (let* ((reopened (channel-view-create nil "channel" left-screen))
                   (editor   (terminal-ui-editor (channel-view-ui reopened))))
-             (channel-view--restore-draft reopened)
+             (channel-view/restore-draft reopened)
              (test-assert (and (string= "draft" (line-editor-text editor)) (= 4 (line-editor-cursor editor)))
                           "Returning to the channel restores the draft and cursor.")))
       (world-terminal-screen-close left-screen)
@@ -528,7 +528,7 @@
             (setf (channel-subscription-connection-id view) "physical")
             (channel-subscription-present-event view '(:event :topic :state :data (:turn-state :idle)))
             (let ((terminal (world-terminal-screen-terminal screen)))
-              (test-assert (search (terminal--program-status-sequence ':working)
+              (test-assert (search (terminal/program-status-sequence ':working)
                                    (recording-terminal-output terminal))
                            "The terminal receives a working report for the observed turn.")
               (dolist (case '((0 :done) (130 :idle) (1 :error)))
@@ -536,7 +536,7 @@
                 (recording-terminal-reset terminal)
                 (channel-subscription-present-event
                  view (list :event ':topic ':state ':data (list :turn-state ':idle :turn-exit-status (first case))))
-                (test-assert (search (terminal--program-status-sequence (second case))
+                (test-assert (search (terminal/program-status-sequence (second case))
                                      (recording-terminal-output terminal))
                              "The terminal receives the outcome of the observed turn.")))
             (input-port-apply view ':escape)
@@ -586,7 +586,7 @@
              (terminal-ui-append-finalized
               ui ':copy (list (termdown:make-widget ':code-copy "Copy" (list :copy text))))
              (multiple-value-bind (rows cursor-row cursor-column visible)
-                 (terminal-ui-fullscreen--frame ui nil)
+                 (terminal-ui-fullscreen/frame ui nil)
                (let* ((left   (format nil "~A · ~A" model effort))
                       (right  "LIVE")
                       (before (cl-colorist:strip-ansi (nth visible rows)))
@@ -599,12 +599,12 @@
                  (when widget
                    (let ((sophisticated-clipboard:*clipboard-backend*
                            (make-instance 'sophisticated-clipboard:terminal-backend :writer (constantly t))))
-                     (fullscreen-test--click ui 1 (1+ widget))))
+                     (fullscreen-test/click ui 1 (1+ widget))))
                  (test-assert (search (sophisticated-clipboard:terminal-clipboard-sequence text)
                                       (recording-terminal-output terminal))
                               "The widget sends the copy request through the pane.")
                  (multiple-value-bind (after new-cursor-row new-cursor-column new-visible)
-                     (terminal-ui-fullscreen--frame ui nil)
+                     (terminal-ui-fullscreen/frame ui nil)
                    (let ((modeline (cl-colorist:strip-ansi (nth new-visible after))))
                      (test-assert (and (uiop:string-prefix-p left modeline)
                                        (uiop:string-suffix-p modeline right)
@@ -638,7 +638,7 @@
          (refuse-p t))
     (unwind-protect
          (test-call-with-function-replacements
-           (list (list 'channel-view--physical-call
+           (list (list 'channel-view/physical-call
                        (lambda (subscription method &key connection-id fields)
                          (declare (ignore subscription connection-id))
                          (ecase method
@@ -684,7 +684,7 @@
              view '(:event :topic :state :data (:queue
                                                 (:queued 2 :steering 0 :entries ((:submission-id "old" :status :queued :text "follow up"))))))
             (test-assert (equal (terminal-ui-queued-input-previews ui) '("follow up")) "Show the queued draft.")
-            (channel-view--show-recalled view '(:text "first" :uploads ("image-a")))
+            (channel-view/show-recalled view '(:text "first" :uploads ("image-a")))
             (terminal-ui-dispatch-event ui view ':kill-line)
             (terminal-ui-dispatch-event ui view ':complete)
             (terminal-ui-set-input ui "edited first")
@@ -743,16 +743,16 @@
          (spans        (list (terminal-span ':strong text)
                              (termdown:make-widget ':code-copy "Copy" '(:copy "private payload"))
                              (terminal-span ':notice (format nil "~C[31m~C" #\Escape #\Null))))
-         (record       (application-transcript--record
+         (record       (application-transcript/record
                         "script" :order '(0 1) :generation "probe" :kind ':notice
-                        :data (application-transcript--notice spans)))
+                        :data (application-transcript/notice spans)))
          (event        (world-frame-decode
                         (world-frame-encode
                          (list :event :topic ':transcript :data (list :op ':insert :records (list record))))))
          (output       (make-string-output-stream))
          (subscription (make-instance 'script-channel-subscription :identifier "script" :output output)))
     (channel-subscription-present-event subscription event)
-    (test-assert (equalp (utf8-string-to-octets (format nil "~A~%" (terminal--spans-text spans)))
+    (test-assert (equalp (utf8-string-to-octets (format nil "~A~%" (terminal/spans-text spans)))
                         (utf8-string-to-octets (get-output-stream-string output)))
                  "Script output includes the visible Unicode text and blank lines of framed notices."))
   nil)
@@ -768,7 +768,7 @@
            (*channel-view-upload-chunk-bytes* 3)
            (chunks                            nil))
       (test-call-with-function-replacements
-       (list (list 'channel-view--physical-call
+       (list (list 'channel-view/physical-call
                    (lambda (view method &key connection-id fields)
                      (declare (ignore view))
                      (test-assert (and (eq method ':upload) (equal connection-id "physical"))
@@ -777,7 +777,7 @@
                      (list :resource-id "image" :size (min 7 (* 3 (length chunks)))
                            :more-p (< (length chunks) 3)))))
        (lambda ()
-         (test-assert (equal (channel-view--upload view path "physical") "image")
+         (test-assert (equal (channel-view/upload view path "physical") "image")
                       "The final chunk yields the resource ID.")))
       (destructuring-bind (first second third) (nreverse chunks)
         (test-assert (and (equal (getf first :name) (file-namestring path)) (getf first :more-p)

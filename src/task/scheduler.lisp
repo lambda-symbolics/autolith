@@ -2,24 +2,24 @@
 
 ;;;; -- Task Scheduling and Publication --
 
-(-> task--retained-prefix (string integer) string)
-(defun task--retained-prefix (text limit)
+(-> task/retained-prefix (string integer) string)
+(defun task/retained-prefix (text limit)
   "Return at most LIMIT leading characters from TEXT."
   (check-type limit (integer 0 *))
   (take limit text))
 
-(-> task--compact-native-value (t integer) t)
-(defun task--compact-native-value (value limit)
+(-> task/compact-native-value (t integer) t)
+(defun task/compact-native-value (value limit)
   "Return native VALUE or a descriptor when its readable form exceeds LIMIT."
-  (let ((characters (length (task--write-readable-sexp value))))
+  (let ((characters (length (task/write-readable-sexp value))))
     (if (<= characters limit)
         value
         (list :omitted :characters characters))))
 
-(-> session-job--cancelled-ancestor-reason
+(-> session-job/cancelled-ancestor-reason
     (session-job)
     (option keyword))
-(defun session-job--cancelled-ancestor-reason (job)
+(defun session-job/cancelled-ancestor-reason (job)
   "Return JOB's inherited cancellation reason, or NIL.
 
 A job admitted just as its parent was cancelled can miss that cancellation's
@@ -66,11 +66,11 @@ The parent waits only its own cleanup budget; this execution remains running."
     (setf (tool-execution-job-cleanup-condition job) nil))
   nil)
 
-(-> tool-execution-job--run (tool-execution-job) tool-result)
-(defun tool-execution-job--run (job)
+(-> tool-execution-job/run (tool-execution-job) tool-result)
+(defun tool-execution-job/run (job)
   "Call JOB's operation exactly once after checking task ancestry."
   (job-check-cancellation job)
-  (when-let ((reason (session-job--cancelled-ancestor-reason job)))
+  (when-let ((reason (session-job/cancelled-ancestor-reason job)))
     (error 'job-aborted
            :message
            (format nil "Execution ~A was ~(~A~) with its parent."
@@ -84,10 +84,10 @@ The parent waits only its own cleanup budget; this execution remains running."
              :message "The asynchronous tool operation is no longer available."))
     (funcall operation)))
 
-(-> tool-execution-job--terminal-record
+(-> tool-execution-job/terminal-record
     (tool-execution-job &key (:state keyword) (:result t) (:report (option string)))
     (values list (option string) keyword))
-(defun tool-execution-job--terminal-record (job &key state result report)
+(defun tool-execution-job/terminal-record (job &key state result report)
   "Return JOB's bounded terminal tool record and release its operation closure."
   (setf (tool-execution-job-operation-function job) nil)
   (let* ((tool-result-p (typep result 'tool-result))
@@ -126,7 +126,7 @@ The parent waits only its own cleanup budget; this execution remains running."
                     content)))
          (duration
            (and (job-started-at job)
-                (task--milliseconds-between
+                (task/milliseconds-between
                  (job-started-at job)
                  (get-internal-real-time)))))
     (values (list :status      status
@@ -134,7 +134,7 @@ The parent waits only its own cleanup budget; this execution remains running."
                   :error-code  (when tool-result-p (tool-result-error-code result))
                   :denied-p    (and tool-result-p (tool-result-denied-p result))
                   :details     (when tool-result-p
-                                 (conversation--bounded-tool-details (tool-result-details result)))
+                                 (conversation/bounded-tool-details (tool-result-details result)))
                   :duration-ms duration)
             (and final-report
                  (bounded-string final-report
@@ -177,14 +177,14 @@ The parent waits only its own cleanup budget; this execution remains running."
        parent-call-id
       (terminal-result-function
        (lambda (job state result report)
-         (tool-execution-job--terminal-record job :state  state
+         (tool-execution-job/terminal-record job :state   state
                                                   :result result
                                                   :report report))))
   "Admit one operation for exactly-once supervised execution.
 
 TERMINAL-RESULT-FUNCTION receives the job, terminal state, result, and condition
 report, including cancellation before execution. It returns the retained result,
-condition report, and terminal state, as TOOL-EXECUTION-JOB--TERMINAL-RECORD does."
+condition report, and terminal state, as TOOL-EXECUTION-JOB/TERMINAL-RECORD does."
   (check-type tool-name non-empty-string)
   (check-type description (option string))
   (check-type summary string)
@@ -195,7 +195,7 @@ condition report, and terminal state, as TOOL-EXECUTION-JOB--TERMINAL-RECORD doe
          (entry
           (list :function         (lambda (job)
                                     (task-continuity-record-job job parent-agent)
-                                    (tool-execution-job--run job))
+                                    (tool-execution-job/run job))
                  :terminal-result-function
                  (lambda (job state result report)
                    (multiple-value-bind (record final-report final-state)
@@ -204,7 +204,7 @@ condition report, and terminal state, as TOOL-EXECUTION-JOB--TERMINAL-RECORD doe
                                 (null (getf record :details)))
                        (setf (getf record :details) (tool-result-details result)))
                      (setf (getf record :details)
-                           (conversation--bounded-tool-details (getf record :details)))
+                           (conversation/bounded-tool-details (getf record :details)))
                      (let* ((metadata (shell-log-job-metadata
                                        (agent-configuration parent-agent) job))
                             (details  (getf record :details))
@@ -227,7 +227,7 @@ condition report, and terminal state, as TOOL-EXECUTION-JOB--TERMINAL-RECORD doe
                                      updated)
                                    (list :shell-logs logs :tool-details details)))))
                      (setf (getf record :details)
-                           (conversation--bounded-tool-details (getf record :details)))
+                           (conversation/bounded-tool-details (getf record :details)))
                      (task-continuity-record-terminal job parent-agent record
                                                       :state final-state)
                      (values record final-report final-state)))
@@ -236,7 +236,7 @@ condition report, and terminal state, as TOOL-EXECUTION-JOB--TERMINAL-RECORD doe
                  :root-identifier (task-parent-root-conversation-identifier parent-agent)
                  :initargs
                  (list :orchestrator         orchestrator
-                        :mission-context     (mission--agent-context parent-agent)
+                        :mission-context     (mission/agent-context parent-agent)
                        :execution-identifier (task-execution-identifier-generate
                                               (agent-configuration parent-agent)
                                               (task-parent-root-conversation-identifier parent-agent))

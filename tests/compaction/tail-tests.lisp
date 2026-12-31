@@ -2,14 +2,14 @@
 
 ;;;; -- Portable Compaction Tail --
 
-(-> compaction-tail-tests--call (string) json-object)
-(defun compaction-tail-tests--call (call-id)
+(-> compaction-tail-tests/call (string) json-object)
+(defun compaction-tail-tests/call (call-id)
   "Return a valid function call for the tail protocol fixtures."
   (json-object "type" "function_call" "call_id" call-id
                "name" "inspect" "namespace" "test" "arguments" "{}"))
 
-(-> compaction-tail-tests--items (conversation) list)
-(defun compaction-tail-tests--items (conversation)
+(-> compaction-tail-tests/items (conversation) list)
+(defun compaction-tail-tests/items (conversation)
   "Return the current durable input projection as a list."
   (coerce (conversation-input-items conversation) 'list))
 
@@ -22,7 +22,7 @@
       (conversation-append-user-message conversation "captured request")
       (let ((capture (conversation-compaction-portable-capture
                       (conversation-compaction-capture conversation))))
-        (conversation-append-provider-item conversation (compaction-tail-tests--call "late-call"))
+        (conversation-append-provider-item conversation (compaction-tail-tests/call "late-call"))
         (conversation-append-tool-result conversation "late-call"
                                          :tool-name "test.inspect"
                                          :output "late output" :success-p t)
@@ -30,7 +30,7 @@
         (conversation-append-summary conversation (make-continuation :intent "portable checkpoint") :compaction capture)
         (dolist (projection (list conversation
                                   (conversation-load (conversation-pathname conversation))))
-          (let ((items (compaction-tail-tests--items projection)))
+          (let ((items (compaction-tail-tests/items projection)))
             (test-assert (test-object-contains-string-p items "late output")
                          "late correlated output is carried into publication and replay")
             (test-assert (test-object-contains-string-p items "late steering")
@@ -48,7 +48,7 @@
       (conversation-append-summary conversation (make-continuation :intent "first checkpoint"))
       (conversation-append-user-message conversation "second request")
       (conversation-append-summary conversation (make-continuation :intent "second checkpoint"))
-      (let ((items (compaction-tail-tests--items conversation)))
+      (let ((items (compaction-tail-tests/items conversation)))
         (test-assert (= 1 (length items))
                      "repeated compactions retain one projected handoff")
         (test-assert (test-object-contains-string-p items "second checkpoint")
@@ -62,7 +62,7 @@
          :compaction (conversation-compaction-portable-capture
                       (conversation-compaction-capture loaded)))
         (test-assert (not (test-object-contains-string-p
-                           (compaction-tail-tests--items loaded) "second checkpoint"))
+                           (compaction-tail-tests/items loaded) "second checkpoint"))
                      "a checkpoint restored from disk is not carried into the next tail")))))
 
 (-> test-compaction-tail-summarizes-displaced-evidence () null)
@@ -71,14 +71,14 @@
   (with-test-configuration (configuration)
     (let ((conversation (conversation-create configuration)))
       (conversation-append-user-message conversation "latest exact request")
-      (conversation-append-provider-item conversation (compaction-tail-tests--call "large-call"))
+      (conversation-append-provider-item conversation (compaction-tail-tests/call "large-call"))
       (conversation-append-tool-result
        conversation "large-call" :tool-name "test.inspect" :success-p nil
        :output (concatenate 'string "failed-effect-evidence" (make-string 40000 :initial-element #\x)))
       (let* ((capture (conversation-compaction-portable-capture
                        (conversation-compaction-capture conversation)))
              (summary (conversation-input-items (conversation-compaction-view capture)))
-             (tail    (clinker-transcript:compaction-plan-items (conversation-compaction--plan capture))))
+             (tail    (clinker-transcript:compaction-plan-items (conversation-compaction/plan capture))))
         (test-assert (test-object-contains-string-p tail "latest exact request")
                      "the latest user request is carried verbatim")
         (test-assert (test-object-contains-string-p (append summary tail) "failed-effect-evidence")

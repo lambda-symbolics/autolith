@@ -410,8 +410,8 @@
                 (sidebar-fold-hidden-mentions entry) (sidebar-node-hidden-mentions node)))))
     entry))
 
-(-> world-sidebar--item (world-sidebar (integer 0)) (option sidebar-item))
-(defun world-sidebar--item (sidebar index)
+(-> world-sidebar/item (world-sidebar (integer 0)) (option sidebar-item))
+(defun world-sidebar/item (sidebar index)
   "Return SIDEBAR's result item at INDEX, or NIL outside the result."
   (let ((result (world-sidebar-result sidebar)))
     (when (< index (length result))
@@ -427,7 +427,7 @@
     (unless (world-sidebar-gatherer sidebar)
       (setf (world-sidebar-stopping-p sidebar) nil
             (world-sidebar-gatherer sidebar)
-            (make-thread (lambda () (world-sidebar--gather-loop sidebar))
+            (make-thread (lambda () (world-sidebar/gather-loop sidebar))
                          :name "Autolith world sidebar"))))
   nil)
 
@@ -482,15 +482,15 @@
     (sb-thread:condition-broadcast (world-sidebar-condition-variable sidebar)))
   nil)
 
-(-> world-sidebar--gather-loop (world-sidebar) null)
-(defun world-sidebar--gather-loop (sidebar)
+(-> world-sidebar/gather-loop (world-sidebar) null)
+(defun world-sidebar/gather-loop (sidebar)
   "Read pages and prepare rows without holding the terminal lock."
   (loop with retry-epoch = nil
         do (multiple-value-bind (epoch work previous)
                (with-lock-held ((world-sidebar-lock sidebar))
                  (loop
                    (when (world-sidebar-stopping-p sidebar)
-                     (return-from world-sidebar--gather-loop nil))
+                     (return-from world-sidebar/gather-loop nil))
                    (when (world-sidebar-visible-p sidebar)
                      (let ((epoch (world-sidebar-connection-epoch sidebar)))
                        (when (shiftf (world-sidebar-projection-pending-p sidebar) nil)
@@ -508,11 +508,11 @@
                    (condition-wait (world-sidebar-condition-variable sidebar) (world-sidebar-lock sidebar))))
              (ecase work
                (:project
-                (world-sidebar--stage sidebar epoch))
+                (world-sidebar/stage sidebar epoch))
                ((:read :retry)
                 (multiple-value-bind (inputs failure)
-                    (handler-case (values (world-sidebar--read-catalogue sidebar epoch previous) nil)
-                      (error (condition) (values nil (world-sidebar--failure-name condition))))
+                    (handler-case (values (world-sidebar/read-catalogue sidebar epoch previous) nil)
+                      (error (condition) (values nil (world-sidebar/failure-name condition))))
                   (let ((time (and inputs (funcall (world-sidebar-clock-function sidebar)))))
                     (with-lock-held ((world-sidebar-lock sidebar))
                       (when (and (eql epoch (world-sidebar-connection-epoch sidebar))
@@ -525,34 +525,34 @@
                               (list (or inputs (first (world-sidebar-observation sidebar))) time failure)
                               (world-sidebar-projection-pending-p sidebar) t))))))))))
 
-(-> world-sidebar--failure-name (condition) string)
-(defun world-sidebar--failure-name (condition)
+(-> world-sidebar/failure-name (condition) string)
+(defun world-sidebar/failure-name (condition)
   "Return a bounded condition class, never the failed response or its contents."
   (bounded-string (symbol-name (class-name (class-of condition))) :limit 80))
 
-(-> world-sidebar--stage (world-sidebar (integer 0)) null)
-(defun world-sidebar--stage (sidebar epoch)
+(-> world-sidebar/stage (world-sidebar (integer 0)) null)
+(defun world-sidebar/stage (sidebar epoch)
   "Prepare a complete observation against a snapshot of the terminal view."
   (multiple-value-bind (view revision observation)
       (with-lock-held ((world-sidebar-lock sidebar))
         (unless (and (eql epoch (world-sidebar-connection-epoch sidebar))
                      (not (world-sidebar-stopping-p sidebar)))
-          (return-from world-sidebar--stage nil))
-        (values (world-sidebar--view sidebar) (world-sidebar-view-revision sidebar)
+          (return-from world-sidebar/stage nil))
+        (values (world-sidebar/view sidebar) (world-sidebar-view-revision sidebar)
                 (world-sidebar-observation sidebar)))
     (destructuring-bind (observed time failure) observation
       (let ((inputs     (if failure (list* :runtime-unknown-p t observed) observed))
             (rejected-p nil))
         (handler-case
             (let ((candidate (copy-sidebar-projection view)))
-              (world-sidebar--prepare candidate inputs :prune-p (not failure))
+              (world-sidebar/prepare candidate inputs :prune-p (not failure))
               (setf view candidate))
           (error (condition)
-            (setf rejected-p t failure (world-sidebar--failure-name condition))
+            (setf rejected-p t failure (world-sidebar/failure-name condition))
             (let ((candidate (copy-sidebar-projection view)))
               (handler-case
                   (progn
-                    (world-sidebar--prepare candidate (list* :runtime-unknown-p t (sidebar-projection-inputs view)))
+                    (world-sidebar/prepare candidate (list* :runtime-unknown-p t (sidebar-projection-inputs view)))
                     (setf view candidate))
                 (error () nil)))))
         (setf (sidebar-projection-time view) time
@@ -568,8 +568,8 @@
                 (setf (world-sidebar-projection-pending-p sidebar) t)))))))
   nil)
 
-(-> world-sidebar--view (world-sidebar) sidebar-projection)
-(defun world-sidebar--view (sidebar)
+(-> world-sidebar/view (world-sidebar) sidebar-projection)
+(defun world-sidebar/view (sidebar)
   "Capture the current view with references to the published, read-only data."
   (make-sidebar-projection :current (world-sidebar-current sidebar) :filter (world-sidebar-filter sidebar)
                            :toggled (world-sidebar-toggled sidebar) :seen (world-sidebar-seen sidebar)
@@ -577,15 +577,15 @@
                            :index (world-sidebar-index sidebar) :result (world-sidebar-result sidebar)
                            :lines (world-sidebar-result-lines sidebar)))
 
-(-> world-sidebar--copy-table (hash-table) hash-table)
-(defun world-sidebar--copy-table (table)
+(-> world-sidebar/copy-table (hash-table) hash-table)
+(defun world-sidebar/copy-table (table)
   "Return a shallow copy of TABLE."
   (let ((copy (make-hash-table :test (hash-table-test table) :size (hash-table-count table))))
     (maphash (lambda (key value) (setf (gethash key copy) value)) table)
     copy))
 
-(-> world-sidebar--prune-view-state (sidebar-projection list) null)
-(defun world-sidebar--prune-view-state (view inputs)
+(-> world-sidebar/prune-view-state (sidebar-projection list) null)
+(defun world-sidebar/prune-view-state (view inputs)
   "Drop counts and fold choices for channels and groups absent from a complete catalogue."
   (let ((live (make-hash-table :test #'equal)))
     (flet ((prune (table)
@@ -602,22 +602,22 @@
       (dolist (record (getf inputs :topology))
         (when (eq (getf record :kind) ':workspace)
           (setf (gethash (getf record :key) live) t)))
-      (setf (sidebar-projection-toggled view) (world-sidebar--copy-table (sidebar-projection-toggled view)))
+      (setf (sidebar-projection-toggled view) (world-sidebar/copy-table (sidebar-projection-toggled view)))
       (prune (sidebar-projection-toggled view))))
   nil)
 
-(-> world-sidebar--take (world-sidebar list) boolean)
-(defun world-sidebar--take (sidebar inputs)
+(-> world-sidebar/take (world-sidebar list) boolean)
+(defun world-sidebar/take (sidebar inputs)
   "Reproject a local view edit using already accepted catalogue records."
-  (let ((view (world-sidebar--view sidebar)))
-    (world-sidebar--prepare view inputs)
+  (let ((view (world-sidebar/view sidebar)))
+    (world-sidebar/prepare view inputs)
     (when (shiftf (world-sidebar-prepared sidebar) nil)
       (setf (world-sidebar-projection-pending-p sidebar) t)
       (sb-thread:condition-broadcast (world-sidebar-condition-variable sidebar)))
-    (world-sidebar--publish sidebar view)))
+    (world-sidebar/publish sidebar view)))
 
-(-> world-sidebar--prepare (sidebar-projection list &key (:prune-p boolean)) null)
-(defun world-sidebar--prepare (view inputs &key prune-p)
+(-> world-sidebar/prepare (sidebar-projection list &key (:prune-p boolean)) null)
+(defun world-sidebar/prepare (view inputs &key prune-p)
   "Project INPUTS and prepare a selection lookup only when visible rows changed."
   (let* ((old-inputs (sidebar-projection-inputs view))
          (current    (sidebar-projection-current view))
@@ -628,14 +628,14 @@
     (unless (and topology (equal current (sidebar-index-current index))
                  (loop for key in '(:statuses :runtime-unknown-p)
                        always (equal (getf inputs key) (getf old-inputs key))))
-      (setf (sidebar-projection-seen view) (world-sidebar--copy-table (sidebar-projection-seen view))
-            (sidebar-projection-mentions-seen view) (world-sidebar--copy-table (sidebar-projection-mentions-seen view)))
+      (setf (sidebar-projection-seen view) (world-sidebar/copy-table (sidebar-projection-seen view))
+            (sidebar-projection-mentions-seen view) (world-sidebar/copy-table (sidebar-projection-mentions-seen view)))
       (when (and prune-p (or (not topology) (getf old-inputs :runtime-unknown-p)))
-        (world-sidebar--prune-view-state view inputs))
+        (world-sidebar/prune-view-state view inputs))
       (setf (sidebar-projection-index view)
-            (world-sidebar--index view (or topology (getf inputs :projected-topology)
-                                           (world-sidebar--topology inputs)) inputs)))
-    (multiple-value-bind (result lines) (world-sidebar--result view (sidebar-projection-index view))
+            (world-sidebar/index view (or topology (getf inputs :projected-topology)
+                                           (world-sidebar/topology inputs)) inputs)))
+    (multiple-value-bind (result lines) (world-sidebar/result view (sidebar-projection-index view))
       (let ((previous (sidebar-projection-result view)))
         (unless (and (= (length result) (length previous)) (every #'sidebar-item-equal-p result previous))
           (let ((positions (make-hash-table :test #'equal :size (length result))))
@@ -647,10 +647,10 @@
             (sidebar-projection-lines view) lines)))
   nil)
 
-(-> world-sidebar--publish (world-sidebar sidebar-projection) boolean)
-(defun world-sidebar--publish (sidebar view)
+(-> world-sidebar/publish (world-sidebar sidebar-projection) boolean)
+(defun world-sidebar/publish (sidebar view)
   "Install prepared rows and preserve the current selection by key under the sidebar lock."
-  (let ((selected (world-sidebar--item sidebar (world-sidebar-selected sidebar))))
+  (let ((selected (world-sidebar/item sidebar (world-sidebar-selected sidebar))))
     (setf (world-sidebar-inputs sidebar) (sidebar-projection-inputs view)
           (world-sidebar-index sidebar) (sidebar-projection-index view)
           (world-sidebar-result sidebar) (sidebar-projection-result view)
@@ -665,14 +665,14 @@
       (incf (world-sidebar-result-revision sidebar))
       t)))
 
-(-> world-sidebar--toggle (world-sidebar sidebar-fold) null)
-(defun world-sidebar--toggle (sidebar node)
+(-> world-sidebar/toggle (world-sidebar sidebar-fold) null)
+(defun world-sidebar/toggle (sidebar node)
   "Open or close NODE, retaining the choice when the terminal switches channels."
   (with-lock-held ((world-sidebar-lock sidebar))
-    (setf (world-sidebar-toggled sidebar) (world-sidebar--copy-table (world-sidebar-toggled sidebar)))
+    (setf (world-sidebar-toggled sidebar) (world-sidebar/copy-table (world-sidebar-toggled sidebar)))
     (setf (gethash (second (sidebar-entry-key node)) (world-sidebar-toggled sidebar))
           (if (sidebar-fold-open-p node) ':closed ':open))
-    (world-sidebar--take sidebar (world-sidebar-inputs sidebar)))
+    (world-sidebar/take sidebar (world-sidebar-inputs sidebar)))
   nil)
 
 (-> world-sidebar-set-filter (world-sidebar string) null)
@@ -682,7 +682,7 @@
     (setf (world-sidebar-filter sidebar)
           (subseq filter 0 (min (length filter) *world-sidebar-filter-character-limit*))
           (world-sidebar-scroll-offset sidebar) 0)
-    (world-sidebar--take sidebar (world-sidebar-inputs sidebar))
+    (world-sidebar/take sidebar (world-sidebar-inputs sidebar))
     (setf (world-sidebar-selected sidebar) 0))
   nil)
 
@@ -693,8 +693,8 @@
         when (and (eq (getf record :kind) ':channel) (equal (getf record :channel-id) identifier))
           return (getf record :name)))
 
-(-> world-sidebar--topology (list) sidebar-topology)
-(defun world-sidebar--topology (inputs)
+(-> world-sidebar/topology (list) sidebar-topology)
+(defun world-sidebar/topology (inputs)
   "Link the display rows from the server and index them by catalogue rank."
   (let ((home       nil)
         (workspaces nil)
@@ -743,8 +743,8 @@
     (make-sidebar-topology :home home :workspaces workspaces
                            :channels (mapcar #'rest (sort ranks #'< :key #'first)))))
 
-(-> world-sidebar--index (sidebar-projection sidebar-topology list) sidebar-index)
-(defun world-sidebar--index (view topology inputs)
+(-> world-sidebar/index (sidebar-projection sidebar-topology list) sidebar-index)
+(defun world-sidebar/index (view topology inputs)
   "Project runtime state onto fresh nodes and sum unread counts for all descendants."
   (let ((current      (sidebar-projection-current view))
         (unknown-p    (getf inputs :runtime-unknown-p))
@@ -772,10 +772,10 @@
                                                                  (getf status :waiting-for-agents-p) t)
                                      :attached-p           (and (not unknown-p) (getf status :terminal-attached-p) t)
                                      :current-p            current-p
-                                      :unread              (world-sidebar--unread (sidebar-projection-seen view) identifier
+                                      :unread              (world-sidebar/unread (sidebar-projection-seen view) identifier
                                                                                  :count       (getf status :message-count)
                                                                                  :caught-up-p current-p)
-                                      :mentions            (world-sidebar--unread (sidebar-projection-mentions-seen view) identifier
+                                      :mentions            (world-sidebar/unread (sidebar-projection-mentions-seen view) identifier
                                                                                  :count       (getf status :mention-count)
                                                                                  :caught-up-p current-p))))
                  (setf (gethash source projected) node)))
@@ -809,8 +809,8 @@
                   roots (list (nest node roots)))))
         (make-sidebar-index :topology topology :current current :channels ranked :roots roots)))))
 
-(-> world-sidebar--result (sidebar-projection sidebar-index) (values vector (integer 0)))
-(defun world-sidebar--result (view index)
+(-> world-sidebar/result (sidebar-projection sidebar-index) (values vector (integer 0)))
+(defun world-sidebar/result (view index)
   "Project INDEX into lightweight entries for navigation; return them and their total line count."
   (let* ((filter     (sidebar-projection-filter view))
          (filtered-p (plusp (length filter)))
@@ -859,8 +859,8 @@
                 do (visit root first-p))))
     (values items line)))
 
-(-> world-sidebar--read-catalogue (world-sidebar (integer 0) list) list)
-(defun world-sidebar--read-catalogue (sidebar epoch previous)
+(-> world-sidebar/read-catalogue (world-sidebar (integer 0) list) list)
+(defun world-sidebar/read-catalogue (sidebar epoch previous)
   "Read one catalogue, restarting from full pages if a continuation expires."
   (let ((offset            0)
         (revision          (getf previous :revision))
@@ -918,7 +918,7 @@
              (let ((record-kind (getf record :kind)))
                (when (and status-only-p (not (eq record-kind ':status)))
                  (error 'autolith-error :message "Topology record in a catalogue status page."))
-               (unless (world-sidebar--record-fields-p record-kind record)
+               (unless (world-sidebar/record-fields-p record-kind record)
                  (error 'autolith-error :message "Invalid catalogue row fields."))
                (ecase record-kind
                  ((:home :workspace :channel)
@@ -932,12 +932,12 @@
                                          :topology (if status-only-p (getf previous :topology) (nreverse topology))
                                          :statuses (nreverse statuses))))
                        (setf (getf inputs :projected-topology)
-                             (if status-only-p (getf previous :projected-topology) (world-sidebar--topology inputs)))
+                             (if status-only-p (getf previous :projected-topology) (world-sidebar/topology inputs)))
                        inputs)))
            (setf offset next)))))))
 
-(-> world-sidebar--record-fields-p (t list) boolean)
-(defun world-sidebar--record-fields-p (kind record)
+(-> world-sidebar/record-fields-p (t list) boolean)
+(defun world-sidebar/record-fields-p (kind record)
   "Return whether the fields in RECORD can be used to project and render a sidebar row."
   (case kind
     (:home
@@ -957,10 +957,10 @@
     (:participant
      t)))
 
-(-> world-sidebar--unread
+(-> world-sidebar/unread
     (hash-table string &key (:count (option integer)) (:caught-up-p boolean))
     (integer 0))
-(defun world-sidebar--unread (baselines identifier &key count caught-up-p)
+(defun world-sidebar/unread (baselines identifier &key count caught-up-p)
   "Return how far COUNT of channel IDENTIFIER rose above its baseline in BASELINES.
 
 A channel seen for the first time starts caught up, and so does one that is
@@ -998,13 +998,13 @@ CAUGHT-UP-P because this client looks at it. Without a COUNT nothing is known."
               (setf (world-sidebar-failure panel) failure)
               (unless failure
                 (setf (world-sidebar-last-success-at panel) (sidebar-projection-time view)))
-              (return-from screen-panel-refresh (or (world-sidebar--publish panel view) changed-p)))
+              (return-from screen-panel-refresh (or (world-sidebar/publish panel view) changed-p)))
             (progn
               (setf (world-sidebar-projection-pending-p panel) t)
               (sb-thread:condition-broadcast (world-sidebar-condition-variable panel)))))
       (when-let ((index (world-sidebar-index panel)))
         (unless (equal (sidebar-index-current index) (world-sidebar-current panel))
-          (world-sidebar--take panel (world-sidebar-inputs panel)))))))
+          (world-sidebar/take panel (world-sidebar-inputs panel)))))))
 
 
 ;;;; -- Row Inspection --

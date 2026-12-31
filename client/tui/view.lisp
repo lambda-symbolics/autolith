@@ -65,12 +65,12 @@ side panel takes."))
   "Give the physical terminal to FUNCTION while the channel pane is suspended."
   (world-terminal-screen-call-with-editor (pane-terminal-screen terminal) function))
 
-(defmethod terminal--write ((terminal pane-terminal) text)
+(defmethod terminal/write ((terminal pane-terminal) text)
   "Write control TEXT to the physical terminal unless an editor owns it."
   (let ((screen (pane-terminal-screen terminal)))
     (with-lock-held ((world-terminal-screen-lock screen))
       (unless (world-terminal-screen-editor-active-p screen)
-        (terminal--write (world-terminal-screen-terminal screen) text))))
+        (terminal/write (world-terminal-screen-terminal screen) text))))
   nil)
 
 (defmethod terminal-flush ((terminal pane-terminal))
@@ -84,8 +84,8 @@ side panel takes."))
   "Return NIL: a pane shows frames, never plain output."
   nil)
 
-(-> pane-terminal--read-event (pane-terminal) t)
-(defun pane-terminal--read-event (terminal)
+(-> pane-terminal/read-event (pane-terminal) t)
+(defun pane-terminal/read-event (terminal)
   "Read and filter an event for TERMINAL with the effective keybindings."
   (let ((screen (pane-terminal-screen terminal)))
     (world-terminal-screen-filter-event screen (world-terminal-screen-read-event screen))))
@@ -100,7 +100,7 @@ side panel takes."))
 An event the screen consumed reads as NIL. A panel's request to leave the
 channel goes to the request function and reads as :ESCAPE, which closes the
 modal reader so the view can act on it."
-  (let ((event (pane-terminal--read-event terminal)))
+  (let ((event (pane-terminal/read-event terminal)))
     (cond
       ((and (pane-terminal-request-function terminal)
             (or (eq event ':detach) (and (consp event) (eq (first event) ':switch))))
@@ -215,32 +215,32 @@ The caller must hold the presentation lock of UI."
                 :documentation "Whether the view watches without sending input."))
   (:documentation "A client pane that subscribes to one channel on the shared connection."))
 
-(-> channel-view--finish (channel-view list) null)
-(defun channel-view--finish (view exit)
+(-> channel-view/finish (channel-view list) null)
+(defun channel-view/finish (view exit)
   "End VIEW with EXIT unless it already ends for another reason."
   (with-terminal-ui-locked ((channel-view-ui view))
     (unless (channel-view-exit view)
       (setf (channel-view-exit view) exit)))
   nil)
 
-(-> channel-view--failure (channel-view (or autolith-error world-protocol-error)) null)
-(defun channel-view--failure (view condition)
+(-> channel-view/failure (channel-view (or autolith-error world-protocol-error)) null)
+(defun channel-view/failure (view condition)
   "Display the public message of CONDITION in VIEW."
   (terminal-ui-append-finalized
    (channel-view-ui view) (list ':view-notice (make-identifier))
    (terminal-failure-line (autolith-error-message condition)))
   nil)
 
-(-> channel-view--show-form (channel-view t) null)
-(defun channel-view--show-form (view form)
+(-> channel-view/show-form (channel-view t) null)
+(defun channel-view/show-form (view form)
   "Append the original server FORM as literal text in VIEW."
   (terminal-ui-append-finalized
    (channel-view-ui view) (list ':server-form (make-identifier))
    (terminal-form-entry form))
   nil)
 
-(-> channel-view--transcript-action (channel-view list) null)
-(defun channel-view--transcript-action (view action)
+(-> channel-view/transcript-action (channel-view list) null)
+(defun channel-view/transcript-action (view action)
   "Resolve a clicked participant on the world service or handle ACTION locally."
   (if (and (eq (first action) ':open-mention) (stringp (second action)))
       (handler-case
@@ -252,9 +252,9 @@ The caller must hold the presentation lock of UI."
                                                              (list :participant-id mention))))
                  (identifier (getf result :channel-id)))
             (when (non-empty-string-p identifier)
-              (channel-view--finish view (list ':switch :session-id identifier))))
+              (channel-view/finish view (list ':switch :session-id identifier))))
         ((or autolith-error world-protocol-error) (condition)
-          (channel-view--failure view condition)))
+          (channel-view/failure view condition)))
       (terminal-ui-transcript-action (channel-view-ui view) action))
   nil)
 
@@ -276,7 +276,7 @@ The caller must hold the presentation lock of UI."
                                                              :approves-p  (not read-only-p)
                                                              :evaluates-p (not read-only-p)))))
          (terminal (pane-terminal-create screen :request-function (lambda (request)
-                                                                   (channel-view--finish view request))))
+                                                                   (channel-view/finish view request))))
          (ui       (terminal-ui-create :terminal              terminal
                                      :prompt                  *terminal-prompt*
                                      :message-header-prefixes *terminal-message-header-prefixes*
@@ -288,23 +288,23 @@ The caller must hold the presentation lock of UI."
            ui (lambda (id revision action value)
                  (unless *channel-view-answer-connection-id*
                    (world-mux-reject ':unavailable "The channel is not ready to accept the answer."))
-                 (channel-view--physical-call view ':answer-interaction
+                 (channel-view/physical-call view ':answer-interaction
                                               :connection-id *channel-view-answer-connection-id*
                                               :fields        (list :interaction-id id :revision revision :action action :value value))))
-          (terminal-ui-action-function ui) (lambda (action) (channel-view--transcript-action view action))
+          (terminal-ui-action-function ui) (lambda (action) (channel-view/transcript-action view action))
           (terminal-ui-history-function ui)
-          (lambda (navigation) (channel-view--navigate-history view navigation)))
+          (lambda (navigation) (channel-view/navigate-history view navigation)))
     view))
 
-(-> channel-view--close-evaluator (channel-view) null)
-(defun channel-view--close-evaluator (view)
+(-> channel-view/close-evaluator (channel-view) null)
+(defun channel-view/close-evaluator (view)
   "Close the evaluator for VIEW. Hold the UI presentation lock."
   (when-let ((evaluator (shiftf (channel-view-evaluator view) nil)))
     (client-evaluator-close evaluator))
   nil)
 
-(-> channel-view--evaluate (channel-view list) null)
-(defun channel-view--evaluate (view event)
+(-> channel-view/evaluate (channel-view list) null)
+(defun channel-view/evaluate (view event)
   "Admit a bounded evaluation request for this attachment outside the UI lock."
   (let* ((fields          (rest event))
          (subscription-id (getf fields :subscription-id))
@@ -329,12 +329,12 @@ The caller must hold the presentation lock of UI."
 (defmethod channel-subscription-forget ((view channel-view) &key wire-p reason)
   "Release local services and classify the wire closure of VIEW."
   (with-terminal-ui-locked ((channel-view-ui view))
-    (channel-view--close-evaluator view)
+    (channel-view/close-evaluator view)
     (terminal-ui-set-route-judgments (channel-view-ui view) nil)
     (when wire-p
       (let ((kind (if (consp reason) (getf reason :reason) reason)))
         (unless (terminal-delete-close-p reason (channel-view-deletion-operation view))
-          (channel-view--finish
+          (channel-view/finish
            view (case kind
                   (:channel-exit
                    (cons ':exit (or (and (consp reason) (getf reason :data)) (list :status 0))))
@@ -345,8 +345,8 @@ The caller must hold the presentation lock of UI."
                          :message                "The channel connection closed."))))))))
   nil)
 
-(-> channel-view--show-pending-input (channel-view list) null)
-(defun channel-view--show-pending-input (view pending)
+(-> channel-view/show-pending-input (channel-view list) null)
+(defun channel-view/show-pending-input (view pending)
   "Show the owned steering and queued entries of PENDING in the terminal of VIEW."
   (flet ((texts (status)
            "Return the texts of the owned entries that have STATUS."
@@ -356,8 +356,8 @@ The caller must hold the presentation lock of UI."
     (terminal-ui-set-pending-inputs (channel-view-ui view) (texts ':steering) (texts ':queued)))
   nil)
 
-(-> channel-view--set-activities (channel-view list) null)
-(defun channel-view--set-activities (view rows)
+(-> channel-view/set-activities (channel-view list) null)
+(defun channel-view/set-activities (view rows)
   "Replace the public job and child rows of VIEW. Hold the UI lock."
   (let ((commands nil)
         (agents   nil))
@@ -373,20 +373,20 @@ The caller must hold the presentation lock of UI."
              (push row agents))))))
     (terminal-ui-set-route-activities (channel-view-ui view) commands agents)))
 
-(-> channel-view--update-activities (channel-view list) null)
-(defun channel-view--update-activities (view data)
+(-> channel-view/update-activities (channel-view list) null)
+(defun channel-view/update-activities (view data)
   "Apply the activity update in DATA without changing unrelated view state."
   (when (plist-schema-p data :keyword-keys-p t)
     (let ((rows (getf data :activities)))
       (when (and (get-properties data '(:activities)) (proper-list-p rows) (<= (length rows) 64))
         (setf (getf (channel-view-state view) :activities) rows)
-        (channel-view--set-activities view rows))
+        (channel-view/set-activities view rows))
       (when (typep (getf data :live-job-count) '(integer 0))
         (setf (getf (channel-view-state view) :live-job-count) (getf data :live-job-count)))))
   nil)
 
-(-> channel-view--set-judgments (channel-view t) null)
-(defun channel-view--set-judgments (view rows)
+(-> channel-view/set-judgments (channel-view t) null)
+(defun channel-view/set-judgments (view rows)
   "Present admitted private judgment ROWS on VIEW. Hold the UI lock."
   (when (and (not (channel-view-read-only-p view)) (proper-list-p rows))
     (terminal-ui-set-route-judgments
@@ -399,8 +399,8 @@ The caller must hold the presentation lock of UI."
              collect row)))
   nil)
 
-(-> channel-view--show-interruption (channel-view t t) null)
-(defun channel-view--show-interruption (view previous current)
+(-> channel-view/show-interruption (channel-view t t) null)
+(defun channel-view/show-interruption (view previous current)
   "Show the interrupt notice on VIEW if the turn state changed from PREVIOUS to a cancelling CURRENT.
 Clear the notice if the cancelling turn ended. Hold the UI lock."
   (let ((ui (channel-view-ui view)))
@@ -413,8 +413,8 @@ Clear the notice if the cancelling turn ended. Hold the UI lock."
        (terminal-ui-set-notice ui nil))))
   nil)
 
-(-> channel-view--report-turn (channel-view list) null)
-(defun channel-view--report-turn (view old)
+(-> channel-view/report-turn (channel-view list) null)
+(defun channel-view/report-turn (view old)
   "Report a turn transition to the terminal. Defer the report while a dialog owns the status."
   (let* ((ui       (channel-view-ui view))
          (dialogs  (channel-view-interactions view))
@@ -426,7 +426,7 @@ Clear the notice if the cancelling turn ended. Hold the UI lock."
                       ':working)
                      (:idle
                       (when (member previous '(:running :cancelling))
-                        (terminal--program-status-outcome
+                        (terminal/program-status-outcome
                          (or outcome (if (eq previous ':cancelling) 130 0))))))))
     (when status
       (cond
@@ -436,18 +436,18 @@ Clear the notice if the cancelling turn ended. Hold the UI lock."
          (terminal-ui-report-program-status ui status)))))
   nil)
 
-(-> channel-view--set-turn-timestamps (channel-view list &key (:refresh-p boolean)) null)
-(defun channel-view--set-turn-timestamps (view state &key (refresh-p t))
+(-> channel-view/set-turn-timestamps (channel-view list &key (:refresh-p boolean)) null)
+(defun channel-view/set-turn-timestamps (view state &key (refresh-p t))
   "Apply timestamp policy from STATE if present. Hold the UI lock."
   (multiple-value-bind (key enabled-p) (get-properties state '(:turn-timestamps-p))
     (when (and key (typep enabled-p 'boolean)
                (terminal-channel-records-set-turn-timestamps (channel-view-records view) enabled-p :refresh-p refresh-p)
                refresh-p)
-      (channel-view--refresh-history-bound view)))
+      (channel-view/refresh-history-bound view)))
   nil)
 
-(-> channel-view--set-state (channel-view list) null)
-(defun channel-view--set-state (view state)
+(-> channel-view/set-state (channel-view list) null)
+(defun channel-view/set-state (view state)
   "Install the semantic STATE and update the status and prompt hint for the pane. Hold the UI lock."
   (let* ((ui      (channel-view-ui view))
          (old     (channel-view-state view))
@@ -469,22 +469,22 @@ Clear the notice if the cancelling turn ended. Hold the UI lock."
                 when (and (not (get-properties state (list key))) (get-properties old (list key)))
                   do (setf merged (list* key (getf old key) merged))
                 finally (return merged)))
-    (channel-view--set-turn-timestamps view state)
-    (channel-view--show-interruption view (getf old :turn-state) (getf state :turn-state))
+    (channel-view/set-turn-timestamps view state)
+    (channel-view/show-interruption view (getf old :turn-state) (getf state :turn-state))
     (multiple-value-bind (key compacting-p) (get-properties state '(:compacting-p))
       (when (and key (typep compacting-p 'boolean))
         (terminal-ui-set-compacting ui compacting-p)))
     (multiple-value-bind (key progress) (get-properties state '(:annealing-progress))
       (when key
         (terminal-ui-set-annealing-progress ui progress)))
-    (channel-view--update-activities view state)
+    (channel-view/update-activities view state)
     (when (get-properties state '(:inbox-p))
       (setf (terminal-ui-placeholder ui) (if (getf state :inbox-p)
                                             *terminal-inbox-placeholder*
                                             *terminal-placeholder*)))
     (when (stringp title)
       (setf (terminal-ui-program-status-title-function ui) (lambda () title)))
-    (channel-view--report-turn view old)
+    (channel-view/report-turn view old)
     (setf (terminal-ui-status-position-suppressed-p ui) (not (non-empty-string-p (getf state :model))))
     (terminal-ui-set-idle-status-details ui details)
     (terminal-ui-set-status ui status :details        (and status (cons (terminal-span ':status-dim "  ") details))
@@ -495,17 +495,17 @@ Clear the notice if the cancelling turn ended. Hold the UI lock."
                                       :compaction-limit (and used (getf usage :compaction-limit))
                                       :estimated-p      (and used (not (getf usage :context-measured-p))))
     (when (get-properties state '(:queue))
-      (channel-view--show-pending-input view (getf state :queue))))
+      (channel-view/show-pending-input view (getf state :queue))))
   nil)
 
 (defmethod channel-subscription-delivery-error ((view channel-view) packet condition)
   "Display the original PACKET after a frontend callback signals CONDITION."
   (declare (ignore condition))
-  (channel-view--show-form view packet))
+  (channel-view/show-form view packet))
 
 (defmethod channel-subscription-unhandled-event ((view channel-view) packet)
   "Display the original PACKET for an unsupported server form."
-  (channel-view--show-form view packet))
+  (channel-view/show-form view packet))
 
 (defmethod channel-subscription-prepare-attachment ((view channel-view) cut &key replay-p)
   "Apply CUT. Keep the resident transcript if the route resumes."
@@ -520,22 +520,22 @@ Clear the notice if the cancelling turn ended. Hold the UI lock."
         (incf (channel-view-history-generation view))
         (setf (channel-view-completion-refresh-p view) t
               (pane-terminal-completion-snapshot (terminal-ui-terminal ui)) nil)
-        (terminal-ui--end-completion ui)
-        (terminal-ui--clear-completions ui)
-        (channel-view--close-evaluator view)
+        (terminal-ui/end-completion ui)
+        (terminal-ui/clear-completions ui)
+        (channel-view/close-evaluator view)
         (setf (channel-view-interaction-connection-id view) nil)
         (terminal-ui-set-route-judgments ui nil)
         (channel-view-interactions-close (channel-view-interactions view))
-        (channel-view--show-pending-input view nil)
+        (channel-view/show-pending-input view nil)
         (unless resumed-p
-          (channel-view--set-turn-timestamps view state :refresh-p nil)
+          (channel-view/set-turn-timestamps view state :refresh-p nil)
           (terminal-channel-records-reset (channel-view-records view)
                                           (getf history :records) (getf snapshot :streams))
           (setf (channel-view-history-cursor view) (and (getf history :more-p) (getf history :next-cursor))
                 (channel-view-resync-p view) nil
                 (channel-view-history-fill-p view) t)
-          (channel-view--refresh-history-bound view)
-          (channel-view--set-state view state)))))
+          (channel-view/refresh-history-bound view)
+          (channel-view/set-state view state)))))
   nil)
 
 (defmethod channel-subscription-attachment-ready ((view channel-view) cut connection-id)
@@ -544,16 +544,16 @@ Clear the notice if the cancelling turn ended. Hold the UI lock."
          (state     (getf (getf cut :snapshot) :state))
          (dialogs   (unless (channel-view-read-only-p view)
                       (loop for item in (getf (if resumed-p cut state) :interactions)
-                            for full = (channel-view--complete-request view item)
+                            for full = (channel-view/complete-request view item)
                             when full collect full))))
     (with-terminal-ui-locked ((channel-view-ui view))
       (unless (channel-view-exit view)
         (when (and resumed-p (get-properties cut '(:state)))
-          (channel-view--set-state view (getf cut :state)))
+          (channel-view/set-state view (getf cut :state)))
         (unless (channel-view-read-only-p view)
           ;; The current dialog cut supersedes retained dialog events on resume.
           (setf (channel-view-interaction-connection-id view) connection-id)
-          (channel-view--set-judgments view (getf cut :judgments))
+          (channel-view/set-judgments view (getf cut :judgments))
           (channel-view-interactions-reset (channel-view-interactions view) dialogs)))))
   nil)
 
@@ -565,10 +565,10 @@ Clear the notice if the cancelling turn ended. Hold the UI lock."
          (ui     (channel-view-ui view)))
     (when (and (member topic '(:interaction-opened :interaction-updated))
                (channel-view-interaction-connection-id view)
-               (not (setf data (channel-view--complete-request view data))))
+               (not (setf data (channel-view/complete-request view data))))
       (return-from channel-subscription-present-event nil))
     (if (eq topic ':evaluation)
-        (channel-view--evaluate view event)
+        (channel-view/evaluate view event)
         (with-terminal-ui-locked (ui)
           (unless (channel-view-exit view)
             (case topic
@@ -578,19 +578,19 @@ Clear the notice if the cancelling turn ended. Hold the UI lock."
                    (unless (channel-view-resync-p view)
                      (if (eq (terminal-channel-records-apply (channel-view-records view) data) ':resync)
                          (setf (channel-view-resync-p view) t)
-                         (channel-view--refresh-history-bound view)))
-                   (channel-view--show-form view event)))
+                         (channel-view/refresh-history-bound view)))
+                   (channel-view/show-form view event)))
               (:state
                (if (and (eq (first data) ':queue) (null (cddr data)))
                    (progn
                      (setf (getf (channel-view-state view) :queue) (getf data :queue))
-                     (channel-view--show-pending-input view (getf data :queue)))
-                   (channel-view--set-state view data)))
+                     (channel-view/show-pending-input view (getf data :queue)))
+                   (channel-view/set-state view data)))
               (:activities
-               (channel-view--update-activities view data))
+               (channel-view/update-activities view data))
               (:judgments
                (when (channel-view-interaction-connection-id view)
-                 (channel-view--set-judgments view data)))
+                 (channel-view/set-judgments view data)))
               ((:interaction-opened :interaction-updated :interaction-settled)
                (when (channel-view-interaction-connection-id view)
                  (channel-view-interactions-apply (channel-view-interactions view) topic data)))
@@ -600,7 +600,7 @@ Clear the notice if the cancelling turn ended. Hold the UI lock."
               (:work-finished
                nil)
               (otherwise
-               (channel-view--show-form view event)))))))
+               (channel-view/show-form view event)))))))
   nil)
 
 
@@ -620,15 +620,15 @@ Clear the notice if the cancelling turn ended. Hold the UI lock."
   (multiple-value-bind (type complete-p) (call-next-method)
     (let ((form (and (eq type ':lisp)
                      (not (input-async-lisp-p text))
-                     (application-client--read-invocation text))))
+                     (application-client/read-invocation text))))
       (values (if (and form (member (string-downcase (first form)) (channel-view-command-names view)
                                     :test #'string=))
                   ':command
                   type)
               complete-p))))
 
-(-> channel-view--refresh-completions (channel-view) null)
-(defun channel-view--refresh-completions (view)
+(-> channel-view/refresh-completions (channel-view) null)
+(defun channel-view/refresh-completions (view)
   "Fetch the requested operation catalogue outside the UI lock. Discard a superseded reply."
   (let* ((ui         (channel-view-ui view))
          (generation (with-terminal-ui-locked (ui)
@@ -653,14 +653,14 @@ Clear the notice if the cancelling turn ended. Hold the UI lock."
                   (channel-view-command-names view) (getf catalogue :command-names))
             (unless (equal entries (terminal-ui-completions ui))
               (setf (terminal-ui-completions ui) entries)
-              (terminal-ui--end-completion ui)
-              (terminal-ui--clear-completions ui)
+              (terminal-ui/end-completion ui)
+              (terminal-ui/clear-completions ui)
               (when (and (terminal-ui-started-p ui) (not (terminal-ui-live-output-suspended-p ui)))
-                (channel-view--paint view))))))))
+                (channel-view/paint view))))))))
   nil)
 
-(-> channel-view--complete-items (channel-view list) (values list boolean))
-(defun channel-view--complete-items (view request)
+(-> channel-view/complete-items (channel-view list) (values list boolean))
+(defun channel-view/complete-items (view request)
   "Return the valid completion entries for REQUEST and whether more entries exist."
   (let ((page (channel-subscription-call view ':complete :kind  (getf request :kind)
                                                          :query (getf request :query)
@@ -672,20 +672,20 @@ Clear the notice if the cancelling turn ended. Hold the UI lock."
                     collect item)
             (not (null (getf page :more-p))))))
 
-(-> channel-view--complete-token (channel-view string (integer 0) &key (:requests list)) (values list list))
-(defun channel-view--complete-token (view text cursor &key requests)
+(-> channel-view/complete-token (channel-view string (integer 0) &key (:requests list)) (values list list))
+(defun channel-view/complete-token (view text cursor &key requests)
   "Return the entries for the token before CURSOR in TEXT and the requests that return more entries.
 
 REQUESTS replaces the initial requests for mentions and paths."
   (multiple-value-bind (start end token) (terminal-path-token text cursor)
     (unless (and token (> cursor start))
-      (return-from channel-view--complete-token (values nil nil)))
+      (return-from channel-view/complete-token (values nil nil)))
     (let ((items nil)
           (next  nil))
       (dolist (request (or requests
                            (loop for kind in (if (find #\/ token) '(:path) '(:mention :path))
                                  collect (list :kind kind :query (subseq text (1+ start) cursor) :limit 64))))
-        (multiple-value-bind (entries more-p) (channel-view--complete-items view request)
+        (multiple-value-bind (entries more-p) (channel-view/complete-items view request)
           (let ((kind (getf request :kind)))
             (setf items
                   (nconc items
@@ -703,15 +703,15 @@ REQUESTS replaces the initial requests for mentions and paths."
                     next)))))
       (values items (nreverse next)))))
 
-(-> channel-view--completion-display-data (list) list)
-(defun channel-view--completion-display-data (items)
+(-> channel-view/completion-display-data (list) list)
+(defun channel-view/completion-display-data (items)
   "Return the names, argument hints and descriptions displayed for remote ITEMS."
   (mapcar (lambda (item)
             (list (getf item :name) (getf item :argument) (getf item :description)))
           items))
 
-(-> channel-view--complete (channel-view &key (:refresh-p boolean) (:paint-p boolean)) null)
-(defun channel-view--complete (view &key refresh-p (paint-p t))
+(-> channel-view/complete (channel-view &key (:refresh-p boolean) (:paint-p boolean)) null)
+(defun channel-view/complete (view &key refresh-p (paint-p t))
   "Fetch matches outside the UI lock and install them only for the same draft."
   (let* ((ui       (channel-view-ui view))
          (terminal (terminal-ui-terminal ui)))
@@ -731,7 +731,7 @@ REQUESTS replaces the initial requests for mentions and paths."
                       (terminal-ui-completion-dismissed-p ui)))))
       (when (and text (terminal-path-token text cursor))
         (multiple-value-bind (items requests)
-            (handler-case (channel-view--complete-token view text cursor)
+            (handler-case (channel-view/complete-token view text cursor)
               ((or autolith-error world-protocol-error) ()
                 (values nil nil)))
           (with-terminal-ui-locked (ui)
@@ -750,15 +750,15 @@ REQUESTS replaces the initial requests for mentions and paths."
                           (when (fourth (pane-terminal-completion-snapshot terminal))
                             (setf (pane-terminal-completion-more-p terminal) t)
                             t)))
-                  (terminal-ui--clear-completions ui)
-                  (when (and paint-p (terminal-ui--completion-offered-p ui)
-                             (not (equal (channel-view--completion-display-data (or before preview))
-                                         (channel-view--completion-display-data items))))
-                    (terminal-ui--paint-live ui))))))))))
+                  (terminal-ui/clear-completions ui)
+                  (when (and paint-p (terminal-ui/completion-offered-p ui)
+                             (not (equal (channel-view/completion-display-data (or before preview))
+                                         (channel-view/completion-display-data items))))
+                    (terminal-ui/paint-live ui))))))))))
   nil)
 
-(-> channel-view--completion-current-p (terminal-ui list) boolean)
-(defun channel-view--completion-current-p (ui snapshot)
+(-> channel-view/completion-current-p (terminal-ui list) boolean)
+(defun channel-view/completion-current-p (ui snapshot)
   "Return whether SNAPSHOT still describes the current completion query."
   (let ((editor (terminal-ui-editor ui)))
     (and snapshot (not (terminal-ui-completion-dismissed-p ui))
@@ -768,8 +768,8 @@ REQUESTS replaces the initial requests for mentions and paths."
                   (eql (second snapshot) (line-editor-cursor editor))))
          t)))
 
-(-> channel-view--complete-more (channel-view) null)
-(defun channel-view--complete-more (view)
+(-> channel-view/complete-more (channel-view) null)
+(defun channel-view/complete-more (view)
   "Fetch the requested larger windows outside the UI lock. Also enlarge a window that returned no entries."
   (let* ((ui       (channel-view-ui view))
          (terminal (terminal-ui-terminal ui)))
@@ -781,18 +781,18 @@ REQUESTS replaces the initial requests for mentions and paths."
                                  (fourth snapshot)
                                  (remove-if-not (lambda (request) (getf request :automatic-p))
                                                 (fourth snapshot)))))
-            (when (and requests (channel-view--completion-current-p ui snapshot)
+            (when (and requests (channel-view/completion-current-p ui snapshot)
                        (not (channel-view-exit view))
                        (not (channel-view-interactions-open-p (channel-view-interactions view))))
               (values snapshot (channel-view-history-generation view) requests))))
       (when snapshot
         (handler-case
             (multiple-value-bind (items requests)
-                (channel-view--complete-token view (first snapshot) (second snapshot) :requests pending)
+                (channel-view/complete-token view (first snapshot) (second snapshot) :requests pending)
               (with-terminal-ui-locked (ui)
                 (when (and (eq snapshot (pane-terminal-completion-snapshot terminal))
                            (= generation (channel-view-history-generation view))
-                           (channel-view--completion-current-p ui snapshot)
+                           (channel-view/completion-current-p ui snapshot)
                            (not (channel-view-exit view))
                            (not (channel-view-interactions-open-p (channel-view-interactions view))))
                   (let* ((repeated (mapcar (lambda (request) (getf request :kind)) pending))
@@ -805,8 +805,8 @@ REQUESTS replaces the initial requests for mentions and paths."
                                 (append (remove-if (lambda (request) (member (getf request :kind) repeated))
                                                    (fourth snapshot))
                                         requests)))
-                    (terminal-ui--set-completion-items ui combined)
-                    (terminal-ui--paint-live ui)))))
+                    (terminal-ui/set-completion-items ui combined)
+                    (terminal-ui/paint-live ui)))))
           ((or autolith-error world-protocol-error) ()
             nil)))))
   nil)
@@ -814,19 +814,19 @@ REQUESTS replaces the initial requests for mentions and paths."
 (defparameter *channel-view-upload-chunk-bytes* (* 2 1024 1024)
   "The most decoded image bytes in one upload request.")
 
-(-> channel-view--upload-failure (channel-view string) nil)
-(defun channel-view--upload-failure (view message)
+(-> channel-view/upload-failure (channel-view string) nil)
+(defun channel-view/upload-failure (view message)
   "Report a local upload failure without changing the composer of VIEW."
   (error 'world-terminal-error :message message :operation ':upload
                               :session-id (channel-subscription-identifier view)))
 
-(-> channel-view--physical-id (channel-view) (option string))
-(defun channel-view--physical-id (view)
+(-> channel-view/physical-id (channel-view) (option string))
+(defun channel-view/physical-id (view)
   "Return the negotiated identity of the current physical connection of VIEW."
   (getf (world-mux-connection-hello (channel-subscription-connection view)) :connection-id))
 
-(-> channel-view--confirm-delete (channel-view list) boolean)
-(defun channel-view--confirm-delete (view scope)
+(-> channel-view/confirm-delete (channel-view list) boolean)
+(defun channel-view/confirm-delete (view scope)
   "Ask locally for consent to delete every channel in SCOPE."
   (let ((channels (getf scope :channels)))
     (multiple-value-bind (action selection)
@@ -841,13 +841,13 @@ REQUESTS replaces the initial requests for mentions and paths."
                                                            collect (list :id (concatenate 'string "channel:" id) :label id))))))
       (and (eq action ':result) (equal selection "delete")))))
 
-(-> channel-view--delete (channel-view (option string)) null)
-(defun channel-view--delete (view target)
+(-> channel-view/delete (channel-view (option string)) null)
+(defun channel-view/delete (view target)
   "Resolve TARGET, ask locally, and follow only the exact physical Delete receipt."
   (let* ((route (terminal-delete-route view))
          (scope (terminal-delete-resolve view route target))
          (ui    (channel-view-ui view)))
-    (when (channel-view--confirm-delete view scope)
+    (when (channel-view/confirm-delete view scope)
       (when-let ((ticket (with-terminal-ui-locked (ui)
                            (unless (channel-view-exit view)
                              (let ((ticket (terminal-delete-begin view route ':delete-channel
@@ -858,7 +858,7 @@ REQUESTS replaces the initial requests for mentions and paths."
              (handler-case
                  (let ((receipt (terminal-delete-await route ticket scope)))
                    (if-let ((destination (getf receipt :destination)))
-                     (channel-view--finish view (list ':deleted-switch :session-id destination))
+                     (channel-view/finish view (list ':deleted-switch :session-id destination))
                      (terminal-ui-set-notice ui "Channel deleted." :duration-seconds 4)))
                (world-mux-request-error (condition)
                  (let* ((operation-id (world-mux-ticket-operation-id ticket))
@@ -868,24 +868,24 @@ REQUESTS replaces the initial requests for mentions and paths."
                                              (world-mux-route-close-reason route))))
                         (message      (autolith-error-message condition)))
                    (if reason
-                       (channel-view--finish
+                       (channel-view/finish
                         view (if (and (terminal-delete-close-p reason operation-id)
                                       (equal (getf details :operation-id) operation-id)
                                       (equal (getf details :source) (channel-subscription-identifier view))
                                       (eq (getf details :source-available-p) t))
                                  (list ':retry-deletion-source :message message)
                                  (list ':attachment-lost :message message)))
-                       (channel-view--failure view condition))))
+                       (channel-view/failure view condition))))
                ((or world-mux-interrupted channel-subscription-unavailable) (condition)
-                 (channel-view--finish view (list ':attachment-lost :kind ':transport-failure
-                                                 :message                 "The deletion outcome is unknown."))
-                 (channel-view--failure view condition)))
+                 (channel-view/finish view (list ':attachment-lost :kind ':transport-failure
+                                                 :message                "The deletion outcome is unknown."))
+                 (channel-view/failure view condition)))
           (with-terminal-ui-locked (ui)
             (setf (channel-view-deletion-operation view) nil))))))
   nil)
 
-(-> channel-view--physical-call (channel-view keyword &key (:connection-id (option string)) (:fields list)) t)
-(defun channel-view--physical-call (view method &key connection-id fields)
+(-> channel-view/physical-call (channel-view keyword &key (:connection-id (option string)) (:fields list)) t)
+(defun channel-view/physical-call (view method &key connection-id fields)
   "Call METHOD without moving connection-owned values to a replacement connection."
   (let ((route (with-lock-held ((channel-subscription-lock view))
                  (channel-subscription--check-open view)
@@ -894,14 +894,14 @@ REQUESTS replaces the initial requests for mentions and paths."
                     :channel-id (channel-subscription-identifier view)
                     :connection-id connection-id :route route :fields fields)))
 
-(-> channel-view--upload (channel-view pathname (option string)) string)
-(defun channel-view--upload (view path connection-id)
+(-> channel-view/upload (channel-view pathname (option string)) string)
+(defun channel-view/upload (view path connection-id)
   "Stream PATH in bounded binary chunks. Return only a finished resource ID."
   (handler-case
       (with-open-file (input path :element-type '(unsigned-byte 8))
         (let ((size (file-length input)))
           (unless (and size (<= 1 size *image-input-maximum-source-bytes*))
-            (channel-view--upload-failure view "Image uploads must be between 1 byte and 1 GiB."))
+            (channel-view/upload-failure view "Image uploads must be between 1 byte and 1 GiB."))
           (let ((bytes       (make-array (min size *channel-view-upload-chunk-bytes*)
                                          :element-type '(unsigned-byte 8)))
                 (resource-id nil))
@@ -911,10 +911,10 @@ REQUESTS replaces the initial requests for mentions and paths."
                   for more-p = (< end size)
                   do (unless (and (= count (read-sequence bytes input :end count))
                                   (or more-p (null (read-byte input nil nil))))
-                       (channel-view--upload-failure view "The image changed while it was read."))
+                       (channel-view/upload-failure view "The image changed while it was read."))
                      (let* ((content (usb8-array-to-base64-string
                                       (if (= count (length bytes)) bytes (subseq bytes 0 count))))
-                            (reply   (channel-view--physical-call
+                            (reply   (channel-view/physical-call
                                       view ':upload :connection-id connection-id
                                       :fields                      (list* :content content :more-p more-p
                                                                           (if resource-id
@@ -923,14 +923,14 @@ REQUESTS replaces the initial requests for mentions and paths."
                             (id      (getf reply :resource-id)))
                        (unless (and (non-empty-string-p id) (or (null resource-id) (equal resource-id id))
                                     (eql end (getf reply :size)) (eql more-p (getf reply :more-p)))
-                         (channel-view--upload-failure view "The server returned an invalid image upload result."))
+                         (channel-view/upload-failure view "The server returned an invalid image upload result."))
                        (setf resource-id id))
                   finally (return resource-id)))))
     ((or file-error stream-error) ()
-     (channel-view--upload-failure view "The local image could not be read."))))
+     (channel-view/upload-failure view "The local image could not be read."))))
 
-(-> channel-view--local-setting (channel-view keyword &optional t) list)
-(defun channel-view--local-setting (view name &optional (value nil supplied-p))
+(-> channel-view/local-setting (channel-view keyword &optional t) list)
+(defun channel-view/local-setting (view name &optional (value nil supplied-p))
   "Set the terminal setting NAME to VALUE if supplied and return its value as styled text."
   (let ((setting (configuration-setting *configuration* name)))
     (if supplied-p
@@ -940,19 +940,19 @@ REQUESTS replaces the initial requests for mentions and paths."
           (setf (config name) value)
           (when (eq name ':terminal-theme)
             (terminal-ui-set-theme (channel-view-ui view) value))
-          (append (application-lisp--source-entry (format nil "(config ~(~S~))" name))
+          (append (application-lisp/source-entry (format nil "(config ~(~S~))" name))
                   (list (terminal-span ':success " => "))
-                  (application-lisp--value-spans (prin1-to-string (config name)))))
+                  (application-lisp/value-spans (prin1-to-string (config name)))))
         (list (terminal-span ':notice
                              (format nil "~A is ~A (~A). ~A"
                                      (setting-label setting)
                                      (setting-render-value setting (config name))
-                                     (application--setting-source-text
+                                     (application/setting-source-text
                                       (configuration-setting-source *configuration* name) setting)
                                      (setting-documentation setting)))))))
 
-(-> channel-view--local-action (channel-view list) (option function))
-(defun channel-view--local-action (view form)
+(-> channel-view/local-action (channel-view list) (option function))
+(defun channel-view/local-action (view form)
   "Return a local action for literal FORM or NIL for server evaluation."
   (cond
     ((and (eq (first form) 'setkey)
@@ -968,35 +968,35 @@ REQUESTS replaces the initial requests for mentions and paths."
              (or (= (length form) 2) (and (= (length form) 3) (keywordp (third form)))))
             (:boot-screen-linger-p
              (or (= (length form) 2) (and (= (length form) 3) (typep (third form) 'boolean))))))
-     (lambda () (apply #'channel-view--local-setting view (rest form))))
+     (lambda () (apply #'channel-view/local-setting view (rest form))))
     ((equal form '(help :keybinds))
      (lambda ()
        (let ((ui (channel-view-ui view)))
-         (terminal-ui--markdown-render
-          (list :source (application-help--keybinds-document *configuration*) :finished-p t)
+         (terminal-ui/markdown-render
+          (list :source (application-help/keybinds-document *configuration*) :finished-p t)
           80
-          :base-directory (terminal-ui--completion-root ui)))))
+          :base-directory (terminal-ui/completion-root ui)))))
     ((equal form '(onboard))
      (lambda () (channel-view-onboard view)))
     ((equal form '(settings))
-     (lambda () (channel-view--settings view)))
+     (lambda () (channel-view/settings view)))
     ((equal form '(permissions))
-     (lambda () (channel-view--pick-permissions view)))
+     (lambda () (channel-view/pick-permissions view)))
     ((and (eq (first form) 'model) (eq (second form) ':provider)
           (= (length form) 3) (stringp (third form)))
      (lambda () (channel-view-pick-model view :provider (third form) :effort-p t)))
     ((and (eq (first form) 'open)
           (or (null (rest form)) (and (= (length form) 2) (stringp (second form)))))
-     (lambda () (channel-view--open-target view (second form))))
+     (lambda () (channel-view/open-target view (second form))))
     ((equal form '(new))
      (lambda ()
        (let ((id (world-client-open (channel-subscription-connection view) :new-p t :switch-p t
                                     :directory (getf (channel-view-state view) :workspace))))
-         (channel-view--finish view (list ':switch :session-id id)))))
+         (channel-view/finish view (list ':switch :session-id id)))))
     ((equal form '(exit))
-     (lambda () (channel-view--finish view (list ':detached))))
+     (lambda () (channel-view/finish view (list ':detached))))
     ((equal form '(rename))
-     (lambda () (channel-view--draft-call view "rename" (channel-view--pick-target view ':rename))))
+     (lambda () (channel-view/draft-call view "rename" (channel-view/pick-target view ':rename))))
     ((equal form '(model))
      (lambda () (channel-view-pick-model view :effort-p t)))
     ((equal form '(effort))
@@ -1009,15 +1009,15 @@ REQUESTS replaces the initial requests for mentions and paths."
     ((and (= (length form) 2) (member (first form) '(fact why)) (stringp (second form)))
      (lambda () (channel-view-facts view :identifier (second form))))))
 
-(-> channel-view--local-command (channel-view string) boolean)
-(defun channel-view--local-command (view source)
+(-> channel-view/local-command (channel-view string) boolean)
+(defun channel-view/local-command (view source)
   "Run SOURCE locally if recognized and return true. Report ordinary operations to the server."
   (multiple-value-bind (delete-p target) (terminal-delete-invocation source)
     (when delete-p
-      (channel-view--delete view target)
-      (return-from channel-view--local-command t)))
-  (let* ((form   (application-client--read-invocation source))
-         (action (channel-view--local-action view form)))
+      (channel-view/delete view target)
+      (return-from channel-view/local-command t)))
+  (let* ((form   (application-client/read-invocation source))
+         (action (channel-view/local-action view form)))
     (when action
       (channel-subscription-call view ':user-operation :source source)
       (multiple-value-bind (status text)
@@ -1040,8 +1040,8 @@ REQUESTS replaces the initial requests for mentions and paths."
         (channel-subscription-call view ':user-operation :source source :status status :text text))
       t)))
 
-(-> channel-view--catalogue (channel-view) list)
-(defun channel-view--catalogue (view)
+(-> channel-view/catalogue (channel-view) list)
+(defun channel-view/catalogue (view)
   "Read the records for one catalogue revision on VIEW."
   (loop with offset = 0
         with revision = nil
@@ -1058,8 +1058,8 @@ REQUESTS replaces the initial requests for mentions and paths."
                        offset (getf page :next-offset))
                  (unless offset (return (nreverse records)))))))
 
-(-> channel-view--channel-choices (list string) list)
-(defun channel-view--channel-choices (records current)
+(-> channel-view/channel-choices (list string) list)
+(defun channel-view/channel-choices (records current)
   "Group channels in RECORDS by repository. Omit home if it is CURRENT."
   (let ((group nil)
         (open  (make-hash-table :test 'equal)))
@@ -1084,8 +1084,8 @@ REQUESTS replaces the initial requests for mentions and paths."
                                                    (getf row :channel-path) (gethash id open)))))
           when item collect item)))
 
-(-> channel-view--agent-choices (list) list)
-(defun channel-view--agent-choices (records)
+(-> channel-view/agent-choices (list) list)
+(defun channel-view/agent-choices (records)
   "Return unambiguous rename targets for the resident agents in RECORDS."
   (let ((agents   (loop for row in records
                       when (and (eq (getf row :participant-kind) ':agent) (getf row :channel-id)) collect row))
@@ -1109,8 +1109,8 @@ REQUESTS replaces the initial requests for mentions and paths."
                                          (conversation-identifier-display (getf agent :participant-id))))
                           :description (format nil "in ~@[~A · ~]~A" (getf channel :title) path)))))
 
-(-> channel-view--draft-call (channel-view string (option string)) null)
-(defun channel-view--draft-call (view operator target)
+(-> channel-view/draft-call (channel-view string (option string)) null)
+(defun channel-view/draft-call (view operator target)
   "Start a call to OPERATOR with TARGET and place the cursor inside its empty string."
   (when target
     (let ((ui   (channel-view-ui view))
@@ -1120,21 +1120,21 @@ REQUESTS replaces the initial requests for mentions and paths."
           (when (and (zerop (length (line-editor-text editor))) (not (terminal-ui-image-attachments ui))
                      (not (channel-view-recalled-input view)))
             (line-editor-set-text editor text :cursor (- (length text) 2))
-            (terminal-ui--paint-live ui))))))
+            (terminal-ui/paint-live ui))))))
   nil)
 
-(-> channel-view--pick-target (channel-view keyword) (option string))
-(defun channel-view--pick-target (view purpose)
+(-> channel-view/pick-target (channel-view keyword) (option string))
+(defun channel-view/pick-target (view purpose)
   "Choose a destination or rename target for PURPOSE on VIEW."
   (let* ((current (channel-subscription-identifier view))
-         (records (channel-view--catalogue view))
+         (records (channel-view/catalogue view))
          (choices (if (eq purpose ':rename)
-                      (channel-view--agent-choices records)
-                      (channel-view--channel-choices records current))))
+                      (channel-view/agent-choices records)
+                      (channel-view/channel-choices records current))))
     (unless choices
       (terminal-ui-append-finalized (channel-view-ui view) (list ':view-notice (make-identifier))
                                     (terminal-notice-line (if (eq purpose ':rename) "no agents exist" "no other channels exist")))
-      (return-from channel-view--pick-target nil))
+      (return-from channel-view/pick-target nil))
     (loop
       (multiple-value-bind (action id)
           (channel-view-pick view (list :kind ':picker :removable-p (eq purpose ':open)
@@ -1155,18 +1155,18 @@ REQUESTS replaces the initial requests for mentions and paths."
           (:result
            (return id))
           (:remove
-           (channel-view--local-command view (format nil "(delete ~S)" id))
+           (channel-view/local-command view (format nil "(delete ~S)" id))
            (when (channel-view-exit view) (return nil))
-           (setf choices (channel-view--channel-choices (channel-view--catalogue view) current))
+           (setf choices (channel-view/channel-choices (channel-view/catalogue view) current))
            (unless choices (return nil)))
           (otherwise
            (return nil)))))))
 
-(-> channel-view--pick-permissions (channel-view) null)
-(defun channel-view--pick-permissions (view)
+(-> channel-view/pick-permissions (channel-view) null)
+(defun channel-view/pick-permissions (view)
   "Select an available permission mode on VIEW."
   (let* ((state   (channel-view-state view))
-         (choices (loop for (mode choice description) in (application--permission-mode-catalogue)
+         (choices (loop for (mode choice description) in (application/permission-mode-catalogue)
                         when (member mode (getf state :permission-modes))
                           collect (list :id choice :label (string-downcase (symbol-name choice))
                                         :description (if (eq mode (getf state :permission-mode))
@@ -1178,24 +1178,24 @@ REQUESTS replaces the initial requests for mentions and paths."
         (channel-subscription-call view ':invoke :operation "permissions" :arguments (list choice)))))
   nil)
 
-(-> channel-view--open-target (channel-view (option string)) null)
-(defun channel-view--open-target (view designator)
+(-> channel-view/open-target (channel-view (option string)) null)
+(defun channel-view/open-target (view designator)
   "Switch VIEW to DESIGNATOR or ask for a channel if it is NIL."
   (let* ((current (channel-subscription-identifier view))
          (target  (if designator
                       (getf (world-mux-call (channel-subscription-connection view) ':resolve
                                             :channel-id current :fields (list :designator designator)) :channel-id)
-                      (channel-view--pick-target view ':open))))
+                      (channel-view/pick-target view ':open))))
     (when target
       (if (equal current target)
           (terminal-ui-append-finalized (channel-view-ui view) (list ':view-notice (make-identifier))
                                         (terminal-notice-line (format nil "already in channel ~A"
                                                                       (conversation-identifier-display current))))
-          (channel-view--finish view (list ':switch :session-id target)))))
+          (channel-view/finish view (list ':switch :session-id target)))))
   nil)
 
-(-> channel-view--requeue (channel-view string list &key (:uploads list)) list)
-(defun channel-view--requeue (view text retained &key uploads)
+(-> channel-view/requeue (channel-view string list &key (:uploads list)) list)
+(defun channel-view/requeue (view text retained &key uploads)
   "Submit edited TEXT and UPLOADS with the queue source returned on the original subscription."
   (let* ((route  (with-lock-held ((channel-subscription-lock view))
                    (channel-subscription--check-open view)
@@ -1205,46 +1205,46 @@ REQUESTS replaces the initial requests for mentions and paths."
                                        :connection-id (getf retained :connection-id)
                                        :route         route
                                        :fields        (list :text text :source (getf retained :source) :uploads uploads))))
-    (channel-view--await-admission view ticket)))
+    (channel-view/await-admission view ticket)))
 
-(-> channel-view--submit (channel-view (or string user-message-input) &key (:steer-p boolean) (:retained list)) list)
-(defun channel-view--submit (view payload &key steer-p retained)
+(-> channel-view/submit (channel-view (or string user-message-input) &key (:steer-p boolean) (:retained list)) list)
+(defun channel-view/submit (view payload &key steer-p retained)
   "Send PAYLOAD with retained and local attachments. Cache ready IDs until admission."
-  (let* ((connection-id (channel-view--physical-id view))
+  (let* ((connection-id (channel-view/physical-id view))
          (ready         (channel-view-ready-uploads view))
          (images        (user-message-input-image-pathnames payload))
          (uploads       (getf retained :uploads)))
     (when (and (not uploads) (not images)
-               (channel-view--local-command view (user-message-input-text payload)))
-      (return-from channel-view--submit nil))
+               (channel-view/local-command view (user-message-input-text payload)))
+      (return-from channel-view/submit nil))
     (unless (equal connection-id (channel-view-upload-connection-id view))
       (clrhash ready)
       (setf (channel-view-upload-connection-id view) connection-id))
     (when (and uploads (not (equal connection-id (getf retained :connection-id))))
-      (channel-view--upload-failure view "The recalled attachments expired when the connection changed."))
+      (channel-view/upload-failure view "The recalled attachments expired when the connection changed."))
     (let* ((new-uploads (loop for path in images
                               collect (or (gethash path ready)
-                                          (setf (gethash path ready) (channel-view--upload view path connection-id)))))
+                                          (setf (gethash path ready) (channel-view/upload view path connection-id)))))
            (all-uploads (append uploads new-uploads))
            (text        (user-message-input-text payload)))
       (handler-case
           (prog1 (if (and (not steer-p) (getf retained :source)
                           (equal connection-id (getf retained :connection-id)))
-                     (channel-view--requeue view text retained :uploads all-uploads)
+                     (channel-view/requeue view text retained :uploads all-uploads)
                      (channel-subscription-submit
                       view text :steer-p        steer-p
                                 :source         (unless steer-p ':queue)
                                 :uploads        all-uploads
                                 :connection-id  (when all-uploads connection-id)
-                                :await-function #'channel-view--await-admission))
+                                :await-function #'channel-view/await-admission))
             (when new-uploads (clrhash ready)))
         (world-mux-request-error (condition)
           (when (and new-uploads (eq (world-mux-request-error-code condition) ':not-found))
             (clrhash ready))
           (error condition))))))
 
-(-> channel-view--show-recalled (channel-view list) null)
-(defun channel-view--show-recalled (view entry)
+(-> channel-view/show-recalled (channel-view list) null)
+(defun channel-view/show-recalled (view entry)
   "Replace the composer text with the text from ENTRY. Report the number of retained attachments, if any."
   (let ((ui (channel-view-ui view)))
     (setf (channel-view-recalled-input view) entry)
@@ -1254,25 +1254,25 @@ REQUESTS replaces the initial requests for mentions and paths."
                               :duration-seconds 4)))
   nil)
 
-(-> channel-view--finish-draft (channel-view) null)
-(defun channel-view--finish-draft (view)
+(-> channel-view/finish-draft (channel-view) null)
+(defun channel-view/finish-draft (view)
   "Clear the recalled metadata and the ready uploads."
   (clrhash (channel-view-ready-uploads view))
   (setf (channel-view-recalled-input view) nil)
   nil)
 
-(-> channel-view--recall (channel-view &key (:draft (or null string user-message-input))) boolean)
-(defun channel-view--recall (view &key draft)
+(-> channel-view/recall (channel-view &key (:draft (or null string user-message-input))) boolean)
+(defun channel-view/recall (view &key draft)
   "Withdraw waiting steers together or edit a follow-up. Submit DRAFT before cycling to another follow-up."
-  (let* ((connection-id (channel-view--physical-id view))
+  (let* ((connection-id (channel-view/physical-id view))
          (retained      (channel-view-recalled-input view))
          (earlier       (when draft (getf retained :earlier-ids))))
     ;; Clearing the text does not remove uploads from a recalled draft.
     (when (and (null draft) (getf retained :uploads))
-      (return-from channel-view--recall nil))
+      (return-from channel-view/recall nil))
     (flet ((entries ()
              "Fetch editable entries on the same connection as the withdrawal."
-             (let ((state (channel-view--physical-call view ':state :connection-id connection-id)))
+             (let ((state (channel-view/physical-call view ':state :connection-id connection-id)))
                (getf (getf state :queue) :entries)))
 
            (ids-for (lane entries)
@@ -1282,9 +1282,9 @@ REQUESTS replaces the initial requests for mentions and paths."
 
            (withdraw (target &optional before)
              "Put the draft for TARGET in the composer after a successful withdrawal."
-             (channel-view--show-recalled
+             (channel-view/show-recalled
               view (list* :connection-id connection-id :earlier-ids before
-                          (channel-view--physical-call
+                          (channel-view/physical-call
                            view ':cancel-input :connection-id connection-id
                                                :fields        (list :submission-id target :return-draft-p t))))
              t))
@@ -1292,11 +1292,11 @@ REQUESTS replaces the initial requests for mentions and paths."
              (steering (unless draft (ids-for ':steering pending)))
              (ids      (ids-for ':queued pending)))
         (when steering
-          (return-from channel-view--recall (withdraw steering)))
+          (return-from channel-view/recall (withdraw steering)))
         (when (and ids draft (or (getf retained :uploads) (non-empty-string-p (user-message-input-text draft))
                                  (user-message-input-image-pathnames draft)))
-          (channel-view--submit view draft :retained retained :steer-p (consp (getf retained :submission-id)))
-          (channel-view--finish-draft view)
+          (channel-view/submit view draft :retained retained :steer-p (consp (getf retained :submission-id)))
+          (channel-view/finish-draft view)
           (terminal-ui-set-input (channel-view-ui view) "")
           (setf ids (ids-for ':queued (entries))))
         (when ids
@@ -1306,8 +1306,8 @@ REQUESTS replaces the initial requests for mentions and paths."
             (loop for other in ids until (equal other id) do (setf (gethash other before) t))
             (withdraw id before)))))))
 
-(-> channel-view--interrupt-turn (channel-view) boolean)
-(defun channel-view--interrupt-turn (view)
+(-> channel-view/interrupt-turn (channel-view) boolean)
+(defun channel-view/interrupt-turn (view)
   "Request interruption of the turn observed on the ready writable route for VIEW."
   (multiple-value-bind (token route connection-id)
       (with-terminal-ui-locked ((channel-view-ui view))
@@ -1327,7 +1327,7 @@ REQUESTS replaces the initial requests for mentions and paths."
                           :fields     (list :turn-token token))
         (world-mux-request-error (condition)
           (unless (member (world-mux-request-error-code condition) '(:conflict :unavailable))
-            (channel-view--failure view condition)))
+            (channel-view/failure view condition)))
         (world-mux-interrupted () nil))
       t)))
 
@@ -1343,9 +1343,9 @@ REQUESTS replaces the initial requests for mentions and paths."
          (progn
            (with-terminal-ui-locked (ui)
              (setf (channel-view-interactions-local-fact-manager dialogs) manager)
-             (channel-view--paint view))
+             (channel-view/paint view))
            (loop until (with-terminal-ui-locked (ui) (or (channel-view-exit view) (fact-manager-closed-p manager)))
-                 do (channel-view--step view)))
+                 do (channel-view/step view)))
       (with-terminal-ui-locked (ui)
         (setf (channel-view-interactions-local-fact-manager dialogs) nil)
         (channel-view-interactions-paint dialogs))))
@@ -1356,7 +1356,7 @@ REQUESTS replaces the initial requests for mentions and paths."
   (let ((ui (channel-view-ui view)))
     (cond
       ((member action '(:detach :end-of-input))
-       (channel-view--finish view (list ':detached))
+       (channel-view/finish view (list ':detached))
        t)
       ((channel-view-read-only-p view)
        (when (member action '(:submit :queue :command))
@@ -1366,30 +1366,30 @@ REQUESTS replaces the initial requests for mentions and paths."
        (handler-case
           (case action
             ((:submit :queue)
-             (channel-view--submit view payload :steer-p (eq action ':submit)
-                                   :retained             (channel-view-recalled-input view))
-             (channel-view--finish-draft view)
+             (channel-view/submit view payload :steer-p (eq action ':submit)
+                                   :retained            (channel-view-recalled-input view))
+             (channel-view/finish-draft view)
              t)
             (:command
-             (channel-view--submit view payload :steer-p t)
+             (channel-view/submit view payload :steer-p t)
              t)
             (:escape
-             (channel-view--interrupt-turn view))
+             (channel-view/interrupt-turn view))
             (:edit-queue
-             (channel-view--recall view))
+             (channel-view/recall view))
             (:cycle-queue
-             (channel-view--recall view :draft payload))
+             (channel-view/recall view :draft payload))
             (:cleared
-             (channel-view--finish-draft view)
+             (channel-view/finish-draft view)
              t))
          ((or autolith-error world-protocol-error) (condition)
-           (channel-view--failure view condition)
+           (channel-view/failure view condition)
            nil))))))
 
 
 ;;;; -- Running a View --
-(-> channel-view--pending-pane-size (channel-view) (values integer integer boolean))
-(defun channel-view--pending-pane-size (view)
+(-> channel-view/pending-pane-size (channel-view) (values integer integer boolean))
+(defun channel-view/pending-pane-size (view)
   "Apply pending terminal geometry. Return the pane rows, columns, and whether the UI needs a resize."
   (let ((screen (channel-view-screen view))
         (pane   (terminal-ui-terminal (channel-view-ui view))))
@@ -1400,10 +1400,10 @@ REQUESTS replaces the initial requests for mentions and paths."
       (values rows columns
               (not (and (= rows (terminal-rows pane)) (= columns (terminal-columns pane))))))))
 
-(-> channel-view--follow-size (channel-view) null)
-(defun channel-view--follow-size (view)
+(-> channel-view/follow-size (channel-view) null)
+(defun channel-view/follow-size (view)
   "Resize the pane for VIEW locally and repaint any dialog at the new size."
-  (multiple-value-bind (rows columns changed-p) (channel-view--pending-pane-size view)
+  (multiple-value-bind (rows columns changed-p) (channel-view/pending-pane-size view)
     (when changed-p
       (let* ((ui   (channel-view-ui view))
              (pane (terminal-ui-terminal ui)))
@@ -1416,8 +1416,8 @@ REQUESTS replaces the initial requests for mentions and paths."
           (channel-view-interactions-paint (channel-view-interactions view))))))
   nil)
 
-(-> channel-view--refresh (channel-view) null)
-(defun channel-view--refresh (view)
+(-> channel-view/refresh (channel-view) null)
+(defun channel-view/refresh (view)
   "Resubscribe with a fresh cut after a transcript discontinuity.
 Call this from the view loop, outside the UI presentation lock. Do not call it
 from a subscription presentation callback."
@@ -1430,20 +1430,20 @@ from a subscription presentation callback."
            (handler-case
                (progn
                  (channel-subscription-refresh view :replay-p t)
-                 (channel-view--refresh-completions view))
+                 (channel-view/refresh-completions view))
              ((or autolith-error world-protocol-error) (condition)
-               (channel-view--finish view (list ':attachment-lost :kind ':transport-failure
-                                                :message                (autolith-error-message condition)))))
+               (channel-view/finish view (list ':attachment-lost :kind ':transport-failure
+                                                :message               (autolith-error-message condition)))))
         (with-terminal-ui-locked (ui)
           (setf (terminal-ui-live-output-suspended-p ui) nil)))
-      (channel-view--fill-initial-history view)
+      (channel-view/fill-initial-history view)
       (with-terminal-ui-locked (ui)
         (unless (channel-view-exit view)
-          (channel-view--paint view)))))
+          (channel-view/paint view)))))
   nil)
 
-(-> channel-view--drop-disconnected-judgments (channel-view) null)
-(defun channel-view--drop-disconnected-judgments (view)
+(-> channel-view/drop-disconnected-judgments (channel-view) null)
+(defun channel-view/drop-disconnected-judgments (view)
   "Clear private rows after loss of the physical connection that delivered them."
   (let ((ui (channel-view-ui view)))
     (with-terminal-ui-locked (ui)
@@ -1457,8 +1457,8 @@ from a subscription presentation callback."
             (terminal-ui-set-route-judgments ui nil))))))
   nil)
 
-(-> channel-view--read-input (channel-view &key (:dialog-only-p boolean)) boolean)
-(defun channel-view--read-input (view &key dialog-only-p)
+(-> channel-view/read-input (channel-view &key (:dialog-only-p boolean)) boolean)
+(defun channel-view/read-input (view &key dialog-only-p)
   "Process one pending event and return true if one was read.
 During submission, leave composer input queued and never start a nested submission."
   (let* ((ui      (channel-view-ui view))
@@ -1468,33 +1468,33 @@ During submission, leave composer input queued and never start a nested submissi
                    (and (or (not dialog-only-p) (channel-view-interactions-entries dialogs))
                         (not (channel-view-interactions-waiting-p dialogs))))
                  (terminal-input-ready-p pane))
-      (return-from channel-view--read-input nil))
-    (let ((event (pane-terminal--read-event pane)))
+      (return-from channel-view/read-input nil))
+    (let ((event (pane-terminal/read-event pane)))
       (cond
         ((null event)
          nil)
         ((and (consp event) (eq (first event) ':switch))
-         (channel-view--finish view event))
+         (channel-view/finish view event))
         ((member event '(:detach :stream-end))
-         (channel-view--finish view (list ':detached)))
+         (channel-view/finish view (list ':detached)))
         ((let ((*channel-view-answer-connection-id*
                  (with-terminal-ui-locked (ui) (channel-view-interaction-connection-id view))))
            (channel-view-interactions-dispatch dialogs event))
          nil)
-        ((channel-view--pick-event view event)
+        ((channel-view/pick-event view event)
          nil)
-        ((and (not dialog-only-p) (channel-view--tour-event view event))
+        ((and (not dialog-only-p) (channel-view/tour-event view event))
          nil)
         ((not dialog-only-p)
          (when (member event '(:complete :complete-previous))
-           (channel-view--complete view :refresh-p t :paint-p nil))
+           (channel-view/complete view :refresh-p t :paint-p nil))
          (terminal-ui-dispatch-event ui view event)
-         (channel-view--complete-more view)
-         (channel-view--complete view))))
+         (channel-view/complete-more view)
+         (channel-view/complete view))))
     t))
 
-(-> channel-view--await-admission (channel-view world-mux-ticket) list)
-(defun channel-view--await-admission (view ticket)
+(-> channel-view/await-admission (channel-view world-mux-ticket) list)
+(defun channel-view/await-admission (view ticket)
   "Answer dialogs on the terminal thread while waiting for the submission reply.
 The server can request an answer before it admits the submitted command."
   (let* ((connection (channel-subscription-connection view))
@@ -1508,34 +1508,34 @@ The server can request an answer before it admits the submitted command."
                  ;; Release any unanswered dialog that requires this route.
                  (channel-subscription-close view)
                  (return))
-               (channel-view--follow-size view)
-               (unless (channel-view--read-input view :dialog-only-p t)
+               (channel-view/follow-size view)
+               (unless (channel-view/read-input view :dialog-only-p t)
                  (with-lock-held (lock)
                    (unless (ready-p)
                      (condition-wait (world-mux-connection-changed connection) lock
                                      :timeout *channel-view-poll-seconds*))))))
     (world-mux-await-call connection ticket)))
 
-(-> channel-view--step (channel-view) null)
-(defun channel-view--step (view)
+(-> channel-view/step (channel-view) null)
+(defun channel-view/step (view)
   "Update the pane and process one waiting local input event."
   (let ((screen (channel-view-screen view))
         (ui     (channel-view-ui view)))
-    (channel-view--drop-disconnected-judgments view)
+    (channel-view/drop-disconnected-judgments view)
     (world-terminal-screen-tick screen)
-    (channel-view--follow-size view)
-    (channel-view--refresh view)
-    (channel-view--refresh-completions view)
-    (channel-view--fill-initial-history view)
+    (channel-view/follow-size view)
+    (channel-view/refresh view)
+    (channel-view/refresh-completions view)
+    (channel-view/fill-initial-history view)
     (terminal-ui-refresh-status ui)
-    (terminal-ui-fullscreen--autoscroll-tick ui)
-    (unless (channel-view--read-input view)
-      (channel-view--complete-more view)
+    (terminal-ui-fullscreen/autoscroll-tick ui)
+    (unless (channel-view/read-input view)
+      (channel-view/complete-more view)
       (sleep *channel-view-poll-seconds*)))
   nil)
 
-(-> channel-view--pick-event (channel-view t) boolean)
-(defun channel-view--pick-event (view event)
+(-> channel-view/pick-event (channel-view t) boolean)
+(defun channel-view/pick-event (view event)
   "Handle EVENT for the local dialog on VIEW and return true if it consumed the event."
   (let ((dialogs (channel-view-interactions view))
         (ui      (channel-view-ui view)))
@@ -1545,9 +1545,9 @@ The server can request an answer before it admits the submitted command."
           (when (and (eq event ':delete) (getf (channel-view-interaction-descriptor entry) :removable-p))
             (when-let ((id (clinedi:selection-session-selected-id (channel-view-interaction-picker entry))))
               (setf (channel-view-interactions-selection dialogs) (list ':remove id)))
-            (return-from channel-view--pick-event t))
+            (return-from channel-view/pick-event t))
           (let* ((pane   (terminal-ui-terminal ui))
-                 (answer (channel-view-interaction--event entry event :height (max 1 (- (terminal-rows pane) 2)))))
+                 (answer (channel-view-interaction/event entry event :height (max 1 (- (terminal-rows pane) 2)))))
             (case (third answer)
               ((:choose :submit)
                (setf (channel-view-interactions-selection dialogs) (list ':result (fourth answer))))
@@ -1560,18 +1560,18 @@ The server can request an answer before it admits the submitted command."
 (-> channel-view-pick (channel-view list) (values keyword t))
 (defun channel-view-pick (view descriptor)
   "Return the picker outcome and the selected ID, or NIL if no item was selected."
-  (channel-view--dialog view (list* :actions       '((:id :choose) (:id :cancel))
+  (channel-view/dialog view (list* :actions        '((:id :choose) (:id :cancel))
                                     :answer-schema '((:action :choose :schema (:type :string))
                                                      (:action :cancel :schema (:type :null)))
                                     descriptor)))
 
-(-> channel-view--dialog (channel-view list &key (:poll (option function))) (values keyword t))
-(defun channel-view--dialog (view descriptor &key poll)
+(-> channel-view/dialog (channel-view list &key (:poll (option function))) (values keyword t))
+(defun channel-view/dialog (view descriptor &key poll)
   "Show DESCRIPTOR and return the local outcome and answer. Call POLL outside the UI lock
 until it returns a result or the user leaves the dialog. Remote dialogs take priority."
   (let* ((ui      (channel-view-ui view))
          (dialogs (channel-view-interactions view))
-         (entry   (channel-view-interaction--create descriptor ui)))
+         (entry   (channel-view-interaction/create descriptor ui)))
     (unwind-protect
          (progn
            (with-terminal-ui-locked (ui)
@@ -1587,17 +1587,17 @@ until it returns a result or the user leaves the dialog. Remote dialogs take pri
              (when poll
                (when-let ((result (funcall poll)))
                  (return (values ':result result))))
-             (channel-view--step view)))
+             (channel-view/step view)))
       (with-terminal-ui-locked (ui)
-        (channel-view-interaction--clear entry)
+        (channel-view-interaction/clear entry)
         (setf (channel-view-interactions-local-picker dialogs) nil
               (channel-view-interactions-selection dialogs) nil)
         (channel-view-interactions-paint dialogs)))))
 
-(-> channel-view--model-choices (list (option string)) list)
-(defun channel-view--model-choices (catalog provider)
+(-> channel-view/model-choices (list (option string)) list)
+(defun channel-view/model-choices (catalog provider)
   "Return the choices in CATALOG for PROVIDER or for the current and credentialed providers."
-  (let ((filter (and provider (provider--canonical-name provider)))
+  (let ((filter (and provider (provider/canonical-name provider)))
         (active (getf catalog :provider)))
     (loop for item in (getf catalog :items)
           for name = (getf item :provider)
@@ -1647,7 +1647,7 @@ Return :RESULT, :CANCELLED or :DISCONNECTED. Cancelling effort keeps the selecte
       (let ((catalog (channel-subscription-call view ':models)))
         (when (and only-if-unselected-p (non-empty-string-p (getf catalog :model)))
           (return-from channel-view-pick-model ':result))
-        (let* ((choices (channel-view--model-choices catalog provider))
+        (let* ((choices (channel-view/model-choices catalog provider))
                (current (find-if (lambda (item) (getf item :current-p)) choices)))
           (unless choices
             (terminal-ui-append-finalized (channel-view-ui view) (list ':view-notice (make-identifier))
@@ -1669,8 +1669,8 @@ Return :RESULT, :CANCELLED or :DISCONNECTED. Cancelling effort keeps the selecte
     ((or channel-subscription-unavailable world-mux-interrupted) ()
       ':disconnected)))
 
-(-> channel-view--present-notes (channel-view &key (:notice (option string)) (:client-version (option string))) null)
-(defun channel-view--present-notes (view &key notice client-version)
+(-> channel-view/present-notes (channel-view &key (:notice (option string)) (:client-version (option string))) null)
+(defun channel-view/present-notes (view &key notice client-version)
   "Show NOTICE, server warnings and any version mismatch below the transcript."
   (let* ((ui      (channel-view-ui view))
          (hello   (world-mux-connection-hello (channel-subscription-connection view)))
@@ -1690,16 +1690,16 @@ Return :RESULT, :CANCELLED or :DISCONNECTED. Cancelling effort keeps the selecte
                 (bounded-string client-version :limit 64) (bounded-string version :limit 64))))))
   nil)
 
-(-> channel-view--paint (channel-view) null)
-(defun channel-view--paint (view)
+(-> channel-view/paint (channel-view) null)
+(defun channel-view/paint (view)
   "Paint the current dialog or the transcript. Hold the UI lock."
   (if (channel-view-interactions-open-p (channel-view-interactions view))
       (channel-view-interactions-paint (channel-view-interactions view))
-      (terminal-ui--paint-live (channel-view-ui view)))
+      (terminal-ui/paint-live (channel-view-ui view)))
   nil)
 
-(-> channel-view--boot (channel-view &key (:notice (option string)) (:linger-p boolean)) null)
-(defun channel-view--boot (view &key notice linger-p)
+(-> channel-view/boot (channel-view &key (:notice (option string)) (:linger-p boolean)) null)
+(defun channel-view/boot (view &key notice linger-p)
   "Run the boot screen and request onboarding only if the user chooses the presentation."
   (let ((ui (channel-view-ui view)))
     (case (terminal-ui-boot-sequence
@@ -1709,29 +1709,29 @@ Return :RESULT, :CANCELLED or :DISCONNECTED. Cancelling effort keeps the selecte
               :resize-callback (lambda (target)
                                  (declare (ignore target))
                                  (multiple-value-bind (rows columns changed-p)
-                                     (channel-view--pending-pane-size view)
+                                     (channel-view/pending-pane-size view)
                                    (when changed-p (cons rows columns)))))
       (:interrupt
-       (channel-view--finish view (list ':detached)))
+       (channel-view/finish view (list ':detached)))
       (:start
        (unless (or (channel-view-read-only-p view)
                    (with-terminal-ui-locked (ui) (channel-view-exit view)))
          (handler-case (channel-view-onboard view :new-only-p t)
            (world-mux-request-error (condition)
              (unless (eq (world-mux-request-error-code condition) ':unavailable)
-               (channel-view--failure view condition)))
+               (channel-view/failure view condition)))
            ((or autolith-error world-protocol-error) (condition)
-             (channel-view--failure view condition)))))))
+             (channel-view/failure view condition)))))))
   nil)
 
-(-> channel-view--save-draft (channel-view) null)
-(defun channel-view--save-draft (view)
+(-> channel-view/save-draft (channel-view) null)
+(defun channel-view/save-draft (view)
   "Store the unsent editor text, attachments, and cursor for VIEW on the client screen."
   (let ((ui     (channel-view-ui view))
         (screen (channel-view-screen view)))
     (with-terminal-ui-locked (ui)
       (let* ((editor (terminal-ui-editor ui))
-             (input  (terminal-ui--submission-input ui (copy-seq (line-editor-text editor))))
+             (input  (terminal-ui/submission-input ui (copy-seq (line-editor-text editor))))
              (draft  (list :input input :cursor (line-editor-cursor editor)
                            :recalled (channel-view-recalled-input view))))
         (with-lock-held ((world-terminal-screen-lock screen))
@@ -1739,8 +1739,8 @@ Return :RESULT, :CANCELLED or :DISCONNECTED. Cancelling effort keeps the selecte
                 draft)))))
   nil)
 
-(-> channel-view--restore-draft (channel-view) null)
-(defun channel-view--restore-draft (view)
+(-> channel-view/restore-draft (channel-view) null)
+(defun channel-view/restore-draft (view)
   "Restore the saved composer state for VIEW."
   (let* ((screen (channel-view-screen view))
          (draft  (with-lock-held ((world-terminal-screen-lock screen))
@@ -1749,14 +1749,14 @@ Return :RESULT, :CANCELLED or :DISCONNECTED. Cancelling effort keeps the selecte
     (when draft
       (with-terminal-ui-locked (ui)
         (setf (channel-view-recalled-input view) (getf draft :recalled))
-        (terminal-ui--set-draft-input ui (getf draft :input))
+        (terminal-ui/set-draft-input ui (getf draft :input))
         (let* ((editor (terminal-ui-editor ui))
                (text   (line-editor-text editor)))
           (line-editor-set-text editor text :cursor (min (getf draft :cursor (length text)) (length text)))))))
   nil)
 
-(-> channel-view--submit-initial-input (channel-view list) null)
-(defun channel-view--submit-initial-input (view input)
+(-> channel-view/submit-initial-input (channel-view list) null)
+(defun channel-view/submit-initial-input (view input)
   "Send INPUT through VIEW. Keep the draft if admission fails."
   (when input
     (let ((payload    (getf input :payload))
@@ -1767,8 +1767,8 @@ Return :RESULT, :CANCELLED or :DISCONNECTED. Cancelling effort keeps the selecte
           (terminal-ui-set-input (channel-view-ui view) payload)))))
   nil)
 
-(-> channel-view--release (channel-view t boolean) null)
-(defun channel-view--release (view resize-watch completed-p)
+(-> channel-view/release (channel-view t boolean) null)
+(defun channel-view/release (view resize-watch completed-p)
   "Release VIEW. If COMPLETED-P is true, signal the first cleanup error."
   (let ((ui          (channel-view-ui view))
         (first-error nil))
@@ -1778,14 +1778,14 @@ Return :RESULT, :CANCELLED or :DISCONNECTED. Cancelling effort keeps the selecte
                (error (condition)
                  (unless first-error (setf first-error condition))))))
       (with-terminal-ui-locked (ui)
-        (channel-view--finish view (list ':detached))
+        (channel-view/finish view (list ':detached))
         (release (lambda () (channel-view-interactions-close (channel-view-interactions view))))
         ;; Detaching leaves the turn running on the server.
         (when (and completed-p (member (first (channel-view-exit view)) '(:detached :switch))
                    (terminal-ui-started-p ui)
                    (member (first (terminal-ui-program-status ui)) '(:working :blocked)))
           (release (lambda () (terminal-ui-report-program-status ui ':idle))))
-        (release (lambda () (channel-view--save-draft view))))
+        (release (lambda () (channel-view/save-draft view))))
       (when resize-watch
         (setf *terminal-resize-pending-p* t)
         ; mallet:suppress no-ignore-errors -- Release the resize watch on a best-effort basis.
@@ -1813,26 +1813,26 @@ transcript and input history have loaded."
          (terminal     (world-terminal-screen-terminal screen))
          (resize-watch nil)
          (completed-p  nil))
-    (unless (terminal--terminal-mode-or-nil terminal)
+    (unless (terminal/terminal-mode-or-nil terminal)
       (error 'world-terminal-error :message "Opening a channel requires an interactive terminal."
              :operation ':attach :session-id (channel-subscription-identifier view)))
     (unwind-protect
          (progn
            (with-terminal-ui-locked (ui)
              (setf (terminal-ui-live-output-suspended-p ui) t)
-             (channel-view--restore-draft view))
+             (channel-view/restore-draft view))
            (flet ((attach ()
                     "Subscribe and load the initial input history."
                     (channel-subscription-attach view :replay-p t)
-                    (channel-view--refresh-completions view)
-                    (channel-view--load-input-history view)))
+                    (channel-view/refresh-completions view)
+                    (channel-view/load-input-history view)))
              (if wait-function (funcall wait-function #'attach) (attach)))
            (terminal-start terminal)
            (setf resize-watch
                  (platform-watch-terminal-resize *platform*
                                                  (lambda () (setf *terminal-resize-pending-p* t))))
-           (channel-view--follow-size view)
-           (channel-view--present-notes view :notice notice :client-version client-version)
+           (channel-view/follow-size view)
+           (channel-view/present-notes view :notice notice :client-version client-version)
            (when attached-function (funcall attached-function))
            (let* ((boot-p      (and boot-p (not (world-terminal-screen-wait-input-p screen))))
                   (boot-notice (and boot-p boot-linger-p update-notice)))
@@ -1840,20 +1840,20 @@ transcript and input history have loaded."
                (terminal-ui-append-finalized ui (list ':view-notice (make-identifier))
                                              (terminal-notice-line update-notice)))
              (terminal-ui-start ui)
-             (when boot-p (channel-view--boot view :notice boot-notice :linger-p boot-linger-p)))
-           (channel-view--follow-size view)
+             (when boot-p (channel-view/boot view :notice boot-notice :linger-p boot-linger-p)))
+           (channel-view/follow-size view)
            (with-terminal-ui-locked (ui)
              (setf (terminal-ui-live-output-suspended-p ui) nil
                    (channel-view-history-fill-p view) t))
-           (channel-view--fill-initial-history view)
+           (channel-view/fill-initial-history view)
            (with-terminal-ui-locked (ui)
              (unless (channel-view-exit view)
-               (channel-view--paint view)))
+               (channel-view/paint view)))
            (unless (with-terminal-ui-locked (ui) (channel-view-exit view))
-             (channel-view--submit-initial-input view initial-input))
-           (channel-view--complete view)
+             (channel-view/submit-initial-input view initial-input))
+           (channel-view/complete view)
            (loop until (with-terminal-ui-locked (ui) (channel-view-exit view))
-                 do (channel-view--step view))
+                 do (channel-view/step view))
            (setf completed-p t)
            (let ((exit (channel-view-exit view)))
              (case (first exit)
@@ -1863,4 +1863,4 @@ transcript and input history have loaded."
                 (rest exit))
                (otherwise
                 exit))))
-      (channel-view--release view resize-watch completed-p))))
+      (channel-view/release view resize-watch completed-p))))

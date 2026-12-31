@@ -96,8 +96,8 @@
              (plan-error-pathname condition)
              (autolith-error-message condition)))))
 
-(-> plan--status (t) (option plan-status))
-(defun plan--status (value)
+(-> plan/status (t) (option plan-status))
+(defun plan/status (value)
   "Return VALUE as a plan status keyword, or NIL when invalid."
   (cond
     ((typep value 'plan-status)
@@ -116,8 +116,8 @@
     (t
      nil)))
 
-(-> plan--step-form-p (t) boolean)
-(defun plan--step-form-p (form)
+(-> plan/step-form-p (t) boolean)
+(defun plan/step-form-p (form)
   "Return true when FORM is one portable plan step."
   (and (listp form)
        (eq (first form) :step)
@@ -138,15 +138,15 @@
               (evenp (length receipt))))
        t))
 
-(-> plan--steps-p (t) boolean)
-(defun plan--steps-p (steps)
+(-> plan/steps-p (t) boolean)
+(defun plan/steps-p (steps)
   "Return true when STEPS is a bounded list of portable plan steps."
   (and (listp steps)
        (<= (length steps) *plan-maximum-steps*)
-       (every #'plan--step-form-p steps)))
+       (every #'plan/step-form-p steps)))
 
-(-> plan--form-p (t) boolean)
-(defun plan--form-p (form)
+(-> plan/form-p (t) boolean)
+(defun plan/form-p (form)
   "Return true when FORM is a complete portable workspace plan."
   (values
    (record-check form
@@ -164,7 +164,7 @@
                                                     (or (null value)
                                                         (stringp value))))
                                  (list :indicator ':steps
-                                       :validate  #'plan--steps-p
+                                       :validate  #'plan/steps-p
                                        :required  t)))))
 
 (-> plan-step->form (plan-step) list)
@@ -215,28 +215,28 @@ earlier form."
                  :updated-at  (getf (rest form) :updated-at)
                  :steps       (mapcar #'form->plan-step (getf (rest form) :steps))))
 
-(-> plan--directory-name (configuration) string)
-(defun plan--directory-name (configuration)
+(-> plan/directory-name (configuration) string)
+(defun plan/directory-name (configuration)
   "Return CONFIGURATION's canonical workspace directory key."
   (workspace-directory-name
    (config :working-directory configuration)))
 
-(-> plan--pathname (configuration) pathname)
-(defun plan--pathname (configuration)
+(-> plan/pathname (configuration) pathname)
+(defun plan/pathname (configuration)
   "Return CONFIGURATION's workspace-specific plan pathname."
   (configuration-plan-path
    configuration
    (workspace-directory-identifier
     (config :working-directory configuration))))
 
-(-> plan--read-path (pathname) (option workspace-plan))
-(defun plan--read-path (pathname)
+(-> plan/read-path (pathname) (option workspace-plan))
+(defun plan/read-path (pathname)
   "Return the valid plan at PATHNAME, or NIL when absent or malformed."
   (when (probe-file pathname)
     (handler-case
         (multiple-value-bind (form complete-p)
             (snapshot-read pathname)
-          (when (and complete-p (plan--form-p form))
+          (when (and complete-p (plan/form-p form))
             (form->plan form)))
       (error (condition)
         (error 'plan-error
@@ -245,8 +245,8 @@ earlier form."
                :pathname  pathname
                :operation ':load)))))
 
-(-> plan--write-path (pathname workspace-plan) workspace-plan)
-(defun plan--write-path (pathname plan)
+(-> plan/write-path (pathname workspace-plan) workspace-plan)
+(defun plan/write-path (pathname plan)
   "Atomically publish PLAN at PATHNAME."
   (handler-case
       (progn
@@ -260,8 +260,8 @@ earlier form."
              :pathname  pathname
              :operation ':write))))
 
-(-> plan--delete-path (pathname) null)
-(defun plan--delete-path (pathname)
+(-> plan/delete-path (pathname) null)
+(defun plan/delete-path (pathname)
   "Remove PATHNAME when present."
   (when (probe-file pathname)
     (handler-case
@@ -274,30 +274,30 @@ earlier form."
                :operation ':clear))))
   nil)
 
-(-> plan--load-unlocked (configuration) (option workspace-plan))
-(defun plan--load-unlocked (configuration)
+(-> plan/load-unlocked (configuration) (option workspace-plan))
+(defun plan/load-unlocked (configuration)
   "Return the workspace plan of CONFIGURATION, or NIL if there is none."
-  (let ((plan (plan--read-path (plan--pathname configuration))))
+  (let ((plan (plan/read-path (plan/pathname configuration))))
     (and plan
-         (string= (workspace-plan-directory plan) (plan--directory-name configuration))
+         (string= (workspace-plan-directory plan) (plan/directory-name configuration))
          plan)))
 
-(-> plan--write-unlocked (configuration workspace-plan) workspace-plan)
-(defun plan--write-unlocked (configuration plan)
+(-> plan/write-unlocked (configuration workspace-plan) workspace-plan)
+(defun plan/write-unlocked (configuration plan)
   "Atomically publish PLAN for CONFIGURATION without affecting other workspaces."
-  (plan--write-path (plan--pathname configuration) plan))
+  (plan/write-path (plan/pathname configuration) plan))
 
-(-> plan--clear-unlocked (configuration) null)
-(defun plan--clear-unlocked (configuration)
+(-> plan/clear-unlocked (configuration) null)
+(defun plan/clear-unlocked (configuration)
   "Remove only CONFIGURATION's workspace plan when present."
-  (plan--delete-path (plan--pathname configuration))
+  (plan/delete-path (plan/pathname configuration))
   nil)
 
 (defvar *plan-lock* (make-recursive-lock "Autolith workspace plans")
   "Serialize plan mutations and import rollback in this process.")
 
-(-> plan--call-with-lock (configuration function) t)
-(defun plan--call-with-lock (configuration function)
+(-> plan/call-with-lock (configuration function) t)
+(defun plan/call-with-lock (configuration function)
   "Call FUNCTION under the process-local and shared plan publication locks."
   (with-recursive-lock-held (*plan-lock*)
     (call-with-file-lock (merge-pathnames "plans.lock" (config :state-root configuration))
@@ -306,17 +306,17 @@ earlier form."
 (-> plan-load (configuration) (option workspace-plan))
 (defun plan-load (configuration)
   "Read a workspace plan under the shared publication lock."
-  (plan--call-with-lock configuration (lambda () (plan--load-unlocked configuration))))
+  (plan/call-with-lock configuration (lambda () (plan/load-unlocked configuration))))
 
 (-> plan-write (configuration workspace-plan) workspace-plan)
 (defun plan-write (configuration plan)
   "Publish a workspace plan under the shared publication lock."
-  (plan--call-with-lock configuration (lambda () (plan--write-unlocked configuration plan))))
+  (plan/call-with-lock configuration (lambda () (plan/write-unlocked configuration plan))))
 
 (-> plan-clear (configuration) null)
 (defun plan-clear (configuration)
   "Remove a workspace plan under the shared publication lock."
-  (plan--call-with-lock configuration (lambda () (plan--clear-unlocked configuration))))
+  (plan/call-with-lock configuration (lambda () (plan/clear-unlocked configuration))))
 
 (-> plan-update
     (configuration list &key (:explanation (option string)))
@@ -329,35 +329,35 @@ may add :ID, :REQUIRES fact patterns, a :VERIFY pattern, and a :RECEIPT."
   (unless (and (listp steps) (plusp (length steps)))
     (error 'plan-error
            :message   "A plan requires at least one step."
-           :pathname  (plan--pathname configuration)
+           :pathname  (plan/pathname configuration)
            :operation ':update))
   (when (> (length steps) *plan-maximum-steps*)
     (error 'plan-error
            :message   (format nil "A plan may contain at most ~D steps."
                               *plan-maximum-steps*)
-           :pathname  (plan--pathname configuration)
+           :pathname  (plan/pathname configuration)
            :operation ':update))
   (when (and explanation
              (not (stringp explanation)))
     (error 'plan-error
            :message   "Plan explanation must be a string."
-           :pathname  (plan--pathname configuration)
+           :pathname  (plan/pathname configuration)
            :operation ':update))
   (let ((plan-steps
           (mapcar
            (lambda (step)
              (let* ((text   (getf step :text))
-                    (status (plan--status (getf step :status))))
+                    (status (plan/status (getf step :status))))
                (unless (and (non-empty-string-p text)
                             (<= (length text) *plan-step-text-limit*))
                  (error 'plan-error
                         :message   "Each plan step needs bounded non-empty text."
-                        :pathname  (plan--pathname configuration)
+                        :pathname  (plan/pathname configuration)
                         :operation ':update))
                (unless status
                  (error 'plan-error
                         :message   "Plan status must be pending, doing, or done."
-                        :pathname  (plan--pathname configuration)
+                        :pathname  (plan/pathname configuration)
                         :operation ':update))
                (make-instance 'plan-step
                               :text       text
@@ -371,7 +371,7 @@ may add :ID, :REQUIRES fact patterns, a :VERIFY pattern, and a :RECEIPT."
      configuration
      (make-instance
       'workspace-plan
-      :directory   (plan--directory-name configuration)
+      :directory   (plan/directory-name configuration)
       :explanation (and (non-empty-string-p explanation) explanation)
       :updated-at  (get-universal-time)
       :steps       plan-steps))))
@@ -381,8 +381,8 @@ may add :ID, :REQUIRES fact patterns, a :VERIFY pattern, and a :RECEIPT."
   "Return the ways VIEW satisfies STEP's requirements, and whether the search was cut short."
   (view-solve view (plan-step-requires step)))
 
-(-> plan--unmet-pattern (plan-step knowledge-view) (option list))
-(defun plan--unmet-pattern (step view)
+(-> plan/unmet-pattern (plan-step knowledge-view) (option list))
+(defun plan/unmet-pattern (step view)
   "Return the first of STEP's required patterns no fact in VIEW satisfies with those before it."
   (loop for count from 1 to (length (plan-step-requires step))
         unless (view-solve view (subseq (plan-step-requires step) 0 count) :limit 1)
@@ -424,7 +424,7 @@ step also reports :CHANGED, the facts it relied on that no longer hold, and
             :conflicted (remove-if-not (lambda (node) (node-conflicts node))
                                        (rest solution))
             :unmet      (and (plan-step-requires step) (null solution) (not cut-p)
-                             (plan--unmet-pattern step view))
+                             (plan/unmet-pattern step view))
             :changed    (and (eq (plan-step-status step) ':done)
                              (remove-if (lambda (identifier)
                                           (let ((node (view-node view identifier)))
@@ -435,8 +435,8 @@ step also reports :CHANGED, the facts it relied on that no longer hold, and
                              (null (view-solve view (list (plan-step-verify step))
                                                     :limit 1)))))))
 
-(-> plan--step-note (plan-step list knowledge-view) (option string))
-(defun plan--step-note (step check view)
+(-> plan/step-note (plan-step list knowledge-view) (option string))
+(defun plan/step-note (step check view)
   "Return the parenthesized note explaining STEP's CHECK, or NIL when none applies."
   (flet ((fact-text (identifier)
            (let ((node     (view-node view identifier))
@@ -495,7 +495,7 @@ facts that no longer hold. Prose steps render as always."
                          index
                          (plan-step-status step)
                          (plan-step-text-with step bindings)
-                         (and check (plan--step-note step check view)))))))
+                         (and check (plan/step-note step check view)))))))
 
 (-> plan-step-snapshot ((option workspace-plan) knowledge-view) list)
 (defun plan-step-snapshot (plan view)
@@ -515,7 +515,7 @@ Each entry is (:KEY :INDEX :TEXT :NOTE); prose steps are left out."
                                            (or (getf (plan-step-receipt step) :bindings)
                                                (getf check :bindings))
                                            (getf check :bindings)))
-                               :note  (plan--step-note step check view))))))
+                               :note  (plan/step-note step check view))))))
 
 (-> plan-snapshot-changes (list list) list)
 (defun plan-snapshot-changes (previous current)

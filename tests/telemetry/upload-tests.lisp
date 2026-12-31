@@ -5,7 +5,7 @@
 (-> test-telemetry-background-completion () null)
 (defun test-telemetry-background-completion ()
   "A blocked or failing uploader cannot delay run completion or replace its values/errors."
-  (test-telemetry--call
+  (test-telemetry/call
    (lambda (configuration)
      (setf (config :telemetry-enabled-p configuration) t)
      (telemetry-attach configuration)
@@ -48,7 +48,7 @@
 (-> test-telemetry-background-progress () null)
 (defun test-telemetry-background-progress ()
   "An open goal uploads completed events periodically through one uploader."
-  (test-telemetry--call
+  (test-telemetry/call
    (lambda (configuration)
      (setf (config :telemetry-enabled-p configuration) t)
      (telemetry-attach configuration)
@@ -74,8 +74,8 @@
                  (setf thread (telemetry-controller-upload-thread *telemetry-controller*))
                  (test-assert (telemetry-run-active *telemetry-run*) "The owning run is still active.")
                  (test-assert (every (lambda (span)
-                                      (equal (test-telemetry--attribute span "autolith.event.kind") "tool"))
-                                    (coerce (test-telemetry--spans (first bodies)) 'list))
+                                      (equal (test-telemetry/attribute span "autolith.event.kind") "tool"))
+                                    (coerce (test-telemetry/spans (first bodies)) 'list))
                               "An open goal does not invent a final outcome or root summary.")
                  (dotimes (index 10)
                    (declare (ignorable index))
@@ -85,9 +85,9 @@
            (bt:signal-semaphore release)
            (bt:signal-semaphore release)
            (when thread (bt:join-thread thread)))
-         (let ((spans (loop for body in bodies append (coerce (test-telemetry--spans body) 'list))))
+         (let ((spans (loop for body in bodies append (coerce (test-telemetry/spans body) 'list))))
            (test-assert (= (count "run" spans :test #'equal
-                                 :key               (lambda (span) (test-telemetry--attribute span "autolith.event.kind"))) 1)
+                                 :key               (lambda (span) (test-telemetry/attribute span "autolith.event.kind"))) 1)
                         "The final summary is exported exactly once after completion.")))))
    :background-uploads-p t)
   nil)
@@ -96,7 +96,7 @@
 (defun test-telemetry-background-retirement ()
   "Test that revocation and immediate shutdown kill an actual stalled upload child."
   (dolist (action '(:revoke :shutdown :replace-owner))
-    (test-telemetry--call
+    (test-telemetry/call
      (lambda (configuration)
        (setf (config :telemetry-enabled-p configuration) t)
        (telemetry-attach configuration)
@@ -112,7 +112,7 @@
                         (if (and (listp command) (member "--telemetry-worker" command :test #'equal))
                             (progn
                               (setf process
-                                    (test-telemetry--launch-stalled-child original options ready-path))
+                                    (test-telemetry/launch-stalled-child original options ready-path))
                               (bt:signal-semaphore started)
                               process)
                             (apply original command options)))))
@@ -120,7 +120,7 @@
             (telemetry-call-with-run configuration (lambda () :done))
             (test-assert (bt:wait-on-semaphore started :timeout 2) "An actual upload child is running.")
             (test-assert (and (probe-file ready-path) (uiop:process-alive-p process))
-                         (test-telemetry--stalled-child-diagnostic process ready-path))
+                         (test-telemetry/stalled-child-diagnostic process ready-path))
             (let ((controller *telemetry-controller*)
                   (start      (get-internal-real-time)))
               (setf thread (telemetry-controller-upload-thread controller))
@@ -151,7 +151,7 @@
 (-> test-telemetry-background-shutdown () null)
 (defun test-telemetry-background-shutdown ()
   "Clean exit delivers a queued final summary before joining its background uploader."
-  (test-telemetry--call
+  (test-telemetry/call
    (lambda (configuration)
      (setf (config :telemetry-enabled-p configuration) t)
      (telemetry-attach configuration)
@@ -178,7 +178,7 @@
                         do (return)
                       do (sleep 0.005))
                 (test-assert (telemetry-controller-closing controller) "Clean exit closes admissions before waiting.")
-                (test-assert (null (telemetry--begin-run configuration))
+                (test-assert (null (telemetry/begin-run configuration))
                              "New runs cannot extend the clean-exit drain.")
                 (test-assert (bt:with-lock-held ((telemetry-controller-lock controller))
                                (not (telemetry-controller-stopped controller)))
@@ -193,7 +193,7 @@
 (-> test-telemetry-background-handoff () null)
 (defun test-telemetry-background-handoff ()
   "Test that rapid successive completions strand no queue and leave no uploader thread after a shutdown."
-  (test-telemetry--call
+  (test-telemetry/call
    (lambda (configuration)
      (setf (config :telemetry-enabled-p configuration) t)
      (telemetry-attach configuration)
@@ -202,7 +202,7 @@
        (let ((*telemetry-process-function*
                (lambda (context request)
                  (declare (ignore context))
-                 (incf roots (length (test-telemetry--spans (third request))))
+                 (incf roots (length (test-telemetry/spans (third request))))
                  (bt:signal-semaphore uploaded)
                  t)))
          (dotimes (index 50)
@@ -221,7 +221,7 @@
 (-> test-telemetry-background-start-failure () null)
 (defun test-telemetry-background-start-failure ()
   "Keep user results and queued events when the runtime cannot create an uploader."
-  (test-telemetry--call
+  (test-telemetry/call
    (lambda (configuration)
      (setf (config :telemetry-enabled-p configuration) t)
      (telemetry-attach configuration)
@@ -257,8 +257,8 @@
          (test-assert (bt:wait-on-semaphore uploaded :timeout 2)
                       "Run completion retries uploader startup.")
          (test-assert
-          (equal (map 'list (lambda (span) (test-telemetry--attribute span "autolith.event.kind"))
-                      (test-telemetry--spans (first bodies)))
+          (equal (map 'list (lambda (span) (test-telemetry/attribute span "autolith.event.kind"))
+                      (test-telemetry/spans (first bodies)))
                  '("tool" "run"))
           "The later upload contains both the queued event and final summary."))))
    :background-uploads-p t)
@@ -267,7 +267,7 @@
 (-> test-telemetry-json-value-boundaries () null)
 (defun test-telemetry-json-value-boundaries ()
   "Check the canonical digest and UTF-8 upload admission boundaries."
-  (test-telemetry--call
+  (test-telemetry/call
    (lambda (configuration)
      (setf (config :telemetry-enabled-p configuration) t)
      (telemetry-attach configuration)
@@ -276,21 +276,21 @@
                                    "false" ':json-false)))
        (test-assert
         (equal (ironclad:byte-array-to-hex-string
-                (telemetry--argument-digest arguments "tool" "trace"))
+                (telemetry/argument-digest arguments "tool" "trace"))
                "04acfe745f790f647fff0cec5bd60803e93f5f4d4a4e0d895d690d6210706a5f")
         "The digest uses the legacy sorted canonical bytes.")
        (test-assert
-        (null (telemetry--argument-digest
+        (null (telemetry/argument-digest
                (json-object "text" (make-string 40000 :initial-element #\Newline))
                "tool" "trace"))
         "Escaped output beyond the character limit has no digest."))
      (let* ((first       (json-object "text" "é"))
             (second      (json-object "text" "ž"))
-            (empty-bytes (length (json-encode-utf8 (telemetry--envelope *telemetry-controller* nil))))
+            (empty-bytes (length (json-encode-utf8 (telemetry/envelope *telemetry-controller* nil))))
             (first-bytes (length (json-encode-utf8 first))))
        (let ((*telemetry-upload-byte-limit* (+ empty-bytes first-bytes)))
          (setf (telemetry-controller-queue *telemetry-controller*) (list first second))
-         (telemetry--take-upload-body *telemetry-controller*)
+         (telemetry/take-upload-body *telemetry-controller*)
          (test-assert (equal (telemetry-controller-queue *telemetry-controller*) (list second))
                       "Exactly one multibyte span fits the byte budget."))))
    :background-uploads-p nil)
@@ -300,15 +300,15 @@
 (defun test-telemetry-refused-upload-requeue ()
   "Test that a batch blocked by the worker limit can be retried in queue order.
 Batches are dropped if requeueing would overflow the queue or if the controller is closing."
-  (test-telemetry--call
+  (test-telemetry/call
    (lambda (configuration)
      (setf (config :telemetry-enabled-p configuration) t)
      (telemetry-attach configuration)
      (let* ((controller                   *telemetry-controller*)
             (lock                         (telemetry-controller-lock controller))
-            (context                      (bt:with-lock-held (lock) (telemetry--upload-context controller)))
-            (workers                      (loop repeat 8 collect (telemetry--make-process)))
-            (complete                     (symbol-function 'telemetry--complete-process))
+            (context                      (bt:with-lock-held (lock) (telemetry/upload-context controller)))
+            (workers                      (loop repeat 8 collect (telemetry/make-process)))
+            (complete                     (symbol-function 'telemetry/complete-process))
             (on-complete                  nil)
             (bodies                       nil)
             (*telemetry-process-function* nil))
@@ -323,7 +323,7 @@ Batches are dropped if requeueing would overflow the queue or if the controller 
                       (lambda (&rest arguments)
                         (declare (ignore arguments))
                         (error "Unexpected subprocess launch in the upload retry test.")))
-                (list 'telemetry--complete-process
+                (list 'telemetry/complete-process
                       (lambda (owner record)
                         (funcall complete owner record)
                         (when on-complete (funcall on-complete)))))
@@ -342,7 +342,7 @@ Batches are dropped if requeueing would overflow the queue or if the controller 
                                (setf (telemetry-controller-queue controller)
                                      (append (telemetry-controller-queue controller)
                                              (list (json-object "spanId" "g")))))))
-                     (telemetry--upload-batch context)
+                     (telemetry/upload-batch context)
                      (setf on-complete nil)
                      (test-assert (equal (span-ids (telemetry-controller-queue controller)) '("f" "g"))
                                   "The batch is dropped if requeueing would overflow the queue.")
@@ -353,7 +353,7 @@ Batches are dropped if requeueing would overflow the queue or if the controller 
                          (lambda ()
                            (bt:with-lock-held (lock)
                              (setf (telemetry-controller-closing controller) t))))
-                   (telemetry--upload-batch context)
+                   (telemetry/upload-batch context)
                    (setf on-complete nil)
                    (test-assert (null (telemetry-controller-queue controller))
                                 "The batch is dropped if the controller is closing.")
@@ -361,7 +361,7 @@ Batches are dropped if requeueing would overflow the queue or if the controller 
                      (setf (telemetry-controller-closing controller) nil))
                    (set-queue "a" "b" "c")
                    (let ((*telemetry-upload-span-limit* 2))
-                     (telemetry--upload-batch context))
+                     (telemetry/upload-batch context))
                    (test-assert (equal (span-ids (telemetry-controller-queue controller)) '("a" "b" "c"))
                                 "At the worker limit, the batch is requeued ahead of the newer span.")
                    (test-assert (not (telemetry-controller-upload-now-p controller))
@@ -372,9 +372,9 @@ Batches are dropped if requeueing would overflow the queue or if the controller 
                              (declare (ignore run))
                              (push (third request) bodies)
                              t)))
-                     (telemetry--upload-batch context))
+                     (telemetry/upload-batch context))
                    (test-assert (and (= (length bodies) 1)
-                                     (equal (span-ids (test-telemetry--spans (first bodies)))
+                                     (equal (span-ids (test-telemetry/spans (first bodies)))
                                             '("a" "b" "c")))
                                 "All three spans are sent in queue order on the retry.")
                    (test-assert (null (telemetry-controller-queue controller))

@@ -71,8 +71,8 @@
 
 ;;;; -- Descriptors and Processes --
 
-(-> posix-fixture--descriptor-stream (integer (member :input :output)) stream)
-(defun posix-fixture--descriptor-stream (descriptor direction)
+(-> posix-fixture/descriptor-stream (integer (member :input :output)) stream)
+(defun posix-fixture/descriptor-stream (descriptor direction)
   "Return an unbuffered character stream over DESCRIPTOR in DIRECTION."
   (sb-sys:make-fd-stream descriptor
                          :input           (eq direction ':input)
@@ -93,12 +93,12 @@
       (unwind-protect
            (progn
              (setf output
-                   (posix-fixture--descriptor-stream write-descriptor ':output))
+                   (posix-fixture/descriptor-stream write-descriptor ':output))
              (write-string content output)
              (finish-output output)
              (close output)
              (setf input
-                   (posix-fixture--descriptor-stream read-descriptor ':input))
+                   (posix-fixture/descriptor-stream read-descriptor ':input))
              (funcall function input))
         (if input
             (close input)
@@ -107,8 +107,8 @@
             (close output)
             (sb-posix:close write-descriptor))))))
 
-(-> posix-fixture--read-byte (integer) integer)
-(defun posix-fixture--read-byte (descriptor)
+(-> posix-fixture/read-byte (integer) integer)
+(defun posix-fixture/read-byte (descriptor)
   "Read one synchronization byte from DESCRIPTOR and return the byte count."
   (let ((buffer
           (make-array
@@ -118,8 +118,8 @@
     (sb-sys:with-pinned-objects (buffer)
       (sb-posix:read descriptor (sb-sys:vector-sap buffer) 1))))
 
-(-> posix-fixture--write-byte (integer) integer)
-(defun posix-fixture--write-byte (descriptor)
+(-> posix-fixture/write-byte (integer) integer)
+(defun posix-fixture/write-byte (descriptor)
   "Write one synchronization byte to DESCRIPTOR and return the byte count."
   (let ((buffer
           (make-array
@@ -130,9 +130,9 @@
       (sb-posix:write descriptor (sb-sys:vector-sap buffer) 1))))
 
 #+linux
-(-> posix-fixture--output-poll (integer) integer)
+(-> posix-fixture/output-poll (integer) integer)
 #+linux
-(defun posix-fixture--output-poll (descriptor)
+(defun posix-fixture/output-poll (descriptor)
   "Return raw output poll flags without SBCL's readiness filtering."
   (sb-alien:with-alien ((poll (sb-alien:struct sb-unix::pollfd)))
     (setf (sb-alien:slot poll 'sb-unix::fd) descriptor
@@ -142,9 +142,9 @@
     (sb-alien:slot poll 'sb-unix::revents)))
 
 #+linux
-(-> posix-fixture--supervised-request-cancellation (real) list)
+(-> posix-fixture/supervised-request-cancellation (real) list)
 #+linux
-(defun posix-fixture--supervised-request-cancellation (delay)
+(defun posix-fixture/supervised-request-cancellation (delay)
   "Collect causal checks inside a disposable process, including failed cleanup."
   (with-test-configuration (configuration root)
     (declare (ignore configuration))
@@ -217,13 +217,13 @@
                                                           (format nil "F_SETPIPE_SZ 8192: ~A (errno ~D)"
                                                                   condition (sb-posix:syscall-errno condition)))
                                                     (supervised-process-terminate process)
-                                                    (supervised-process--close-streams process)
+                                                    (supervised-process/close-streams process)
                                                     (error "~A" unavailable))))
                                               (setf capacity (sb-posix:fcntl descriptor 1032))
                                               (format t "~&PIPE capacity-after=~D~%" capacity)
                                               (unless (= capacity 8192)
                                                 (supervised-process-terminate process)
-                                                (supervised-process--close-streams process)
+                                                (supervised-process/close-streams process)
                                                 (error "Expected 8192-byte pipe, got ~D." capacity))
                                               (funcall install process)))
                                           :active-p (lambda () (not (probe-file ready)))
@@ -235,7 +235,7 @@
                                                      (descriptor
                                                        (sb-sys:fd-stream-fd (uiop:process-info-input process))))
                                                 (setf reaped (uiop:wait-process process)
-                                                      raw-poll (posix-fixture--output-poll descriptor)
+                                                      raw-poll (posix-fixture/output-poll descriptor)
                                                       filtered (sb-unix:unix-simple-poll descriptor :output 0)))))
                                           :complete
                                           (lambda (operation)
@@ -257,7 +257,7 @@
                   delay reaped raw-poll filtered
                   (and returned (/ (- returned started) internal-time-units-per-second)) owner-error)
            (when unavailable
-              (return-from posix-fixture--supervised-request-cancellation
+              (return-from posix-fixture/supervised-request-cancellation
                (list :unavailable unavailable)))
            (when owner-error (error owner-error))
            (list :checks
@@ -291,7 +291,7 @@
       (when (zerop pid)
         (sb-posix:setpgid 0 0)
         (let ((result
-                (handler-case (posix-fixture--supervised-request-cancellation delay)
+                (handler-case (posix-fixture/supervised-request-cancellation delay)
                   (error (condition) (list :error (princ-to-string condition))))))
           (with-open-file (stream result-file :direction ':output :if-exists ':error)
             (let ((*print-readably* t)) (write result :stream stream)))
@@ -363,8 +363,8 @@
               (handler-case
                   (progn
                     (funcall holder-function)
-                    (posix-fixture--write-byte ready-write)
-                    (posix-fixture--read-byte release-read)
+                    (posix-fixture/write-byte ready-write)
+                    (posix-fixture/read-byte release-read)
                     (sb-posix:_exit 0))
                 (serious-condition ()
                   (sb-posix:_exit 1))))
@@ -372,9 +372,9 @@
               (sb-posix:close ready-write)
               (sb-posix:close release-read)
               (unwind-protect
-                   (funcall function (= (posix-fixture--read-byte ready-read) 1))
+                   (funcall function (= (posix-fixture/read-byte ready-read) 1))
                 (ignore-errors
-                  (posix-fixture--write-byte release-write))
+                  (posix-fixture/write-byte release-write))
                 (ignore-errors
                   (sb-posix:close ready-read))
                 (ignore-errors

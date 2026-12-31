@@ -5,10 +5,10 @@
 (defvar *project-adaptation-test-read-eval-p* nil
   "Whether a hostile offer-state form was evaluated during a test.")
 
-(-> project-adaptation-tests--append-late-turn
+(-> project-adaptation-tests/append-late-turn
     (conversation integer)
     null)
-(defun project-adaptation-tests--append-late-turn (conversation seconds-after)
+(defun project-adaptation-tests/append-late-turn (conversation seconds-after)
   "Append one synthetic user turn SECONDS-AFTER conversation creation."
   (let ((record
           (list :message
@@ -17,26 +17,26 @@
                 :role    ':user
                 :content "later project work")))
     (log-append (conversation-log-pathname conversation) record)
-    (conversation--note-activity conversation record)
+    (conversation/note-activity conversation record)
     (incf (conversation-next-sequence conversation)))
   nil)
 
-(-> project-adaptation-tests--substantial-conversation
+(-> project-adaptation-tests/substantial-conversation
     (configuration string)
     conversation)
-(defun project-adaptation-tests--substantial-conversation
+(defun project-adaptation-tests/substantial-conversation
     (configuration identifier)
   "Create and persist one hour-long synthetic conversation."
   (let ((conversation
           (conversation-create configuration :identifier identifier)))
     (conversation-append-user-message conversation "begin project work")
-    (project-adaptation-tests--append-late-turn
+    (project-adaptation-tests/append-late-turn
      conversation
      *project-adaptation-substantial-seconds*)
     conversation))
 
-(-> project-adaptation-tests--offers (configuration conversation pathname) null)
-(defun project-adaptation-tests--offers (configuration conversation project-root)
+(-> project-adaptation-tests/offers (configuration conversation pathname) null)
+(defun project-adaptation-tests/offers (configuration conversation project-root)
   "Test that an interactive user can answer offers for PROJECT-ROOT in CONVERSATION."
   (let* ((application (make-instance 'application :configuration configuration
                                                  :conversation   conversation
@@ -103,19 +103,19 @@
       (when (probe-file offers) (delete-file offers))))
   nil)
 
-(-> project-adaptation-tests--reverse-metadata (configuration pathname) null)
-(defun project-adaptation-tests--reverse-metadata (configuration project-root)
+(-> project-adaptation-tests/reverse-metadata (configuration pathname) null)
+(defun project-adaptation-tests/reverse-metadata (configuration project-root)
   "Observe actual segment reads for matching and foreign project histories."
   (let* ((conversation (conversation-create configuration :identifier "reverse-qualify"))
          (identity     (conversation-pathname conversation))
-         (project-key  (project-adaptation--project-key project-root))
-         (options      (symbol-function 'conversation--segment-options))
+         (project-key  (project-adaptation/project-key project-root))
+         (options      (symbol-function 'conversation/segment-options))
          (visited      nil))
     (flet ((scan (key)
              "Observe the actual segment headers read by the storage mapper."
              (setf visited nil)
              (test-call-with-function-replacements
-              (list (list 'conversation--segment-options
+              (list (list 'conversation/segment-options
                           (lambda (pathname)
                             (let* ((options (funcall options pathname))
                                    (read    (getf options :header-function)))
@@ -123,14 +123,14 @@
                                                         (push segment visited)
                                                         (funcall read segment header))
                                      options)))))
-              (lambda () (project-adaptation--conversation-metadata identity key)))))
+              (lambda () (project-adaptation/conversation-metadata identity key)))))
       (conversation-append-user-message conversation "older")
       (conversation-append-summary conversation (make-continuation :intent "First checkpoint"))
-      (project-adaptation-tests--append-late-turn conversation *project-adaptation-substantial-seconds*)
+      (project-adaptation-tests/append-late-turn conversation *project-adaptation-substantial-seconds*)
       (conversation-append-summary conversation (make-continuation :intent "Second checkpoint"))
-      (project-adaptation-tests--append-late-turn conversation 1)
+      (project-adaptation-tests/append-late-turn conversation 1)
       (let ((metadata (scan project-key)))
-        (test-assert (project-adaptation--substantial-conversation-p metadata)
+        (test-assert (project-adaptation/substantial-conversation-p metadata)
                      "a later sequence with a short timestamp does not hide a qualifying record")
         (test-assert (equal (reverse visited)
                             (subseq (reverse (conversation-storage-pathnames identity)) 0 2))
@@ -156,7 +156,7 @@
                   (notes        (workspace-autolith-notes-path nested))
                   (now          4000000000))
              (configuration-ensure-directories configuration)
-             (project-adaptation-tests--reverse-metadata configuration project-root)
+             (project-adaptation-tests/reverse-metadata configuration project-root)
              (test-conversation-delete configuration "reverse-qualify")
              (test-assert (equal project-root (truename repository))
                           "project identity walks from a nested workspace to Git")
@@ -185,7 +185,7 @@
                (project-adaptation-offer-due-p
                 configuration project-root most-positive-fixnum))
               "never permanently suppresses offers for the canonical path")
-             (let* ((path (project-adaptation--project-key project-root))
+             (let* ((path (project-adaptation/project-key project-root))
                     (duplicate
                       (list :path path :deferred-until now :never-p nil)))
                (snapshot-write
@@ -196,7 +196,7 @@
                (test-assert
                 (handler-case
                     (progn
-                      (project-adaptation--offer-state-read configuration)
+                      (project-adaptation/offer-state-read configuration)
                       nil)
                   (project-adaptation-error ()
                     t))
@@ -217,7 +217,7 @@
                (test-assert
                 (handler-case
                     (progn
-                      (project-adaptation--offer-state-read configuration)
+                      (project-adaptation/offer-state-read configuration)
                       nil)
                   (project-adaptation-error ()
                     t))
@@ -244,7 +244,7 @@
                  (join-thread thread))
                (test-assert
                 (= (length
-                    (project-adaptation--offer-state-read configuration))
+                    (project-adaptation/offer-state-read configuration))
                    2)
                 "concurrent project decisions preserve both state entries"))
              (delete-file
@@ -256,13 +256,13 @@
                 (not
                  (project-adaptation-resume-qualifies-p configuration short))
                 "one short conversation does not trigger the resume offer")
-               (project-adaptation-tests--substantial-conversation
+               (project-adaptation-tests/substantial-conversation
                 configuration "substantial-one")
                (test-assert
                 (not
                  (project-adaptation-resume-qualifies-p configuration short))
                 "one other substantial conversation remains insufficient")
-               (project-adaptation-tests--substantial-conversation
+               (project-adaptation-tests/substantial-conversation
                 configuration "substantial-two")
                (test-assert
                 (project-adaptation-resume-qualifies-p configuration short)
@@ -272,7 +272,7 @@
                                            :identifier "malformed-tail"))
                     (pathname (conversation-pathname malformed)))
                (conversation-append-user-message malformed "begin")
-               (project-adaptation-tests--append-late-turn
+               (project-adaptation-tests/append-late-turn
                 malformed *project-adaptation-substantial-seconds*)
                (with-open-file (stream (conversation-log-pathname malformed)
                                        :direction       ':output
@@ -280,8 +280,8 @@
                                        :external-format ':utf-8)
                  (write-char #\( stream))
                (test-assert
-                (project-adaptation--substantial-conversation-p
-                  (project-adaptation--conversation-metadata pathname (project-adaptation--project-key project-root)))
+                (project-adaptation/substantial-conversation-p
+                  (project-adaptation/conversation-metadata pathname (project-adaptation/project-key project-root)))
                 "resume qualification tolerates an incomplete history tail"))
              (let ((touched
                      (conversation-create configuration
@@ -293,9 +293,9 @@
                    *project-adaptation-substantial-seconds*))
                (test-assert
                 (not
-                 (project-adaptation--substantial-conversation-p
-                  (project-adaptation--conversation-metadata
-                    (conversation-pathname touched) (project-adaptation--project-key project-root))))
+                 (project-adaptation/substantial-conversation-p
+                  (project-adaptation/conversation-metadata
+                    (conversation-pathname touched) (project-adaptation/project-key project-root))))
                 "filesystem timestamps do not masquerade as recorded activity"))
              (let* ((other-repository
                       (merge-pathnames "other-project/" temporary-root))
@@ -314,19 +314,19 @@
                   other-configuration mismatched))
                 "history from another project does not qualify the current path"))
              (test-assert
-              (project-adaptation--substantial-conversation-p
+              (project-adaptation/substantial-conversation-p
                (list :created-at       100
                      :last-activity-at 3700))
               "a recorded one-hour activity span is substantial")
              (test-assert
               (not
-               (project-adaptation--substantial-conversation-p
+               (project-adaptation/substantial-conversation-p
                 (list :created-at       100
                       :last-activity-at 3699)))
               "a shorter activity span is not substantial")
-             (project-adaptation-tests--offers
+             (project-adaptation-tests/offers
               configuration
-              (project-adaptation-tests--substantial-conversation configuration "offered-resume")
+              (project-adaptation-tests/substantial-conversation configuration "offered-resume")
               project-root)
              (project-adaptation-notes-create project-root)
              (let* ((conversation
@@ -344,13 +344,13 @@
                                      :tool-namespaces #()
                                      :compaction-p    t))
                     (contribution
-                      (project-adaptation--context-contributor request))
+                      (project-adaptation/context-contributor request))
                     (registration
                       (test-context-registration "project-adaptations")))
                 (test-assert
                  (and contribution
                       (search (format nil "workspace:~A"
-                                      (workspace-file--encode-identifier (uiop:native-namestring notes)))
+                                      (workspace-file/encode-identifier (uiop:native-namestring notes)))
                               (context-contribution-instruction contribution))
                       (search "* Project profile" (context-contribution-evidence contribution))
                       (eq (context-contribution-class contribution) ':mandatory))
@@ -361,7 +361,7 @@
                 "the project adaptation contributor has visible built-in provenance")
                (test-assert
                 (null
-                 (project-adaptation--context-contributor compaction-request))
+                 (project-adaptation/context-contributor compaction-request))
                 "AUTOLITH.org advice is absent from compaction context")
                (let* ((provider (provider-create configuration))
                       (normal-request

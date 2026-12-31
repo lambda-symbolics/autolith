@@ -25,8 +25,8 @@
   (reporter-bytes nil :type (option integer))
   (warnings nil :type list))
 
-(-> usage--entry-pathname (pathname) pathname)
-(defun usage--entry-pathname (pathname)
+(-> usage/entry-pathname (pathname) pathname)
+(defun usage/entry-pathname (pathname)
   "Use file form for a non-root directory so metadata inspection sees its link."
   (let* ((directory (pathname-directory pathname))
          (name      (first (last directory))))
@@ -35,8 +35,8 @@
                        :defaults pathname)
         pathname)))
 
-(-> usage--storage-scan (string pathname hash-table) (values usage-storage integer))
-(defun usage--storage-scan (name pathname total-identities)
+(-> usage/storage-scan (string pathname hash-table) (values usage-storage integer))
+(defun usage/storage-scan (name pathname total-identities)
   "Measure PATHNAME, returning its observation and bytes new to TOTAL-IDENTITIES.
 
 Deduplicate hard links within each root and across the union. Do not open file
@@ -49,7 +49,7 @@ observation; an absent root is empty. Directory sizes are not file content bytes
     (loop while queue
           for path = (pop queue)
           do (handler-case
-                 (let ((status (platform-path-status *platform* (usage--entry-pathname path))))
+                 (let ((status (platform-path-status *platform* (usage/entry-pathname path))))
                    (cond
                      ((null status)
                       (unless (equal path pathname)
@@ -82,14 +82,14 @@ observation; an absent root is empty. Directory sizes are not file content bytes
                  (incf (usage-storage-errors result)))))
     (values result added)))
 
-(-> usage--collect-storage (configuration usage-report) null)
-(defun usage--collect-storage (configuration report)
+(-> usage/collect-storage (configuration usage-report) null)
+(defun usage/collect-storage (configuration report)
   "Measure configured storage roots once each and retain a deduplicated union."
   (let ((identities (make-hash-table :test #'equal)))
     (dolist (entry '(("Data" . :data-root) ("State" . :state-root)
                      ("Cache" . :cache-root) ("Config" . :config-root)))
       (multiple-value-bind (storage added)
-          (usage--storage-scan (first entry) (config (rest entry) configuration) identities)
+          (usage/storage-scan (first entry) (config (rest entry) configuration) identities)
         (push storage (usage-report-storage report))
         (incf (usage-report-disk-bytes report) added)
         (when (plusp (usage-storage-errors storage))
@@ -97,8 +97,8 @@ observation; an absent root is empty. Directory sizes are not file content bytes
     (setf (usage-report-storage report) (nreverse (usage-report-storage report))))
   nil)
 
-(-> usage--observe-count (usage-report string function) null)
-(defun usage--observe-count (report label function)
+(-> usage/observe-count (usage-report string function) null)
+(defun usage/observe-count (report label function)
   "Add FUNCTION's count to REPORT; retain an unavailable marker on store failure."
   (let ((count (handler-case (funcall function)
                  (error ()
@@ -107,8 +107,8 @@ observation; an absent root is empty. Directory sizes are not file content bytes
     (push (cons label count) (usage-report-counts report)))
   nil)
 
-(-> usage--conversation-count (list) (integer 0))
-(defun usage--conversation-count (identities)
+(-> usage/conversation-count (list) (integer 0))
+(defun usage/conversation-count (identities)
   "Count nonempty regular active log segments in IDENTITIES using metadata only."
   (loop for identity in identities
         for active = (conversation-storage-active-pathname identity)
@@ -117,25 +117,25 @@ observation; an absent root is empty. Directory sizes are not file content bytes
                    (eq (platform-file-status-kind status) ':file)
                    (plusp (platform-file-status-size status)))))
 
-(-> usage--collect-counts (configuration usage-report) null)
-(defun usage--collect-counts (configuration report)
+(-> usage/collect-counts (configuration usage-report) null)
+(defun usage/collect-counts (configuration report)
   "Count current stored definitions across all workspaces without running rules."
-  (usage--observe-count
+  (usage/observe-count
    report "Conversations"
    (lambda ()
-     (usage--conversation-count
+     (usage/conversation-count
       (conversation-storage-identities (configuration-conversation-root configuration)))))
-  (usage--observe-count
+  (usage/observe-count
    report "Task conversations"
    (lambda ()
-     (usage--conversation-count
+     (usage/conversation-count
       (conversation-task-pathnames (config :data-root configuration)))))
-  (usage--observe-count report "Facts"
+  (usage/observe-count report "Facts"
                         (lambda () (length (fact-list configuration :visibility ':all))))
-  (usage--observe-count
+  (usage/observe-count
    report "Agenda items"
    (lambda ()
-     (loop for agenda in (agenda-state-records (agenda--read configuration))
+     (loop for agenda in (agenda-state-records (agenda/read configuration))
            sum (length (workspace-agenda-items agenda)))))
   (handler-case
       (let ((base (knowledge-base-read configuration)))
@@ -156,8 +156,8 @@ observation; an absent root is empty. Directory sizes are not file content bytes
   (setf (usage-report-counts report) (nreverse (usage-report-counts report)))
   nil)
 
-(-> usage--process-closure (list list) list)
-(defun usage--process-closure (roots parents)
+(-> usage/process-closure (list list) list)
+(defun usage/process-closure (roots parents)
   "Return unique ROOTS and descendants in PARENTS, tolerating duplicate rows and cycles."
   (let ((children (make-hash-table))
         (seen     (make-hash-table))
@@ -174,8 +174,8 @@ observation; an absent root is empty. Directory sizes are not file content bytes
                  (push child pending)))
     (nreverse result)))
 
-(-> usage--world-status (configuration usage-report) (option list))
-(defun usage--world-status (configuration report)
+(-> usage/world-status (configuration usage-report) (option list))
+(defun usage/world-status (configuration report)
   "Return the status of the world server, or NIL if it is unavailable.
 Record the number of hosted channels in REPORT if the catalogue is available."
   (handler-case
@@ -185,7 +185,7 @@ Record the number of hosted channels in REPORT if the catalogue is available."
                    (count  0))
                (handler-case
                    (progn
-                     (main--map-catalogue
+                     (main/map-catalogue
                       connection
                       (lambda (row)
                         (when (and (eq (getf row :kind) ':status) (getf row :state))
@@ -199,22 +199,22 @@ Record the number of hosted channels in REPORT if the catalogue is available."
       (push "World server discovery" (usage-report-warnings report))
       nil)))
 
-(-> usage--collect-processes (configuration usage-report) null)
-(defun usage--collect-processes (configuration report)
+(-> usage/collect-processes (configuration usage-report) null)
+(defun usage/collect-processes (configuration report)
   "Count the hosted channels and measure the process tree of the world server.
 
 Exclude the reporting CLI and the descendants of the CLI from the process sum.
 Measure the CLI separately."
   (setf (usage-report-reporter-bytes report)
         (platform-process-resident-bytes *platform* (current-process-id)))
-  (let ((status (usage--world-status configuration report)))
+  (let ((status (usage/world-status configuration report)))
     (unless status
-      (return-from usage--collect-processes nil))
+      (return-from usage/collect-processes nil))
     (multiple-value-bind (parents available-p)
         (platform-process-parent-snapshot *platform*)
       (let ((pids     (set-difference
-                        (usage--process-closure (list (getf status :pid)) parents)
-                       (usage--process-closure (list (current-process-id)) parents)
+                        (usage/process-closure (list (getf status :pid)) parents)
+                       (usage/process-closure (list (current-process-id)) parents)
                        :test #'eql))
             (sum      0)
             (measured 0))
@@ -236,7 +236,7 @@ Measure the CLI separately."
 This snapshot is not atomic across stores or processes. Counts do not replay
 conversation bodies, evaluate knowledge rules, or inspect credential contents."
   (let ((report (make-usage-report)))
-    (usage--collect-counts configuration report)
-    (usage--collect-processes configuration report)
-    (usage--collect-storage configuration report)
+    (usage/collect-counts configuration report)
+    (usage/collect-processes configuration report)
+    (usage/collect-storage configuration report)
     report))

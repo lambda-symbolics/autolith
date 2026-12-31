@@ -43,8 +43,8 @@
          configuration-b
          (list (list :text "keep workspace B" :status "pending")))
         (test-assert
-         (not (equal (plan--pathname configuration-a)
-                     (plan--pathname configuration-b)))
+         (not (equal (plan/pathname configuration-a)
+                     (plan/pathname configuration-b)))
          "different workspaces use different plan snapshots")
         (test-assert
          (string= (plan-step-text

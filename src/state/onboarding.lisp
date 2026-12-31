@@ -26,21 +26,21 @@
   "Return CONFIGURATION's single durable onboarding snapshot pathname."
   (merge-pathnames "onboarding.sexp" (config :state-root configuration)))
 
-(-> onboarding-state--list-p (t integer) boolean)
-(defun onboarding-state--list-p (value limit)
+(-> onboarding-state/list-p (t integer) boolean)
+(defun onboarding-state/list-p (value limit)
   "Return true for a proper list of at most LIMIT elements, including NIL."
   (loop repeat (1+ limit)
         do (cond
              ((null value)
-              (return-from onboarding-state--list-p t))
+              (return-from onboarding-state/list-p t))
              ((consp value)
               (setf value (rest value)))
              (t
-              (return-from onboarding-state--list-p nil))))
+              (return-from onboarding-state/list-p nil))))
   nil)
 
-(-> onboarding-state--page-p (t &key (:persisted-p boolean)) boolean)
-(defun onboarding-state--page-p (page &key persisted-p)
+(-> onboarding-state/page-p (t &key (:persisted-p boolean)) boolean)
+(defun onboarding-state/page-p (page &key persisted-p)
   "Validate a bounded PAGE identity, and its exact durable shape if persisted."
   (and (sexp-store:plist-schema-p
         page :required-keys (if persisted-p '(:id :version :status) '(:id :version))
@@ -54,33 +54,33 @@
        (typep (getf page :version) '(integer 1 2147483647))
        t))
 
-(-> onboarding-state--pages-p (t &key (:persisted-p boolean)) boolean)
-(defun onboarding-state--pages-p (pages &key persisted-p)
+(-> onboarding-state/pages-p (t &key (:persisted-p boolean)) boolean)
+(defun onboarding-state/pages-p (pages &key persisted-p)
   "Return true for bounded PAGES with unique identifiers and valid revisions."
-  (and (onboarding-state--list-p pages *onboarding-state-page-limit*)
+  (and (onboarding-state/list-p pages *onboarding-state-page-limit*)
        (let ((seen (make-hash-table :test #'equal)))
          (every (lambda (page)
-                  (and (onboarding-state--page-p page :persisted-p persisted-p)
+                  (and (onboarding-state/page-p page :persisted-p persisted-p)
                        (let ((identifier (getf page :id)))
                          (unless (gethash identifier seen)
                            (setf (gethash identifier seen) t)))))
                 pages))
        t))
 
-(-> onboarding-state--form-p (t) boolean)
-(defun onboarding-state--form-p (form)
+(-> onboarding-state/form-p (t) boolean)
+(defun onboarding-state/form-p (form)
   "Accept only complete schema version 1 onboarding records."
-  (and (onboarding-state--list-p form 5)
+  (and (onboarding-state/list-p form 5)
        (= (length form) 5)
        (eq (first form) ':onboarding)
        (eq (second form) ':version)
        (eql (third form) 1)
        (eq (fourth form) ':pages)
-       (onboarding-state--pages-p (fifth form) :persisted-p t)
+       (onboarding-state/pages-p (fifth form) :persisted-p t)
        t))
 
-(-> onboarding-state--store (configuration) sexp-store:snapshot-store)
-(defun onboarding-state--store (configuration)
+(-> onboarding-state/store (configuration) sexp-store:snapshot-store)
+(defun onboarding-state/store (configuration)
   "Construct a locked snapshot store with explicit corrupt-state recovery.
 RESET-ONBOARDING-STATE treats an unreadable snapshot as empty for this operation.
 A read alone never publishes that reset; a successful record replaces the file."
@@ -91,7 +91,7 @@ A read alone never publishes that reset; a successful record replaces the file."
      :pathname      pathname
      :lock-pathname (readable-state-lock-pathname pathname "onboarding.lock")
      :initial-state #'list
-     :validator     #'onboarding-state--form-p
+     :validator     #'onboarding-state/form-p
      :decoder       #'fifth
      :encoder       (lambda (pages) (list ':onboarding ':version 1 ':pages pages))
      :recover-read-error
@@ -106,14 +106,14 @@ A read alone never publishes that reset; a successful record replaces the file."
              (setf reset-p t))))
        nil))))
 
-(-> onboarding-state--call (configuration function) t)
-(defun onboarding-state--call (configuration function)
+(-> onboarding-state/call (configuration function) t)
+(defun onboarding-state/call (configuration function)
   "Call FUNCTION with a fresh store, translating failures and permitting retry."
   (loop
     (restart-case
         (return
           (handler-case
-              (funcall function (onboarding-state--store configuration))
+              (funcall function (onboarding-state/store configuration))
             (sexp-store:store-error (cause)
               (error 'onboarding-state-error
                      :message   (sexp-store:store-error-message cause)
@@ -123,10 +123,10 @@ A read alone never publishes that reset; a successful record replaces the file."
       (retry-onboarding-state ()
         :report "Retry the onboarding state operation from disk."))))
 
-(-> onboarding-state--check-pages (configuration t) null)
-(defun onboarding-state--check-pages (configuration pages)
+(-> onboarding-state/check-pages (configuration t) null)
+(defun onboarding-state/check-pages (configuration pages)
   "Signal a domain condition unless PAGES is a bounded collection of identities."
-  (unless (onboarding-state--pages-p pages)
+  (unless (onboarding-state/pages-p pages)
     (error 'onboarding-state-error
            :message "Invalid onboarding page identities."
            :pathname (onboarding-state-path configuration) :operation ':validate))
@@ -136,8 +136,8 @@ A read alone never publishes that reset; a successful record replaces the file."
 (defun onboarding-state-pending (configuration pages)
   "Return pending PAGES, completed identifiers and refused identifiers in input order.
 Missing state acknowledges nothing. Invalid or unsupported state signals ONBOARDING-STATE-ERROR."
-  (onboarding-state--check-pages configuration pages)
-  (onboarding-state--call
+  (onboarding-state/check-pages configuration pages)
+  (onboarding-state/call
    configuration
    (lambda (store)
      (let ((acknowledged (sexp-store:store-read store)))
@@ -157,12 +157,12 @@ Missing state acknowledges nothing. Invalid or unsupported state signals ONBOARD
 Only identity, version and status are persisted. Versions never decrease;
 completion wins over refusal at equal versions. Unrelated pages are preserved.
 Record completed slides individually during onboarding; interruptions need no mark."
-  (onboarding-state--check-pages configuration pages)
+  (onboarding-state/check-pages configuration pages)
   (unless (typep status 'onboarding-state-status)
     (error 'onboarding-state-error
            :message "Invalid onboarding acknowledgement status."
            :pathname (onboarding-state-path configuration) :operation ':validate))
-  (onboarding-state--call
+  (onboarding-state/call
    configuration
    (lambda (store)
      (sexp-store:store-transact
@@ -180,7 +180,7 @@ Record completed slides individually during onboarding; interruptions need no ma
               (setf current
                     (cons (list :id (copy-seq identifier) :version version :status status)
                           (remove previous current :test #'eq))))))
-        (unless (onboarding-state--pages-p current :persisted-p t)
+        (unless (onboarding-state/pages-p current :persisted-p t)
           (error 'onboarding-state-error
                  :message "Onboarding state exceeds the page limit."
                  :pathname (onboarding-state-path configuration) :operation ':validate))

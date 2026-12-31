@@ -2,15 +2,15 @@
 
 ;;;; -- Skill Tool Tests --
 
-(-> skill-tool-tests--write (pathname string string) pathname)
-(defun skill-tool-tests--write (root relative-path content)
+(-> skill-tool-tests/write (pathname string string) pathname)
+(defun skill-tool-tests/write (root relative-path content)
   "Write CONTENT beneath ROOT at RELATIVE-PATH and return its pathname."
   (test-write-text (merge-pathnames relative-path root) content))
 
-(-> skill-tool-tests--call
+(-> skill-tool-tests/call
     (tool-registry tool-context string)
     tool-result)
-(defun skill-tool-tests--call (registry context name)
+(defun skill-tool-tests/call (registry context name)
   "Call skill.load through REGISTRY with exact NAME."
   (tool-registry-execute-call
    registry
@@ -28,8 +28,8 @@
            (registry                        (skill-augment-tool-registry (make-instance 'tool-registry)))
            (*request-context-tool-registry* registry)
            (ordinary                        (learn-tool-schemas (make-learn-tool registry nil))))
-      (skill-tool-tests--write (skill-global-root configuration) "probe/SKILL.sexp"
-                               (skill-tests--definition "probe" "Example skill." "Probe instructions."))
+      (skill-tool-tests/write (skill-global-root configuration) "probe/SKILL.sexp"
+                               (skill-tests/definition "probe" "Example skill." "Probe instructions."))
       (flet ((catalog (schemas &key compaction-p)
                (skill-context-contributor
                 (make-instance 'request-context :configuration   configuration
@@ -56,7 +56,7 @@
            (root         (skill-global-root configuration))
            (pathname     (merge-pathnames "editable/SKILL.md" root))
            (uri          "skill-source:editable")
-           (initial      (skill-tests--agent-definition "editable" "An editable skill." "First body.")))
+           (initial      (skill-tests/agent-definition "editable" "An editable skill." "First body.")))
       (labels ((read-source ()
                  (test-resource-call registry context :namespace "resource" :name "read"
                                                   :arguments (list "uri" uri)))
@@ -86,7 +86,7 @@
                      "refuse to overwrite the skill in create mode")
         (let* ((read (read-source))
                (base (revision read))
-               (line (position "First body." (text--split-lines initial) :test #'string=)))
+               (line (position "First body." (text/split-lines initial) :test #'string=)))
           (test-assert (string= initial (uiop:read-file-string pathname)) "creation writes the supplied source")
           (test-assert (not (tool-result-success-p (edit base (replace-line 1 "invalid frontmatter"))))
                        "invalid prospective definitions are refused")
@@ -105,13 +105,13 @@
           (test-assert (skill-catalog-find (skill-catalog-for-configuration configuration) "editable")
                        "the edited skill is discoverable"))
         (let* ((markdown (revision (read-source)))
-               (source   (skill-tests--definition "editable" "Native skill." "Native body."))
-               (native   (skill-tool-tests--write root "editable/SKILL.sexp" source))
+               (source   (skill-tests/definition "editable" "Native skill." "Native body."))
+               (native   (skill-tool-tests/write root "editable/SKILL.sexp" source))
                (read     (read-source)))
           (test-assert (search "Native body." (tool-result-content read)) "native source takes precedence")
           (test-assert (not (tool-result-success-p (edit markdown (replace-line 1 "stale Markdown"))))
                        "native precedence invalidates a Markdown observation")
-          (let ((line (position-if (lambda (text) (search "Native body." text)) (text--split-lines source))))
+          (let ((line (position-if (lambda (text) (search "Native body." text)) (text/split-lines source))))
             (let ((result (edit (revision read)
                                 (replace-line (1+ line) (format nil " :instructions ~S)" "New native body.")))))
               (test-assert (tool-result-success-p result)
@@ -131,16 +131,16 @@
                                                   :conversation  (conversation-create configuration)
                                                   :worker nil :registry registry)))
       (dolist (body '("Original instructions." "Revised instructions."))
-        (skill-tool-tests--write root "alpha/SKILL.sexp"
-                                 (skill-tests--definition "alpha" "Example skill." body))
-        (let ((result (skill-tool-tests--call registry context "alpha")))
+        (skill-tool-tests/write root "alpha/SKILL.sexp"
+                                 (skill-tests/definition "alpha" "Example skill." body))
+        (let ((result (skill-tool-tests/call registry context "alpha")))
           (test-assert (and (tool-result-success-p result) (equal (tool-result-content result) body))
                        "A new load returns the current body.")))
-      (test-assert (eq (tool-result-error-code (skill-tool-tests--call registry context "Alpha"))
+      (test-assert (eq (tool-result-error-code (skill-tool-tests/call registry context "Alpha"))
                        ':unknown-skill)
                    "Skill names are case-sensitive.")
       (let ((*skill-instruction-character-limit* 8))
-        (test-assert (eq (tool-result-error-code (skill-tool-tests--call registry context "alpha"))
+        (test-assert (eq (tool-result-error-code (skill-tool-tests/call registry context "alpha"))
                          ':skill-read-error)
                      "An oversized skill fails at load time."))))
   nil)
@@ -165,9 +165,9 @@
                      (json-object "namespace" "resource" "name" "read"
                                   "arguments" (json-encode (json-object "uri" uri)))
                      context)))
-             (skill-tool-tests--write
+             (skill-tool-tests/write
               (skill-global-root configuration) "long/SKILL.sexp"
-              (skill-tests--definition "long" description "LONG-SKILL-BODY"))
+              (skill-tests/definition "long" description "LONG-SKILL-BODY"))
              (let ((result (read-uri "skill:long")))
                (test-assert
                 (and (tool-result-success-p result)

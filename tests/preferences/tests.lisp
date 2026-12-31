@@ -2,8 +2,8 @@
 
 ;;;; -- Durable Settings Tests --
 
-(-> preferences-tests--without-model-environment (function) t)
-(defun preferences-tests--without-model-environment (function)
+(-> preferences-tests/without-model-environment (function) t)
+(defun preferences-tests/without-model-environment (function)
   "Call FUNCTION without environment overrides for model settings."
   (with-test-environment (("AUTOLITH_MODEL" nil)
                           ("AUTOLITH_CLASSIFIER_MODEL" nil)
@@ -12,8 +12,8 @@
                           ("AUTOLITH_CODEX_FAST_MODE" nil))
     (funcall function)))
 
-(-> preferences-tests--create (configuration &rest t) configuration)
-(defun preferences-tests--create (configuration &rest overrides)
+(-> preferences-tests/create (configuration &rest t) configuration)
+(defun preferences-tests/create (configuration &rest overrides)
   "Create a process configuration on CONFIGURATION's roots, reading its preferences."
   (apply #'configuration-create
          :source-root              (config :source-root configuration)
@@ -26,16 +26,16 @@
          :grok-bootstrap-auth-path (config :grok-bootstrap-auth-path configuration)
          overrides))
 
-(-> preferences-tests--file-plist (configuration) (values list boolean))
-(defun preferences-tests--file-plist (configuration)
+(-> preferences-tests/file-plist (configuration) (values list boolean))
+(defun preferences-tests/file-plist (configuration)
   "Return the durable plist in CONFIGURATION's preferences file and whether it is version 8."
   (multiple-value-bind (form sole-form-p)
       (snapshot-read (configuration-preferences-path configuration))
-    (values (preferences--form->plist form)
+    (values (preferences/form->plist form)
             (and sole-form-p (eql (getf (rest form) :version) 8) t))))
 
-(-> preferences-tests--warned-p (function) boolean)
-(defun preferences-tests--warned-p (function)
+(-> preferences-tests/warned-p (function) boolean)
+(defun preferences-tests/warned-p (function)
   "Return true when FUNCTION signals a preferences load warning."
   (let ((warned-p nil))
     (handler-bind ((preferences-load-warning
@@ -50,7 +50,7 @@
   "Test the preferences file persists, merges, rejects unsupported versions, and recovers.
 
 Source precedence, source recording, and value rejection belong to setinka."
-  (preferences-tests--without-model-environment
+  (preferences-tests/without-model-environment
    (lambda ()
      (with-test-configuration (configuration)
        (let ((pathname (configuration-preferences-path configuration)))
@@ -58,7 +58,7 @@ Source precedence, source recording, and value rejection belong to setinka."
           (equal pathname
                  (merge-pathnames "preferences.sexp" (config :config-root configuration)))
           "global preferences live under the config root")
-         (let ((created (preferences-tests--create configuration)))
+         (let ((created (preferences-tests/create configuration)))
            (dolist (case '((:reasoning-traces-p t)
                            (:turn-timestamps-p nil) (:cache-miss-notices-p nil)
                            (:session-title-generation-p t)
@@ -72,14 +72,14 @@ Source precedence, source recording, and value rejection belong to setinka."
                         "reading defaults does not create the file")
            (setf (config :reasoning-traces-p created) nil)
            (multiple-value-bind (plist version-8-p)
-               (preferences-tests--file-plist configuration)
+               (preferences-tests/file-plist configuration)
              (test-assert (and version-8-p (null (getf plist :reasoning-traces-p)))
                           "a durable change writes a version 8 record"))
            (setf (config :model created) "gpt-5.6-luna"
                  (config :reasoning-effort created) "high"
                  (config :modeline-title-p created) t
                  (config :permission-mode created) ':ask)
-           (let ((reloaded (preferences-tests--create configuration)))
+           (let ((reloaded (preferences-tests/create configuration)))
              (test-assert (and (not (config :reasoning-traces-p reloaded))
                                (string= (config :model reloaded) "gpt-5.6-luna")
                                (string= (config :reasoning-effort reloaded) "high")
@@ -87,27 +87,27 @@ Source precedence, source recording, and value rejection belong to setinka."
                                (eq (config :permission-mode reloaded) ':ask))
                           "durable values survive into a new configuration"))
            (setf (config :permission-mode created) nil)
-           (test-assert (null (config :permission-mode (preferences-tests--create configuration)))
+           (test-assert (null (config :permission-mode (preferences-tests/create configuration)))
                         "an optional choice can be unset durably")
            (test-assert
             (handler-case (progn (setf (config :permission-mode created) ':sandboxed) nil)
               (setting-invalid () t))
             "session-only permission modes cannot be saved"))
-         (let ((created (preferences-tests--create configuration)))
+         (let ((created (preferences-tests/create configuration)))
            (dolist (case '((:classifier-model "AUTOLITH_CLASSIFIER_MODEL")
                            (:annealing-model "AUTOLITH_ANNEALING_MODEL")))
              (destructuring-bind (setting variable) case
                (test-assert (string= "" (config setting created))
                             "an unset purpose model has an empty selection")
                (setf (config setting created) "anthropic/claude-haiku-4-5-20251001")
-               (let ((reloaded (preferences-tests--create configuration)))
+               (let ((reloaded (preferences-tests/create configuration)))
                  (test-assert (and (string= (config setting reloaded) "anthropic/claude-haiku-4-5-20251001")
                                    (eq ':durable (configuration-setting-source reloaded setting)))
                               "the saved model selection reloads from preferences"))
                (test-call-with-environment
                 (list (list variable "gpt-5.6-terra"))
                 (lambda ()
-                  (let ((reloaded (preferences-tests--create configuration)))
+                  (let ((reloaded (preferences-tests/create configuration)))
                     (test-assert (and (string= (config setting reloaded) "gpt-5.6-terra")
                                       (eq ':environment (configuration-setting-source reloaded setting)))
                                  "the environment takes precedence over the saved model selection"))))
@@ -117,7 +117,7 @@ Source precedence, source recording, and value rejection belong to setinka."
                             "an explicit selection must name a registered model"))))
          (with-test-environment (("AUTOLITH_MODEL" "gpt-5.6-terra")
                                  ("AUTOLITH_CODEX_FAST_MODE" "on"))
-           (let ((created (preferences-tests--create configuration)))
+           (let ((created (preferences-tests/create configuration)))
              (test-assert (string= (config :model created) "gpt-5.6-terra")
                           "AUTOLITH_MODEL supplies the model")
              (test-assert (config :codex-fast-mode-p created)
@@ -126,21 +126,21 @@ Source precedence, source recording, and value rejection belong to setinka."
                          '(:preferences :version 8
                            :model "gpt-5.6-typo" :reasoning-effort "bogus"
                            :cache-miss-notices-p t :future-key 7))
-         (let ((created (preferences-tests--create configuration)))
+         (let ((created (preferences-tests/create configuration)))
            (test-assert (string= (config :model created) *default-model*)
                         "an unsupported durable model is dropped")
            (test-assert (string= (config :reasoning-effort created)
                                  *default-reasoning-effort*)
                         "an unsupported durable effort is dropped")
            (setf (config :turn-timestamps-p created) t)
-           (let ((plist (preferences-tests--file-plist configuration)))
+           (let ((plist (preferences-tests/file-plist configuration)))
              (test-assert (and (= (getf plist :future-key) 7)
                                (eq (getf plist :cache-miss-notices-p) t)
                                (eq (getf plist :turn-timestamps-p) t))
                           "storing one value keeps unknown and unrelated keys"))
            (snapshot-write pathname '(:preferences :version 8 :cache-miss-notices-p t))
            (setf (config :reasoning-traces-p created) nil)
-           (let ((plist (preferences-tests--file-plist configuration)))
+           (let ((plist (preferences-tests/file-plist configuration)))
              (test-assert (and (eq (getf plist :cache-miss-notices-p) t)
                                (member :reasoning-traces-p plist)
                                (null (getf plist :reasoning-traces-p))
@@ -149,11 +149,11 @@ Source precedence, source recording, and value rejection belong to setinka."
          (snapshot-write pathname
                          '(:preferences :version 8
                            :model "first" :model "second"))
-         (let ((plist (preferences--read configuration)))
+         (let ((plist (preferences/read configuration)))
            (test-assert (string= (getf plist :model) "first")
                         "duplicate preference keys use their first value"))
          (preferences-store configuration :turn-timestamps-p t)
-         (test-assert (string= (getf (preferences-tests--file-plist configuration)
+         (test-assert (string= (getf (preferences-tests/file-plist configuration)
                                     :model)
                               "first")
                       "preference writes retain first-value duplicate semantics")
@@ -164,8 +164,8 @@ Source precedence, source recording, and value rejection belong to setinka."
                  (created nil))
              (snapshot-write pathname form)
              (test-assert
-              (preferences-tests--warned-p
-               (lambda () (setf created (preferences-tests--create configuration))))
+              (preferences-tests/warned-p
+               (lambda () (setf created (preferences-tests/create configuration))))
               "an unsupported preference version is reported and ignored")
              (test-assert (string= (config :model created) *default-model*)
                           "an unsupported file leaves the default model in place")
@@ -176,11 +176,11 @@ Source precedence, source recording, and value rejection belong to setinka."
            (write-string "(:preferences :version 8 :model" stream))
          (let ((created nil))
            (test-assert
-            (preferences-tests--warned-p
-             (lambda () (setf created (preferences-tests--create configuration))))
+            (preferences-tests/warned-p
+             (lambda () (setf created (preferences-tests/create configuration))))
             "a truncated file is reported and ignored")
            (setf (config :reasoning-traces-p created) nil)
-           (test-assert (equal (preferences-tests--file-plist configuration)
+           (test-assert (equal (preferences-tests/file-plist configuration)
                                '(:reasoning-traces-p nil))
                         "the next store replaces a damaged file"))
         nil)))))
@@ -188,17 +188,17 @@ Source precedence, source recording, and value rejection belong to setinka."
 (-> test-preferences-unavailable-provider-selection () null)
 (defun test-preferences-unavailable-provider-selection ()
   "Drop durable unavailable model/provider pairs during deferred startup validation."
-  (preferences-tests--without-model-environment
+  (preferences-tests/without-model-environment
    (lambda ()
      (with-test-environment (("AUTOLITH_MODEL_PROVIDER" nil))
-       (provider-selection-tests--with-providers
+       (provider-selection-tests/with-providers
         (lambda ()
           (dolist (provider '("occ-dead" "selection-a"))
             (with-test-configuration (configuration)
               (snapshot-write (configuration-preferences-path configuration)
                               (list :preferences :version 8
                                     :model "dead-model" :model-provider provider))
-              (let ((created (preferences-tests--create
+              (let ((created (preferences-tests/create
                               configuration :defer-provider-validation-p t)))
                 (test-assert
                  (handler-case
@@ -218,10 +218,10 @@ Source precedence, source recording, and value rejection belong to setinka."
 (-> test-preferences-provider-selection-restoration () null)
 (defun test-preferences-provider-selection-restoration ()
   "Recover per launch without overwriting preferences needed after re-registration."
-  (preferences-tests--without-model-environment
+  (preferences-tests/without-model-environment
    (lambda ()
      (with-test-environment (("AUTOLITH_MODEL_PROVIDER" nil))
-       (provider-selection-tests--with-providers
+       (provider-selection-tests/with-providers
         (lambda ()
           (with-test-configuration (configuration)
             (let ((saved '(:preferences :version 8 :model "restored-model"
@@ -230,7 +230,7 @@ Source precedence, source recording, and value rejection belong to setinka."
               (dotimes (launch 2)
                 (declare (ignorable launch))
                 (let ((created (provider-bootstrap-configuration
-                                (preferences-tests--create
+                                (preferences-tests/create
                                  configuration :defer-provider-validation-p t))))
                   (test-assert (and (null (config :model created))
                                     (string= (config :model-provider created) "")
@@ -243,9 +243,9 @@ Source precedence, source recording, and value rejection belong to setinka."
                                "recovery leaves the durable selection and unrelated keys intact")))
               (register-provider "restored-provider" :family ':codex
                                  :models                     '("restored-model")
-                                 :factory                    #'provider-selection-tests--factory)
+                                 :factory                    #'provider-selection-tests/factory)
               (let ((created (provider-bootstrap-configuration
-                              (preferences-tests--create
+                              (preferences-tests/create
                                configuration :defer-provider-validation-p t))))
                 (test-assert (and (string= (config :model created) "restored-model")
                                   (string= (provider-registration-name
@@ -260,9 +260,9 @@ Source precedence, source recording, and value rejection belong to setinka."
 (-> test-preferences-mixed-provider-selection () null)
 (defun test-preferences-mixed-provider-selection ()
   "Validate model and provider precedence using local registrations."
-  (preferences-tests--without-model-environment
+  (preferences-tests/without-model-environment
    (lambda ()
-     (provider-selection-tests--with-providers
+     (provider-selection-tests/with-providers
       (lambda ()
         (dolist (case '(("dead-model" "gpt-6.1-sol" nil (:model-provider "selection-a") nil)
                         ("dead-model" "gpt-6.1-sol" "selection-a" nil nil)
@@ -283,7 +283,7 @@ Source precedence, source recording, and value rejection belong to setinka."
                                     :model-provider "occ-dead"))
               (with-test-environment (("AUTOLITH_MODEL" environment-model)
                                       ("AUTOLITH_MODEL_PROVIDER" environment-provider))
-                (let* ((created (apply #'preferences-tests--create configuration
+                (let* ((created (apply #'preferences-tests/create configuration
                                        :defer-provider-validation-p t overrides))
                        (failure (handler-case
                                     (progn
@@ -308,17 +308,17 @@ Source precedence, source recording, and value rejection belong to setinka."
 (-> test-preferences-provider-selection-controls () null)
 (defun test-preferences-provider-selection-controls ()
   "Preserve valid saved pairs and reject explicit invalid selections."
-  (preferences-tests--without-model-environment
+  (preferences-tests/without-model-environment
    (lambda ()
      (with-test-environment (("AUTOLITH_MODEL_PROVIDER" nil))
-       (provider-selection-tests--with-providers
+       (provider-selection-tests/with-providers
         (lambda ()
           (with-test-configuration (configuration)
             (snapshot-write (configuration-preferences-path configuration)
                             '(:preferences :version 8 :model "shared"
                               :model-provider "selection-a"))
             (let ((created (provider-bootstrap-configuration
-                            (preferences-tests--create
+                            (preferences-tests/create
                              configuration :defer-provider-validation-p t))))
               (test-assert (and (string= (config :model created) "shared")
                                 (string= (config :model-provider created) "selection-a")
@@ -332,7 +332,7 @@ Source precedence, source recording, and value rejection belong to setinka."
               (test-assert
                (handler-case
                    (progn (provider-bootstrap-configuration
-                           (apply #'preferences-tests--create configuration
+                           (apply #'preferences-tests/create configuration
                                   :defer-provider-validation-p t overrides))
                           nil)
                  (setting-invalid () t)
@@ -343,13 +343,13 @@ Source precedence, source recording, and value rejection belong to setinka."
               (test-assert
                (handler-case
                    (progn (provider-bootstrap-configuration
-                           (preferences-tests--create
+                           (preferences-tests/create
                             configuration :defer-provider-validation-p t))
                           nil)
                  (setting-invalid () t))
                "invalid environment choices fail instead of falling back")
               (let ((created (provider-bootstrap-configuration
-                              (preferences-tests--create
+                              (preferences-tests/create
                                configuration :model "shared" :model-provider "selection-a"
                                :defer-provider-validation-p t))))
                 (test-assert (and (string= (config :model created) "shared")

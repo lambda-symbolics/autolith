@@ -3,13 +3,13 @@
 (-> test-telemetry-emacs-buffer-denial-hook () null)
 (defun test-telemetry-emacs-buffer-denial-hook ()
   "Test that a sandbox-only refusal for a non-file buffer produces a denial span."
-  (test-telemetry--call
+  (test-telemetry/call
    (lambda (configuration)
      (let ((metadata-calls 0)
            (registry       (emacs-register-tools (make-default-tool-registry))))
        (unwind-protect
             (test-call-with-function-replacements
-             (list (list 'emacs-resource--call
+             (list (list 'emacs-resource/call
                          (lambda (context form &rest arguments)
                            (declare (ignore context arguments))
                            (test-assert (equal form *emacs-buffer-metadata-elisp*)
@@ -24,17 +24,17 @@
                                    ':sandboxed)))
                       (call     (agent-test-call :call-id "buffer" :namespace "resource" :name "read"
                                                  :arguments (json-encode (json-object "uri" (emacs-buffer-uri "*private-notes*")))))
-                      (spans    (test-telemetry-hooks--tool-attempts configuration (list call)
+                      (spans    (test-telemetry-hooks/tool-attempts configuration (list call)
                                                                     :observer observer :registry registry)))
                  (test-assert (= 1 metadata-calls) "The actual non-file buffer emitter runs.")
-                 (test-telemetry-hooks--assert-failure (first spans) "permission_denied" "permission-denied"))))
+                 (test-telemetry-hooks/assert-failure (first spans) "permission_denied" "permission-denied"))))
          (tool-registry-close-runtime-state registry)))))
   nil)
 
 (-> test-emacs-world-publication-rollback () null)
 (defun test-emacs-world-publication-rollback ()
   "Test that a failed entry does not start worlds and failed publication drains its effects."
-  (world-server-tests--call
+  (world-server-tests/call
    (lambda (server configuration root)
      (declare (ignore server root))
      (let ((starts 0)
@@ -78,10 +78,10 @@
       (setf (config :slynk-directory configuration) (slynk-test-write-stub root)
             (config :slynk-port-file configuration) (merge-pathnames "slynk.port" root))
       (flet ((await-running ()
-               (slynk--wait (lambda () (eq ':running (getf (slynk-status) :state))) "lode startup")))
+               (slynk/wait (lambda () (eq ':running (getf (slynk-status) :state))) "lode startup")))
         (unwind-protect
              (progn
-               (world-server-tests--call-with-server
+               (world-server-tests/call-with-server
                 configuration
                 (lambda (server)
                   (declare (ignore server))
@@ -91,7 +91,7 @@
                     (await-running)
                     (test-assert (probe-file (config :slynk-port-file configuration)) "The ready world publishes its Slynk port."))))
                (test-assert (eq ':stopped (getf (slynk-status) :state)) "World close drains its Slynk endpoint.")
-               (world-server-tests--call-with-server
+               (world-server-tests/call-with-server
                 configuration
                 (lambda (server)
                   (declare (ignore server))

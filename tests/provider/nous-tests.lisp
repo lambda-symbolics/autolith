@@ -2,40 +2,40 @@
 
 ;;;; -- Nous Provider Test Support --
 
-(-> nous-provider-test--restore-environment
+(-> nous-provider-test/restore-environment
     (string (option string))
     null)
-(defun nous-provider-test--restore-environment (name value)
+(defun nous-provider-test/restore-environment (name value)
   "Restore environment variable NAME to VALUE or its absent state."
   (if value
       (platform-setenv name value)
       (platform-unsetenv name))
   nil)
 
-(-> nous-provider-test--save-credentials (configuration) oauth-credentials)
-(defun nous-provider-test--save-credentials (configuration)
+(-> nous-provider-test/save-credentials (configuration) oauth-credentials)
+(defun nous-provider-test/save-credentials (configuration)
   "Save one valid scoped Nous credential record for CONFIGURATION."
   (let* ((manager (nous-credential-manager-create configuration))
          (source  (credential-manager-primary-source manager))
          (credentials
-           (nous-authentication-test--credentials
+           (nous-authentication-test/credentials
             (credential-source-pathname source)
-            :access-token  (nous-test--jwt)
+            :access-token  (nous-test/jwt)
             :refresh-token "nous-provider-refresh")))
     (credential-source-save source credentials)))
 
-(-> nous-provider-test--header-value (string list) (option string))
-(defun nous-provider-test--header-value (name headers)
+(-> nous-provider-test/header-value (string list) (option string))
+(defun nous-provider-test/header-value (name headers)
   "Return NAME's case-insensitive value from HEADERS."
   (rest (assoc name headers :test #'string-equal)))
 
 
 ;;;; -- Registration and Discovery --
 
-(-> nous-provider-test--registration-and-discovery () null)
-(defun nous-provider-test--registration-and-discovery ()
+(-> nous-provider-test/registration-and-discovery () null)
+(defun nous-provider-test/registration-and-discovery ()
   "Test built-in registration, auth bootstrap, endpoint overrides, and discovery."
-  (let* ((registry-snapshot (provider--registry-snapshot))
+  (let* ((registry-snapshot (provider/registry-snapshot))
          (configuration     (test-configuration))
          (root              (test-configuration-root configuration))
          (registration      (provider-registration-find "nous"))
@@ -79,7 +79,7 @@
                  (string= (nous-messages-endpoint)
                           "https://inference.nous.test/v1/messages"))
             "Nous portal and inference base URL overrides are independent")
-           (nous-provider-test--save-credentials configuration)
+           (nous-provider-test/save-credentials configuration)
            (setf (symbol-function 'dexador:get)
                  (lambda (url &rest arguments)
                    (push (list :url     url
@@ -98,7 +98,7 @@
                          (json-object "id" "open-model"))))
                     200
                     nil)))
-           (let ((models (nous--fetch-models configuration)))
+           (let ((models (nous/fetch-models configuration)))
              (test-assert
               (equal models
                      '((:name "anthropic/claude-test" :context-window 200000)
@@ -106,19 +106,19 @@
               "Nous discovery filters Hermes identifiers and removes duplicates"))
            (let* ((request (first captured-requests))
                   (authorization
-                    (nous-provider-test--header-value
+                    (nous-provider-test/header-value
                      "Authorization"
                      (getf request :headers))))
              (test-assert
               (and (string= (getf request :url)
                             "https://inference.nous.test/v1/models")
                    (uiop:string-prefix-p "Bearer " authorization)
-                   (search (nous-test--jwt) authorization))
+                   (search (nous-test/jwt) authorization))
               "Nous model discovery uses the scoped access JWT as a Bearer credential"))
            (test-assert
             (handler-case
                 (progn
-                  (openai-compatible--signal-model-discovery-status
+                  (openai-compatible/signal-model-discovery-status
                    "Nous Research"
                    (nous-credential-manager-create configuration)
                    401)
@@ -161,14 +161,14 @@
                                 (provider-session-id chat)))
                   "a Nous model switch preserves credentials and session state")))))
       (setf (symbol-function 'dexador:get) original-get)
-      (provider--registry-restore registry-snapshot)
-      (nous-provider-test--restore-environment
+      (provider/registry-restore registry-snapshot)
+      (nous-provider-test/restore-environment
        "AUTOLITH_NOUS_PORTAL_URL"
        saved-portal)
-      (nous-provider-test--restore-environment
+      (nous-provider-test/restore-environment
        "AUTOLITH_NOUS_INFERENCE_BASE_URL"
        saved-base)
-      (nous-provider-test--restore-environment
+      (nous-provider-test/restore-environment
        "AUTOLITH_NOUS_PROVIDER_ENDPOINT"
        saved-provider)
       (platform-delete-directory-tree *platform* root
@@ -179,10 +179,10 @@
 
 ;;;; -- Dual-Wire Transport --
 
-(-> nous-provider-test--transport () null)
-(defun nous-provider-test--transport ()
+(-> nous-provider-test/transport () null)
+(defun nous-provider-test/transport ()
   "Test Chat Completions and Messages endpoints and Bearer headers."
-  (let* ((registry-snapshot (provider--registry-snapshot))
+  (let* ((registry-snapshot (provider/registry-snapshot))
          (configuration     (test-configuration))
          (root              (test-configuration-root configuration))
          (registration      (provider-registration-find "nous"))
@@ -196,7 +196,7 @@
            (platform-setenv "AUTOLITH_NOUS_INFERENCE_BASE_URL"
                             "https://transport.nous.test/v1")
            (platform-unsetenv "AUTOLITH_NOUS_PROVIDER_ENDPOINT")
-           (nous-provider-test--save-credentials configuration)
+           (nous-provider-test/save-credentials configuration)
            (setf (symbol-function 'dexador:get)
                  (lambda (url &rest arguments)
                    (declare (ignore url arguments))
@@ -222,7 +222,7 @@
                   (chat     (provider-create chat-configuration))
                   (messages (provider-create messages-configuration))
                   (credentials
-                    (nous-authentication-test--credentials
+                    (nous-authentication-test/credentials
                      (configuration-nous-auth-path configuration)
                      :access-token  "transport-access-secret"
                      :refresh-token "transport-refresh-secret"))
@@ -260,7 +260,7 @@
                 (and (string= (getf chat-request :url)
                               "https://transport.nous.test/v1/chat/completions")
                      (string=
-                      (nous-provider-test--header-value
+                      (nous-provider-test/header-value
                        "Authorization"
                        chat-headers)
                       "Bearer transport-access-secret"))
@@ -269,27 +269,27 @@
                 (and (string= (getf messages-request :url)
                               "https://transport.nous.test/v1/messages")
                      (string=
-                      (nous-provider-test--header-value
+                      (nous-provider-test/header-value
                        "Authorization"
                        messages-headers)
                       "Bearer transport-access-secret")
                      (string=
-                      (nous-provider-test--header-value
+                      (nous-provider-test/header-value
                        "anthropic-version"
                        messages-headers)
                       *anthropic-api-version*)
                      (null
-                      (nous-provider-test--header-value
+                      (nous-provider-test/header-value
                        "x-api-key"
                        messages-headers)))
                 "Nous Messages uses native Anthropic framing without x-api-key auth"))))
       (setf (symbol-function 'dexador:get) original-get
             (symbol-function 'dexador:request) original-request)
-      (provider--registry-restore registry-snapshot)
-      (nous-provider-test--restore-environment
+      (provider/registry-restore registry-snapshot)
+      (nous-provider-test/restore-environment
        "AUTOLITH_NOUS_INFERENCE_BASE_URL"
        saved-base)
-      (nous-provider-test--restore-environment
+      (nous-provider-test/restore-environment
        "AUTOLITH_NOUS_PROVIDER_ENDPOINT"
        saved-provider)
       (platform-delete-directory-tree *platform* root

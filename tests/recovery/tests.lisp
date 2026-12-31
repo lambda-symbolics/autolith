@@ -7,8 +7,8 @@
 
 ;;;; -- Recovery Runtime Tests --
 
-(-> recovery-tests--write-form (pathname t) pathname)
-(defun recovery-tests--write-form (pathname form)
+(-> recovery-tests/write-form (pathname t) pathname)
+(defun recovery-tests/write-form (pathname form)
   "Write one readable FORM to PATHNAME and return PATHNAME."
   (ensure-directories-exist pathname)
   (with-open-file (stream pathname
@@ -22,16 +22,16 @@
       (finish-output stream)))
   pathname)
 
-(-> recovery-tests--context (pathname) recovery-context)
-(defun recovery-tests--context (root)
+(-> recovery-tests/context (pathname) recovery-context)
+(defun recovery-tests/context (root)
   "Return a recovery context isolated below test ROOT."
   (make-instance
    'recovery-context
    :source-root   (asdf:system-source-directory :autolith)
    :worktree-root (merge-pathnames "data/autolith/recovery-worktrees/" root)))
 
-(-> recovery-tests--restore-environment (string (or null string)) null)
-(defun recovery-tests--restore-environment (name previous)
+(-> recovery-tests/restore-environment (string (or null string)) null)
+(defun recovery-tests/restore-environment (name previous)
   "Restore environment variable NAME to PREVIOUS."
   (if previous
       (platform-setenv name previous)
@@ -62,14 +62,14 @@
                 (equal (recovery-context-worktree-root context)
                        (merge-pathnames "autolith/recovery-worktrees/" data-home))
                 "recovery accepts an absolute XDG data home"))))
-      (recovery-tests--restore-environment "XDG_DATA_HOME" saved-data)
+      (recovery-tests/restore-environment "XDG_DATA_HOME" saved-data)
       (platform-delete-directory-tree *platform* root
                                       :validate          t
                                       :if-does-not-exist ':ignore)))
   nil)
 
-(-> recovery-tests--write-executable (pathname string) pathname)
-(defun recovery-tests--write-executable (pathname content)
+(-> recovery-tests/write-executable (pathname string) pathname)
+(defun recovery-tests/write-executable (pathname content)
   "Write executable CONTENT to PATHNAME and return PATHNAME."
   (ensure-directories-exist pathname)
   (with-open-file (stream pathname
@@ -108,11 +108,11 @@
 (-> test-recovery-status-boundary () null)
 (defun test-recovery-status-boundary ()
   "Test the stable launcher terminates on status 64."
-  (recovery-tests--launcher-status-boundary)
+  (recovery-tests/launcher-status-boundary)
   nil)
 
-(-> recovery-tests--launcher-status-boundary () null)
-(defun recovery-tests--launcher-status-boundary ()
+(-> recovery-tests/launcher-status-boundary () null)
+(defun recovery-tests/launcher-status-boundary ()
   "Run the stable launcher over a fake SBCL that exits with status 64."
   (let* ((configuration (test-configuration))
          (root          (test-configuration-root configuration))
@@ -123,7 +123,7 @@
          (state-home    (merge-pathnames "state/" root)))
     (unwind-protect
          (progn
-           (recovery-tests--write-executable
+           (recovery-tests/write-executable
             fake-sbcl
             (format nil "#!/bin/sh
 set -eu
@@ -163,7 +163,7 @@ exit 64
   "Test clean-source recovery reports and preserves its child status."
   (with-test-configuration (configuration root)
     (declare (ignore configuration))
-    (let ((context (recovery-tests--context root))
+    (let ((context (recovery-tests/context root))
           (status  70))
       (test-call-with-function-replacements
        (list (list 'recovery-boot-source
@@ -181,8 +181,8 @@ exit 64
                       "successful source recovery preserves its status")))))
   nil)
 
-(-> recovery-tests--jj-source-checkout (pathname) null)
-(defun recovery-tests--jj-source-checkout (root)
+(-> recovery-tests/jj-source-checkout (pathname) null)
+(defun recovery-tests/jj-source-checkout (root)
   "Exercise an unexported committed parent from a dirty non-colocated workspace."
   (let* ((source     (merge-pathnames "jj-source/" root))
          (worktrees  (merge-pathnames "jj-checkouts/" root))
@@ -193,8 +193,8 @@ exit 64
                                    :source-root source :worktree-root worktrees)))
     (uiop:run-program (list "jj" "git" "init" "--no-colocate" (namestring source))
                       :output ':string :error-output ':string)
-    (recovery-tests--write-form marker :committed)
-    (recovery-tests--write-form executable :executable)
+    (recovery-tests/write-form marker :committed)
+    (recovery-tests/write-form executable :executable)
     (test-fixture-set-file-mode *platform* executable #o755)
     (test-fixture-make-symbolic-link *platform* "fixture.txt" (namestring link))
     (recovery-jj-output source '("new" "-m" "dirty recovery fixture"))
@@ -202,7 +202,7 @@ exit 64
            (operation (recovery-jj-output source '("--ignore-working-copy" "op" "log"
                                                    "--no-graph" "--limit" "1" "-T" "id"))))
       ;; Leave this edit unsnapshotted: recovery must not update the source repo.
-      (recovery-tests--write-form marker :dirty)
+      (recovery-tests/write-form marker :dirty)
       (test-assert (not (probe-file (merge-pathnames ".git/" source)))
                    "fixture has jj metadata without a Git worktree")
       (let* ((checkout       (recovery-source-checkout context commit "fixture"))
@@ -223,7 +223,7 @@ exit 64
            "isolated checkout preserves relative symbolic links"))
         (test-assert (equal checkout (recovery-source-checkout context commit "fixture"))
                      "validated checkout can be reused")
-        (recovery-tests--write-form private-marker :tampered)
+        (recovery-tests/write-form private-marker :tampered)
         (test-assert (not (recovery-source-checkout-valid-p checkout commit))
                      "checkout validation rejects edited committed files")
         (recovery-source-checkout context commit "fixture")
@@ -245,7 +245,7 @@ exit 64
     (with-test-configuration (configuration root)
       (declare (ignore configuration))
       (let ((*error-output* (make-broadcast-stream)))
-        (recovery-tests--jj-source-checkout root))))
+        (recovery-tests/jj-source-checkout root))))
   nil)
 
 (-> test-recovery-pristine-source-boot () null)
@@ -253,7 +253,7 @@ exit 64
   "Test that recovery boots committed source as a pristine session."
   (with-test-configuration (configuration root)
     (declare (ignore configuration))
-    (let ((context          (recovery-tests--context root))
+    (let ((context          (recovery-tests/context root))
           (source-arguments :unset)
           (*error-output*   (make-broadcast-stream)))
       (test-call-with-function-replacements
@@ -300,7 +300,7 @@ exit 64
         (write-octets (merge-pathnames pack-name source) #(4 5 6))
         (write-octets (merge-pathnames pack-name destination) #(7 8 9))
         (ensure-directories-exist (merge-pathnames "empty/" source))
-        (recovery--copy-object-store source destination)
+        (recovery/copy-object-store source destination)
         (test-assert (equalp bytes (read-octets (merge-pathnames object-name destination)))
                      "Nested objects retain every byte.")
         (test-assert (equalp #(7 8 9) (read-octets (merge-pathnames pack-name destination)))

@@ -22,8 +22,8 @@
 
 ;;;; -- Tool Executions --
 
-(-> plan-tool--structured-p ((option workspace-plan)) boolean)
-(defun plan-tool--structured-p (plan)
+(-> plan-tool/structured-p ((option workspace-plan)) boolean)
+(defun plan-tool/structured-p (plan)
   "Return true when PLAN has a step with requirements or a verify pattern."
   (and plan
        (some (lambda (step) (or (plan-step-requires step) (plan-step-verify step)))
@@ -38,7 +38,7 @@
   (handler-case
       (let* ((configuration (tool-context-configuration context))
              (plan          (plan-load configuration))
-             (view          (and (plan-tool--structured-p plan) (knowledge-view-current configuration))))
+             (view          (and (plan-tool/structured-p plan) (knowledge-view-current configuration))))
         (plan-context-note-delivered configuration (tool-context-conversation context)
                                      :plan plan
                                      :view view)
@@ -47,17 +47,17 @@
       (error 'tool-error
              :message (format nil "~A" condition)))))
 
-(-> plan-tool--patterns (t function) list)
-(defun plan-tool--patterns (value schema-function)
+(-> plan-tool/patterns (t function) list)
+(defun plan-tool/patterns (value schema-function)
   "Return the fact patterns in JSON array VALUE, parsed using their predicates' schemas."
   (unless (vectorp value)
     (error 'tool-error :message "requires must be an array of fact patterns."))
   (map 'list (lambda (pattern)
-               (knowledge--pattern-from-input pattern schema-function :negatable t))
+               (knowledge/pattern-from-input pattern schema-function :negatable t))
        value))
 
-(-> plan-tool--step (t (option function)) list)
-(defun plan-tool--step (item schema-function)
+(-> plan-tool/step (t (option function)) list)
+(defun plan-tool/step (item schema-function)
   "Return the step plist for JSON ITEM, reading its patterns with SCHEMA-FUNCTION."
   (unless (json-object-p item)
     (error 'tool-error :message "Each plan step must be an object."))
@@ -68,13 +68,13 @@
             (when (json-get item "id")
               (list :id (json-get item "id")))
             (when requires
-              (list :requires (plan-tool--patterns requires schema-function)))
+              (list :requires (plan-tool/patterns requires schema-function)))
             (when verify
-              (list :verify (knowledge--pattern-from-input verify schema-function
+              (list :verify (knowledge/pattern-from-input verify schema-function
                                                            :negatable t))))))
 
-(-> plan-tool--receipts (list (option workspace-plan) (option knowledge-view)) list)
-(defun plan-tool--receipts (steps previous view)
+(-> plan-tool/receipts (list (option workspace-plan) (option knowledge-view)) list)
+(defun plan-tool/receipts (steps previous view)
   "Return STEPS with a receipt on each structured step newly marked done.
 
 Reuse existing receipts for completed steps with unchanged ids. For newly
@@ -87,7 +87,7 @@ Later changes to those facts can be reported without rerunning the step."
                              (find identifier (workspace-plan-steps previous)
                                    :key #'plan-step-identifier :test #'equal))))
        (cond
-         ((not (and (eq (plan--status (getf step :status)) ':done)
+         ((not (and (eq (plan/status (getf step :status)) ':done)
                     (or (getf step :requires) (getf step :verify))
                     view))
           step)
@@ -117,10 +117,10 @@ Later changes to those facts can be reported without rerunning the step."
              (schema-function
                (lambda (predicate)
                  (knowledge-base-schema base predicate
-                                        :workspace (knowledge--workspace configuration))))
+                                        :workspace (knowledge/workspace configuration))))
              (steps
                (if (vectorp raw-steps)
-                   (map 'list (lambda (item) (plan-tool--step item schema-function)) raw-steps)
+                   (map 'list (lambda (item) (plan-tool/step item schema-function)) raw-steps)
                    (error 'tool-error
                           :message "plan.update requires a steps array.")))
              (view          (and (some (lambda (step) (or (getf step :requires) (getf step :verify)))
@@ -129,7 +129,7 @@ Later changes to those facts can be reported without rerunning the step."
              (plan
                (if steps
                    (plan-update configuration
-                                (plan-tool--receipts steps (plan-load configuration) view)
+                                (plan-tool/receipts steps (plan-load configuration) view)
                                 :explanation (and (stringp explanation) explanation))
                    (progn
                      (plan-clear configuration)

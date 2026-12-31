@@ -2,8 +2,8 @@
 
 ;;;; -- Lode Command Tests --
 
-(-> lode-command-tests--ranked-names () list)
-(defun lode-command-tests--ranked-names ()
+(-> lode-command-tests/ranked-names () list)
+(defun lode-command-tests/ranked-names ()
   "Return the command name and help order of each lode operation."
   '(("lodes"         . 5)
     ("lode.info"     . 6)
@@ -17,7 +17,7 @@
 (-> test-lode-command-registration () null)
 (defun test-lode-command-registration ()
   "Test that every lode operation registers one prompt command with a help rank."
-  (let ((ranked (lode-command-tests--ranked-names)))
+  (let ((ranked (lode-command-tests/ranked-names)))
     (test-assert (= (length ranked) (length *lode-command-declarations*))
                  "one command is declared for each lode operation")
     (dolist (entry ranked)
@@ -34,7 +34,7 @@
 (defun test-lode-command-presentation ()
   "Test that only the lodes command presents plain text."
   (let ((declarations (copy-list *lode-command-declarations*)))
-    (test-assert (= (length (lode-command-tests--ranked-names))
+    (test-assert (= (length (lode-command-tests/ranked-names))
                     (length declarations))
                  "every lode command is declared")
     (dolist (declaration declarations)
@@ -49,9 +49,9 @@
   "Test that a declaration without a lode operation fails registration."
   (let ((*lode-command-declarations* '()))
     (lode-command-declare
-     :operation         "lode-command-tests--missing"
-     :name              "lode-command-tests--missing"
-     :definition-name   'lode-command-tests--missing-command
+     :operation         "lode-command-tests/missing"
+     :name              "lode-command-tests/missing"
+     :definition-name   'lode-command-tests/missing-command
      :argument          nil
      :description       "A probe command without a lode operation."
      :tip               "Probe the registration failure."
@@ -60,7 +60,7 @@
     (test-assert (handler-case (progn (lode-register-commands) nil)
                    (configuration-error () t))
                  "an undeclared operation signals configuration-error")
-    (test-assert (null (application-command-find "lode-command-tests--missing"))
+    (test-assert (null (application-command-find "lode-command-tests/missing"))
                  "the rejected command is not registered")))
 
 (-> test-lode-command-mixed-case-operation () null)
@@ -70,8 +70,8 @@
     (let ((declaration
             (lode-command-declare
              :operation         "LIST"
-             :name              "lode-command-tests--mixed-case"
-             :definition-name   'lode-command-tests--mixed-case-command
+             :name              "lode-command-tests/mixed-case"
+             :definition-name   'lode-command-tests/mixed-case-command
              :argument          nil
              :description       "A probe command with a mixed-case operation."
              :tip               "Probe the operation lookup."

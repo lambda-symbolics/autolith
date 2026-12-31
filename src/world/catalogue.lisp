@@ -11,17 +11,17 @@
                                             (config :data-root (application-configuration application)))
                                      (application-world-server application)))))
     (if local
-        (world-server--channel-snapshots local)
+        (world-server/channel-snapshots local)
         (handler-case
             (when-let ((locator (world-startup-locator configuration)))
               (let ((connection (world-mux-connect locator)))
                 (unwind-protect
-                     (world-channel--catalogue-statuses connection)
+                     (world-channel/catalogue-statuses connection)
                   (world-mux-close connection))))
           ((or autolith-error world-protocol-error) () nil)))))
 
-(-> world-channel--catalogue-statuses (t) list)
-(defun world-channel--catalogue-statuses (connection)
+(-> world-channel/catalogue-statuses (t) list)
+(defun world-channel/catalogue-statuses (connection)
   "Join hosted identities to metadata from one complete catalogue revision."
   (let ((offset   0)
         (revision nil)
@@ -56,12 +56,12 @@
 The returned world has its own index. Newly hosted channels can precede their
 first durable world record; durable channels always win over those projections.
 No presentation discovery is written back to the world store."
-  (world-channel--project world statuses))
+  (world-channel/project world statuses))
 
-(-> world-channel--project (world list) world)
-(defun world-channel--project (world statuses)
+(-> world-channel/project (world list) world)
+(defun world-channel/project (world statuses)
   "Add hosted channels that have no durable channel record."
-  (let* ((catalogue (world--copy world))
+  (let* ((catalogue (world/copy world))
          (person    (world-human-participant world))
          (now       (get-universal-time)))
     (dolist (status statuses)
@@ -69,7 +69,7 @@ No presentation discovery is written back to the world store."
             (directory  (getf status :cwd)))
         (when (and (stringp identifier) (stringp directory)
                    (not (world-channel-find catalogue identifier)))
-          (setf (gethash identifier (world--channel-table catalogue))
+          (setf (gethash identifier (world/channel-table catalogue))
                 (make-instance 'channel
                                :identifier identifier
                                :owner      (if person (participant-identifier person) identifier)

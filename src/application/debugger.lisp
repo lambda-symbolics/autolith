@@ -86,17 +86,17 @@
             (validate-recovery (application-debugger-portable-snapshot session)
                                proposal)
             (push proposal (application-debugger-proposals session)))
-          (application-debugger--changed session)
+          (application-debugger/changed session)
           (tool-success "Debugger proposal accepted.")))
     (recovery-error (condition)
       (tool-failure (princ-to-string condition)))
     (error (condition)
       (tool-failure (format nil "Invalid debugger proposal: ~A" condition)))))
 
-(-> application-debugger--proposal-tool
+(-> application-debugger/proposal-tool
     (application-debugger-session)
     application-debugger-propose-tool)
-(defun application-debugger--proposal-tool (session)
+(defun application-debugger/proposal-tool (session)
   "Create the strict model-facing proposal tool for SESSION."
   (make-instance 'application-debugger-propose-tool
                  :namespace "debugger" :name "propose"
@@ -116,8 +116,8 @@
                   '("kind" "report"))
                  :session     session))
 
-(-> application-debugger--changed (application-debugger-session) null)
-(defun application-debugger--changed (session)
+(-> application-debugger/changed (application-debugger-session) null)
+(defun application-debugger/changed (session)
   "Drain coalesced progress notifications outside the diagnosis lock."
   (let ((drain-p
           (with-lock-held ((application-debugger-lock session))
@@ -191,12 +191,12 @@
                                    (with-lock-held (text-lock)
                                      (push delta chunks))))))
                           (setf registry
-                                (application--create-tool-registry
+                                (application/create-tool-registry
                                  configuration
                                  (world-server-mcp-pool (application-world-server application))))
                           (tool-registry-register
                            registry
-                           (application-debugger--proposal-tool session))
+                           (application-debugger/proposal-tool session))
                           (agent-run-user-turn
                            (agent-create :configuration configuration
                                          :provider      provider
@@ -236,7 +236,7 @@
                                    :failed))
                      (setf (application-debugger-diagnosis-state session)
                            :complete)))
-                 (application-debugger--changed session))))
+                 (application-debugger/changed session))))
            :name "Autolith debugger diagnosis")))
   session)
 

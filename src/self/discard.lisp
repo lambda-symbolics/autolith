@@ -2,8 +2,8 @@
 
 ;;;; -- Exploratory Mutation Discard --
 
-(-> self-discard--record (configuration (option string)) list)
-(defun self-discard--record (configuration identifier)
+(-> self-discard/record (configuration (option string)) list)
+(defun self-discard/record (configuration identifier)
   "Return the effective pending mutation selected by IDENTIFIER."
   (let* ((effective (image-commit-effective-pending-records configuration))
          (record
@@ -22,18 +22,18 @@
              :pathname  (configuration-journal-path configuration)))
     record))
 
-(-> self-discard--reapply (list) t)
-(defun self-discard--reapply (record)
+(-> self-discard/reapply (list) t)
+(defun self-discard/reapply (record)
   "Install the definition proposed by RECORD."
   (let* ((properties (rest record))
          (package    (self-resolve-package (getf properties :package)))
          (source     (getf properties :proposed)))
-    (self--install-definition (self-read-form source :read-eval nil :package package)
-                              source
-                              :package package)))
+    (self/install-definition (self-read-form source :read-eval nil :package package)
+                             source
+                             :package package)))
 
-(-> self-discard--synchronize-definition-source (configuration list) null)
-(defun self-discard--synchronize-definition-source (configuration record)
+(-> self-discard/synchronize-definition-source (configuration list) null)
+(defun self-discard/synchronize-definition-source (configuration record)
   "Synchronize the exploratory source cache after discarding RECORD."
   (let* ((properties (rest record))
          (target     (getf properties :target))
@@ -52,7 +52,7 @@
 (defun self-discard-mutation (configuration identifier)
   "Restore and journal the effective mutation selected by IDENTIFIER."
   (with-live-mutation
-    (let* ((record              (self-discard--record configuration identifier))
+    (let* ((record              (self-discard/record configuration identifier))
            (properties          (rest record))
            (mutation-identifier (getf properties :id))
            (undo-action
@@ -81,12 +81,12 @@
                    :lineage *active-image-lineage-identifier*
                    :target  (getf properties :target)
                    :result  ':discarded))
-            (self-discard--synchronize-definition-source configuration record)
+            (self-discard/synchronize-definition-source configuration record)
             (remhash mutation-identifier *exploratory-undo-actions*)
             record)
         (error (condition)
           (handler-case
-              (self-discard--reapply record)
+              (self-discard/reapply record)
             (error (restoration-condition)
               (error 'active-image-corruption
                      :message

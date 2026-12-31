@@ -2,10 +2,10 @@
 
 ;;;; -- Papercut Tests --
 
-(-> papercut-tests--call
+(-> papercut-tests/call
     (tool-registry tool-context string &rest t)
     tool-result)
-(defun papercut-tests--call (registry context canonical-name &rest arguments)
+(defun papercut-tests/call (registry context canonical-name &rest arguments)
   "Execute CANONICAL-NAME through REGISTRY and CONTEXT."
   (let ((separator (position #\. canonical-name)))
     (unless separator
@@ -18,8 +18,8 @@
       "arguments" (json-encode (apply #'json-object arguments)))
      context)))
 
-(-> papercut-tests--error-p (function) boolean)
-(defun papercut-tests--error-p (function)
+(-> papercut-tests/error-p (function) boolean)
+(defun papercut-tests/error-p (function)
   "Return true when FUNCTION signals PAPERCUT-ERROR."
   (handler-case
       (progn
@@ -58,7 +58,7 @@
                      (typep (papercut-assessed-at replayed) 'timestamp))
                 "assessment replay retains the latest verdict, note, and timestamp")
                (test-assert
-                (papercut-tests--error-p
+                (papercut-tests/error-p
                  (lambda ()
                    (papercut-mark-closed
                     configuration identifier
@@ -121,18 +121,18 @@
            (with-lock-held (*papercut-lock*)
              (sexp-store:log-append
               (configuration-papercut-path configuration)
-              (papercut--assessed-record
+              (papercut/assessed-record
                (papercut-identifier report)
                :verdict     ':worse
                :note        "It regressed."
                :assessed-at (get-universal-time)))
              (sexp-store:log-append
               (configuration-papercut-path configuration)
-              (papercut--closed-record
+              (papercut/closed-record
                (papercut-identifier report) "Invalid closure."
                (get-universal-time))))
            (test-assert
-            (papercut-tests--error-p
+            (papercut-tests/error-p
              (lambda () (papercut-list configuration)))
             "replay rejects closures following unfavorable assessments"))
       (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore)))
@@ -294,7 +294,7 @@
                     t))
                 "papercuts cannot be closed more than once")))
            (let* ((result
-                    (papercut-tests--call
+                    (papercut-tests/call
                      registry
                      context
                      "papercut.report"
@@ -317,7 +317,7 @@
              (test-assert (and tool (eq (tool-conversation-persistence tool) ':durable))
                           "papercut reports are stored in the conversation")
              (let ((repeat
-                     (papercut-tests--call
+                     (papercut-tests/call
                       registry
                       context
                       "papercut.report"
@@ -337,7 +337,7 @@
                               :tool "papercut.report"
                               :status ':ok
                               :output (tool-result-content repeat)))
-                      (text (terminal--spans-text
+                      (text (terminal/spans-text
                              (conversation-record-entry presenter record))))
                  (test-assert (and (search "! PAPERCUT ALREADY REPORTED" text)
                                    (not (search "! PAPERCUT RECORDED" text)))
@@ -347,7 +347,7 @@
                             :tool "papercut.report"
                             :status ':ok
                             :output (tool-result-content result)))
-                    (text (terminal--spans-text (conversation-record-entry presenter record))))
+                    (text (terminal/spans-text (conversation-record-entry presenter record))))
                (test-assert
                 (and (search "! PAPERCUT RECORDED" text)
                      (search (papercut-identifier report) text))

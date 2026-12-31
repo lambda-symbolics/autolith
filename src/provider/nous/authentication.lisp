@@ -14,17 +14,17 @@
 
 ;;;; -- Store Lock --
 
-(-> nous-authentication--lock-pathname (pathname) pathname)
-(defun nous-authentication--lock-pathname (credential-pathname)
+(-> nous-authentication/lock-pathname (pathname) pathname)
+(defun nous-authentication/lock-pathname (credential-pathname)
   "Return the process-shared lock pathname for CREDENTIAL-PATHNAME."
   (merge-pathnames
    "nous-auth.lock"
    (uiop:pathname-directory-pathname credential-pathname)))
 
-(-> nous-authentication--call-with-store-lock (pathname function) t)
-(defun nous-authentication--call-with-store-lock (credential-pathname function)
+(-> nous-authentication/call-with-store-lock (pathname function) t)
+(defun nous-authentication/call-with-store-lock (credential-pathname function)
   "Call FUNCTION while holding the process and filesystem Nous OAuth locks."
-  (let ((lock-pathname (nous-authentication--lock-pathname credential-pathname))
+  (let ((lock-pathname (nous-authentication/lock-pathname credential-pathname))
         (acquired-p    nil))
     (handler-bind
         ((file-lock-error
@@ -42,8 +42,8 @@
 
 ;;;; -- Access Token Validation --
 
-(-> nous-authentication--scope-values (t) list)
-(defun nous-authentication--scope-values (value)
+(-> nous-authentication/scope-values (t) list)
+(defun nous-authentication/scope-values (value)
   "Return normalized OAuth scope strings represented by VALUE."
   (labels ((collect-scopes (candidate)
              (cond
@@ -63,31 +63,31 @@
                 nil))))
     (remove-duplicates (collect-scopes value) :test #'string=)))
 
-(-> nous-authentication--access-token-scope-p (string string) boolean)
-(defun nous-authentication--access-token-scope-p (access-token required-scope)
+(-> nous-authentication/access-token-scope-p (string string) boolean)
+(defun nous-authentication/access-token-scope-p (access-token required-scope)
   "Return true when ACCESS-TOKEN is a JWT carrying REQUIRED-SCOPE."
   (let ((payload (jwt-payload access-token)))
     (if (and payload
              (member required-scope
                      (append
-                      (nous-authentication--scope-values
+                      (nous-authentication/scope-values
                        (json-get payload "scope"))
-                      (nous-authentication--scope-values
+                      (nous-authentication/scope-values
                        (json-get payload "scp")))
                      :test #'string=))
         t
         nil)))
 
-(-> nous-authentication--validate-stored-credentials
+(-> nous-authentication/validate-stored-credentials
     (nous-credential-manager oauth-credentials)
     oauth-credentials)
-(defun nous-authentication--validate-stored-credentials (manager credentials)
+(defun nous-authentication/validate-stored-credentials (manager credentials)
   "Validate stored Nous CREDENTIALS before returning them to request scope."
   (let* ((access-token (oauth-credentials-access-token credentials))
          (token-account
            (jwt-subject access-token)))
     (unless (and (jwt-payload access-token)
-                 (nous-authentication--access-token-scope-p
+                 (nous-authentication/access-token-scope-p
                   access-token
                   *nous-oauth-scope*)
                  (non-empty-string-p token-account)
@@ -134,14 +134,14 @@
 
 Refresh tokens are single-use. Reload the credentials while holding the
 filesystem lock before each exchange."
-  (nous-authentication--call-with-store-lock
+  (nous-authentication/call-with-store-lock
    (credential-source-pathname (credential-manager-primary-source manager))
    function))
 
 (defmethod credential-manager-validate-credentials
     ((manager nous-credential-manager) (credentials oauth-credentials))
   "Require stored Nous credentials to carry the inference scope for their account."
-  (nous-authentication--validate-stored-credentials manager credentials))
+  (nous-authentication/validate-stored-credentials manager credentials))
 
 (defmethod credential-manager-load ((manager nous-credential-manager))
   "Load only Autolith-owned Nous credentials under the shared store lock."
@@ -190,7 +190,7 @@ filesystem lock before each exchange."
              :message  "The Nous OAuth refresh response omitted rotated credentials."
              :status   nil
              :response nil))
-    (unless (nous-authentication--access-token-scope-p access-token *nous-oauth-scope*)
+    (unless (nous-authentication/access-token-scope-p access-token *nous-oauth-scope*)
       (error 'token-refresh-failed
              :message  "The refreshed Nous access token lacks the inference:invoke scope."
              :status   nil

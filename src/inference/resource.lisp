@@ -36,8 +36,8 @@
   ()
   (:documentation "Resolve inference frame traces by conversation identifier."))
 
-(-> rlm--trace-identifier-p (t) boolean)
-(defun rlm--trace-identifier-p (identifier)
+(-> rlm/trace-identifier-p (t) boolean)
+(defun rlm/trace-identifier-p (identifier)
   "Return true when IDENTIFIER is a safe trace conversation identifier."
   (and (stringp identifier)
        (non-empty-string-p identifier)
@@ -59,7 +59,7 @@
       (make-instance 'inference-trace-index-resource
                      :uri (format nil "inference:~A"
                                   *rlm-index-identifier*))))
-  (unless (rlm--trace-identifier-p identifier)
+  (unless (rlm/trace-identifier-p identifier)
     (error 'resource-operation-unsupported
            :uri       (format nil "~A:~A"
                               (resource-resolver-scheme resolver) identifier)
@@ -68,25 +68,25 @@
                  :uri        (format nil "inference:~A" identifier)
                  :identifier identifier))
 
-(-> rlm--trace-segments (configuration string) list)
-(defun rlm--trace-segments (configuration identifier)
+(-> rlm/trace-segments (configuration string) list)
+(defun rlm/trace-segments (configuration identifier)
   "Return trace IDENTIFIER's chronological segment pathnames."
   (conversation-storage-pathnames
    (merge-pathnames (make-pathname :name identifier :type "sexp")
                     (configuration-inference-root configuration))))
 
-(-> rlm--trace-content (configuration string) (option string))
-(defun rlm--trace-content (configuration identifier)
+(-> rlm/trace-content (configuration string) (option string))
+(defun rlm/trace-content (configuration identifier)
   "Return the complete persisted trace IDENTIFIER text, or NIL when absent."
-  (when-let ((segments (rlm--trace-segments configuration identifier)))
+  (when-let ((segments (rlm/trace-segments configuration identifier)))
     (with-output-to-string (stream)
       (dolist (segment segments)
         (write-string (uiop:read-file-string segment) stream)))))
 
-(-> rlm--window-render
+(-> rlm/window-render
     (list &key (:start (integer 0)) (:end (integer 0)) (:total (integer 0)))
     string)
-(defun rlm--window-render (lines &key start end total)
+(defun rlm/window-render (lines &key start end total)
   "Return numbered LINES as the bounded window START to END of TOTAL lines."
   (let ((window
           (with-output-to-string (stream)
@@ -100,29 +100,29 @@
                 (subseq window 0 *rlm-trace-read-maximum-characters*)
                 *rlm-trace-read-maximum-characters*))))
 
-(-> rlm--resource-window (string hash-table) string)
-(defun rlm--resource-window (content arguments)
+(-> rlm/resource-window (string hash-table) string)
+(defun rlm/resource-window (content arguments)
   "Return the requested bounded numbered line window over CONTENT.
 
 Range access keeps late lines reachable without materializing the
 whole text into the model context: the header reports the total line
 count, so a follow-up read can target any region, including the tail."
-  (let* ((lines (text--split-lines content))
+  (let* ((lines (text/split-lines content))
          (total (length lines))
          (start (tool-integer-argument
                  arguments "start-line" :fallback 1 :minimum 1 :maximum (max 1 total)))
          (count (resource-read-line-count arguments start :default  *rlm-resource-default-line-count*
                                                            :maximum *rlm-resource-maximum-line-count*))
          (end   (min total (1- (+ start count)))))
-    (rlm--window-render
+    (rlm/window-render
      (loop for line-number from start to end
            collect (aref lines (1- line-number)))
      :start start
      :end   end
      :total total)))
 
-(-> rlm--window-line (string) string)
-(defun rlm--window-line (line)
+(-> rlm/window-line (string) string)
+(defun rlm/window-line (line)
   "Return LINE bounded to one character past the window truncation limit.
 
 A longer line always crosses the rendered window's truncation point, so
@@ -132,14 +132,14 @@ the bound can never change the truncated window text."
         (subseq line 0 limit)
         line)))
 
-(-> rlm--segment-window-lines
+(-> rlm/segment-window-lines
     (list (integer 1) (integer 1))
     (values list (integer 0) (option string)))
-(defun rlm--segment-window-lines (segments start count)
+(defun rlm/segment-window-lines (segments start count)
   "Collect COUNT logical lines from START over streamed SEGMENTS.
 
 SEGMENTS concatenate with no separator, so one logical line can span a
-segment boundary. Lines match TEXT--SPLIT-LINES: split on newlines with
+segment boundary. Lines match TEXT/SPLIT-LINES: split on newlines with
 one trailing carriage return stripped per line. Returns the collected
 bounded window lines, the total line count, and the bounded newest line."
   (let ((window nil)
@@ -157,7 +157,7 @@ bounded window lines, the total line count, and the bounded newest line."
 
              (note-line (line)
                "Count LINE and retain it while it lies inside the window."
-               (let ((bounded (rlm--window-line (strip-return line))))
+               (let ((bounded (rlm/window-line (strip-return line))))
                  (incf total)
                  (setf newest bounded)
                  (when (<= start total end)
@@ -181,8 +181,8 @@ bounded window lines, the total line count, and the bounded newest line."
         (note-line carry)))
     (values (nreverse window) total newest)))
 
-(-> rlm--segment-window (list hash-table) string)
-(defun rlm--segment-window (segments arguments)
+(-> rlm/segment-window (list hash-table) string)
+(defun rlm/segment-window (segments arguments)
   "Return the requested bounded numbered line window over SEGMENTS.
 
 Streams the segments line by line, so memory stays proportional to the
@@ -192,10 +192,10 @@ requested window rather than the complete trace."
                                                     :default *rlm-resource-default-line-count*
                                                     :maximum *rlm-resource-maximum-line-count*)))
     (multiple-value-bind (lines total newest)
-        (rlm--segment-window-lines segments requested-start count)
+        (rlm/segment-window-lines segments requested-start count)
       (let* ((start (min requested-start (max 1 total)))
              (end   (min total (1- (+ start count)))))
-        (rlm--window-render
+        (rlm/window-render
          (cond ((zerop total)
                 nil)
                ((> requested-start total)
@@ -206,20 +206,20 @@ requested window rather than the complete trace."
          :end   end
          :total total)))))
 
-(-> rlm--index-timestamp ((integer 0)) string)
-(defun rlm--index-timestamp (universal)
+(-> rlm/index-timestamp ((integer 0)) string)
+(defun rlm/index-timestamp (universal)
   "Return UNIVERSAL as a compact UTC timestamp, or unknown when zero."
   (if (plusp universal)
       (format-utc-timestamp universal)
       "unknown"))
 
-(-> rlm--trace-index-entries (configuration) list)
-(defun rlm--trace-index-entries (configuration)
+(-> rlm/trace-index-entries (configuration) list)
+(defun rlm/trace-index-entries (configuration)
   "Return (identifier . newest-write-date) pairs for traces, newest first."
   (let ((root    (configuration-inference-root configuration))
         (entries (make-hash-table :test #'equal)))
     (flet ((note (identifier pathname)
-             (when (rlm--trace-identifier-p identifier)
+             (when (rlm/trace-identifier-p identifier)
                (setf (gethash identifier entries)
                      (max (or (gethash identifier entries) 0)
                           (or (handler-case (file-write-date pathname)
@@ -240,20 +240,20 @@ requested window rather than the complete trace."
           #'>
           :key #'rest)))
 
-(-> rlm--trace-task-excerpt (configuration string) string)
-(defun rlm--trace-task-excerpt (configuration identifier)
+(-> rlm/trace-task-excerpt (configuration string) string)
+(defun rlm/trace-task-excerpt (configuration identifier)
   "Return the bounded task of trace IDENTIFIER, which titles it, best effort."
-  (let* ((segment (first (rlm--trace-segments configuration identifier)))
+  (let* ((segment (first (rlm/trace-segments configuration identifier)))
          (title   (and segment
                        (getf (rest (conversation-peek-header segment)) :title))))
     (if (non-empty-string-p title)
         (subseq title 0 (min (length title) *rlm-index-excerpt-characters*))
         "(no task line)")))
 
-(-> rlm--trace-index-render (configuration) string)
-(defun rlm--trace-index-render (configuration)
+(-> rlm/trace-index-render (configuration) string)
+(defun rlm/trace-index-render (configuration)
   "Return the bounded newest-first index of persisted inference traces."
-  (let ((entries (rlm--trace-index-entries configuration)))
+  (let ((entries (rlm/trace-index-entries configuration)))
     (if (null entries)
         "No inference traces are persisted."
         (with-output-to-string (stream)
@@ -267,14 +267,14 @@ requested window rather than the complete trace."
                                     *rlm-index-maximum-entries*))
                 do (format stream "~A  ~A  ~A~%"
                            identifier
-                           (rlm--index-timestamp written)
-                           (rlm--trace-task-excerpt configuration
+                           (rlm/index-timestamp written)
+                           (rlm/trace-task-excerpt configuration
                                                     identifier)))))))
 
 (defmethod resource-observe
     ((resource inference-trace-index-resource) (context tool-context))
   "Observe the bounded index of persisted inference traces."
-  (let ((content (rlm--trace-index-render
+  (let ((content (rlm/trace-index-render
                   (tool-context-configuration context))))
     (make-instance 'resource-observation
                    :uri      (resource-uri resource)
@@ -287,16 +287,16 @@ requested window rather than the complete trace."
   "Return one bounded numbered window over the trace index."
   (declare (ignore tool))
   (tool-success
-   (rlm--resource-window
-    (rlm--trace-index-render (tool-context-configuration context))
+   (rlm/resource-window
+    (rlm/trace-index-render (tool-context-configuration context))
     arguments)))
 
 (defmethod resource-observe
     ((resource inference-trace-resource) (context tool-context))
   "Observe one complete persisted inference trace."
   (let* ((identifier (inference-trace-resource-identifier resource))
-         (content    (rlm--trace-content (tool-context-configuration context)
-                                         identifier)))
+         (content    (rlm/trace-content (tool-context-configuration context)
+                                        identifier)))
     (unless content
       (error 'rlm-view-error
              :designator identifier
@@ -311,10 +311,10 @@ requested window rather than the complete trace."
      (context tool-context) (arguments hash-table))
   "Return one bounded numbered window streamed from an inference trace log."
   (declare (ignore tool))
-  (if-let ((segments (rlm--trace-segments
+  (if-let ((segments (rlm/trace-segments
                       (tool-context-configuration context)
                       (inference-trace-resource-identifier resource))))
-      (tool-success (rlm--segment-window segments arguments))
+      (tool-success (rlm/segment-window segments arguments))
       (tool-failure
        (format nil "No inference trace ~A exists."
                (inference-trace-resource-identifier resource)))))
@@ -363,8 +363,8 @@ requested window rather than the complete trace."
                  :uri    (format nil "context:~A" identifier)
                  :digest (string-downcase identifier)))
 
-(-> rlm--context-index-entries (configuration) list)
-(defun rlm--context-index-entries (configuration)
+(-> rlm/context-index-entries (configuration) list)
+(defun rlm/context-index-entries (configuration)
   "Return (digest octets write-date) rows for stored objects, newest first."
   (let ((root (rlm-object-root configuration)))
     (if (uiop:directory-exists-p root)
@@ -393,8 +393,8 @@ requested window rather than the complete trace."
          :key #'third)
         nil)))
 
-(-> rlm--context-object-excerpt (pathname) string)
-(defun rlm--context-object-excerpt (pathname)
+(-> rlm/context-object-excerpt (pathname) string)
+(defun rlm/context-object-excerpt (pathname)
   "Return the bounded first line of PATHNAME's content, best effort."
   (handler-case
       (with-open-file (stream pathname :external-format ':utf-8)
@@ -408,10 +408,10 @@ requested window rather than the complete trace."
     (error ()
       "(unreadable)")))
 
-(-> rlm--context-index-render (configuration) string)
-(defun rlm--context-index-render (configuration)
+(-> rlm/context-index-render (configuration) string)
+(defun rlm/context-index-render (configuration)
   "Return the bounded newest-first index of stored context objects."
-  (let ((entries (rlm--context-index-entries configuration))
+  (let ((entries (rlm/context-index-entries configuration))
         (root    (rlm-object-root configuration)))
     (if (null entries)
         "No context objects are stored."
@@ -427,8 +427,8 @@ requested window rather than the complete trace."
                 do (format stream "~A  ~D octets  ~A  ~A~%"
                            digest
                            octets
-                           (rlm--index-timestamp written)
-                           (rlm--context-object-excerpt
+                           (rlm/index-timestamp written)
+                           (rlm/context-object-excerpt
                             (merge-pathnames
                              (make-pathname :name digest :type "txt")
                              root))))))))
@@ -436,7 +436,7 @@ requested window rather than the complete trace."
 (defmethod resource-observe
     ((resource context-object-index-resource) (context tool-context))
   "Observe the bounded index of stored context objects."
-  (let ((content (rlm--context-index-render
+  (let ((content (rlm/context-index-render
                   (tool-context-configuration context))))
     (make-instance 'resource-observation
                    :uri      (resource-uri resource)
@@ -449,12 +449,12 @@ requested window rather than the complete trace."
   "Return one bounded numbered window over the context object index."
   (declare (ignore tool))
   (tool-success
-   (rlm--resource-window
-    (rlm--context-index-render (tool-context-configuration context))
+   (rlm/resource-window
+    (rlm/context-index-render (tool-context-configuration context))
     arguments)))
 
-(-> rlm--context-object-text (context-object-resource tool-context) string)
-(defun rlm--context-object-text (resource context)
+(-> rlm/context-object-text (context-object-resource tool-context) string)
+(defun rlm/context-object-text (resource context)
   "Return RESOURCE's verified stored content."
   (multiple-value-bind (object content)
       (rlm-context-object-find
@@ -472,7 +472,7 @@ requested window rather than the complete trace."
   (make-instance 'resource-observation
                  :uri      (resource-uri resource)
                  :revision (context-object-resource-digest resource)
-                 :content  (rlm--context-object-text resource context)))
+                 :content  (rlm/context-object-text resource context)))
 
 (defmethod resource-tool-read
     ((resource context-object-resource) (tool resource-read-tool)
@@ -480,8 +480,8 @@ requested window rather than the complete trace."
   "Return one bounded numbered window over a stored context object."
   (declare (ignore tool))
   (handler-case
-      (tool-success (rlm--resource-window
-                     (rlm--context-object-text resource context)
+      (tool-success (rlm/resource-window
+                     (rlm/context-object-text resource context)
                      arguments))
     (rlm-view-error (condition)
       (tool-failure (format nil "~A" condition)))))

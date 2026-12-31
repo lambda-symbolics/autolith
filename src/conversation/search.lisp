@@ -38,7 +38,7 @@
 (-> conversation-record-search-text (list) (option string))
 (defun conversation-record-search-text (record)
   "Return the text RECORD stores verbatim for search, or NIL when it has none."
-  (let ((fields (conversation-search--record-fields record)))
+  (let ((fields (conversation-search/record-fields record)))
     (and fields
          (format nil "~{~A~^~%~}" fields))))
 
@@ -53,10 +53,10 @@
 (-> conversation-search-text-position (string string) (option (integer 0)))
 (defun conversation-search-text-position (text term)
   "Return the first position of TERM in TEXT, folding ASCII letters, or NIL."
-  (search term text :test #'conversation-search--character-equal))
+  (search term text :test #'conversation-search/character-equal))
 
-(-> conversation-search--record-fields (list) list)
-(defun conversation-search--record-fields (record)
+(-> conversation-search/record-fields (list) list)
+(defun conversation-search/record-fields (record)
   "Return the searchable strings RECORD stores verbatim, oldest field first."
   (let ((properties (rest record)))
     (flet ((strings (&rest names)
@@ -77,13 +77,13 @@
         ((:async-lisp-event :user-operation)
          (strings :source :result))
         (:provider-item
-         (conversation-search--provider-item-fields
+         (conversation-search/provider-item-fields
           (getf properties :wire-json)))
         (otherwise
          nil)))))
 
-(-> conversation-search--provider-item-fields (t) list)
-(defun conversation-search--provider-item-fields (wire-json)
+(-> conversation-search/provider-item-fields (t) list)
+(defun conversation-search/provider-item-fields (wire-json)
   "Return the visible strings of the provider item encoded in WIRE-JSON."
   (handler-case
       (let ((item (and (stringp wire-json) (json-decode wire-json))))
@@ -118,8 +118,8 @@
     (json-error ()
       nil)))
 
-(-> conversation-search--character-equal (character character) boolean)
-(defun conversation-search--character-equal (left right)
+(-> conversation-search/character-equal (character character) boolean)
+(defun conversation-search/character-equal (left right)
   "Return true when LEFT and RIGHT are equal after folding ASCII letters."
   (flet ((fold (character)
            "Return CHARACTER with an ASCII capital letter folded to lowercase."
@@ -131,22 +131,22 @@
 
 ;;;; -- Segment Prefiltering --
 
-(-> conversation-search--literal-character-p (character) boolean)
-(defun conversation-search--literal-character-p (character)
+(-> conversation-search/literal-character-p (character) boolean)
+(defun conversation-search/literal-character-p (character)
   "Return true when CHARACTER is stored unescaped in every segment encoding."
   (let ((code (char-code character)))
     (and (<= #x20 code #xFFFF)
          (char/= character #\")
          (char/= character #\\))))
 
-(-> conversation-search--fragment (string) (option (simple-array (unsigned-byte 8) (*))))
-(defun conversation-search--fragment (term)
+(-> conversation-search/fragment (string) (option (simple-array (unsigned-byte 8) (*))))
+(defun conversation-search/fragment (term)
   "Return the folded UTF-8 octets of TERM's longest literal run, or NIL."
   (let ((longest nil)
         (start   nil))
     (loop for index from 0 to (length term)
           for literal-p = (and (< index (length term))
-                               (conversation-search--literal-character-p
+                               (conversation-search/literal-character-p
                                 (char term index)))
           do (cond
                (literal-p
@@ -164,38 +164,38 @@
                      octets)
            (coerce octets '(simple-array (unsigned-byte 8) (*)))))))
 
-(-> conversation-search--fragments (list) list)
-(defun conversation-search--fragments (terms)
+(-> conversation-search/fragments (list) list)
+(defun conversation-search/fragments (terms)
   "Return the fragments of TERMS that have one, longest and most selective first."
-  (sort (remove nil (mapcar #'conversation-search--fragment terms))
+  (sort (remove nil (mapcar #'conversation-search/fragment terms))
         #'>
         :key #'length))
 
-(-> conversation-search--segment-contains-p
+(-> conversation-search/segment-contains-p
     (pathname (simple-array (unsigned-byte 8) (*)))
     boolean)
-(defun conversation-search--segment-contains-p (pathname fragment)
+(defun conversation-search/segment-contains-p (pathname fragment)
   "Return true if PATHNAME contains FRAGMENT after ASCII case folding.
 Read blocks from the end. Overlap them by one byte less than the fragment length."
   (let* ((length (length fragment))
          (buffer (make-array (max *conversation-search-buffer-octets*
                                   (* 2 length))
                              :element-type '(unsigned-byte 8)))
-         (shift  (conversation-search--shift-table fragment)))
+         (shift  (conversation-search/shift-table fragment)))
     (with-open-file (stream pathname :element-type '(unsigned-byte 8))
       (loop for end = (file-length stream) then (+ start (1- length))
             for start = (max 0 (- end (length buffer)))
             do (file-position stream start)
-               (when (conversation-search--octets-position
+               (when (conversation-search/octets-position
                       fragment shift buffer :end (read-sequence buffer stream :end (- end start)))
                  (return t))
             until (zerop start)
             finally (return nil)))))
 
-(-> conversation-search--shift-table
+(-> conversation-search/shift-table
     ((simple-array (unsigned-byte 8) (*)))
     (simple-array fixnum (256)))
-(defun conversation-search--shift-table (fragment)
+(defun conversation-search/shift-table (fragment)
   "Return the Horspool shift for each octet that ends a window over FRAGMENT."
   (let* ((length (length fragment))
          (table  (make-array 256 :element-type 'fixnum :initial-element length)))
@@ -203,13 +203,13 @@ Read blocks from the end. Overlap them by one byte less than the fragment length
           do (setf (aref table (aref fragment index)) (- length 1 index)))
     table))
 
-(-> conversation-search--octets-position
+(-> conversation-search/octets-position
     ((simple-array (unsigned-byte 8) (*))
      (simple-array fixnum (256))
      (simple-array (unsigned-byte 8) (*))
      &key (:end (integer 0)))
     (option (integer 0)))
-(defun conversation-search--octets-position (fragment shift buffer &key end)
+(defun conversation-search/octets-position (fragment shift buffer &key end)
   "Return where folded FRAGMENT first occurs in BUFFER below END, or NIL."
   (declare (type (simple-array (unsigned-byte 8) (*)) fragment buffer)
            (type (simple-array fixnum (256)) shift)
@@ -238,7 +238,7 @@ Read blocks from the end. Overlap them by one byte less than the fragment length
 (defun conversation-search (conversation terms &key (limit 20))
   "Return up to LIMIT records in CONVERSATION that match all TERMS, newest first."
   (let ((identity  (conversation-storage-identity-pathname (conversation-pathname conversation)))
-        (fragments (conversation-search--fragments terms))
+        (fragments (conversation-search/fragments terms))
         (matches   nil)
         (found     0)
         (next      nil))
@@ -249,15 +249,15 @@ Read blocks from the end. Overlap them by one byte less than the fragment length
                    (push (make-instance 'conversation-search-match :record projected :text text) matches)
                    (when (= (incf found) limit)
                      (return-from conversation-search (nreverse matches))))))))
-      (dolist (segment (reverse (conversation-search--segments conversation)))
-        (when (every (lambda (fragment) (conversation-search--segment-contains-p segment fragment)) fragments)
+      (dolist (segment (reverse (conversation-search/segments conversation)))
+        (when (every (lambda (fragment) (conversation-search/segment-contains-p segment fragment)) fragments)
           (call-with-file-lock
            (conversation-picker-source-lock-pathname identity)
            (lambda ()
-             (conversation--call-with-record-mapper
+             (conversation/call-with-record-mapper
               #'match
               (lambda (visit)
-                (conversation--map-window-segment identity segment visit :low 1 :next next))))))
+                (conversation/map-window-segment identity segment visit :low 1 :next next))))))
         (setf next (conversation-chunk-start-sequence segment))))
     (nreverse matches)))
 
@@ -270,7 +270,7 @@ Read blocks from the end. Overlap them by one byte less than the fragment length
 The second value is true when a further projected record follows them."
   (let ((records   nil)
         (collected 0))
-    (conversation--map-record-window
+    (conversation/map-record-window
      conversation
      (lambda (record)
        (when-let ((projected (conversation-replay-project-record record)))
@@ -286,7 +286,7 @@ The second value is true when a further projected record follows them."
   "Return the newest COUNT projected records of CONVERSATION in chronological order."
   (let ((records   nil)
         (collected 0))
-    (conversation--map-record-window
+    (conversation/map-record-window
      conversation
      (lambda (record)
        (when-let ((projected (conversation-replay-project-record record)))
@@ -298,12 +298,12 @@ The second value is true when a further projected record follows them."
 (-> conversation-compaction-sequences (conversation) list)
 (defun conversation-compaction-sequences (conversation)
   "Return the sequences at which CONVERSATION's compactions began, oldest first."
-  (loop for segment in (conversation-search--segments conversation)
+  (loop for segment in (conversation-search/segments conversation)
         for start = (conversation-chunk-start-sequence segment)
         when (and start (> start 1))
           collect start))
 
-(-> conversation-search--segments (conversation) list)
-(defun conversation-search--segments (conversation)
+(-> conversation-search/segments (conversation) list)
+(defun conversation-search/segments (conversation)
   "Return CONVERSATION's durable log segments in chronological order."
   (conversation-storage-pathnames (conversation-pathname conversation)))

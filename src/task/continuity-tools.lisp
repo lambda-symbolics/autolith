@@ -31,7 +31,7 @@
 Offsets refer to execution-ID order in the current inventory, not a snapshot."
   (unless (and (integerp offset) (<= 0 offset)
                (integerp limit) (<= 1 limit 100))
-    (task-continuity--fail "Continuity offset or limit is outside its bounds."))
+    (task-continuity/fail "Continuity offset or limit is outside its bounds."))
   (let* ((rows     (stable-sort (task-continuity-inventory viewer orchestrator)
                                 #'string< :key (lambda (row) (or (getf row :execution-id) ""))))
          (total    (length rows))
@@ -44,11 +44,11 @@ Offsets refer to execution-ID order in the current inventory, not a snapshot."
       (loop for row in (nthcdr start rows)
             for trial = (append selected (list row))
             repeat limit
-            if (<= (length (task--write-readable-sexp (page trial)))
+            if (<= (length (task/write-readable-sexp (page trial)))
                    *task-tool-content-limit*)
               do (setf selected trial)
             else do (when (null selected)
-                      (task-continuity--fail
+                      (task-continuity/fail
                        "One continuity row exceeds the native output bound; inspect its artifact."))
                     (return))
       (page selected))))
@@ -60,13 +60,13 @@ Offsets refer to execution-ID order in the current inventory, not a snapshot."
          (action       (tool-argument arguments "action" :required t))
          (identifier   (tool-argument arguments "id")))
     (unless (typep viewer 'agent)
-      (task-continuity--fail "Continuity requires an executing conversation owner."))
+      (task-continuity/fail "Continuity requires an executing conversation owner."))
     (when (typep identifier '(integer 0))
-      (setf identifier (task--numbered-job-identifier identifier
+      (setf identifier (task/numbered-job-identifier identifier
                                                       :orchestrator orchestrator
                                                       :viewer       viewer)))
     (unless (or (equal action "list") (non-empty-string-p identifier))
-      (task-continuity--fail "This action requires a job or execution ID."))
+      (task-continuity/fail "This action requires a job or execution ID."))
     (when (equal action "revive")
       (return-from tool-execute
         (task-continuity-revive
@@ -80,19 +80,19 @@ Offsets refer to execution-ID order in the current inventory, not a snapshot."
                                      :limit  (or (tool-argument arguments "limit") 20)))
               ((equal action "get")
                (task-continuity-classify
-                (task-continuity--find viewer identifier) viewer orchestrator))
+                (task-continuity/find viewer identifier) viewer orchestrator))
               ((equal action "checkpoint")
                (unless (eq t (tool-argument arguments "authorize"))
-                 (task-continuity--fail "Checkpoint declaration requires explicit authority." :code ':authority))
+                 (task-continuity/fail "Checkpoint declaration requires explicit authority." :code ':authority))
                (task-continuity-declare
                 viewer orchestrator identifier
                 :image (tool-argument arguments "image" :required t)
                 :repl  (tool-argument arguments "repl" :required t)))
               ((equal action "abandon")
                (unless (eq t (tool-argument arguments "authorize"))
-                 (task-continuity--fail "Abandonment requires explicit authority." :code ':authority))
+                 (task-continuity/fail "Abandonment requires explicit authority." :code ':authority))
                (task-continuity-abandon viewer orchestrator identifier))
               (t
-               (task-continuity--fail "Unknown continuity action.")))))
+               (task-continuity/fail "Unknown continuity action.")))))
       (task-tool-result
-       (task--write-readable-sexp record) record))))
+       (task/write-readable-sexp record) record))))

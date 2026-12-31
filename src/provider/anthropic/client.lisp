@@ -149,26 +149,26 @@ Compaction requests use the durable history followed by compaction instructions.
       ;; Claude does not allow adaptive thinking with a forced named tool.
       (when (and (eq (provider-family provider) ':anthropic)
                  (not (and (json-object-p choice) (json-string= (json-get choice "type") "tool"))))
-        (anthropic--configure-effort request (config :reasoning-effort configuration))
-        (anthropic--apply-binding-policy request conversation))
+        (anthropic/configure-effort request (config :reasoning-effort configuration))
+        (anthropic/apply-binding-policy request conversation))
       (values request delivery))))
 
 
 ;;;; -- Scoped Thinking Binding Recovery --
 
-(-> anthropic--adaptive-model-p (t) boolean)
-(defun anthropic--adaptive-model-p (model)
+(-> anthropic/adaptive-model-p (t) boolean)
+(defun anthropic/adaptive-model-p (model)
   "Recognize the direct models with documented default adaptive thinking."
   (not (null (member model '("claude-fable-5-2" "claude-opus-5-5"
                              "claude-sonnet-5-5" "claude-haiku-5-5") :test #'equal))))
 
-(-> anthropic--configure-effort (json-object t) null)
-(defun anthropic--configure-effort (request effort)
+(-> anthropic/configure-effort (json-object t) null)
+(defun anthropic/configure-effort (request effort)
   "Apply supported configured EFFORT to current direct models, without overriding a mode."
-  (when (and (anthropic--adaptive-model-p (json-get request "model"))
+  (when (and (anthropic/adaptive-model-p (json-get request "model"))
              (member effort '("low" "medium" "high" "xhigh" "max") :test #'equal)
              (or (null (json-get request "thinking"))
-                 (anthropic--binding-supported-p request)))
+                 (anthropic/binding-supported-p request)))
     (unless (json-get request "thinking")
       (setf (gethash "thinking" request) (json-object "type" "adaptive")))
     (let ((output (or (json-get request "output_config") (json-object))))
@@ -176,39 +176,39 @@ Compaction requests use the durable history followed by compaction instructions.
             (gethash "output_config" request) output)))
   nil)
 
-(-> anthropic--thinking-signature-digest (t) (option string))
-(defun anthropic--thinking-signature-digest (block)
+(-> anthropic/thinking-signature-digest (t) (option string))
+(defun anthropic/thinking-signature-digest (block)
   "Return a digest of BLOCK's signed thinking identity, without retaining its text."
   (when (and (json-object-p block) (equal (json-get block "type") "thinking")
              (non-empty-string-p (json-get block "signature")))
     (fact-source-text-digest (json-get block "signature"))))
 
-(-> anthropic--request-signatures (json-object) list)
-(defun anthropic--request-signatures (request)
+(-> anthropic/request-signatures (json-object) list)
+(defun anthropic/request-signatures (request)
   "Return deduplicated signed thinking identities present in REQUEST."
   (remove-duplicates
    (loop for message across (or (json-get request "messages") #())
          append (let ((content (json-get message "content")))
                   (when (and (vectorp content) (not (stringp content)))
                     (loop for block across content
-                          for digest = (anthropic--thinking-signature-digest block)
+                          for digest = (anthropic/thinking-signature-digest block)
                           when digest collect digest))))
    :test #'equal))
 
-(-> anthropic--binding-supported-p (json-object) boolean)
-(defun anthropic--binding-supported-p (request)
+(-> anthropic/binding-supported-p (json-object) boolean)
+(defun anthropic/binding-supported-p (request)
   "Return true only for the thinking modes supporting binding controls."
   (let ((thinking (json-get request "thinking")))
     (if (json-object-p thinking)
         (not (null (member (json-get thinking "type") '("enabled" "adaptive")
                            :test #'equal)))
-        (and (null thinking) (anthropic--adaptive-model-p (json-get request "model"))))))
+        (and (null thinking) (anthropic/adaptive-model-p (json-get request "model"))))))
 
-(-> anthropic--apply-binding-policy (json-object conversation) null)
-(defun anthropic--apply-binding-policy (request conversation)
+(-> anthropic/apply-binding-policy (json-object conversation) null)
+(defun anthropic/apply-binding-policy (request conversation)
   "Allow server-side mismatch removal only while a specifically rejected block is sent."
-  (when (and (anthropic--binding-supported-p request)
-             (intersection (anthropic--request-signatures request)
+  (when (and (anthropic/binding-supported-p request)
+             (intersection (anthropic/request-signatures request)
                            (conversation-anthropic-rejected-thinking conversation)
                            :test #'equal))
     (unless (json-get request "thinking")
@@ -217,7 +217,7 @@ Compaction requests use the durable history followed by compaction instructions.
           (json-object "prefix_mismatch_behavior" "drop_block")))
   nil)
 
-(defmethod conversation--project-record
+(defmethod conversation/project-record
     ((kind (eql :anthropic-thinking-binding)) conversation properties)
   "Restore a bounded set of specifically rejected signature digests."
   (let ((digests (getf properties :signatures)))
@@ -229,8 +229,8 @@ Compaction requests use the durable history followed by compaction instructions.
       (setf (conversation-anthropic-rejected-thinking conversation)
             (remove-duplicates digests :test #'equal)))))
 
-(-> anthropic--note-binding-rejection (conversation string) null)
-(defun anthropic--note-binding-rejection (conversation digest)
+(-> anthropic/note-binding-rejection (conversation string) null)
+(defun anthropic/note-binding-rejection (conversation digest)
   "Persist DIGEST once, retaining at most the newest 32 rejected identities."
   (with-recursive-lock-held ((conversation-append-lock conversation))
     (unless (member digest (conversation-anthropic-rejected-thinking conversation) :test #'equal)
@@ -238,11 +238,11 @@ Compaction requests use the durable history followed by compaction instructions.
              (record  (list :anthropic-thinking-binding
                             :signatures (subseq digests 0 (min 32 (length digests))))))
         (conversation-append-record conversation record)
-        (conversation--project-record (first record) conversation (rest record)))))
+        (conversation/project-record (first record) conversation (rest record)))))
   nil)
 
-(-> anthropic--binding-rejected-signature (provider-error json-object) (option string))
-(defun anthropic--binding-rejected-signature (condition request)
+(-> anthropic/binding-rejected-signature (provider-error json-object) (option string))
+(defun anthropic/binding-rejected-signature (condition request)
   "Identify only the indexed thinking block in a documented prefix-binding HTTP 400."
   (let ((message (cl-llm-provider-api:provider-api-error-message condition)))
     (when (and (eql (provider-error-status condition) 400)
@@ -260,13 +260,13 @@ Compaction requests use the durable history followed by compaction instructions.
                  (block-index (parse-integer (aref groups 1))))
             (when (and (vectorp content) (not (stringp content))
                        (< block-index (length content)))
-              (anthropic--thinking-signature-digest (aref content block-index)))))))))
+              (anthropic/thinking-signature-digest (aref content block-index)))))))))
 
 
 ;;;; -- Anthropic Transport --
 
-(-> anthropic--request-headers (oauth-credentials &optional json-object) list)
-(defun anthropic--request-headers (credentials &optional request)
+(-> anthropic/request-headers (oauth-credentials &optional json-object) list)
+(defun anthropic/request-headers (credentials &optional request)
   "Return authenticated headers and the beta required by a scoped binding control."
   (append
    (list (cons "x-api-key" (oauth-credentials-access-token credentials))
@@ -289,16 +289,16 @@ Compaction requests use the durable history followed by compaction instructions.
                  (provider-post-event-stream
                   (config :provider-endpoint (provider-configuration provider))
                   (json-encode-utf8 request)
-                  :headers (anthropic--request-headers credentials request))
+                  :headers (anthropic/request-headers credentials request))
                (http-request-failed (condition)
                  (provider-signal-transport-failure provider condition)))))
     (handler-case (send)
       (provider-error (condition)
-        (let ((digest (anthropic--binding-rejected-signature condition request)))
-          (unless (and digest (anthropic--binding-supported-p request)
+        (let ((digest (anthropic/binding-rejected-signature condition request)))
+          (unless (and digest (anthropic/binding-supported-p request)
                        (or (null (json-get request "thinking"))
                            (not (json-get (json-get request "thinking") "block_binding"))))
             (error condition))
-          (anthropic--note-binding-rejection conversation digest)
-          (anthropic--apply-binding-policy request conversation)
+          (anthropic/note-binding-rejection conversation digest)
+          (anthropic/apply-binding-policy request conversation)
           (send))))))

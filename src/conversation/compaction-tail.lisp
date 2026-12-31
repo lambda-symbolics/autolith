@@ -11,9 +11,9 @@ even when larger. Request admission checks the resulting projection before I/O."
 (defparameter *conversation-compaction-tail-user-turns* 2
   "Maximum recent user turns considered for the ordinary verbatim tail.")
 
-(-> conversation-compaction--checkpoint-summary-p
+(-> conversation-compaction/checkpoint-summary-p
     (clinker-transcript:projection json-object) boolean)
-(defun conversation-compaction--checkpoint-summary-p (projection item)
+(defun conversation-compaction/checkpoint-summary-p (projection item)
   "Identify checkpoints by projection metadata rather than their prose."
   (not (null (gethash item (clinker-transcript:projection-metadata-table
                             projection ':checkpoint-summary)))))
@@ -27,7 +27,7 @@ The capture contains the items selected for summarization and the plan for
 retaining recent history. The request view contains the original prefix through
 the last selected item, or no items if none were selected. The prefix includes
 the retained user message if it precedes that boundary."
-  (let* ((source     (conversation-compaction--source-items capture))
+  (let* ((source     (conversation-compaction/source-items capture))
          (view       (conversation-compaction-view capture))
          (raw-view   (conversation-compaction-summary-view view source))
          (projection (conversation-projection raw-view)))
@@ -38,12 +38,12 @@ the retained user message if it precedes that boundary."
          :maximum-user-turns *conversation-compaction-tail-user-turns*
          :measure            (lambda (item) (length (json-encode item)))
          :barrier-p          (lambda (item)
-                               (or (conversation-compaction--checkpoint-summary-p projection item)
+                               (or (conversation-compaction/checkpoint-summary-p projection item)
                                    (native-compaction-item-p item)))
          :pinned-p           (lambda (item)
                                (and (eq (item-role item) ':user)
-                                    (not (conversation-compaction--checkpoint-summary-p projection item))))
-         :repaired-output-p  #'conversation-compaction--repaired-output-p)
+                                    (not (conversation-compaction/checkpoint-summary-p projection item))))
+         :repaired-output-p  #'conversation-compaction/repaired-output-p)
       (declare (ignore tail-projection))
       (let* ((last-summary-item (lastcar summary-items))
              (prefix-end
@@ -52,7 +52,7 @@ the retained user message if it precedes that boundary."
         (values
          (make-instance
           'conversation-compaction
-          :conversation    (conversation-compaction--conversation capture)
+          :conversation    (conversation-compaction/conversation capture)
           :view            (conversation-compaction-summary-view view summary-items)
           :source-items    source
           :plan            plan

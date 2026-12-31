@@ -124,7 +124,7 @@ OPERATION is stored downcased, so declarations and lookups agree on one name."
 (lode-command-declare
  :operation         "list"
  :name              "lodes"
- :definition-name   'application--builtin-lodes-command
+ :definition-name   'application/builtin-lodes-command
  :argument          nil
  :description       "show declared lode systems and their load state"
  :tip               "shows each lode declaration joined with its registered ASDF load state."
@@ -136,7 +136,7 @@ OPERATION is stored downcased, so declarations and lookups agree on one name."
 (lode-command-declare
  :operation         "info"
  :name              "lode.info"
- :definition-name   'application--builtin-lode-info-command
+ :definition-name   'application/builtin-lode-info-command
  :argument          "[:SYSTEM NAME]"
  :description       "show the commands and skills of one active lode"
  :tip               "Use `(lode.info :system \"name\")` to list one active lode."
@@ -148,7 +148,7 @@ OPERATION is stored downcased, so declarations and lookups agree on one name."
 (lode-command-declare
  :operation         "reload"
  :name              "lode.reload"
- :definition-name   'application--builtin-lode-reload-command
+ :definition-name   'application/builtin-lode-reload-command
  :argument          "[:SYSTEM NAME]"
  :description       "reload one active lode and apply its change set"
  :tip               "Use `(lode.reload :system \"name\")` to reload one active lode."
@@ -160,7 +160,7 @@ OPERATION is stored downcased, so declarations and lookups agree on one name."
 (lode-command-declare
  :operation         "define"
  :name              "lode.define"
- :definition-name   'application--builtin-lode-define-command
+ :definition-name   'application/builtin-lode-define-command
  :argument          "[:SYSTEM NAME] [:PACKAGE NAME] [:FORM FORM]"
  :description       "apply one change to an active lode"
  :tip               "Use `(lode.define :system \"name\" :package \"package\" :form \"(defun ...)\")`."
@@ -172,7 +172,7 @@ OPERATION is stored downcased, so declarations and lookups agree on one name."
 (lode-command-declare
  :operation         "diff"
  :name              "lode.diff"
- :definition-name   'application--builtin-lode-diff-command
+ :definition-name   'application/builtin-lode-diff-command
  :argument          "[:SYSTEM NAME]"
  :description       "show the selected change set and the pending changes of one lode"
  :tip               "Use `(lode.diff :system \"name\")` to list the changes of one lode."
@@ -184,7 +184,7 @@ OPERATION is stored downcased, so declarations and lookups agree on one name."
 (lode-command-declare
  :operation         "discard"
  :name              "lode.discard"
- :definition-name   'application--builtin-lode-discard-command
+ :definition-name   'application/builtin-lode-discard-command
  :argument          "[:SYSTEM NAME]"
  :description       "discard the newest pending change of one lode"
  :tip               "Use `(lode.discard :system \"name\")` to discard the newest pending change."
@@ -196,7 +196,7 @@ OPERATION is stored downcased, so declarations and lookups agree on one name."
 (lode-command-declare
  :operation         "commit"
  :name              "lode.commit"
- :definition-name   'application--builtin-lode-commit-command
+ :definition-name   'application/builtin-lode-commit-command
  :argument          "[:SYSTEM NAME] [:TITLE TITLE]"
  :description       "commit the pending changes of one lode"
  :tip               "Use `(lode.commit :system \"name\" :title \"change\")` to commit the pending changes."
@@ -208,7 +208,7 @@ OPERATION is stored downcased, so declarations and lookups agree on one name."
 (lode-command-declare
  :operation         "rollback"
  :name              "lode.rollback"
- :definition-name   'application--builtin-lode-rollback-command
+ :definition-name   'application/builtin-lode-rollback-command
  :argument          "[:SYSTEM NAME]"
  :description       "select the parent change set of one lode"
  :tip               "Use `(lode.rollback :system \"name\")` to select the parent change set."
@@ -225,8 +225,8 @@ OPERATION is stored downcased, so declarations and lookups agree on one name."
   (null (lode-command-for-operation
          (lode-operation-name (lode-operation-tool-operation tool)))))
 
-(-> lode-command--context (t) lode-operation-context)
-(defun lode-command--context (application)
+(-> lode-command/context (t) lode-operation-context)
+(defun lode-command/context (application)
   "Return the operation context of APPLICATION, or an empty one for NIL."
   (make-instance
    'lode-operation-context
@@ -239,8 +239,8 @@ OPERATION is stored downcased, so declarations and lookups agree on one name."
         (slot-boundp application 'tool-registry)
         (application-tool-registry application))))
 
-(-> lode-command--present (t lode-command-declaration string) keyword)
-(defun lode-command--present (application declaration content)
+(-> lode-command/present (t lode-command-declaration string) keyword)
+(defun lode-command/present (application declaration content)
   "Present CONTENT for DECLARATION and return the command's continuation value."
   (application-present-document
    application
@@ -249,16 +249,16 @@ OPERATION is stored downcased, so declarations and lookups agree on one name."
        (document-line content)))
   ':continue)
 
-(-> lode-command--handler (lode-operation lode-command-declaration) function)
-(defun lode-command--handler (operation declaration)
+(-> lode-command/handler (lode-operation lode-command-declaration) function)
+(defun lode-command/handler (operation declaration)
   "Return the application command handler that runs OPERATION for DECLARATION."
   (lambda (application &rest arguments)
     (handler-case
-        (lode-command--present
+        (lode-command/present
          application
          declaration
          (funcall (lode-operation-handler operation)
-                  (lode-command--context application)
+                  (lode-command/context application)
                   arguments))
       (lode-operation-error (condition)
         (application-present-document
@@ -289,7 +289,7 @@ OPERATION is stored downcased, so declarations and lookups agree on one name."
           :help-topic        (lode-command-declaration-help-topic declaration)
           :help-order        (lode-command-declaration-help-order declaration)
           :lambda-list       '(&rest arguments)
-          :handler           (lode-command--handler operation declaration)))))
+          :handler           (lode-command/handler operation declaration)))))
 
 (eval-when (:load-toplevel :execute)
   (lode-register-commands))

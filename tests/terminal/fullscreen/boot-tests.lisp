@@ -6,9 +6,9 @@
 (defun test-fullscreen-boot-geometry ()
   "Center the machine panel and bound it under terminal resize."
   (let ((terminal (make-instance 'recording-terminal :columns 80 :rows 24)))
-    (with-terminal-ui (ui (fullscreen-test--ui terminal))
+    (with-terminal-ui (ui (fullscreen-test/ui terminal))
       (multiple-value-bind (frame cursor)
-          (terminal-ui--boot-screen-frame ui :phase "phase" :detail "detail" :height 24)
+          (terminal-ui/boot-screen-frame ui :phase "phase" :detail "detail" :height 24)
         (let* ((first-row (position-if (lambda (row) (plusp (length row))) frame))
                (last-row  (1- (length frame)))
                (plain     (clinedi:ansi-strip (nth first-row frame)))
@@ -16,9 +16,9 @@
           (test-assert (<= (abs (- first-row (- 23 last-row))) 1) "panel is vertically centered")
           (test-assert (= left (floor (- 80 64) 2)) "panel is horizontally centered")
           (test-assert (> cursor last-row) "provider prompts start below the panel")))
-      (terminal-ui--boot-screen-frame ui :phase ':listener-ready :height 21)
+      (terminal-ui/boot-screen-frame ui :phase ':listener-ready :height 21)
       (let ((tip (terminal-ui-welcome-tip ui)))
-        (terminal-ui--boot-screen-frame ui :phase ':listener-ready :height 21)
+        (terminal-ui/boot-screen-frame ui :phase ':listener-ready :height 21)
         (test-assert (eq tip (terminal-ui-welcome-tip ui))
                      "boot repaints retain the selected advice"))
       (setf (terminal-ui-welcome-tip ui)
@@ -28,13 +28,13 @@
       (dolist (columns '(1 2 12 24 80))
         (dolist (height '(1 2 7 24))
           (terminal-set-dimensions terminal columns :rows height)
-          (let ((frame (terminal-ui--boot-screen-frame ui :phase ':listener-ready :height height)))
+          (let ((frame (terminal-ui/boot-screen-frame ui :phase ':listener-ready :height height)))
             (test-assert (<= (length frame) height) "boot advice fits the viewport height")
             (test-assert (every (lambda (row) (<= (clinedi:ansi-display-width row) columns)) frame)
                          "boot advice reflows within the viewport width"))
           (let ((*terminal-ui-boot-linger-p* t))
             (multiple-value-bind (frame cursor)
-                (terminal-ui--boot-screen-frame ui :phase ':login :detail "detail" :height height)
+                (terminal-ui/boot-screen-frame ui :phase ':login :detail "detail" :height height)
               (test-assert (<= (length frame) height) "panel height is bounded")
               (test-assert (< cursor height) "prompt position is bounded")
               (test-assert (every (lambda (row) (<= (clinedi:ansi-display-width row) columns)) frame)
@@ -45,7 +45,7 @@
 (defun test-fullscreen-boot-cursor-lifecycle ()
   "Hide the input cursor during boot and restore it on normal and interrupted handoff."
   (let ((terminal (make-instance 'queued-recording-terminal :columns 80 :rows 24)))
-    (with-terminal-ui (ui (fullscreen-test--ui terminal))
+    (with-terminal-ui (ui (fullscreen-test/ui terminal))
       (flet ((cursor-visible-p ()
                (let* ((output (recording-terminal-output terminal))
                       (shown  (search (format nil "~C[?25h" #\Escape) output :from-end t))
@@ -76,7 +76,7 @@
 (defun test-fullscreen-boot-sequence ()
   "Keep boot frames visible through refresh, then restore deferred transcript output."
   (let ((terminal (make-instance 'queued-recording-terminal :columns 80 :rows 24)))
-    (with-terminal-ui (ui (fullscreen-test--ui terminal))
+    (with-terminal-ui (ui (fullscreen-test/ui terminal))
       (setf (terminal-ui-welcome-tip ui)
             (list (terminal-span ':hint "operator advice")))
       (let ((polls 0))
@@ -87,7 +87,7 @@
               (test-assert (= seconds *terminal-ui-boot-linger-poll-seconds*)
                            "wait only for input, not simulated milestones")
               (incf polls)
-              (let* ((frame   (fullscreen-test--frame ui))
+              (let* ((frame   (fullscreen-test/frame ui))
                      (tip-row (find-if (lambda (row) (search "operator advice" row)) frame)))
                 (test-assert tip-row "the ready screen displays the tip on the first input poll")
                 (test-assert (= 32 (search "operator advice" (clinedi:ansi-strip tip-row)))
@@ -103,8 +103,8 @@
                                          (position #\┌ (aref rows (1+ label)))))
                                "the running SBCL version appears above the top-left corner"))
                 (terminal-ui-append-finalized ui ':boot "deferred output")
-                (terminal-ui--paint-live ui)
-                (test-assert (equalp frame (fullscreen-test--frame ui))
+                (terminal-ui/paint-live ui)
+                (test-assert (equalp frame (fullscreen-test/frame ui))
                              "ordinary redraw cannot erase the ready screen"))
               (queued-recording-terminal-enqueue terminal '(:insert " "))))
         (test-assert (= polls 1) "the first Space hands over directly to the listener")
@@ -126,7 +126,7 @@
   "Open the restored listener immediately when the Space wait is disabled."
   (let ((terminal (make-instance 'queued-recording-terminal :columns 80 :rows 24))
         (waits    0))
-    (with-terminal-ui (ui (fullscreen-test--ui terminal))
+    (with-terminal-ui (ui (fullscreen-test/ui terminal))
       (terminal-ui-append-finalized ui ':restored "restored transcript")
       (test-assert (eq ':start
                        (terminal-ui-boot-sequence
@@ -136,7 +136,7 @@
                    "client-owned boot opens the restored listener")
       (test-assert (zerop waits) "client-owned boot adds no simulated loading delay")
       (test-assert (some (lambda (row) (search "restored transcript" row))
-                         (fullscreen-test--frame ui))
+                         (fullscreen-test/frame ui))
                    "the restored transcript is visible after boot")
       (test-assert (not (terminal-ui-live-output-suspended-p ui))
                    "the listener owns output immediately")))
@@ -149,13 +149,13 @@
          (panel    (make-instance 'world-terminal-tests-panel :rows '("sidebar")))
          (screen   (world-terminal-screen-create :terminal terminal :panel panel)))
     (unwind-protect
-         (main--call-with-channel-loading
+         (main/call-with-channel-loading
           screen "Opening channel"
           (lambda (progress)
             (let ((frame (clinedi:frame-painter-frame (world-terminal-screen-painter screen))))
               (test-assert (and frame (eq (world-terminal-screen-painted-layout screen) ':session))
                            "the first painted frame is full-screen boot, before channel opening")
-              (test-assert (some (lambda (row) (search (nth-value 1 (terminal-ui--boot-art))
+              (test-assert (some (lambda (row) (search (nth-value 1 (terminal-ui/boot-art))
                                                       (clinedi:ansi-strip row))) frame)
                            "the first frame includes the shared boot panel")
               (test-assert (some (lambda (row) (find #\Escape row)) frame)
@@ -166,7 +166,7 @@
                          "real loading milestones update the boot panel")
             (terminal-set-dimensions terminal 72 :rows 18)
             (world-terminal-screen-resized screen)
-            (test-assert (= 72 (clinedi:frame-snapshot-width (world-terminal-screen--loading-frame screen)))
+            (test-assert (= 72 (clinedi:frame-snapshot-width (world-terminal-screen/loading-frame screen)))
                          "the boot panel follows terminal resizes")
             (world-terminal-screen-show-frame
              screen (clinedi:make-frame-snapshot
@@ -195,9 +195,9 @@
   "Hold the boot screen for Space, rotate tips on schedule, and report interrupts."
   (let ((terminal (make-instance 'queued-recording-terminal :columns 80 :rows 24 :styled-p t))
         (tips     0))
-    (with-terminal-ui (ui (fullscreen-test--ui terminal))
+    (with-terminal-ui (ui (fullscreen-test/ui terminal))
       (test-call-with-function-replacements
-       (list (list 'application--startup-tip-spans
+       (list (list 'application/startup-tip-spans
                    (lambda ()
                      (list (terminal-span ':hint (format nil "advice ~D" (incf tips)))))))
        (lambda ()
@@ -211,7 +211,7 @@
                      (incf seconds duration)
                      (when (> seconds 2.5)
                        ;; The last frame painted while still waiting.
-                       (setf waiting-frame (fullscreen-test--frame ui))
+                       (setf waiting-frame (fullscreen-test/frame ui))
                        (queued-recording-terminal-enqueue terminal '(:insert " ")))))))
            (test-assert (eq result ':start) "Space starts the session")
            (test-assert (= tips 3) "the tip rotates on the configured interval while waiting")
@@ -245,7 +245,7 @@
 (defun test-fullscreen-boot-reader-diversion ()
   "Route boot navigation and preserve text through the responsive reader."
   (let ((terminal (make-instance 'queued-recording-terminal :columns 80 :rows 24)))
-    (with-terminal-ui (ui (fullscreen-test--ui terminal))
+    (with-terminal-ui (ui (fullscreen-test/ui terminal))
       (test-assert (not (terminal-ui-boot-divert-event ui '(:insert " ")))
                    "keys pass to the reader when no boot screen waits")
       (setf (terminal-ui-boot-waiting-p ui) t)
@@ -364,11 +364,11 @@
                                (queued-recording-terminal-enqueue terminal '(:insert " ")))))
                           (funcall input-ready-p candidate))))
             (lambda ()
-              (channel-view--boot view :notice notice :linger-p t)
+              (channel-view/boot view :notice notice :linger-p t)
               (with-terminal-ui-locked (ui)
                 (setf (terminal-ui-live-output-suspended-p ui) nil)
-                (channel-view--paint view))
-              (channel-view--follow-size view)))
+                (channel-view/paint view))
+              (channel-view/follow-size view)))
            (test-assert ready-repainted-p
                         "The ready prompt and release instructions are repainted before Space.")
            (test-assert (and (eq ':beside (world-terminal-screen-painted-layout screen))

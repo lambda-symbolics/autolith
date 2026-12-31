@@ -1,14 +1,14 @@
 (in-package #:autolith)
 
-(-> channel-record-test--record (integer string &key (:active-p boolean) (:format keyword)) list)
-(defun channel-record-test--record (sequence text &key active-p ((:format source-format) ':plain))
+(-> channel-record-test/record (integer string &key (:active-p boolean) (:format keyword)) list)
+(defun channel-record-test/record (sequence text &key active-p ((:format source-format) ':plain))
   "Make one semantic record for a terminal test."
   (list :id (list ':record sequence) :order (list sequence 0) :cursor (list ':cut sequence)
         :kind ':message :time 0
         :data (list :role ':assistant :format source-format :text text :start 0 :end (length text) :active-p active-p)))
 
-(-> channel-record-test--contents (terminal-ui) list)
-(defun channel-record-test--contents (ui)
+(-> channel-record-test/contents (terminal-ui) list)
+(defun channel-record-test/contents (ui)
   "Return the plain chunks of the transcript in UI."
   (let ((viewport (terminal-ui-viewport ui)))
     (loop for index below (clinedi:transcript-viewport-chunk-count viewport)
@@ -25,11 +25,11 @@
            (screen       (world-terminal-screen-create :terminal (make-instance 'scripted-terminal :columns 90)))
            (view         (channel-view-create connection (conversation-identifier conversation) screen))
            (ui           (channel-view-ui view))
-           (older        (channel-record-test--record 1 "Older page content that wraps in a narrow pane and ends here."))
-           (retained     (channel-record-test--record 2 "Retained"))
-           (stream       (channel-record-test--record 3 "Live" :active-p t :format ':markdown))
+           (older        (channel-record-test/record 1 "Older page content that wraps in a narrow pane and ends here."))
+           (retained     (channel-record-test/record 2 "Retained"))
+           (stream       (channel-record-test/record 3 "Live" :active-p t :format ':markdown))
            (timestamp    (encode-universal-time 0 0 12 1 1 2026))
-           (label        (application--timestamp-text timestamp)))
+           (label        (application/timestamp-text timestamp)))
       (dolist (record (list older retained stream))
         (setf (getf record :time) timestamp))
       (setf (getf (getf retained :data) :role) ':user
@@ -40,7 +40,7 @@
 
                (headers (markers)
                  "Report timestamp presence or :MISSING for each message body in MARKERS."
-                 (loop with chunks = (channel-record-test--contents ui)
+                 (loop with chunks = (channel-record-test/contents ui)
                        for marker in markers
                        for chunk = (find-if (lambda (text) (search marker text)) chunks)
                        collect (if chunk
@@ -103,19 +103,19 @@
   "Test that a view trims the stream by character offset and reflows at its own width."
   (let* ((narrow-ui (terminal-ui-create :terminal (make-instance 'recording-terminal :columns 26 :rows 20)))
          (wide-ui   (terminal-ui-create :terminal (make-instance 'recording-terminal :columns 70 :rows 20)))
-         (seed      (channel-record-test--record 1 "αβ" :active-p t :format ':markdown))
+         (seed      (channel-record-test/record 1 "αβ" :active-p t :format ':markdown))
          (delta     '(:op :append :id (:record 1) :offset 2
                       :text " **a sufficiently long phrase to wrap**" :retain-from 2)))
     (dolist (ui (list narrow-ui wide-ui))
       (let ((renderer (terminal-channel-records-create ui)))
         (terminal-channel-records-reset renderer nil (list seed))
-        (let ((before (channel-record-test--contents ui)))
+        (let ((before (channel-record-test/contents ui)))
           (test-assert (eq ':resync (terminal-channel-records-apply
                                      renderer '(:op :append :id (:record 1) :offset 1 :text "gap" :retain-from 0)))
                        "a discontinuous append requests resync")
-          (test-assert (equal before (channel-record-test--contents ui)) "a discontinuous append changes no rows"))
+          (test-assert (equal before (channel-record-test/contents ui)) "a discontinuous append changes no rows"))
         (test-assert (eq ':applied (terminal-channel-records-apply renderer delta)) "the next character offset applies")
-        (let ((text (first (channel-record-test--contents ui))))
+        (let ((text (first (channel-record-test/contents ui))))
           (test-assert (and (search "a sufficiently" text) (not (search "αβ" text)))
                        "the authoritative retained suffix is visible")
           (test-assert (not (uiop:string-suffix-p text (format nil "~%~%")))
@@ -128,79 +128,79 @@
          (fresh    (terminal-ui-create :terminal terminal))
          (renderer (terminal-channel-records-create ui))
          (replay   (terminal-channel-records-create fresh))
-         (thought  (channel-record-test--record 1 "Think" :active-p t))
-         (updated  (channel-record-test--record 1 "Think again" :active-p t))
-         (reply    (channel-record-test--record 2 "Answer" :active-p t :format ':markdown)))
+         (thought  (channel-record-test/record 1 "Think" :active-p t))
+         (updated  (channel-record-test/record 1 "Think again" :active-p t))
+         (reply    (channel-record-test/record 2 "Answer" :active-p t :format ':markdown)))
     (setf (getf thought :kind) ':thought
           (getf updated :kind) ':thought)
     (terminal-channel-records-reset renderer nil (list thought))
     (terminal-channel-records-apply renderer (list :op ':insert :records (list reply)))
-    (test-assert (= 2 (length (channel-record-test--contents ui)))
+    (test-assert (= 2 (length (channel-record-test/contents ui)))
                  "The thought is published before the reply.")
     (test-assert (eq ':applied (terminal-channel-records-apply
                                 renderer (list :op ':append :id (getf thought :id)
                                                :offset 5 :text " again" :retain-from 0)))
                  "Another thought delta applies after the reply starts.")
     (terminal-channel-records-reset replay nil (list updated reply))
-    (test-assert (equal (channel-record-test--contents ui) (channel-record-test--contents fresh))
+    (test-assert (equal (channel-record-test/contents ui) (channel-record-test/contents fresh))
                  "The updated thought and reply match a fresh render."))
   nil)
 
-(-> channel-record-test--completion (terminal-channel-records terminal-ui list) null)
-(defun channel-record-test--completion (renderer ui call)
+(-> channel-record-test/completion (terminal-channel-records terminal-ui list) null)
+(defun channel-record-test/completion (renderer ui call)
   "Test that a job result replaces its handoff, even across a history page boundary."
-  (let* ((handoff (application-transcript--durable
+  (let* ((handoff (application-transcript/durable
                    "scope" '(:tool-result :seq 2 :tool "shell.run" :call-id "a" :category :success :output ""
                              :details (:tool-execution :handed-off-p t :job (:id "exec:7" :state :running)))))
-         (notice  (application-transcript--durable
+         (notice  (application-transcript/durable
                    "scope" '(:message :seq 3 :role :user :automatic-p t :content "private envelope"
                              :job-completion
                              (:job-id "exec:7" :outcome :success :summary "private summary"
                               :transcript-shell
                               (:details (:shell-logs "private logs" :output-streams
                                          ((:stream :combined :head "workdir" :tail "" :omitted-bytes 0))))))))
-         (resume  (application-transcript--durable
+         (resume  (application-transcript/durable
                    "scope" (list :message :seq 4 :role ':user :automatic-p t
                                  :content *application-job-completion-continuation-prompt*))))
-    (test-assert (null (application-transcript--durable
+    (test-assert (null (application-transcript/durable
                         "scope" '(:message :seq 5 :role :user :automatic-p t :content "private prompt")))
                  "An unclassified automatic input is private.")
     (test-assert (not (search "private" (prin1-to-string notice)))
                  "The projected notice includes only public output.")
     (terminal-channel-records-reset renderer (list call handoff) nil)
     (terminal-channel-records-apply renderer (list :op ':insert :records (list notice resume)))
-    (let ((live (channel-record-test--contents ui))
-          (rows (channel-record-test--rows ui)))
+    (let ((live (channel-record-test/contents ui))
+          (rows (channel-record-test/rows ui)))
       (test-assert (and (= 2 (length live)) (search "pwd" (first live)) (search "✓" (first live))
                         (search "workdir" (first live))
-                        (search (application--continuation-label *application-job-completion-continuation-prompt*)
+                        (search (application/continuation-label *application-job-completion-continuation-prompt*)
                                 (second live)))
                    "The completed invocation precedes the continuation hint.")
       (let ((historical (copy-tree notice))
-            (plain      (channel-record-test--contents ui))
-            (styled     (channel-record-test--rows ui)))
+            (plain      (channel-record-test/contents ui))
+            (styled     (channel-record-test/rows ui)))
         (setf (getf (getf historical :data) :details)
               '(("output-streams" ((("stream" "combined") ("head" "private metadata"))))))
         (terminal-channel-records-reset renderer (list call handoff historical resume) nil)
-        (test-assert (and (equal plain (channel-record-test--contents ui))
-                          (equal styled (channel-record-test--rows ui)))
+        (test-assert (and (equal plain (channel-record-test/contents ui))
+                          (equal styled (channel-record-test/rows ui)))
                      "Historical completion metadata preserves canonical output and styling."))
       (terminal-channel-records-reset renderer (list notice resume) nil)
-      (let ((unmatched (first (channel-record-test--contents ui))))
+      (let ((unmatched (first (channel-record-test/contents ui))))
         (test-assert (and (search "exec:7" unmatched) (search "workdir" unmatched))
                      "An unmatched job notice shows its identity and output."))
       (terminal-channel-records-prepend renderer (list call handoff))
-      (test-assert (equal rows (channel-record-test--rows ui))
+      (test-assert (equal rows (channel-record-test/rows ui))
                    "Loading the call moves the output to the invocation exactly once."))
     (dolist (automatic-p '(nil t))
       (let* ((message (list :message :seq 6 :role ':user :automatic-p automatic-p
                             :content *application-goal-continuation-prompt*))
-             (record  (application-transcript--durable "scope" message)))
+             (record  (application-transcript/durable "scope" message)))
         (test-assert (eq (getf record :kind) (if automatic-p ':notice ':message))
                      "Only automatic input is classified as a continuation notice.")))
     (dolist (counts '((:job-count 1) (:agent-count 1) (:agent-count 2 :job-count 1)))
       (let* ((raw   (list* :assistant-yield :seq 6 :author "Mira" counts))
-             (yield (application-transcript--durable "scope" raw))
+             (yield (application-transcript/durable "scope" raw))
              (data  (getf yield :data)))
         (test-assert (and (equal "Mira" (getf data :author))
                           (eql (getf counts :agent-count) (getf data :live-agent-count))
@@ -208,25 +208,25 @@
                      "Yield projection preserves the named historical counts.")
         (terminal-channel-records-reset renderer nil nil)
         (terminal-channel-records-apply renderer (list :op ':insert :records (list yield)))
-        (let ((live (first (last (channel-record-test--contents ui)))))
+        (let ((live (first (last (channel-record-test/contents ui)))))
           (test-assert (search "Mira" live) "The live yield names the agent.")
           (terminal-channel-records-reset renderer (list yield) nil)
-          (test-assert (equal live (first (channel-record-test--contents ui)))
+          (test-assert (equal live (first (channel-record-test/contents ui)))
                        "The replayed yield matches the live snapshot.")))))
   nil)
 
-(-> channel-record-test--presentation-only () null)
-(defun channel-record-test--presentation-only ()
+(-> channel-record-test/presentation-only () null)
+(defun channel-record-test/presentation-only ()
   "Test that read-only replay and prepend support rich inputs without a search helper."
-  (let* ((shell (application-transcript--record
+  (let* ((shell (application-transcript/record
                  "presentation" :order '(1 0) :kind ':tool-call
                  :data (list :name "shell.run" :call-id "shell"
                              :arguments (json-object "command" "printf hello"))))
-         (lisp  (application-transcript--record
+         (lisp  (application-transcript/record
                  "presentation" :order '(2 0) :kind ':tool-call
                  :data (list :name "lisp.eval" :call-id "lisp"
                              :arguments (json-object "forms" (vector "(+ 1 2)")))))
-         (edit  (application-transcript--record
+         (edit  (application-transcript/record
                  "presentation" :order '(3 0) :kind ':tool-call
                  :data (list :name "resource.edit" :call-id "edit"
                              :arguments (json-object
@@ -234,9 +234,9 @@
                                          "operations" (vector (json-object "op" "insert-after" "line" 40
                                                                            "content" "(defun answer ()
   42)"))))))
-         (later (channel-record-test--record 4 "later")))
+         (later (channel-record-test/record 4 "later")))
     (test-call-with-function-replacements
-     (list (list 'search--validated-library-path
+     (list (list 'search/validated-library-path
                  (lambda (configuration)
                    (declare (ignore configuration))
                    (error 'search-error :message "The search helper is unavailable."))))
@@ -247,53 +247,53 @@
                                              "presentation" screen :read-only-p t))
               (ui       (channel-view-ui view))
               (renderer (channel-view-records view))
-              (key      (application--tool-outcome-key ':call "lisp")))
+              (key      (application/tool-outcome-key ':call "lisp")))
          (terminal-channel-records-reset renderer (list shell lisp edit later) nil)
          (test-assert (some (lambda (text) (and (search "41" text) (search "(defun answer" text)))
-                            (channel-record-test--contents ui))
+                            (channel-record-test/contents ui))
                       "The client displays inserted source beside its line number.")
          (test-assert (some (lambda (text) (search "$ printf hello" text))
-                            (channel-record-test--contents ui))
+                            (channel-record-test/contents ui))
                       "Read-only replay includes the shell source rail.")
-         (let ((rows (channel-record-test--rows ui)))
+         (let ((rows (channel-record-test/rows ui)))
            (terminal-channel-records-reset renderer (list later) nil)
            (test-assert (terminal-channel-records-prepend renderer (list shell lisp edit))
                         "An older page of rich calls can be prepended.")
-           (test-assert (equal rows (channel-record-test--rows ui))
+           (test-assert (equal rows (channel-record-test/rows ui))
                         "Prepend reproduces the rich replay rows and styles."))
-         (terminal-ui-fullscreen--toggle-tool-input ui key)
+         (terminal-ui-fullscreen/toggle-tool-input ui key)
          (test-assert (getf (gethash key (terminal-ui-presentation-records ui))
                             :input-expanded-p)
                       "The prepended Lisp source can be expanded.")))))
   nil)
 
-(-> channel-record-test--tool-outcomes () null)
-(defun channel-record-test--tool-outcomes ()
+(-> channel-record-test/tool-outcomes () null)
+(defun channel-record-test/tool-outcomes ()
   "Test that live and replayed results update the call in place and clicking inserts its arguments."
-  (channel-record-test--presentation-only)
+  (channel-record-test/presentation-only)
   (let* ((terminal (make-instance 'recording-terminal :columns 100 :rows 20 :styled-p t))
-         (call     (application-transcript--durable
+         (call     (application-transcript/durable
                     "scope" (list :provider-item :seq 1 :wire-json
                                   (json-encode (json-object "type" "function_call" "call_id" "a"
                                                             "namespace" "shell" "name" "run"
                                                             "arguments" "{\"command\":\"pwd\"}")))))
-         (success  (application-transcript--durable
+         (success  (application-transcript/durable
                     "scope" '(:tool-result :seq 2 :tool "shell.run" :call-id "a" :category :success :output "")))
-         (failure  (application-transcript--durable
+         (failure  (application-transcript/durable
                     "scope" '(:tool-result :seq 3 :tool "shell.run" :call-id "a" :category :failure :output "refused"))))
     (with-terminal-ui (ui (terminal-ui-create :terminal terminal))
       (terminal-ui-connect-transcript-actions ui)
       (let ((renderer (terminal-channel-records-create ui)))
         (terminal-channel-records-reset renderer (list call) nil)
         (terminal-channel-records-apply renderer (list :op ':insert :records (list success)))
-        (let ((chunks (channel-record-test--contents ui)))
+        (let ((chunks (channel-record-test/contents ui)))
           (test-assert (and (= 1 (length chunks)) (search "✓" (first chunks)) (search "pwd" (first chunks))
                             (search (terminal-style-sequence ':success)
                                     (clinedi:transcript-viewport-row-display (terminal-ui-viewport ui) 0)))
                        "Success colors the invocation without adding an empty output block."))
-        (channel-record-test--completion renderer ui call)
+        (channel-record-test/completion renderer ui call)
         (terminal-channel-records-reset renderer (list call failure) nil)
-        (let ((chunks (channel-record-test--contents ui)))
+        (let ((chunks (channel-record-test/contents ui)))
           (test-assert (and (= 1 (length chunks)) (search "!" (first chunks)) (search "refused" (first chunks)))
                        "Replay attaches a failure to the original invocation."))
         (terminal-ui-set-input ui "Explain ")
@@ -302,25 +302,25 @@
         (test-assert (string= "Explain (shell.run :command \"pwd\")" (line-editor-text (terminal-ui-editor ui)))
                      "Clicking the call inserts the original arguments at the cursor.")
         (let ((historical (copy-tree failure))
-              (plain      (channel-record-test--contents ui))
-              (styled     (channel-record-test--rows ui)))
+              (plain      (channel-record-test/contents ui))
+              (styled     (channel-record-test/rows ui)))
           (dolist (details '((("output-streams" "private metadata"))
                              (:output-streams ((:stream :combined :head "private metadata" :tail "" :omitted-bytes 0)))))
             (setf (getf (getf historical :data) :details) details)
             (terminal-channel-records-reset renderer (list call historical) nil)
-            (test-assert (and (equal plain (channel-record-test--contents ui))
-                              (equal styled (channel-record-test--rows ui)))
+            (test-assert (and (equal plain (channel-record-test/contents ui))
+                              (equal styled (channel-record-test/rows ui)))
                          "Historical result metadata preserves canonical output and styling.")))
-        (let* ((call    (application-transcript--record
+        (let* ((call    (application-transcript/record
                          "scope" :order '(5 0) :kind ':tool-call
-                         :data (list :name "lisp.eval" :call-id (application-transcript--call-id "scope" "error")
+                         :data (list :name "lisp.eval" :call-id (application-transcript/call-id "scope" "error")
                                      :arguments (json-object "code" "(error)"))))
-               (failure (application-transcript--durable
+               (failure (application-transcript/durable
                           "scope" (list :tool-result :seq 6 :tool "lisp.eval" :call-id "error" :category ':failure
                                        :output  (format nil "Condition details~%~%Backtrace:~%evaluation frame")
                                        :details '(:evaluation (:backtrace "evaluation frame"))))))
           (terminal-channel-records-reset renderer (list call failure) nil)
-          (let ((text     (format nil "~{~A~%~}" (channel-record-test--contents ui)))
+          (let ((text     (format nil "~{~A~%~}" (channel-record-test/contents ui)))
                 (viewport (terminal-ui-viewport ui)))
             (test-assert (and (search "Condition details" text) (search "evaluation frame" text))
                          "Filtered evaluation details retain the failure text and the backtrace.")
@@ -340,16 +340,16 @@
           (destructuring-bind (name status sections) sample
             (let* ((output (cond
                              ((getf sections :retry)
-                              (self--correctable-message sections))
+                              (self/correctable-message sections))
                              ((getf sections :condition)
                               (evaluation-failure-text sections))
                              (t
                               (evaluation-text sections))))
-                   (call   (application-transcript--record
+                   (call   (application-transcript/record
                             "scope" :order '(7 0) :kind ':tool-call
-                            :data (list :name name :call-id (application-transcript--call-id "scope" "evaluation")
+                            :data (list :name name :call-id (application-transcript/call-id "scope" "evaluation")
                                         :arguments (json-object "forms" (vector "(values)")))))
-                   (result (application-transcript--durable
+                   (result (application-transcript/durable
                              "scope" (list :tool-result :seq 8 :tool name :call-id "evaluation"
                                            :category (if (eq status ':ok) ':success ':failure)
                                           :output    output
@@ -360,41 +360,41 @@
                            "The decoded result only contains the public evaluation sections.")
               (terminal-channel-records-reset renderer (list call) nil)
               (terminal-channel-records-apply renderer (list :op ':insert :records (list result)))
-              (let ((rows (channel-record-test--rows ui)))
+              (let ((rows (channel-record-test/rows ui)))
                 (terminal-channel-records-reset renderer (list call result) nil)
-                (test-assert (equal rows (channel-record-test--rows ui))
+                (test-assert (equal rows (channel-record-test/rows ui))
                              "Replayed evaluation sections match the live styled rows.")
                 (terminal-channel-records-reset renderer (list result) nil)
                 (terminal-channel-records-prepend renderer (list call))
-                (test-assert (equal rows (channel-record-test--rows ui))
+                (test-assert (equal rows (channel-record-test/rows ui))
                              "Prepended evaluation calls match the live styled rows.")))))
-        (let* ((call     (application-transcript--durable
+        (let* ((call     (application-transcript/durable
                           "scope" (list :provider-item :seq 9 :wire-json
                                         (json-encode (json-object "type" "function_call" "call_id" "procedure"
                                                                   "namespace" "procedure" "name" "example"
                                                                   "arguments" "{\"target\":\"node\"}")))))
                (sections '(:condition "invalid input" :output "procedure output" :backtrace "procedure frame"))
-               (result   (application-transcript--durable
+               (result   (application-transcript/durable
                           "scope" (list :tool-result :seq 10 :tool "procedure.example" :call-id "procedure"
                                         :category ':failure :output (evaluation-failure-text sections)
                                         :details (list :evaluation sections)))))
           (terminal-channel-records-reset renderer (list call) nil)
           (terminal-channel-records-apply renderer (list :op ':insert :records (list result)))
-          (let* ((chunks (channel-record-test--contents ui))
+          (let* ((chunks (channel-record-test/contents ui))
                  (text   (first chunks))
-                 (rows   (channel-record-test--rows ui)))
+                 (rows   (channel-record-test/rows ui)))
             (test-assert (and (= 1 (length chunks)) (search "procedure.example" text)
                               (search ":target" text) (search "node" text)
                               (search "invalid input" text) (search "procedure frame" text))
                          "A direct procedure call shows its name, keyword argument and evaluation failure.")
             (terminal-channel-records-reset renderer (list call result) nil)
-            (test-assert (equal rows (channel-record-test--rows ui))
+            (test-assert (equal rows (channel-record-test/rows ui))
                          "A direct procedure call and its evaluation failure replay with the live styling.")))
-        (let ((result (application-transcript--durable
+        (let ((result (application-transcript/durable
                        "scope" '(:tool-result :seq 9 :tool "lisp.eval" :call-id "malformed"
                                   :category :failure :output "canonical failure"))))
           (terminal-channel-records-reset renderer (list result) nil)
-          (let ((rows (channel-record-test--rows ui)))
+          (let ((rows (channel-record-test/rows ui)))
             (dolist (details '((:evaluation (:values 42))
                                (:evaluation (:values "private metadata"))
                                (:evaluation (:condition "private metadata"))
@@ -404,10 +404,10 @@
                                (:evaluation . :broken)))
               (setf (getf (getf result :data) :details) details)
               (terminal-channel-records-reset renderer (list result) nil)
-              (test-assert (equal rows (channel-record-test--rows ui))
+              (test-assert (equal rows (channel-record-test/rows ui))
                            "Malformed historical evaluation metadata falls back to the canonical styled text."))))
         (dolist (arguments (list (json-object "items" (vector t nil (json-false))) ':null))
-          (let ((record (application-transcript--record
+          (let ((record (application-transcript/record
                          "scope" :order '(4 0) :kind ':tool-call
                          :data (list :name "sample.echo" :call-id "b" :arguments arguments))))
             (setf record (getf (rest (world-frame-decode (world-frame-encode (list :reply :result record)))) :result))
@@ -420,17 +420,17 @@
                          "A click preserves null and false but skips an incomplete call."))))))
   nil)
 
-(-> channel-record-test--tool-schemas () null)
-(defun channel-record-test--tool-schemas ()
+(-> channel-record-test/tool-schemas () null)
+(defun channel-record-test/tool-schemas ()
   "Test that live lookups and replay share one schema row and show lookup failures."
   (flet ((lookup (sequence id namespace)
-           (application-transcript--durable
+           (application-transcript/durable
             "scope" (list :provider-item :seq sequence :wire-json
                           (json-encode (json-object "type" "function_call" "call_id" id "name" "learn"
                                                     "arguments" (json-encode (json-object "namespace" namespace)))))))
 
          (result (sequence id &key (category ':success) (output "{}"))
-           (application-transcript--durable
+           (application-transcript/durable
             "scope" (list :tool-result :seq sequence :tool "learn" :call-id id :category category :output output))))
     (with-terminal-ui (ui (terminal-ui-create :terminal (make-instance 'recording-terminal :columns 100 :rows 20)))
       (let ((renderer (terminal-channel-records-create ui))
@@ -439,54 +439,54 @@
         (terminal-channel-records-reset renderer nil nil)
         (dolist (record records)
           (terminal-channel-records-apply renderer (list :op ':insert :records (list record))))
-        (test-assert (equal (mapcar (partial #'string-right-trim '(#\Newline)) (channel-record-test--contents ui))
+        (test-assert (equal (mapcar (partial #'string-right-trim '(#\Newline)) (channel-record-test/contents ui))
                             (list "▸ tool schemas: resource, lisp"))
                      "Adjacent lookups share one row in first-seen namespace order.")
-        (let ((rows (channel-record-test--rows ui)))
+        (let ((rows (channel-record-test/rows ui)))
           (terminal-channel-records-reset renderer records nil)
-          (test-assert (equal rows (channel-record-test--rows ui)) "Schema rows replay with the live styling."))
+          (test-assert (equal rows (channel-record-test/rows ui)) "Schema rows replay with the live styling."))
         (terminal-channel-records-apply
          renderer (list :op ':insert :records (list (lookup 7 "d" "lisp")
                                                    (result 8 "d" :category ':mechanics :output "Invalid offset"))))
-        (test-assert (some (partial #'search "Invalid offset") (channel-record-test--contents ui))
+        (test-assert (some (partial #'search "Invalid offset") (channel-record-test/contents ui))
                      "A lookup failure is visible after a merged schema row.")
         (test-assert (notany (partial #'find *terminal-escape-character*)
-                             (getf (rest (terminal-channel-records--tool
+                             (getf (rest (terminal-channel-records/tool
                                           (lookup 9 "e" (format nil "unsafe~C[31m" *terminal-escape-character*))))
                                    :names))
                      "The names in a schema row contain no terminal escape sequences."))))
   nil)
 
-(-> channel-record-test--local-operations () null)
-(defun channel-record-test--local-operations ()
+(-> channel-record-test/local-operations () null)
+(defun channel-record-test/local-operations ()
   "Test that a second view shows the same command heading, Lisp prompt and results as the first."
   (with-test-configuration (configuration)
     (let* ((conversation (conversation-create configuration))
            (application  (make-instance 'application :configuration configuration :conversation conversation
                                         :world-server  (test-world-server configuration)))
-           (invocation   (application-operation--command-invocation (application-command-find "status") nil))
+           (invocation   (application-operation/command-invocation (application-command-find "status") nil))
            (terminal     (make-instance 'recording-terminal :columns 80 :rows 24 :styled-p t)))
-      (application-command--call-with-presentation
+      (application-command/call-with-presentation
        invocation (lambda ()
                     (application-present-document application (document-line "ready"))
                     (application-present-document application (document-line "next"))))
       (application-transcript-local
-       application :kind ':input :data (application-transcript--text ':lisp "(search.content :query \"x\")"))
-      (application-lisp--publish-output
+       application :kind ':input :data (application-transcript/text ':lisp "(search.content :query \"x\")"))
+      (application-lisp/publish-output
        application (application-lisp-evaluation-create
                     :status      ':ok
                     :output      "progress"
                     :values      (list "matches" "T" (list :tool "job" :job-id "j-1" :state ':running :reason ':requested))
                     :value-kinds '(:text :lisp :handoff)))
       (dolist (status '(:ok :aborted :error))
-        (application-lisp--publish-output
+        (application-lisp/publish-output
          application (application-lisp-evaluation-create :status status :output "" :condition "stopped")))
       (with-terminal-ui (ui (terminal-ui-create :terminal terminal))
         (let ((renderer (terminal-channel-records-create ui))
               (records  (getf (application-client-history-load conversation :application application) :records)))
           (terminal-channel-records-reset renderer nil nil)
           (terminal-channel-records-apply renderer (list :op ':insert :records records))
-          (let ((live (channel-record-test--contents ui)))
+          (let ((live (channel-record-test/contents ui)))
             (test-assert (and (= 10 (length live))
                               (every #'search '("› (status)" "next" "* (search.content" "· output" "⇒ matches" "⇒ T"
                                                 "↪ job" "⇒ no values" "! aborted" "! error") live)
@@ -495,7 +495,7 @@
                               (search "progress" (fourth live)))
                          "Only the first command result has a heading. Lisp values and conditions have distinct markers.")
             (terminal-channel-records-reset renderer records nil)
-            (test-assert (equal live (channel-record-test--contents ui)) "Both views show the same results.")
+            (test-assert (equal live (channel-record-test/contents ui)) "Both views show the same results.")
             (dolist (style '(:lisp-prompt :syntax-number :success :failure))
               (test-assert (loop with viewport = (terminal-ui-viewport ui)
                                  for index below (clinedi:transcript-viewport-row-count viewport)
@@ -504,8 +504,8 @@
                            (format nil "The second view includes the ~A style." style))))))))
   nil)
 
-(-> channel-record-test--operation-history () null)
-(defun channel-record-test--operation-history ()
+(-> channel-record-test/operation-history () null)
+(defun channel-record-test/operation-history ()
   "Test that reopened history shows public operation summaries and links idle notices and delivered notices to the sender."
   (with-test-configuration (configuration)
     (let ((conversation (conversation-create configuration))
@@ -529,22 +529,22 @@
           (test-assert (and (= 3 (length records)) (not (search "private" (prin1-to-string records))))
                        "History omits private requests, delivery text and local operation logs.")
           (terminal-channel-records-reset renderer (rest records) nil)
-          (test-assert (and (search "◇ @Lee" (first (channel-record-test--contents ui)))
-                            (equal '(:open-mention "bfirst1") (terminal-ui-fullscreen--click-action ui 4 1)))
+          (test-assert (and (search "◇ @Lee" (first (channel-record-test/contents ui)))
+                            (equal '(:open-mention "bfirst1") (terminal-ui-fullscreen/click-action ui 4 1)))
                        "The idle notice links to the sender by ID.")
-          (let ((entry (second (channel-record-test--contents ui))))
+          (let ((entry (second (channel-record-test/contents ui))))
             (test-assert (and (search "Lee to you, from #b-first1" entry)
                               (search "ready for review" entry)
                               (search "(open \"b-first1\")" entry))
                          "A notice shows the sender, the text and a link to the channel of the sender."))
           (terminal-channel-records-prepend renderer (list (first records)))
-          (let ((entry (first (channel-record-test--contents ui))))
+          (let ((entry (first (channel-record-test/contents ui))))
             (test-assert (and (search "▸ inspect" entry) (search "public summary" entry))
                          "The earlier page shows the operation name and public summary."))))))
   nil)
 
-(-> channel-record-test--paired-history () null)
-(defun channel-record-test--paired-history ()
+(-> channel-record-test/paired-history () null)
+(defun channel-record-test/paired-history ()
   "Test that prepend, settlement and eviction retain and release paired identities."
   (dolist (split-p '(nil t))
     (let* ((*fullscreen-transcript-character-limit* 32768)
@@ -552,19 +552,19 @@
            (renderer                                (terminal-channel-records-create ui))
            (fresh                                   (terminal-ui-create :terminal (terminal-ui-terminal ui)))
            (replay                                  (terminal-channel-records-create fresh))
-           (middle                                  (when split-p (list (channel-record-test--record 3 "between"))))
+           (middle                                  (when split-p (list (channel-record-test/record 3 "between"))))
            (payload                                 (make-string 512 :initial-element #\x))
            (calls                                   (loop for sequence in '(2 4) for id in '("a" "b")
-                                                          collect (application-transcript--record
+                                                          collect (application-transcript/record
                                                                    "paired" :order (list sequence 0) :kind ':tool-call
-                                                                   :data (list :name "shell.run" :call-id (application-transcript--call-id "paired" id)
+                                                                   :data (list :name "shell.run" :call-id (application-transcript/call-id "paired" id)
                                                                                 :arguments (json-object "command" "pwd" "context" payload)))))
            (results                                 (loop for sequence in '(5 6) for id in '("a" "b")
-                                                          collect (application-transcript--durable
+                                                          collect (application-transcript/durable
                                                                    "paired" (list :tool-result :seq sequence :tool "shell.run"
                                                                                    :call-id id :category ':success :output ""))))
-           (stream                                  (channel-record-test--record 7 "stream" :active-p t))
-           (final                                   (channel-record-test--record 8 "stream")))
+           (stream                                  (channel-record-test/record 7 "stream" :active-p t))
+           (final                                   (channel-record-test/record 8 "stream")))
       (dolist (result results)
         (setf (getf (getf result :data) :details)
               (list :unrendered (vector (make-array 256 :initial-element "")
@@ -583,10 +583,10 @@
       (terminal-channel-records-reset renderer
                                       (append calls results middle)
                                       (list stream))
-      (terminal-channel-records-prepend renderer (list (channel-record-test--record 1 "older")))
+      (terminal-channel-records-prepend renderer (list (channel-record-test/record 1 "older")))
       (terminal-channel-records-apply renderer (list :op ':replace :remove-ids (list (getf stream :id)) :records (list final)))
       (test-assert (and (every (lambda (record) (gethash (getf record :id) (terminal-channel-records-resident renderer))) results)
-                        (= 2 (test-substring-count "✓" (format nil "~{~A~%~}" (channel-record-test--contents ui)))))
+                        (= 2 (test-substring-count "✓" (format nil "~{~A~%~}" (channel-record-test/contents ui)))))
                    "Both outcomes survive prepend and a later stream settlement.")
       (let* ((viewport (terminal-ui-viewport ui))
              (charged  (clinedi:transcript-viewport-resident-characters viewport)))
@@ -605,10 +605,10 @@
         (test-assert (>= (clinedi:transcript-viewport-resident-characters viewport)
                         (* 2 (+ (* 8 256) (* 16 256))))
                      "Charges for retained hidden values are included after settlement and reflow."))
-      (test-assert (equal (channel-record-test--contents ui) (channel-record-test--contents fresh))
+      (test-assert (equal (channel-record-test/contents ui) (channel-record-test/contents fresh))
                    "Settlement attaches outcomes to their calls across unaffected residents.")
       (terminal-channel-records-apply renderer
-                                      (list :op ':insert :records (list (channel-record-test--record
+                                      (list :op ':insert :records (list (channel-record-test/record
                                                                          9 (make-string 65536 :initial-element #\x)))))
       (test-assert (every (lambda (record)
                             (and (null (gethash (getf record :id) (terminal-channel-records-resident renderer)))
@@ -617,8 +617,8 @@
                    "Eviction releases both call and outcome identities.")))
   nil)
 
-(-> channel-record-test--call-with-view (function &key (:character-limit (option (integer 1)))) t)
-(defun channel-record-test--call-with-view (function &key (character-limit *fullscreen-transcript-character-limit*))
+(-> channel-record-test/call-with-view (function &key (:character-limit (option (integer 1)))) t)
+(defun channel-record-test/call-with-view (function &key (character-limit *fullscreen-transcript-character-limit*))
   "Call FUNCTION with an isolated channel view and the recording terminal."
   (let* ((*fullscreen-transcript-character-limit* character-limit)
          (terminal                                (make-instance 'recording-terminal :columns 40 :rows 10))
@@ -627,31 +627,31 @@
     (unwind-protect (funcall function view terminal)
       (world-terminal-screen-close screen))))
 
-(-> channel-record-test--history-paging () null)
-(defun channel-record-test--history-paging ()
+(-> channel-record-test/history-paging () null)
+(defun channel-record-test/history-paging ()
   "Test that local page retries preserve the cursor and discard replies for superseded views."
   (dolist (mode '(:retry :oversized :initial-oversized :empty-oversized :hidden-text
                   :stale-cursor :stale-generation :suspended :same-cursor))
-    (channel-record-test--call-with-view
+    (channel-record-test/call-with-view
      (lambda (view terminal)
        (declare (ignore terminal))
        (let* ((ui            (channel-view-ui view))
               (renderer      (channel-view-records view))
-              (current       (channel-record-test--record 3 "current"))
-              (small         (channel-record-test--record 2 "small"))
-              (large         (channel-record-test--record 1 (make-string 1000 :initial-element #\x)))
+              (current       (channel-record-test/record 3 "current"))
+              (small         (channel-record-test/record 2 "small"))
+              (large         (channel-record-test/record 1 (make-string 1000 :initial-element #\x)))
               (requests      nil)
               (large-layouts 0)
-              (entry         (symbol-function 'terminal-channel-records--entry)))
+              (entry         (symbol-function 'terminal-channel-records/entry)))
          (when (eq mode ':hidden-text)
            (setf (getf large :kind) ':notice
-                 (getf large :data) (application-transcript--notice
+                 (getf large :data) (application-transcript/notice
                                      (list (termdown:make-widget ':code-copy "visible"
                                                                  (list :copy (getf (getf large :data) :text)))))))
          (terminal-channel-records-reset renderer (unless (eq mode ':empty-oversized) (list current)) nil)
          (setf (channel-view-history-cursor view) (getf current :cursor)
                (terminal-ui-transcript-space ui) 8)
-         (let ((before (channel-record-test--contents ui)))
+         (let ((before (channel-record-test/contents ui)))
            (test-call-with-function-replacements
             (list (list 'channel-subscription-call
                         (lambda (candidate method &rest fields)
@@ -679,15 +679,15 @@
                                   :next-cursor (if (eq mode ':same-cursor)
                                                    (getf current :cursor)
                                                    (getf (first records) :cursor))))))
-                  (list 'terminal-channel-records--entry
+                  (list 'terminal-channel-records/entry
                         (lambda (application block width)
                           (when (equal (getf large :id) (getf (terminal-channel-block-record block) :id))
                             (incf large-layouts))
                           (funcall entry application block width))))
             (lambda ()
               (let ((progress-p (if (eq mode ':oversized)
-                                    (channel-view--load-transcript-history view)
-                                    (channel-view--load-transcript-history view :initial-limit 8))))
+                                    (channel-view/load-transcript-history view)
+                                    (channel-view/load-transcript-history view :initial-limit 8))))
                 (test-assert (eq progress-p (not (null (member mode '(:retry :oversized :empty-oversized :hidden-text)))))
                              (format nil "History paging has the expected progress for ~S." mode)))))
            (case mode
@@ -701,35 +701,35 @@
               (test-assert (and (= 1 (length requests))
                                 (equal (channel-view-history-cursor view) (getf large :cursor))
                                 (string= (getf (getf large :data) :text)
-                                         (terminal-channel-records--text
+                                         (terminal-channel-records/text
                                           (terminal-channel-block-record
                                            (gethash (getf large :id) (terminal-channel-records-resident renderer))))))
                            "One oversized record is retained whole without another request."))
              (:hidden-text
               (test-assert (and (= 1 (length requests))
                                 (gethash (getf current :id) (terminal-channel-records-resident renderer))
-                                (search "visible" (format nil "~{~A~%~}" (channel-record-test--contents ui))))
+                                (search "visible" (format nil "~{~A~%~}" (channel-record-test/contents ui))))
                            "The visible label counts toward the display budget instead of the copy target."))
              (otherwise
-              (test-assert (and (= 1 (length requests)) (equal before (channel-record-test--contents ui)))
+              (test-assert (and (= 1 (length requests)) (equal before (channel-record-test/contents ui)))
                            (format nil "A rejected page changes no resident rows for ~S." mode))))
            (when (member mode '(:retry :initial-oversized))
              (test-assert (zerop large-layouts) "Oversized independent sources are rejected before layout.")))))
      :character-limit 500))
   nil)
 
-(-> channel-record-test--history-fill () null)
-(defun channel-record-test--history-fill ()
+(-> channel-record-test/history-fill () null)
+(defun channel-record-test/history-fill ()
   "Test that history fills the visible pane after resume and resize without repeated requests."
-  (channel-record-test--call-with-view
+  (channel-record-test/call-with-view
    (lambda (view terminal)
      (let* ((ui       (channel-view-ui view))
-            (current  (channel-record-test--record 100 "current"))
+            (current  (channel-record-test/record 100 "current"))
             (requests 0)
             (full-pane-p
               (lambda ()
                 (multiple-value-bind (frame row column visible)
-                    (terminal-ui-fullscreen--frame ui (funcall (terminal-ui-clock-function ui)))
+                    (terminal-ui-fullscreen/frame ui (funcall (terminal-ui-clock-function ui)))
                   (declare (ignore frame row column))
                   (= visible (terminal-ui-transcript-space ui))))))
        (terminal-channel-records-reset (channel-view-records view) (list current) nil)
@@ -747,32 +747,32 @@
                         (test-assert (not (channel-view-history-fill-p view))
                                      "The initial-fill request is consumed before fetching history.")
                         (setf (terminal-ui-live-output-suspended-p ui) t))
-                      (let ((record (channel-record-test--record (1- (second (getf fields :before))) "older")))
+                      (let ((record (channel-record-test/record (1- (second (getf fields :before))) "older")))
                         (list :records (list record) :more-p t :next-cursor (getf record :cursor))))))
         (lambda ()
-          (channel-view--fill-initial-history view)
+          (channel-view/fill-initial-history view)
           (test-assert (and (zerop requests) (channel-view-history-fill-p view))
                        "Suspended filling keeps the pending request without fetching a page.")
           (test-assert (not (terminal-channel-records-prepend
-                             (channel-view-records view) (list (channel-record-test--record 99 "deferred"))))
+                             (channel-view-records view) (list (channel-record-test/record 99 "deferred"))))
                        "Prepending is deferred while output is suspended.")
           (setf (terminal-ui-live-output-suspended-p ui) nil)
-          (channel-view--fill-initial-history view)
+          (channel-view/fill-initial-history view)
           (test-assert (and (= requests 1) (channel-view-history-fill-p view)
                           (terminal-ui-live-output-suspended-p ui))
                        "Suspension during a fetch restores the consumed initial-fill request.")
           (setf (terminal-ui-live-output-suspended-p ui) nil)
-          (channel-view--fill-initial-history view)
+          (channel-view/fill-initial-history view)
           (test-assert (funcall full-pane-p) "The initial visible pane is full after resume.")
           (let ((initial requests))
-            (channel-view--fill-initial-history view)
+            (channel-view/fill-initial-history view)
             (test-assert (= initial requests) "A settled fill request is not repeated.")
             (terminal-set-dimensions terminal 80 :rows 24)
             (world-terminal-screen-resized (channel-view-screen view))
             (let ((*terminal-resize-pending-p* nil))
-              (channel-view--follow-size view))
+              (channel-view/follow-size view))
             (test-assert (channel-view-history-fill-p view) "Pane expansion schedules another fill.")
-            (channel-view--fill-initial-history view)
+            (channel-view/fill-initial-history view)
             (test-assert (> requests initial) "Pane expansion loads enough older history."))
           (test-assert (funcall full-pane-p) "The resized visible pane is full."))))))
   nil)
@@ -780,18 +780,18 @@
 (-> test-terminal-channel-record-history () null)
 (defun test-terminal-channel-record-history ()
   "Test that history recovers the exclusive cursor and preserves the visible row when it fits."
-  (channel-record-test--tool-outcomes)
-  (channel-record-test--tool-schemas)
-  (channel-record-test--local-operations)
-  (channel-record-test--operation-history)
-  (channel-record-test--paired-history)
-  (channel-record-test--history-paging)
-  (channel-record-test--history-fill)
+  (channel-record-test/tool-outcomes)
+  (channel-record-test/tool-schemas)
+  (channel-record-test/local-operations)
+  (channel-record-test/operation-history)
+  (channel-record-test/paired-history)
+  (channel-record-test/history-paging)
+  (channel-record-test/history-fill)
   (let* ((ui                                      (terminal-ui-create :terminal (make-instance 'recording-terminal :columns 40 :rows 10)))
          (renderer                                (terminal-channel-records-create ui))
-         (older                                   (channel-record-test--record 1 "older"))
-         (current                                 (channel-record-test--record 2 "current"))
-         (large                                   (channel-record-test--record 3 (make-string 300 :initial-element #\x)))
+         (older                                   (channel-record-test/record 1 "older"))
+         (current                                 (channel-record-test/record 2 "current"))
+         (large                                   (channel-record-test/record 3 (make-string 300 :initial-element #\x)))
          (*fullscreen-transcript-character-limit* 220))
     (terminal-channel-records-reset renderer (list older current large) nil)
     (test-assert (equal (getf large :cursor) (terminal-channel-records-before renderer nil))
@@ -801,10 +801,10 @@
                       (equal (getf large :cursor) (terminal-channel-records-before renderer (getf large :cursor))))
                  "An empty resident page falls back to the supplied cursor.")
     (terminal-channel-records-reset renderer (list older current large) nil)
-    (let ((before (channel-record-test--contents ui)))
+    (let ((before (channel-record-test/contents ui)))
       (test-assert (not (terminal-channel-records-prepend renderer (list older current) :initial-p t))
                    "An initial prepend is rejected if it would discard the newest rows.")
-      (test-assert (equal before (channel-record-test--contents ui)) "the initial refusal changes no rows"))
+      (test-assert (equal before (channel-record-test/contents ui)) "the initial refusal changes no rows"))
     (terminal-channel-records-reset renderer (list current) nil)
     (let ((viewport (terminal-ui-viewport ui)))
       (clinedi:transcript-viewport-layout viewport 1)
@@ -817,8 +817,8 @@
                      "the same retained row is at the top after prepend"))))
   nil)
 
-(-> channel-record-test--rows (terminal-ui) list)
-(defun channel-record-test--rows (ui)
+(-> channel-record-test/rows (terminal-ui) list)
+(defun channel-record-test/rows (ui)
   "Return every styled row in UI."
   (let ((viewport (terminal-ui-viewport ui)))
     (loop for index below (clinedi:transcript-viewport-row-count viewport)
@@ -843,15 +843,15 @@
            (fresh    (terminal-ui-create :terminal terminal))
            (renderer (terminal-channel-records-create ui))
            (replay   (terminal-channel-records-create fresh))
-           (seed     (channel-record-test--record 1 "" :active-p t :format ':markdown))
-           (leading  (channel-record-test--record 0 "before the stream"))
+           (seed     (channel-record-test/record 1 "" :active-p t :format ':markdown))
+           (leading  (channel-record-test/record 0 "before the stream"))
            (source   "")
            (start    0)
            (prose-p  (string= (first pieces) "Alphabet and ordinary words ")))
       (terminal-channel-records-reset renderer (list leading) (list seed))
       (dolist (piece pieces)
         (let* ((offset (length source))
-               (chunks (channel-record-test--contents ui))
+               (chunks (channel-record-test/contents ui))
                (before (mapcar #'copy-seq chunks)))
           (setf source (concatenate 'string source piece))
           (test-assert (eq ':applied (terminal-channel-records-apply
@@ -859,12 +859,12 @@
                                                      :offset offset :text piece :retain-from start)))
                        "The next stream fragment applies.")
           (test-assert (equal before chunks) "Previously published chunk text is unchanged after an append."))
-        (let ((record (channel-record-test--record 1 (subseq source start) :active-p t :format ':markdown)))
+        (let ((record (channel-record-test/record 1 (subseq source start) :active-p t :format ':markdown)))
           (setf (getf (getf record :data) :start) start
                 (getf (getf record :data) :end) (length source))
           (terminal-channel-records-reset replay (list leading) (list record))
-          (test-assert (and (equal (channel-record-test--rows ui) (channel-record-test--rows fresh))
-                            (equal (channel-record-test--contents ui) (channel-record-test--contents fresh)))
+          (test-assert (and (equal (channel-record-test/rows ui) (channel-record-test/rows fresh))
+                            (equal (channel-record-test/contents ui) (channel-record-test/contents fresh)))
                        "Incremental plain and styled output matches a fresh render.")
           (when prose-p
             (test-assert (= (clinedi:transcript-viewport-resident-characters (terminal-ui-viewport ui))
@@ -874,7 +874,7 @@
       (let* ((block     (gethash (getf seed :id) (terminal-channel-records-streams renderer)))
              (record    (gethash (getf seed :id) (terminal-ui-presentation-records ui)))
              (offset    (getf (terminal-channel-block-layout block) :text-end))
-             (before    (channel-record-test--rows ui))
+             (before    (channel-record-test/rows ui))
              (piece     (if prose-p
                             " and another preview fragment"
                             (format nil "~%~%A committed paragraph.~%~%")))
@@ -900,28 +900,28 @@
           (test-assert (and cut (> cut offset)) "The failed prose publication retained earlier preview rows."))
         (setf source (concatenate 'string source piece))
         (test-assert (and reached-p (= offset (getf (terminal-channel-block-layout block) :text-end))
-                          (equal before (channel-record-test--rows ui)))
+                          (equal before (channel-record-test/rows ui)))
                      "Committed offsets and viewport rows are unchanged after a failed publication.")
-        (test-assert (terminal-channel-records--stream-update renderer block record)
+        (test-assert (terminal-channel-records/stream-update renderer block record)
                      "A publication retry rebuilds from source.")
         (terminal-channel-records-reset replay (list leading)
-                                        (list (channel-record-test--record 1 source :active-p t :format ':markdown)))
-        (test-assert (and (equal (channel-record-test--rows ui) (channel-record-test--rows fresh))
-                          (equal (channel-record-test--contents ui) (channel-record-test--contents fresh)))
+                                        (list (channel-record-test/record 1 source :active-p t :format ':markdown)))
+        (test-assert (and (equal (channel-record-test/rows ui) (channel-record-test/rows fresh))
+                          (equal (channel-record-test/contents ui) (channel-record-test/contents fresh)))
                      "Plain and styled output after a retry matches a fresh render."))
       (setf start (min 5 (length source)))
       (terminal-channel-records-apply renderer (list :op ':append :id (getf seed :id)
                                                    :offset (length source) :text "" :retain-from start))
       (setf (terminal-columns terminal) 31)
-      (terminal-ui-fullscreen--ensure-width ui 31)
+      (terminal-ui-fullscreen/ensure-width ui 31)
       (let ((piece (format nil "~%~%After resizing.~%")))
         (terminal-channel-records-apply renderer (list :op ':append :id (getf seed :id) :offset (length source)
                                                      :text piece :retain-from start))
         (setf source (concatenate 'string source piece)))
       (terminal-channel-records-reset replay (list leading)
-                                      (list (channel-record-test--record 1 (subseq source start)
+                                      (list (channel-record-test/record 1 (subseq source start)
                                                                         :active-p t :format ':markdown)))
-      (test-assert (equal (channel-record-test--rows ui) (channel-record-test--rows fresh))
+      (test-assert (equal (channel-record-test/rows ui) (channel-record-test/rows fresh))
                    "Retention invalidates old parser state before width replay.")
       (test-assert (string= "" (getf (getf seed :data) :text))
                    "Applying deltas does not mutate the supplied snapshot.")))
@@ -929,7 +929,7 @@
     (let* ((terminal (make-instance 'recording-terminal :columns width :rows 20 :styled-p t))
            (ui       (terminal-ui-create :terminal terminal))
            (renderer (terminal-channel-records-create ui))
-           (seed     (channel-record-test--record 1 "" :active-p t :format ':markdown))
+           (seed     (channel-record-test/record 1 "" :active-p t :format ':markdown))
            (source   ""))
       (setf (getf seed :kind) ':thought)
       (terminal-channel-records-reset renderer nil (list seed))
@@ -942,17 +942,17 @@
         (terminal-channel-records-apply renderer (list :op ':append :id (getf seed :id)
                                                      :offset (length source) :text piece :retain-from 0))
         (setf source (concatenate 'string source piece))
-        (let* ((full  (application--reasoning-summary-rows (terminal-channel-records-presenter renderer) source))
+        (let* ((full  (application/reasoning-summary-rows (terminal-channel-records-presenter renderer) source))
                (limit *application-reasoning-preview-row-limit*)
                (rows  (if (<= (length full) limit)
                           full
                           (append (list (first full) (list (terminal-span ':dim "  │ …")))
                                   (last full (- limit 2))))))
           (test-assert
-           (equal (mapcar (lambda (row) (terminal--render-spans terminal row)) rows)
-                  (mapcar (lambda (row) (terminal--render-spans terminal row)) (terminal-ui-preview-rows ui)))
+           (equal (mapcar (lambda (row) (terminal/render-spans terminal row)) rows)
+                  (mapcar (lambda (row) (terminal/render-spans terminal row)) (terminal-ui-preview-rows ui)))
            "Thought preview rows match complete inline rendering after every delta.")))
-      (let ((message (channel-record-test--record 2 "reply" :active-p t)))
+      (let ((message (channel-record-test/record 2 "reply" :active-p t)))
         (terminal-channel-records-apply renderer (list :op ':insert :records (list message)))
         (test-assert (null (terminal-ui-preview-rows ui)) "A reply settles the reasoning preview."))
       (terminal-channel-records-reset renderer nil nil)
@@ -960,13 +960,13 @@
   (let* ((terminal (make-instance 'recording-terminal :columns 50 :rows 20 :styled-p t))
          (ui       (terminal-ui-create :terminal terminal))
          (renderer (terminal-channel-records-create ui))
-         (seed     (channel-record-test--record 1 "" :active-p t :format ':markdown))
-         (render   (symbol-function 'application--reasoning-preview-rows))
+         (seed     (channel-record-test/record 1 "" :active-p t :format ':markdown))
+         (render   (symbol-function 'application/reasoning-preview-rows))
          (calls    0)
          (offset   0))
     (setf (getf seed :kind) ':thought)
     (test-call-with-function-replacements
-     (list (list 'application--reasoning-preview-rows
+     (list (list 'application/reasoning-preview-rows
                  (lambda (presenter source)
                    (incf calls)
                    (funcall render presenter source))))
@@ -977,7 +977,7 @@
                                                       :offset offset :text piece :retain-from 0))
          (incf offset (length piece)))
        (test-assert (zerop calls) "Queued reasoning deltas do not compute an unobserved preview.")
-       (test-assert (and (terminal-ui--animated-status-row-p ui) (zerop calls))
+       (test-assert (and (terminal-ui/animated-status-row-p ui) (zerop calls))
                     "Activity visibility does not force deferred preview layout.")
        (test-assert (terminal-ui-preview-rows ui) "A synchronous read computes the current preview.")
        (terminal-ui-preview-rows ui)
@@ -986,13 +986,13 @@
        (let* ((rows     (terminal-ui-preview-rows ui))
               (expected (funcall render (terminal-channel-records-presenter renderer) (format nil "**one~%two**~2%tail"))))
          (test-assert (and (= calls 2)
-                           (equal (mapcar (lambda (row) (terminal--render-spans terminal row)) rows)
-                                  (mapcar (lambda (row) (terminal--render-spans terminal row)) expected)))
+                           (equal (mapcar (lambda (row) (terminal/render-spans terminal row)) rows)
+                                  (mapcar (lambda (row) (terminal/render-spans terminal row)) expected)))
                       "A width change invalidates the preview before the next synchronous read."))
        (terminal-channel-records-apply renderer (list :op ':append :id (getf seed :id)
                                                     :offset offset :text " unobserved" :retain-from 0))
        (terminal-channel-records-apply
-        renderer (list :op ':insert :records (list (channel-record-test--record 2 "reply" :active-p t))))
+        renderer (list :op ':insert :records (list (channel-record-test/record 2 "reply" :active-p t))))
        (test-assert (and (= calls 2) (null (terminal-ui-preview-rows ui)))
                     "Settlement clears a pending preview without computing it.")
        (terminal-channel-records-reset renderer nil (list seed))
@@ -1001,11 +1001,11 @@
                     "Reset clears a pending preview without computing it."))))
   nil)
 
-(-> channel-record-test--settlement-snapshot (terminal-ui) list)
-(defun channel-record-test--settlement-snapshot (ui)
+(-> channel-record-test/settlement-snapshot (terminal-ui) list)
+(defun channel-record-test/settlement-snapshot (ui)
   "Capture transcript bytes, widget actions, scroll position and logical accounting."
   (let ((viewport (terminal-ui-viewport ui)))
-    (list (channel-record-test--contents ui) (channel-record-test--rows ui)
+    (list (channel-record-test/contents ui) (channel-record-test/rows ui)
           (loop for chunk across (clinedi::transcript-viewport--chunks viewport)
                 collect (list (clinedi::viewport-chunk-display chunk)
                               (coerce (clinedi::viewport-chunk-regions chunk) 'list)
@@ -1013,9 +1013,9 @@
           (clinedi:transcript-viewport-top viewport)
           (clinedi:transcript-viewport-resident-characters viewport))))
 
-(-> channel-record-test--settled-pair
+(-> channel-record-test/settled-pair
     (string &key (:styled-p boolean) (:prepare (option function))) list)
-(defun channel-record-test--settled-pair (source &key styled-p prepare)
+(defun channel-record-test/settled-pair (source &key styled-p prepare)
   "Settle SOURCE through the eligible and forced-fallback paths, returning both UIs and hit counts.
 PREPARE receives the two renderers and canonical record before settlement."
   (let* ((*fullscreen-transcript-character-limit* nil)
@@ -1024,11 +1024,11 @@ PREPARE receives the two renderers and canonical record before settlement."
          (control                                 (terminal-ui-create :terminal terminal))
          (renderer                                (terminal-channel-records-create ui))
          (replay                                  (terminal-channel-records-create control))
-         (seed                                    (channel-record-test--record 1 "" :active-p t :format ':markdown))
-         (final                                   (channel-record-test--record 2 source :format ':markdown))
-         (leading                                 (channel-record-test--record 0 (format nil "older~%older~%older~%older")))
-         (adopt                                   (symbol-function 'terminal-channel-records--adopt-settled-prefix))
-         (entry                                   (symbol-function 'terminal-channel-records--entry))
+         (seed                                    (channel-record-test/record 1 "" :active-p t :format ':markdown))
+         (final                                   (channel-record-test/record 2 source :format ':markdown))
+         (leading                                 (channel-record-test/record 0 (format nil "older~%older~%older~%older")))
+         (adopt                                   (symbol-function 'terminal-channel-records/adopt-settled-prefix))
+         (entry                                   (symbol-function 'terminal-channel-records/entry))
          (hits                                    0)
          (renders                                 0))
     (dolist (record (list seed final))
@@ -1043,20 +1043,20 @@ PREPARE receives the two renderers and canonical record before settlement."
     (let ((event (list :op ':replace :remove-ids (list (getf seed :id)) :records (list final)
                        :streams (list (list :id (getf seed :id) :records (list (getf final :id)))))))
       (test-call-with-function-replacements
-       (list (list 'terminal-channel-records--adopt-settled-prefix
+       (list (list 'terminal-channel-records/adopt-settled-prefix
                    (lambda (&rest arguments)
                      (let ((result (apply adopt arguments)))
                        (when result (incf hits))
                        result)))
-             (list 'terminal-channel-records--entry
+             (list 'terminal-channel-records/entry
                    (lambda (&rest arguments) (incf renders) (apply entry arguments))))
        (lambda () (terminal-channel-records-apply renderer event)))
       (remf event :streams)
       (terminal-channel-records-apply replay event))
     (list :ui ui :control control :renderer renderer :record final :hits hits :renders renders)))
 
-(-> channel-record-test--settled-prefix () null)
-(defun channel-record-test--settled-prefix ()
+(-> channel-record-test/settled-prefix () null)
+(defun channel-record-test/settled-prefix ()
   "Compare final semantics and fallback boundaries against ordinary canonical settlement."
   (dolist (styled-p '(nil t))
     (dolist (case (list (list (format nil "committed~%**tail**  ") 1)
@@ -1069,7 +1069,7 @@ PREPARE receives the two renderers and canonical record before settlement."
                        (list (format nil "```mermaid~%graph TD; A-->B") 1)
                        (list (format nil "| a | b |~%|---|---|~%| 1 | 2 |") 1)
                        (list (format nil "[site](https://example.com) @reader~%**tail**") 1)))
-      (let* ((pair     (channel-record-test--settled-pair (first case) :styled-p styled-p))
+      (let* ((pair     (channel-record-test/settled-pair (first case) :styled-p styled-p))
              (ui       (getf pair :ui))
              (control  (getf pair :control))
              (record   (getf pair :record))
@@ -1077,46 +1077,46 @@ PREPARE receives the two renderers and canonical record before settlement."
         (test-assert (= (second case) (getf pair :hits)) "Only supported EOF cases adopt committed rows.")
         (when (plusp (getf pair :hits))
           (test-assert (zerop (getf pair :renders)) "Adoption does not render the complete canonical message."))
-        (test-assert (equal (channel-record-test--settlement-snapshot ui)
-                            (channel-record-test--settlement-snapshot control))
+        (test-assert (equal (channel-record-test/settlement-snapshot ui)
+                            (channel-record-test/settlement-snapshot control))
                      "Final bytes, actions, identities, scroll position and charge match fallback.")
         (test-assert (and (getf metadata :entry-layout) (not (getf metadata :content-layout))
                           (null (getf metadata :group))
                           (zerop (hash-table-count (terminal-channel-records-streams (getf pair :renderer)))))
                      "The resident message owns canonical callbacks and no active parser.")
         (dolist (target (list ui control))
-          (terminal-ui-fullscreen--ensure-width target 19))
-        (test-assert (equal (channel-record-test--settlement-snapshot ui)
-                            (channel-record-test--settlement-snapshot control))
+          (terminal-ui-fullscreen/ensure-width target 19))
+        (test-assert (equal (channel-record-test/settlement-snapshot ui)
+                            (channel-record-test/settlement-snapshot control))
                      "Later width reflow uses the canonical source and actions."))))
   nil)
 
 (-> test-terminal-channel-record-settlement () null)
 (defun test-terminal-channel-record-settlement ()
   "Test that settlement preserves order across interleaved residents and front evictions."
-  (channel-record-test--settled-prefix)
+  (channel-record-test/settled-prefix)
   (dolist (mode '(:split :merge :remove :retag))
     (let* ((terminal (make-instance 'recording-terminal :columns 60 :rows 20 :styled-p t))
            (ui       (terminal-ui-create :terminal terminal))
            (fresh    (terminal-ui-create :terminal terminal))
            (renderer (terminal-channel-records-create ui))
            (replay   (terminal-channel-records-create fresh))
-           (middle   (channel-record-test--record 2 "interleaved"))
-           (other    (channel-record-test--record 4 "other" :active-p t))
-           (left     (channel-record-test--record 1 (if (eq mode ':split) "left right" "left") :active-p t))
-           (right    (channel-record-test--record 3 "right" :active-p t))
+           (middle   (channel-record-test/record 2 "interleaved"))
+           (other    (channel-record-test/record 4 "other" :active-p t))
+           (left     (channel-record-test/record 1 (if (eq mode ':split) "left right" "left") :active-p t))
+           (right    (channel-record-test/record 3 "right" :active-p t))
            (removed  (if (eq mode ':merge) (list (getf left :id) (getf right :id)) (list (getf left :id))))
            (final    (unless (eq mode ':remove)
-                       (list (channel-record-test--record 1 (if (eq mode ':merge) "left right" "left"))))))
+                       (list (channel-record-test/record 1 (if (eq mode ':merge) "left right" "left"))))))
       (when (eq mode ':split)
-        (setf final (append final (list (channel-record-test--record 3 "right")))))
+        (setf final (append final (list (channel-record-test/record 3 "right")))))
       (dolist (record final)
         (setf (getf record :id) (list ':canonical (getf record :order))))
       (terminal-channel-records-reset renderer (list middle)
                                       (append (list left other) (when (eq mode ':merge) (list right))))
       (terminal-channel-records-apply renderer (list :op ':replace :remove-ids removed :records final))
       (terminal-channel-records-reset replay (append final (list middle)) (list other))
-      (test-assert (equal (channel-record-test--contents ui) (channel-record-test--contents fresh))
+      (test-assert (equal (channel-record-test/contents ui) (channel-record-test/contents fresh))
                    "Settlement preserves semantic order around durable interleaving.")
       (test-assert (eq ':applied (terminal-channel-records-apply
                                   renderer (list :op ':append :id (getf other :id) :offset 5 :text " tail" :retain-from 0)))
@@ -1130,7 +1130,7 @@ PREPARE receives the two renderers and canonical record before settlement."
            (replay                                  (terminal-channel-records-create fresh))
            (gaps                                    '(1 3 13 21 31 32))
            (originals                               (loop for sequence from 1 to 32
-                                                          collect (channel-record-test--record
+                                                          collect (channel-record-test/record
                                                                    sequence (format nil "Entry ~2,'0D has **styled** text. ~A"
                                                                                     sequence (make-string 64 :initial-element #\x))
                                                                    :active-p (not (null (member sequence gaps))) :format ':markdown)))
@@ -1142,7 +1142,7 @@ PREPARE receives the two renderers and canonical record before settlement."
              (large (make-string (* 2 *fullscreen-transcript-character-limit*) :initial-element #\x))
              (final (loop for sequence in gaps
                           when (or tail-p (< sequence 31))
-                            collect (channel-record-test--record
+                            collect (channel-record-test/record
                                      sequence (if (member sequence '(1 13)) large (format nil "Final **~D**" sequence))
                                      :format ':markdown))))
         (dolist (record final)
@@ -1167,8 +1167,8 @@ PREPARE receives the two renderers and canonical record before settlement."
                        "The later replacement and the unaffected suffix survive the separated gaps.")
           (let ((*fullscreen-transcript-character-limit* nil))
             (terminal-channel-records-reset replay expected nil))
-          (test-assert (and (equal (channel-record-test--contents ui) (channel-record-test--contents fresh))
-                            (equal (channel-record-test--rows ui) (channel-record-test--rows fresh)))
+          (test-assert (and (equal (channel-record-test/contents ui) (channel-record-test/contents fresh))
+                            (equal (channel-record-test/rows ui) (channel-record-test/rows fresh)))
                        "Plain and styled content match the retained canonical records after front eviction.")))))
   nil)
 
@@ -1190,13 +1190,13 @@ PREPARE receives the two renderers and canonical record before settlement."
          (older-long (format nil "~{~A~^ ~}" (loop for index from 1 to 25 collect (format nil "older~D" index))))
          (action     '(:toggle-reasoning (:record 1))))
     (multiple-value-bind (collapsed truncated-p)
-        (application--reasoning-summary-rows presenter short :collapsed-p t)
+        (application/reasoning-summary-rows presenter short :collapsed-p t)
       (test-assert (not truncated-p) "A short summary is not marked as truncated.")
-      (test-assert (equal (mapcar #'terminal--spans-text collapsed)
-                          (mapcar #'terminal--spans-text
-                                  (application--reasoning-summary-rows presenter short)))
+      (test-assert (equal (mapcar #'terminal/spans-text collapsed)
+                          (mapcar #'terminal/spans-text
+                                  (application/reasoning-summary-rows presenter short)))
                    "A short collapsed summary uses the complete rendering."))
-    (let ((entry (application--reasoning-summary-entry presenter short
+    (let ((entry (application/reasoning-summary-entry presenter short
                                                        :collapsed-p t :toggle-action action)))
       (test-assert (not (find-if (lambda (span)
                                    (and (termdown:widget-p span)
@@ -1210,14 +1210,14 @@ PREPARE receives the two renderers and canonical record before settlement."
                             entry)
                    "Markdown links retain their open-url action."))
     (multiple-value-bind (rows truncated-p)
-        (application--reasoning-summary-rows presenter long :collapsed-p t)
-      (let ((text (format nil "~{~A~%~}" (mapcar #'terminal--spans-text rows))))
+        (application/reasoning-summary-rows presenter long :collapsed-p t)
+      (let ((text (format nil "~{~A~%~}" (mapcar #'terminal/spans-text rows))))
         (test-assert truncated-p "A long paragraph is marked as truncated.")
         (test-assert (search "word20..." text) "The paragraph stops after twenty words.")
         (test-assert (not (search "word21" text)) "Words beyond the cap are omitted.")))
     (multiple-value-bind (rows truncated-p)
-        (application--reasoning-summary-rows presenter bold-long :collapsed-p t)
-      (let ((text  (format nil "~{~A~%~}" (mapcar #'terminal--spans-text rows)))
+        (application/reasoning-summary-rows presenter bold-long :collapsed-p t)
+      (let ((text  (format nil "~{~A~%~}" (mapcar #'terminal/spans-text rows)))
             (spans (loop for row in rows append row)))
         (test-assert truncated-p "A styled long paragraph is marked as truncated.")
         (test-assert (search "word20..." text) "The styled paragraph stops after twenty words.")
@@ -1228,20 +1228,20 @@ PREPARE receives the two renderers and canonical record before settlement."
           (test-assert (and bold (eq ':strong (terminal-span-style bold)))
                        "Truncation preserves the style crossing the word cap."))))
     (multiple-value-bind (rows truncated-p)
-        (application--reasoning-summary-rows presenter two-paragraphs :collapsed-p t)
-      (let ((text (format nil "~{~A~%~}" (mapcar #'terminal--spans-text rows))))
+        (application/reasoning-summary-rows presenter two-paragraphs :collapsed-p t)
+      (let ((text (format nil "~{~A~%~}" (mapcar #'terminal/spans-text rows))))
         (test-assert truncated-p "Long paragraphs are marked as truncated.")
         (test-assert (and (search "a20..." text) (search "b20..." text))
                      "Each paragraph has its own twenty-word cap.")
         (test-assert (not (or (search "a21" text) (search "b21" text)))
                      "Each paragraph omits words beyond its own cap.")))
     (let* ((source (format nil "one~2%two~2%three~2%four~2%five~2%six~2%seven"))
-           (record (channel-record-test--record 1 source :format ':markdown))
-           (older  (channel-record-test--record 0 older-long :format ':markdown)))
+           (record (channel-record-test/record 1 source :format ':markdown))
+           (older  (channel-record-test/record 0 older-long :format ':markdown)))
       (setf (getf record :kind) ':thought)
       (setf (getf older :kind) ':thought)
       (terminal-channel-records-reset renderer (list record) nil)
-      (let ((text (format nil "~{~A~%~}" (channel-record-test--contents ui))))
+      (let ((text (format nil "~{~A~%~}" (channel-record-test/contents ui))))
         (test-assert (search "(+2 more paragraphs)" text)
                      "The collapsed summary reports omitted paragraphs.")
         (test-assert (not (search "six" text)) "Paragraphs beyond the limit are hidden.")
@@ -1251,7 +1251,7 @@ PREPARE receives the two renderers and canonical record before settlement."
                        (viewport (terminal-ui-viewport ui)))
                    (loop for row from 1 to (clinedi:transcript-viewport-row-count viewport)
                          thereis (loop for column from 1 to (terminal-columns terminal)
-                                       when (equal (terminal-ui-fullscreen--click-action ui column row)
+                                       when (equal (terminal-ui-fullscreen/click-action ui column row)
                                                    action)
                                          return (list column row)))))
 
@@ -1266,10 +1266,10 @@ PREPARE receives the two renderers and canonical record before settlement."
           (test-assert (click-toggle key) "A press and release expands the reasoning entry.")
           (test-assert (getf (gethash key (terminal-ui-presentation-records ui)) :input-expanded-p)
                        "Expansion is retained in the resident presentation.")
-          (test-assert (search "seven" (format nil "~{~A~%~}" (channel-record-test--contents ui)))
+          (test-assert (search "seven" (format nil "~{~A~%~}" (channel-record-test/contents ui)))
                        "Click expansion reveals the omitted paragraphs.")
           (setf (terminal-columns terminal) 72)
-          (terminal-ui-fullscreen--ensure-width ui 72)
+          (terminal-ui-fullscreen/ensure-width ui 72)
           (test-assert (getf (gethash key (terminal-ui-presentation-records ui)) :input-expanded-p)
                        "Resizing preserves the expanded reasoning state.")
           (let ((older-key (getf older :id)))
@@ -1280,13 +1280,13 @@ PREPARE receives the two renderers and canonical record before settlement."
             (test-assert (not (getf (gethash older-key (terminal-ui-presentation-records ui))
                                     :input-expanded-p))
                          "Prepended reasoning starts collapsed.")
-            (test-assert (not (search "older21" (format nil "~{~A~%~}" (channel-record-test--contents ui))))
+            (test-assert (not (search "older21" (format nil "~{~A~%~}" (channel-record-test/contents ui))))
                          "The prepended reasoning summary is bounded.")
             (clinedi:transcript-viewport-scroll-to-top (terminal-ui-viewport ui))
             (test-assert (click-toggle older-key) "A prepended reasoning entry can be clicked.")
-            (test-assert (search "older21" (format nil "~{~A~%~}" (channel-record-test--contents ui)))
+            (test-assert (search "older21" (format nil "~{~A~%~}" (channel-record-test/contents ui)))
                          "Clicking prepended history reveals its complete reasoning."))
-          (test-assert (terminal-ui-fullscreen--toggle-expanded ui key)
+          (test-assert (terminal-ui-fullscreen/toggle-expanded ui key)
                        "A second toggle collapses the reasoning entry.")
           (test-assert (not (getf (gethash key (terminal-ui-presentation-records ui)) :input-expanded-p))
                        "Collapsing clears the resident expanded state."))))

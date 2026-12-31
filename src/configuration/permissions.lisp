@@ -33,8 +33,8 @@
     :documentation "The exact command and working-directory approvals."))
   (:documentation "Validated persistent command approvals for one user."))
 
-(-> permissions--directory-name ((or pathname string)) string)
-(defun permissions--directory-name (directory)
+(-> permissions/directory-name ((or pathname string)) string)
+(defun permissions/directory-name (directory)
   "Return DIRECTORY as a canonical directory namestring."
   (let ((existing (uiop:directory-exists-p directory)))
     (unless existing
@@ -47,8 +47,8 @@
     (namestring (uiop:ensure-directory-pathname
                  (platform-truename *platform* existing)))))
 
-(-> permissions--rule-form-p (t) boolean)
-(defun permissions--rule-form-p (form)
+(-> permissions/rule-form-p (t) boolean)
+(defun permissions/rule-form-p (form)
   "Return true when FORM is one exact operation permission record."
   (and (record-check form
                      :properties-p     t
@@ -64,26 +64,26 @@
                      :allow-other-keys nil)
        t))
 
-(-> permissions--rules-p (t) boolean)
-(defun permissions--rules-p (rules)
+(-> permissions/rules-p (t) boolean)
+(defun permissions/rules-p (rules)
   "Return true when RULES is a list of exact command permission records."
   (and (proper-list-p rules)
-       (every #'permissions--rule-form-p rules)))
+       (every #'permissions/rule-form-p rules)))
 
-(-> permissions--form-p (t) boolean)
-(defun permissions--form-p (form)
+(-> permissions/form-p (t) boolean)
+(defun permissions/form-p (form)
   "Return true when FORM is one complete supported permission state."
   (and (record-check form
                      :tag              ':permissions
                      :versions         (list *permissions-version*)
                      :fields           (list (list :indicator ':rules
-                                                   :validate  #'permissions--rules-p
+                                                   :validate  #'permissions/rules-p
                                                    :required  t))
                      :allow-other-keys nil)
        t))
 
-(-> permissions--form->state (list) permission-state)
-(defun permissions--form->state (form)
+(-> permissions/form->state (list) permission-state)
+(defun permissions/form->state (form)
   "Return the permission state represented by validated FORM."
   (make-instance
    'permission-state
@@ -93,10 +93,10 @@
                                        :command   (copy-seq (getf rule :command))
                                        :directory (copy-seq (getf rule :directory))))))
 
-(-> permissions--store
+(-> permissions/store
     (configuration &key (:recover-read-error (or null function)))
     sexp-store:snapshot-store)
-(defun permissions--store (configuration &key recover-read-error)
+(defun permissions/store (configuration &key recover-read-error)
   "Construct CONFIGURATION's validated transactional permission store."
   (make-instance 'sexp-store:snapshot-store
                  :pathname           (configuration-permissions-path configuration)
@@ -104,16 +104,16 @@
                                        "permissions.lock"
                                        (config :state-root configuration))
                  :initial-state      (lambda () (make-instance 'permission-state))
-                 :validator          #'permissions--form-p
-                 :decoder            #'permissions--form->state
-                 :encoder            #'permissions--state-form
+                 :validator          #'permissions/form-p
+                 :decoder            #'permissions/form->state
+                 :encoder            #'permissions/state-form
                  :recover-read-error recover-read-error))
 
-(-> permissions--read (configuration) permission-state)
-(defun permissions--read (configuration)
+(-> permissions/read (configuration) permission-state)
+(defun permissions/read (configuration)
   "Read CONFIGURATION's command permissions or return an empty state."
   (handler-case
-      (sexp-store:store-read (permissions--store configuration))
+      (sexp-store:store-read (permissions/store configuration))
     (sexp-store:store-error (cause)
       (error 'permissions-error
              :message   (format nil "Could not read command permissions at ~A: ~A"
@@ -127,15 +127,15 @@
 (defun permissions-load (configuration)
   "Return saved command permissions, warning and denying after corruption."
   (handler-case
-      (permissions--read configuration)
+      (permissions/read configuration)
     (permissions-error (condition)
       (warn 'permissions-load-warning
             :pathname (permissions-error-pathname condition)
             :cause    condition)
       (make-instance 'permission-state))))
 
-(-> permissions--state-form (permission-state) list)
-(defun permissions--state-form (state)
+(-> permissions/state-form (permission-state) list)
+(defun permissions/state-form (state)
   "Return STATE as one portable readable form."
   (list ':permissions
         ':version *permissions-version*
@@ -151,7 +151,7 @@
     boolean)
 (defun permissions-allowed-p (state command directory &key (kind ':command))
   "Return true when exact COMMAND of KIND is permanently approved in DIRECTORY."
-  (let ((directory-name (permissions--directory-name directory)))
+  (let ((directory-name (permissions/directory-name directory)))
     (not
      (null
       (find-if (lambda (rule)
@@ -174,10 +174,10 @@
            :pathname  (configuration-permissions-path configuration)
            :operation ':validate
            :cause     nil))
-  (let ((directory-name (permissions--directory-name directory)))
+  (let ((directory-name (permissions/directory-name directory)))
     (handler-case
         (sexp-store:store-transact
-         (permissions--store
+         (permissions/store
           configuration
           :recover-read-error (lambda (condition)
                                 (declare (ignore condition))
@@ -221,7 +221,7 @@
         (replacement (make-instance 'permission-state)))
     (handler-case
         (sexp-store:store-transact
-         (permissions--store
+         (permissions/store
           configuration
           :recover-read-error (lambda (condition)
                                 (declare (ignore condition))
@@ -244,8 +244,8 @@
 
 ;;;; -- Channel Permission Modes --
 
-(-> permissions--channel-mode-form-p (t) boolean)
-(defun permissions--channel-mode-form-p (form)
+(-> permissions/channel-mode-form-p (t) boolean)
+(defun permissions/channel-mode-form-p (form)
   "Recognize one private channel authorization record."
   (and (record-check
         form :tag ':channel-permission :versions '(1)
@@ -256,10 +256,10 @@
         :allow-other-keys nil)
        t))
 
-(-> permissions--channel-mode-store
+(-> permissions/channel-mode-store
     (configuration pathname integer &key (:recover-read-error (option function)))
     sexp-store:snapshot-store)
-(defun permissions--channel-mode-store (configuration identity created-at &key recover-read-error)
+(defun permissions/channel-mode-store (configuration identity created-at &key recover-read-error)
   "Store channel authority in private state, outside transferable conversation data."
   (let* ((key      (fact-source-text-digest (namestring identity)))
          (pathname (merge-pathnames (format nil "channel-permissions/~A.sexp" key)
@@ -268,7 +268,7 @@
                    :pathname           pathname
                    :lock-pathname      (make-pathname :type "lock" :defaults pathname)
                    :initial-state      (constantly nil)
-                   :validator          #'permissions--channel-mode-form-p
+                   :validator          #'permissions/channel-mode-form-p
                    :decoder            (lambda (form)
                                          (when (eql (record-property form ':created-at) created-at)
                                            (record-property form ':mode)))
@@ -281,7 +281,7 @@
 (defun permissions-channel-mode (configuration identity created-at)
   "Return the saved channel mode, or ASK when its private state cannot be read."
   (handler-case
-      (sexp-store:store-read (permissions--channel-mode-store configuration identity created-at))
+      (sexp-store:store-read (permissions/channel-mode-store configuration identity created-at))
     (sexp-store:store-error (cause)
       (warn 'permissions-load-warning
             :pathname (sexp-store:store-error-pathname cause)
@@ -295,7 +295,7 @@
   "Commit MODE for this channel before it can become effective."
   (handler-case
       (sexp-store:store-transact
-       (permissions--channel-mode-store configuration identity created-at
+       (permissions/channel-mode-store configuration identity created-at
                                         :recover-read-error (constantly nil))
        (lambda (current)
          (values mode nil (not (eq current mode)))))

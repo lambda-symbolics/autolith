@@ -12,9 +12,9 @@
    :default-context-window    *default-context-window*
    :default-reasoning-efforts *supported-reasoning-efforts*
    :cache-read-function       (lambda (configuration)
-                                (provider--read-model-cache configuration))
+                                (provider/read-model-cache configuration))
    :cache-write-function      (lambda (configuration form)
-                                (provider--write-model-cache configuration form)))
+                                (provider/write-model-cache configuration form)))
   "This image's provider registry and model metadata.")
 
 (setf *provider-registry-error-class* 'provider-registry-configuration-error)
@@ -59,7 +59,7 @@ OPEN-BROWSER-P. Site, user, and live runtime registrations replace only the
 same source and shadow lower-precedence registrations with the same name."
   (let ((source (registration-source-coerce source)))
     (provider-registry-register
-     *provider-registry* (provider--canonical-name name)
+     *provider-registry* (provider/canonical-name name)
      :description                       description
      :family                            family
      :models                            models
@@ -71,24 +71,24 @@ same source and shadow lower-precedence registrations with the same name."
      :model-discovery-endpoint          model-discovery-endpoint
      :model-discovery-endpoint-resolver model-discovery-endpoint-resolver
      :source                            (registration-source-layer source))
-    (provider--record-registration name source)
+    (provider/record-registration name source)
     name))
 
 (-> unregister-provider (string &key (:source registration-source-designator)) boolean)
 (defun unregister-provider (name &key (source (current-registration-source)))
   "Remove NAME from one provider registration SOURCE layer."
   (let ((source (registration-source-coerce source)))
-    (prog1 (provider-registry-unregister *provider-registry* (provider--canonical-name name)
+    (prog1 (provider-registry-unregister *provider-registry* (provider/canonical-name name)
                                       :source (registration-source-layer source))
-      (provider--forget-registration name source))))
+      (provider/forget-registration name source))))
 
-(-> provider--current-registration-source () registration-source-designator)
-(defun provider--current-registration-source ()
+(-> provider/current-registration-source () registration-source-designator)
+(defun provider/current-registration-source ()
   "Return the registration source appropriate to the current load context."
   (current-registration-source))
 
-(-> provider--canonical-name (string) string)
-(defun provider--canonical-name (name)
+(-> provider/canonical-name (string) string)
+(defun provider/canonical-name (name)
   "Return NAME normalized for provider registry lookup."
   (string-downcase name))
 
@@ -105,7 +105,7 @@ same source and shadow lower-precedence registrations with the same name."
     (when (model-catalog-providers catalog)
       (dolist (registration (provider-registrations))
         ; mallet:suppress no-ignore-errors -- cached metadata that fails to install keeps the built-in fallback
-        (ignore-errors (provider-catalog--install catalog registration)))))
+        (ignore-errors (provider-catalog/install catalog registration)))))
   nil)
 
 (-> provider-refresh-models
@@ -122,11 +122,11 @@ registrations use the public model catalog when mapped. Failures retain the last
                             (provider-registrations)))
          (catalog       (provider-catalog-load configuration))
          (failures      nil))
-    (when (some #'provider-catalog--source registrations)
+    (when (some #'provider-catalog/source registrations)
       (provider-catalog-refresh catalog))
     (dolist (registration registrations)
-      (if (provider-catalog--source registration)
-          (handler-case (provider-catalog--install catalog registration)
+      (if (provider-catalog/source registration)
+          (handler-case (provider-catalog/install catalog registration)
             (error (cause)
               (push (make-condition 'provider-model-discovery-error
                                     :message       "Could not load provider models from the public model catalog."
@@ -178,7 +178,7 @@ are normalized after executable init and cache loading establish their provider.
                (eq provider-source ':durable)
                (member model-source '(nil :durable))
                (non-empty-string-p saved-provider)
-               (configuration--model-problem saved-model configuration))
+               (configuration/model-problem saved-model configuration))
       (configuration-unset configuration :model-provider))
     (configuration-validate-deferred configuration)
     ;; Dropping a durable model exposes its default without validating that
@@ -200,8 +200,8 @@ are normalized after executable init and cache loading establish their provider.
                         "No model is selected."))))
     configuration))
 
-(-> provider--model-cache-store (configuration) sexp-store:snapshot-store)
-(defun provider--model-cache-store (configuration)
+(-> provider/model-cache-store (configuration) sexp-store:snapshot-store)
+(defun provider/model-cache-store (configuration)
   "Return the transactional store for provider model metadata."
   (let ((pathname (configuration-provider-model-cache-path configuration)))
     (make-instance 'sexp-store:snapshot-store
@@ -213,19 +213,19 @@ are normalized after executable init and cache loading establish their provider.
                    :encoder            #'identity
                    :recover-read-error (constantly nil))))
 
-(-> provider--read-model-cache (configuration) t)
-(defun provider--read-model-cache (configuration)
+(-> provider/read-model-cache (configuration) t)
+(defun provider/read-model-cache (configuration)
   "Read the cache-root copy of provider metadata."
   (let ((pathname (configuration-provider-model-cache-path configuration)))
     (when (probe-file pathname)
       (read-portable-form pathname))))
 
-(-> provider--write-model-cache (configuration list) null)
-(defun provider--write-model-cache (configuration form)
+(-> provider/write-model-cache (configuration list) null)
+(defun provider/write-model-cache (configuration form)
   "Atomically replace CONFIGURATION's private model cache file with FORM."
   (configuration-ensure-root-directory configuration ':cache-root)
   (sexp-store:store-transact
-   (provider--model-cache-store configuration)
+   (provider/model-cache-store configuration)
    (lambda (current)
      (declare (ignore current))
      (values form nil t)))
@@ -259,7 +259,7 @@ are normalized after executable init and cache loading establish their provider.
 (-> provider-registration-find (string) (option provider-registration))
 (defun provider-registration-find (name)
   "Return the effective provider registration named NAME."
-  (provider-registry-find *provider-registry* (provider--canonical-name name)))
+  (provider-registry-find *provider-registry* (provider/canonical-name name)))
 
 (-> provider-credential-status (configuration provider-registration &key (:refresh-p boolean)) keyword)
 (defun provider-credential-status (configuration registration &key refresh-p)
@@ -284,15 +284,15 @@ inspect only local sources. Availability in that mode does not verify a token."
     (reader-error ()
       ':failed)))
 
-(-> provider--selection-error
+(-> provider/selection-error
     (string (option string) &key (:reason keyword) (:message string)) nil)
-(defun provider--selection-error (model provider &key reason message)
+(defun provider/selection-error (model provider &key reason message)
   "Signal a structured selection failure with actionable MESSAGE."
   (error 'model-selection-error :model model :provider provider
          :reason reason :message message))
 
-(-> provider--registration-model (provider-registration string) (option provider-model))
-(defun provider--registration-model (registration model)
+(-> provider/registration-model (provider-registration string) (option provider-model))
+(defun provider/registration-model (registration model)
   "Find the exact MODEL in REGISTRATION, including slash-containing identifiers."
   (find model (provider-registration-models registration)
         :key #'provider-model-name :test #'string=))
@@ -308,7 +308,7 @@ provider prefix or pass PROVIDER. If PROVIDER is supplied, look for the exact
 ID in that provider first. Return two NIL values if MODEL is NIL or empty."
   (unless (non-empty-string-p model)
     (return-from provider-resolve-model (values nil nil)))
-  (let* ((requested (and provider (provider--canonical-name provider)))
+  (let* ((requested (and provider (provider/canonical-name provider)))
          (selected  (and requested (provider-registration-find requested)))
          (slash     (position #\/ model))
          (prefix    (and slash (subseq model 0 slash)))
@@ -316,29 +316,29 @@ ID in that provider first. Return two NIL values if MODEL is NIL or empty."
          (suffix    (and slash (subseq model (1+ slash))))
          (exact     (provider-registry-for-model *provider-registry* model)))
     (when (and requested (null selected))
-      (provider--selection-error
+      (provider/selection-error
        model provider :reason ':unknown-provider
        :message               (format nil "Unknown provider ~S. Registered providers: ~{~A~^, ~}."
                                       provider (mapcar #'provider-registration-name (provider-registrations)))))
     (when selected
       (cond
-        ((provider--registration-model selected model)
+        ((provider/registration-model selected model)
          (return-from provider-resolve-model (values model selected)))
         ((and prefixed (not (eq selected prefixed)))
-         (provider--selection-error
+         (provider/selection-error
           model provider :reason ':provider-mismatch
           :message               (format nil "Model ~S names provider ~A, not ~A. Select its exact model ID with :provider ~S."
                                          model (provider-registration-name prefixed) requested requested)))
-        ((and prefixed (provider--registration-model selected suffix))
+        ((and prefixed (provider/registration-model selected suffix))
          (return-from provider-resolve-model (values suffix selected)))
         (t
-         (provider--selection-error
+         (provider/selection-error
           model provider :reason ':unsupported-model
           :message               (format nil "Provider ~A does not serve model ~S. Use (models :provider ~S) to list its models."
                                          requested model requested)))))
-    (let ((qualified (and prefixed (provider--registration-model prefixed suffix))))
+    (let ((qualified (and prefixed (provider/registration-model prefixed suffix))))
       (when (and exact qualified (not (eq exact prefixed)))
-        (provider--selection-error
+        (provider/selection-error
          model nil :reason ':ambiguous-model
          :message          (format nil "Model ~S is both a catalog ID and a provider-qualified ID. Select explicitly with :provider."
                                    model)))
@@ -348,7 +348,7 @@ ID in that provider first. Return two NIL values if MODEL is NIL or empty."
         (exact
          (values model exact))
         (prefixed
-         (provider--selection-error
+         (provider/selection-error
           model prefix :reason ':unsupported-model
           :message             (format nil "Provider ~A does not serve model ~S." prefix suffix)))
         (t
@@ -359,7 +359,7 @@ ID in that provider first. Return two NIL values if MODEL is NIL or empty."
   "Return a provider-qualified selection, preserving legacy namespaced catalog IDs."
   (let ((prefix (format nil "~A/" (provider-registration-name registration))))
     (if (and (uiop:string-prefix-p prefix model)
-             (null (provider--registration-model registration (subseq model (length prefix)))))
+             (null (provider/registration-model registration (subseq model (length prefix)))))
         model
         (concatenate 'string prefix model))))
 
@@ -391,8 +391,8 @@ Return NIL if no model is selected."
   "Return every model as a qualified ID, optionally restricted to PROVIDER."
   (let ((registrations
           (if provider
-              (list (or (provider-registration-find (provider--canonical-name provider))
-                        (provider--selection-error
+              (list (or (provider-registration-find (provider/canonical-name provider))
+                        (provider/selection-error
                          "" provider :reason ':unknown-provider
                          :message            (format nil "Unknown provider ~S." provider))))
               (provider-registrations))))
@@ -406,10 +406,10 @@ Return NIL if no model is selected."
   "Return the provider for a bare or provider-qualified MODEL selection."
   (nth-value 1 (provider-resolve-model model)))
 
-(-> provider--resolve-model-metadata
+(-> provider/resolve-model-metadata
     (string &key (:provider (option string)))
     (values string (option provider-registration)))
-(defun provider--resolve-model-metadata (model &key provider)
+(defun provider/resolve-model-metadata (model &key provider)
   "Resolve metadata without requiring a populated model catalog.
 
 Concrete adapters and deferred configurations may name models before discovery.
@@ -427,15 +427,15 @@ PROVIDER means that no provider is selected."
                (name         (or provider (and slash (subseq model 0 slash))))
                (registration (and name
                                   (provider-registration-find
-                                   (provider--canonical-name name)))))
+                                   (provider/canonical-name name)))))
           (values model registration))))))
 
 (-> provider-model-for (string &key (:provider (option string))) (option provider-model))
 (defun provider-model-for (model &key provider)
   "Return available metadata for MODEL without validating catalog membership."
   (multiple-value-bind (identifier registration)
-      (provider--resolve-model-metadata model :provider provider)
-    (and registration (provider--registration-model registration identifier))))
+      (provider/resolve-model-metadata model :provider provider)
+    (and registration (provider/registration-model registration identifier))))
 
 (-> provider-model-identifiers () list)
 (defun provider-model-identifiers ()
@@ -445,13 +445,13 @@ PROVIDER means that no provider is selected."
 (-> provider-model-family (string &key (:provider (option string))) (option keyword))
 (defun provider-model-family (model &key provider)
   "Return MODEL's selected provider family, even before model discovery."
-  (let ((registration (nth-value 1 (provider--resolve-model-metadata model :provider provider))))
+  (let ((registration (nth-value 1 (provider/resolve-model-metadata model :provider provider))))
     (and registration (provider-registration-family registration))))
 
 (-> provider-model-endpoint (string &key (:provider (option string))) (option string))
 (defun provider-model-endpoint (model &key provider)
   "Return MODEL's selected provider endpoint, even before model discovery."
-  (let ((registration (nth-value 1 (provider--resolve-model-metadata model :provider provider))))
+  (let ((registration (nth-value 1 (provider/resolve-model-metadata model :provider provider))))
     (and registration (provider-registration-endpoint registration))))
 
 (-> provider-model-context-window-for (string &key (:provider (option string))) (option integer))
@@ -481,27 +481,27 @@ PROVIDER means that no provider is selected."
 
 ;;;; -- Registry State --
 
-(-> provider--record-registration (string registration-source-designator) null)
-(defun provider--record-registration (name source)
+(-> provider/record-registration (string registration-source-designator) null)
+(defun provider/record-registration (name source)
   "Record SOURCE as the supplier of NAME's provider registry layer."
-  (setf (gethash (cons (provider--canonical-name name)
+  (setf (gethash (cons (provider/canonical-name name)
                        (registration-source-layer source))
                  *provider-registration-provenance*)
         source)
   nil)
 
-(-> provider--forget-registration (string registration-source-designator) null)
-(defun provider--forget-registration (name source)
+(-> provider/forget-registration (string registration-source-designator) null)
+(defun provider/forget-registration (name source)
   "Forget NAME's provider registry layer when SOURCE supplied it."
   (let* ((source (registration-source-coerce source))
-         (key    (cons (provider--canonical-name name)
+         (key    (cons (provider/canonical-name name)
                        (registration-source-layer source))))
     (when (eq (gethash key *provider-registration-provenance*) source)
       (remhash key *provider-registration-provenance*)))
   nil)
 
-(-> provider--forget-registration-layer (keyword) null)
-(defun provider--forget-registration-layer (layer)
+(-> provider/forget-registration-layer (keyword) null)
+(defun provider/forget-registration-layer (layer)
   "Forget every provider registry layer attributed to LAYER."
   (let ((keys nil))
     (maphash (lambda (key source)
@@ -513,8 +513,8 @@ PROVIDER means that no provider is selected."
       (remhash key *provider-registration-provenance*)))
   nil)
 
-(-> provider--remove-registration-source (registration-source-designator) null)
-(defun provider--remove-registration-source (source)
+(-> provider/remove-registration-source (registration-source-designator) null)
+(defun provider/remove-registration-source (source)
   "Remove all provider registrations supplied by SOURCE."
   (let* ((source (registration-source-coerce source))
          (layer  (registration-source-layer source)))
@@ -529,11 +529,11 @@ PROVIDER means that no provider is selected."
             (remhash (cons name layer) *provider-registration-provenance*)))
         (progn
           (provider-registry-remove-source *provider-registry* layer)
-          (provider--forget-registration-layer layer))))
+          (provider/forget-registration-layer layer))))
   nil)
 
-(-> provider--copy-provenance (hash-table) list)
-(defun provider--copy-provenance (provenance)
+(-> provider/copy-provenance (hash-table) list)
+(defun provider/copy-provenance (provenance)
   "Return a detached, deterministic alist of the provider registration provenance."
   (let (entries)
     (maphash (lambda (key source)
@@ -548,14 +548,14 @@ PROVIDER means that no provider is selected."
                        (string< (symbol-name (rest left-key))
                                 (symbol-name (rest right-key))))))))))
 
-(-> provider--registry-snapshot () list)
-(defun provider--registry-snapshot ()
+(-> provider/registry-snapshot () list)
+(defun provider/registry-snapshot ()
   "Return an exact snapshot of provider registration layers and model state."
   (list :registry   (provider-registry-snapshot *provider-registry*)
-        :provenance (provider--copy-provenance *provider-registration-provenance*)))
+        :provenance (provider/copy-provenance *provider-registration-provenance*)))
 
-(-> provider--registry-restore (list) null)
-(defun provider--registry-restore (snapshot)
+(-> provider/registry-restore (list) null)
+(defun provider/registry-restore (snapshot)
   "Restore provider registration layers and model state from SNAPSHOT."
   (unless (and (proper-list-p snapshot)
                (getf snapshot :registry)

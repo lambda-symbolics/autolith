@@ -113,7 +113,7 @@ otherwise the call returns once the endpoint is :RUNNING or :FAILED."
                    (member (slynk-endpoint-state *slynk-endpoint*) '(:starting :running)))
           (return (values *slynk-endpoint* nil)))
         (when *slynk-endpoint*
-          (slynk--stop-endpoint *slynk-endpoint*))
+          (slynk/stop-endpoint *slynk-endpoint*))
         (let ((endpoint (make-instance 'slynk-endpoint
                                        :directory directory
                                        :port      port
@@ -121,9 +121,9 @@ otherwise the call returns once the endpoint is :RUNNING or :FAILED."
                                        :owner     owner)))
           (setf *slynk-endpoint* endpoint)
           (if background-p
-              (make-thread (lambda () (slynk--serve endpoint))
+              (make-thread (lambda () (slynk/serve endpoint))
                            :name "Autolith Slynk start")
-              (slynk--serve endpoint))
+              (slynk/serve endpoint))
           (values endpoint t))))))
 
 (-> slynk-stop () null)
@@ -132,19 +132,19 @@ otherwise the call returns once the endpoint is :RUNNING or :FAILED."
   (with-recursive-lock-held (*slynk-lock*)
     (when *slynk-endpoint*
       (setf (slynk-endpoint-wanted-p *slynk-endpoint*) nil)
-      (slynk--stop-endpoint *slynk-endpoint*)))
+      (slynk/stop-endpoint *slynk-endpoint*)))
   nil)
 
-(-> slynk--stop-owned ((option slynk-endpoint)) null)
-(defun slynk--stop-owned (endpoint)
+(-> slynk/stop-owned ((option slynk-endpoint)) null)
+(defun slynk/stop-owned (endpoint)
   "Stop ENDPOINT if it is still the current endpoint."
   (with-recursive-lock-held (*slynk-lock*)
     (when (and endpoint (eq endpoint *slynk-endpoint*))
       (slynk-stop)))
   nil)
 
-(-> slynk--stop-owner (t) null)
-(defun slynk--stop-owner (owner)
+(-> slynk/stop-owner (t) null)
+(defun slynk/stop-owner (owner)
   "Stop the current endpoint if OWNER started it."
   (with-recursive-lock-held (*slynk-lock*)
     (when (and *slynk-endpoint* (eq owner (slynk-endpoint-owner *slynk-endpoint*)))
@@ -168,7 +168,7 @@ otherwise the call returns once the endpoint is :RUNNING or :FAILED."
   (multiple-value-bind (endpoint created-p) (slynk-start configuration :background-p t)
     (unwind-protect
          (funcall function)
-      (when created-p (slynk--stop-owned endpoint)))))
+      (when created-p (slynk/stop-owned endpoint)))))
 
 (defmacro with-slynk-endpoint ((configuration) &body body)
   "Evaluate BODY while CONFIGURATION's Slynk serves, when one is configured.
@@ -195,8 +195,8 @@ BODY never waits for it to compile, and stops when BODY exits by any means."
 
 ;;;; -- Serving --
 
-(-> slynk--serve (slynk-endpoint) null)
-(defun slynk--serve (endpoint)
+(-> slynk/serve (slynk-endpoint) null)
+(defun slynk/serve (endpoint)
   "Load and bind ENDPOINT under the lifecycle lock unless its startup was cancelled."
   (with-recursive-lock-held (*slynk-lock*)
     (when (and (eq endpoint *slynk-endpoint*)
@@ -204,25 +204,25 @@ BODY never waits for it to compile, and stops when BODY exits by any means."
                (eq (slynk-endpoint-state endpoint) ':starting))
       (handler-case
           (progn
-            (slynk--load (slynk-endpoint-directory endpoint))
+            (slynk/load (slynk-endpoint-directory endpoint))
             (setf (slynk-endpoint-initialized-p endpoint) t)
             ;; Loading can run user hooks that reentrantly stop or replace us.
             (when (and (eq endpoint *slynk-endpoint*)
                        (slynk-endpoint-wanted-p endpoint)
                        (eq (slynk-endpoint-state endpoint) ':starting))
-              (let ((port (slynk--create-server (or (slynk-endpoint-port endpoint) 0))))
+              (let ((port (slynk/create-server (or (slynk-endpoint-port endpoint) 0))))
                 (setf (slynk-endpoint-port endpoint) port
                       (slynk-endpoint-bound-p endpoint) t)
                 ;; Slynk registers listeners asynchronously with its sentinel.
-                (slynk--wait (lambda () (slynk--server port)) "listener registration")
-                (setf (slynk-endpoint-closing-server endpoint) (slynk--server port)
+                (slynk/wait (lambda () (slynk/server port)) "listener registration")
+                (setf (slynk-endpoint-closing-server endpoint) (slynk/server port)
                       (slynk-endpoint-state endpoint) ':running
                       (slynk-endpoint-message endpoint) nil)
-                (slynk--publish endpoint (format nil "~D~%" port)))))
+                (slynk/publish endpoint (format nil "~D~%" port)))))
         (error (condition)
           ;; Publication can fail after binding. Drain that listener too.
           (let ((cleanup-error nil))
-            (handler-case (slynk--stop-endpoint endpoint)
+            (handler-case (slynk/stop-endpoint endpoint)
               (error (failure) (setf cleanup-error failure)))
             (setf (slynk-endpoint-message endpoint)
                   (if cleanup-error
@@ -232,14 +232,14 @@ BODY never waits for it to compile, and stops when BODY exits by any means."
                   (slynk-endpoint-wanted-p endpoint) nil)
             ; mallet:suppress no-ignore-errors -- best-effort failure report; the state already records it
             (ignore-errors
-              (slynk--publish endpoint
+              (slynk/publish endpoint
                               (format nil "error: ~A~%"
                                       (substitute #\Space #\Newline
                                                   (slynk-endpoint-message endpoint))))))))))
   nil)
 
-(-> slynk--load (pathname) null)
-(defun slynk--load (directory)
+(-> slynk/load (pathname) null)
+(defun slynk/load (directory)
   "Load the slynk system defined by DIRECTORY's slynk.asd, keeping compiler output away.
 
 The exact file is loaded, so no user directory joins the ASDF search path. Slynk's
@@ -257,14 +257,14 @@ reach a sly connection."
           (*trace-output*    output))
       (asdf:load-asd asd)
       (asdf:load-system "slynk"))
-    (slynk--set "*GLOBAL-DEBUGGER*" nil)
-    (slynk--set "*GLOBALLY-REDIRECT-IO*" nil)
-    (slynk--set "*LOG-OUTPUT*" (make-broadcast-stream))
-    (slynk--install-observers))
+    (slynk/set "*GLOBAL-DEBUGGER*" nil)
+    (slynk/set "*GLOBALLY-REDIRECT-IO*" nil)
+    (slynk/set "*LOG-OUTPUT*" (make-broadcast-stream))
+    (slynk/install-observers))
   nil)
 
-(-> slynk--remember-thread (t) null)
-(defun slynk--remember-thread (thread)
+(-> slynk/remember-thread (t) null)
+(defun slynk/remember-thread (thread)
   "Retain THREAD before Slynk forgets a channel or finishes a close hook."
   (with-lock-held (*slynk-observation-lock*)
     (setf *slynk-closed-threads* (remove-if-not #'thread-alive-p *slynk-closed-threads*))
@@ -272,59 +272,59 @@ reach a sly connection."
       (pushnew thread *slynk-closed-threads*)))
   nil)
 
-(-> slynk--remember-connection (t) null)
-(defun slynk--remember-connection (connection)
+(-> slynk/remember-connection (t) null)
+(defun slynk/remember-connection (connection)
   "Retain accepted or disconnected CONNECTION until its threads have exited."
   (with-lock-held (*slynk-observation-lock*)
     (pushnew connection *slynk-closed-connections*))
   nil)
 
-(-> slynk--install-observers () null)
-(defun slynk--install-observers ()
+(-> slynk/install-observers () null)
+(defun slynk/install-observers ()
   "Check the Slynk shutdown protocol and observe thread identities before removal."
   (dolist (name '("CREATE-SERVER" "STOP-SERVER" "CLOSE-CONNECTION" "CONNECTION-SOCKET-IO"
                   "FIND-REGISTERED" "THREAD-FOR-EVALUATION"
                   "CONNECTION-CHANNELS" "CHANNEL-THREAD" "MULTITHREADED-CONNECTION-P"
                   "MCONN.READER-THREAD" "MCONN.CONTROL-THREAD" "MCONN.AUTO-FLUSH-THREAD"
                   "MCONN.INDENTATION-CACHE-THREAD" "MCONN.ACTIVE-THREADS"))
-    (unless (fboundp (slynk--symbol name))
+    (unless (fboundp (slynk/symbol name))
       (error 'slynk-error :message (format nil "Slynk does not implement ~A." name)
                         :operation ':load :reason ':incompatible)))
   (unless (and (every (lambda (name)
-                        (and (fboundp (slynk--symbol name))
-                             (typep (symbol-function (slynk--symbol name)) 'generic-function)))
+                        (and (fboundp (slynk/symbol name))
+                             (typep (symbol-function (slynk/symbol name)) 'generic-function)))
                       '("CLOSE-CHANNEL" "THREAD-FOR-EVALUATION"))
-               (find-class (slynk--symbol "CHANNEL") nil)
-               (every (lambda (name) (boundp (slynk--symbol name)))
+               (find-class (slynk/symbol "CHANNEL") nil)
+               (every (lambda (name) (boundp (slynk/symbol name)))
                       '("*SERVERS*" "*CONNECTIONS*" "*CONNECTION-CLOSED-HOOK*"
                         "*NEW-CONNECTION-HOOK*")))
     (error 'slynk-error :message "Slynk lacks the channel/connection shutdown protocol."
                       :operation ':load :reason ':incompatible))
   ;; CLOSE-CHANNEL removes channels before CONNECTION-CLOSED-HOOK runs. The
   ;; generic method observes the exact thread even if a person renamed it.
-  (eval `(defmethod ,(slynk--symbol "CLOSE-CHANNEL") :before
-             ((channel ,(slynk--symbol "CHANNEL")) &key force)
+  (eval `(defmethod ,(slynk/symbol "CLOSE-CHANNEL") :before
+             ((channel ,(slynk/symbol "CHANNEL")) &key force)
            (declare (ignore force))
-           (slynk--remember-thread (slynk--call "CHANNEL-THREAD" channel))))
+           (slynk/remember-thread (slynk/call "CHANNEL-THREAD" channel))))
   ;; Retain workers before dispatch. On abort Slynk can flush user streams
   ;; after removing the worker from its active-thread list.
-  (eval `(defmethod ,(slynk--symbol "THREAD-FOR-EVALUATION") :around (connection id)
+  (eval `(defmethod ,(slynk/symbol "THREAD-FOR-EVALUATION") :around (connection id)
            (let ((thread (call-next-method)))
-             (slynk--remember-thread thread)
+             (slynk/remember-thread thread)
              thread)))
   ;; Capture acceptance before the sentinel asynchronously registers the connection.
-  (pushnew 'slynk--remember-connection
-           (symbol-value (slynk--symbol "*NEW-CONNECTION-HOOK*")))
-  (pushnew 'slynk--remember-connection
-           (symbol-value (slynk--symbol "*CONNECTION-CLOSED-HOOK*")))
+  (pushnew 'slynk/remember-connection
+           (symbol-value (slynk/symbol "*NEW-CONNECTION-HOOK*")))
+  (pushnew 'slynk/remember-connection
+           (symbol-value (slynk/symbol "*CONNECTION-CLOSED-HOOK*")))
   nil)
 
-(-> slynk--create-server ((integer 0 65535)) (integer 0 65535))
-(defun slynk--create-server (port)
+(-> slynk/create-server ((integer 0 65535)) (integer 0 65535))
+(defun slynk/create-server (port)
   "Bind a multi-connection Slynk server on loopback PORT and return the bound port."
   (handler-case
       (let ((*standard-output* (make-broadcast-stream)))
-        (slynk--call "CREATE-SERVER" :port port :dont-close t
+        (slynk/call "CREATE-SERVER" :port port :dont-close t
                     :interface *slynk-interface* :style ':spawn))
     (error (condition)
       (error 'slynk-error
@@ -333,8 +333,8 @@ reach a sly connection."
              :operation ':listen
              :reason    ':bind))))
 
-(-> slynk--wait (function string) null)
-(defun slynk--wait (predicate activity)
+(-> slynk/wait (function string) null)
+(defun slynk/wait (predicate activity)
   "Wait for PREDICATE or fail closed when ACTIVITY exceeds the shutdown deadline."
   (loop with deadline = (+ (get-internal-real-time)
                           (* *slynk-quiesce-seconds* internal-time-units-per-second))
@@ -346,25 +346,25 @@ reach a sly connection."
            (sleep 0.01))
   nil)
 
-(-> slynk--server ((integer 0 65535)) list)
-(defun slynk--server (port)
+(-> slynk/server ((integer 0 65535)) list)
+(defun slynk/server (port)
   "Return the sentinel's listener record for PORT, or NIL."
-  (find port (symbol-value (slynk--symbol "*SERVERS*")) :key #'second))
+  (find port (symbol-value (slynk/symbol "*SERVERS*")) :key #'second))
 
-(-> slynk--connection-threads (t) list)
-(defun slynk--connection-threads (connection)
+(-> slynk/connection-threads (t) list)
+(defun slynk/connection-threads (connection)
   "Snapshot CONNECTION's communication, channel and active evaluation threads."
   (append
-   (mapcar (lambda (channel) (slynk--call "CHANNEL-THREAD" channel))
-           (slynk--call "CONNECTION-CHANNELS" connection))
-   (when (slynk--call "MULTITHREADED-CONNECTION-P" connection)
+   (mapcar (lambda (channel) (slynk/call "CHANNEL-THREAD" channel))
+           (slynk/call "CONNECTION-CHANNELS" connection))
+   (when (slynk/call "MULTITHREADED-CONNECTION-P" connection)
      (append (loop for name in '("MCONN.READER-THREAD" "MCONN.CONTROL-THREAD"
                                  "MCONN.AUTO-FLUSH-THREAD" "MCONN.INDENTATION-CACHE-THREAD")
-                   collect (slynk--call name connection))
-             (copy-list (slynk--call "MCONN.ACTIVE-THREADS" connection))))))
+                   collect (slynk/call name connection))
+             (copy-list (slynk/call "MCONN.ACTIVE-THREADS" connection))))))
 
-(-> slynk--stop-endpoint (slynk-endpoint) null)
-(defun slynk--stop-endpoint (endpoint)
+(-> slynk/stop-endpoint (slynk-endpoint) null)
+(defun slynk/stop-endpoint (endpoint)
   "Drain ENDPOINT under the lifecycle lock, retaining incomplete shutdown for retry."
   (setf (slynk-endpoint-state endpoint) ':stopping)
   (when (slynk-endpoint-bound-p endpoint)
@@ -372,31 +372,31 @@ reach a sly connection."
       ;; A registered listener may already have been stopped independently.
       ;; Only an unobserved creation needs to wait for sentinel registration.
       (unless (slynk-endpoint-closing-server endpoint)
-        (slynk--wait (lambda () (slynk--server port)) "listener registration")
-        (setf (slynk-endpoint-closing-server endpoint) (slynk--server port)))
-      (when (slynk--server port)
-        (slynk--call "STOP-SERVER" port))
+        (slynk/wait (lambda () (slynk/server port)) "listener registration")
+        (setf (slynk-endpoint-closing-server endpoint) (slynk/server port)))
+      (when (slynk/server port)
+        (slynk/call "STOP-SERVER" port))
       (setf (slynk-endpoint-bound-p endpoint) nil)))
   (when (slynk-endpoint-closing-server endpoint)
     (destructuring-bind (socket port thread) (slynk-endpoint-closing-server endpoint)
       (declare (ignore socket))
-      (slynk--wait (lambda () (and (null (slynk--server port))
+      (slynk/wait (lambda () (and (null (slynk/server port))
                                   (or (null thread) (not (thread-alive-p thread)))))
-                   "listener shutdown"))
+                  "listener shutdown"))
     (setf (slynk-endpoint-closing-server endpoint) nil))
   (when (slynk-endpoint-initialized-p endpoint)
-    (slynk--close-connections endpoint))
+    (slynk/close-connections endpoint))
   (setf (slynk-endpoint-state endpoint) ':stopped)
   nil)
 
-(-> slynk--close-connections (slynk-endpoint) null)
-(defun slynk--close-connections (endpoint)
+(-> slynk/close-connections (slynk-endpoint) null)
+(defun slynk/close-connections (endpoint)
   "Close sly connections and wait for their threads, including detached evaluations."
   (when (find-package '#:slynk)
-    (let ((connections (slynk--symbol "*CONNECTIONS*")))
+    (let ((connections (slynk/symbol "*CONNECTIONS*")))
       ;; Keep the sentinel until all close hooks have completed. It removes a
       ;; connection from *CONNECTIONS* before invoking those hooks.
-      (when-let ((sentinel (slynk--call "FIND-REGISTERED" (slynk--symbol "SENTINEL"))))
+      (when-let ((sentinel (slynk/call "FIND-REGISTERED" (slynk/symbol "SENTINEL"))))
         (pushnew sentinel (slynk-endpoint-closing-threads endpoint)))
       (with-lock-held (*slynk-observation-lock*)
         (dolist (connection *slynk-closed-connections*)
@@ -404,13 +404,13 @@ reach a sly connection."
       (dolist (connection (copy-list (symbol-value connections)))
         (pushnew connection (slynk-endpoint-closing-connections endpoint)))
       (dolist (connection (slynk-endpoint-closing-connections endpoint))
-        (dolist (thread (slynk--connection-threads connection))
+        (dolist (thread (slynk/connection-threads connection))
           (pushnew thread (slynk-endpoint-closing-threads endpoint)))
         ;; A previously disconnected connection may still have evaluating workers.
         ;; Close only open streams so its close hooks are not invoked twice.
-        (when (open-stream-p (slynk--call "CONNECTION-SOCKET-IO" connection))
-          (slynk--call "CLOSE-CONNECTION" connection nil nil)))
-      (slynk--wait
+        (when (open-stream-p (slynk/call "CONNECTION-SOCKET-IO" connection))
+          (slynk/call "CLOSE-CONNECTION" connection nil nil)))
+      (slynk/wait
        (lambda ()
          ;; A control thread can create a worker just before it is closed.
          (with-lock-held (*slynk-observation-lock*)
@@ -419,7 +419,7 @@ reach a sly connection."
            (dolist (thread *slynk-closed-threads*)
              (pushnew thread (slynk-endpoint-closing-threads endpoint))))
          (dolist (connection (slynk-endpoint-closing-connections endpoint))
-           (dolist (thread (slynk--connection-threads connection))
+           (dolist (thread (slynk/connection-threads connection))
              (pushnew thread (slynk-endpoint-closing-threads endpoint))))
          (and (null (symbol-value connections))
               (notany (lambda (thread) (and thread (thread-alive-p thread)))
@@ -432,16 +432,16 @@ reach a sly connection."
               *slynk-closed-threads* nil))))
   nil)
 
-(-> slynk--publish (slynk-endpoint string) null)
-(defun slynk--publish (endpoint text)
+(-> slynk/publish (slynk-endpoint string) null)
+(defun slynk/publish (endpoint text)
   "Atomically write TEXT to ENDPOINT's port file, when it has one."
   (when-let ((pathname (slynk-endpoint-port-file endpoint)))
     (ensure-directories-exist pathname)
     (publish-file pathname text))
   nil)
 
-(-> slynk--symbol (string) symbol)
-(defun slynk--symbol (name)
+(-> slynk/symbol (string) symbol)
+(defun slynk/symbol (name)
   "Return Slynk's symbol NAME, which exists only once Slynk is loaded."
   (or (find-symbol name '#:slynk)
       (error 'slynk-error
@@ -449,15 +449,15 @@ reach a sly connection."
              :operation ':load
              :reason    ':incompatible)))
 
-(-> slynk--call (string &rest t) t)
-(defun slynk--call (name &rest arguments)
+(-> slynk/call (string &rest t) t)
+(defun slynk/call (name &rest arguments)
   "Apply Slynk's function NAME to ARGUMENTS."
-  (apply (symbol-function (slynk--symbol name)) arguments))
+  (apply (symbol-function (slynk/symbol name)) arguments))
 
-(-> slynk--set (string t) null)
-(defun slynk--set (name value)
+(-> slynk/set (string t) null)
+(defun slynk/set (name value)
   "Set Slynk's global variable NAME to VALUE."
-  (setf (symbol-value (slynk--symbol name)) value)
+  (setf (symbol-value (slynk/symbol name)) value)
   nil)
 
 

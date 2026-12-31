@@ -2,8 +2,8 @@
 
 ;;;; -- Mistral Provider Tests --
 
-(-> mistral-provider-test--configuration () configuration)
-(defun mistral-provider-test--configuration ()
+(-> mistral-provider-test/configuration () configuration)
+(defun mistral-provider-test/configuration ()
   "Return an isolated Mistral test configuration."
   (let ((configuration (configuration-copy (test-configuration))))
     (setf (configuration-validation-deferred-p configuration) t
@@ -11,20 +11,20 @@
           (config :reasoning-effort configuration) *default-reasoning-effort*)
     configuration))
 
-(-> mistral-provider-test--restore-environment
+(-> mistral-provider-test/restore-environment
     (string (option string))
     null)
-(defun mistral-provider-test--restore-environment (name value)
+(defun mistral-provider-test/restore-environment (name value)
   "Restore environment variable NAME to VALUE."
   (if value
       (platform-setenv name value)
       (platform-unsetenv name))
   nil)
 
-(-> mistral-provider-test--credentials () null)
-(defun mistral-provider-test--credentials ()
+(-> mistral-provider-test/credentials () null)
+(defun mistral-provider-test/credentials ()
   "Test Mistral environment precedence and private-store fallback."
-  (let* ((configuration (mistral-provider-test--configuration))
+  (let* ((configuration (mistral-provider-test/configuration))
          (root          (test-configuration-root configuration))
          (saved         (uiop:getenv *mistral-environment-variable*)))
     (unwind-protect
@@ -45,13 +45,13 @@
               (string= (oauth-credentials-access-token loaded)
                        "mistral-private-key")
               "Mistral uses its private key when the environment is absent")))
-      (mistral-provider-test--restore-environment
+      (mistral-provider-test/restore-environment
        *mistral-environment-variable* saved)
       (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore)))
   nil)
 
-(-> mistral-provider-test--model-entry ((or string list) &rest t) json-object)
-(defun mistral-provider-test--model-entry (names &rest capabilities)
+(-> mistral-provider-test/model-entry ((or string list) &rest t) json-object)
+(defun mistral-provider-test/model-entry (names &rest capabilities)
   "Return the entry for a model that supports CAPABILITIES in a model list.
 
 NAMES is the identifier of the model or a list of the identifier and the aliases."
@@ -62,8 +62,8 @@ NAMES is the identifier of the model or a list of the identifier and the aliases
                                     do (setf (gethash capability object) t)
                                     finally (return object))))
 
-(-> mistral-provider-test--request-fields () null)
-(defun mistral-provider-test--request-fields ()
+(-> mistral-provider-test/request-fields () null)
+(defun mistral-provider-test/request-fields ()
   "Test that requests contain a supported effort, a stable cache key and a permitted output limit."
   (with-test-configuration (configuration)
     (setf (configuration-validation-deferred-p configuration) t
@@ -106,8 +106,8 @@ NAMES is the identifier of the model or a list of the identifier and the aliases
                        "All requests of one conversation contain the same cache key.")))))
   nil)
 
-(-> mistral-provider-test--thinking-replay () null)
-(defun mistral-provider-test--thinking-replay ()
+(-> mistral-provider-test/thinking-replay () null)
+(defun mistral-provider-test/thinking-replay ()
   "Test that streamed thinking blocks survive a reload and are replayed with their response."
   (with-test-configuration (configuration)
     (setf (configuration-validation-deferred-p configuration) t
@@ -148,8 +148,8 @@ NAMES is the identifier of the model or a list of the identifier and the aliases
                      "The reloaded request contains the complete assistant message before the tool result."))))
   nil)
 
-(-> mistral-provider-test--cache-diagnostics () null)
-(defun mistral-provider-test--cache-diagnostics ()
+(-> mistral-provider-test/cache-diagnostics () null)
+(defun mistral-provider-test/cache-diagnostics ()
   "Test that lost blocks, stalled reads and omitted counters of the Mistral cache are handled."
   (with-test-environment (("AUTOLITH_MISTRAL_PROVIDER_ENDPOINT" nil))
     (with-test-configuration (configuration)
@@ -158,7 +158,7 @@ NAMES is the identifier of the model or a list of the identifier and the aliases
             (config :model configuration) "mistral-test")
       (let ((conversation (conversation-create configuration))
             (credentials  (make-instance 'oauth-credentials :access-token "mistral-cache-key"))
-            (usage        (prompt-cache-tests--usage 12000 128)))
+            (usage        (prompt-cache-tests/usage 12000 128)))
         (labels ((project (text)
                    "Append TEXT as a user message and return the fingerprints of the next request."
                    (conversation-append-user-message conversation text)
@@ -187,10 +187,10 @@ NAMES is the identifier of the model or a list of the identifier and the aliases
                  (third    (project "Continue."))
                  (baseline (prompt-cache-baseline-create usage :prefix first)))
             (test-assert (and (eql 64 (getf (prompt-cache-miss-detect
-                                             baseline (prompt-cache-tests--usage 12000 64) :prefix second)
+                                             baseline (prompt-cache-tests/usage 12000 64) :prefix second)
                                             :lost-tokens))
                               (null (prompt-cache-miss-detect
-                                     baseline (prompt-cache-tests--usage 12000 65) :prefix second)))
+                                     baseline (prompt-cache-tests/usage 12000 65) :prefix second)))
                          "The loss of one block of 64 tokens is reported.")
             (let* ((advanced (prompt-cache-baseline-advance baseline usage :prefix second))
                    (miss     (prompt-cache-miss-detect advanced usage :prefix third)))
@@ -200,7 +200,7 @@ NAMES is the identifier of the model or a list of the identifier and the aliases
                                         (provider-cache-prefix-characters first))))
                            "Unchanged reads after shared growth are a stall at any message boundary.")
               (test-assert (null (prompt-cache-miss-detect
-                                  advanced (prompt-cache-tests--usage 12000 192) :prefix third))
+                                  advanced (prompt-cache-tests/usage 12000 192) :prefix third))
                            "Growing reads are not a stall.")))
           (platform-setenv "AUTOLITH_MISTRAL_PROVIDER_ENDPOINT" "https://proxy.invalid/v1/chat/completions")
           (test-assert (and (null (provider-cache-stall-policy
@@ -209,8 +209,8 @@ NAMES is the identifier of the model or a list of the identifier and the aliases
                        "The cache rules of Mistral do not apply to other endpoints.")))))
   nil)
 
-(-> mistral-provider-test--retries () null)
-(defun mistral-provider-test--retries ()
+(-> mistral-provider-test/retries () null)
+(defun mistral-provider-test/retries ()
   "Test that permanent request limits are not retried and that Retry-After is respected."
   (with-test-configuration (configuration)
     (let ((provider (mistral-provider-create configuration)))
@@ -231,10 +231,10 @@ NAMES is the identifier of the model or a list of the identifier and the aliases
                      "The delay is at least the Retry-After time."))))
   nil)
 
-(-> mistral-provider-test--endpoints-and-discovery () null)
-(defun mistral-provider-test--endpoints-and-discovery ()
+(-> mistral-provider-test/endpoints-and-discovery () null)
+(defun mistral-provider-test/endpoints-and-discovery ()
   "Test endpoint overrides, authenticated discovery, and key validation."
-  (let* ((configuration (mistral-provider-test--configuration))
+  (let* ((configuration (mistral-provider-test/configuration))
          (root          (test-configuration-root configuration))
          (saved-chat    (uiop:getenv "AUTOLITH_MISTRAL_PROVIDER_ENDPOINT"))
          (saved-models  (uiop:getenv "AUTOLITH_MISTRAL_MODELS_ENDPOINT"))
@@ -246,7 +246,7 @@ NAMES is the identifier of the model or a list of the identifier and the aliases
            (platform-setenv "AUTOLITH_MISTRAL_MODELS_ENDPOINT"
                             "https://models.mistral.invalid/v1/models")
            (test-assert
-            (string= (configuration--provider-endpoint-for "mistral-test")
+            (string= (configuration/provider-endpoint-for "mistral-test")
                      "https://chat.mistral.invalid/v1/chat/completions")
             "Mistral chat endpoint overrides registered metadata")
            (test-assert
@@ -266,23 +266,23 @@ NAMES is the identifier of the model or a list of the identifier and the aliases
                        (json-object
                         "data"
                         (json-array
-                         (mistral-provider-test--model-entry
+                         (mistral-provider-test/model-entry
                           '("mistral-small-latest" "mistral-small-2603")
                           "completion_chat" "function_calling" "reasoning")
-                         (mistral-provider-test--model-entry
+                         (mistral-provider-test/model-entry
                           "mistral-large-4-0" "completion_chat" "function_calling" "reasoning")
-                         (mistral-provider-test--model-entry
+                         (mistral-provider-test/model-entry
                           "mistral-future" "completion_chat" "function_calling" "reasoning")
-                         (mistral-provider-test--model-entry
+                         (mistral-provider-test/model-entry
                           "mistral-tools" "completion_chat" "function_calling")
-                         (mistral-provider-test--model-entry "mistral-chat" "completion_chat")
-                         (mistral-provider-test--model-entry "codestral-embed")
+                         (mistral-provider-test/model-entry "mistral-chat" "completion_chat")
+                         (mistral-provider-test/model-entry "codestral-embed")
                          (json-object "id" "mistral-incomplete"))))
                       200
                       nil))))
             (lambda ()
                 (test-assert
-                 (equal (mistral--fetch-models configuration)
+                 (equal (mistral/fetch-models configuration)
                         '((:name "mistral-small-latest" :context-window 32000 :reasoning-efforts ("none" "high"))
                           (:name "mistral-large-4-0" :context-window 32000 :reasoning-efforts ("low" "medium" "high"))
                           (:name "mistral-future" :context-window 32000 :reasoning-efforts ("none"))
@@ -309,9 +309,9 @@ NAMES is the identifier of the model or a list of the identifier and the aliases
                            "Bearer mistral-validation-key"))
                   observed))
             "Mistral discovery and validation use the configured endpoint and key"))
-      (mistral-provider-test--restore-environment
+      (mistral-provider-test/restore-environment
        "AUTOLITH_MISTRAL_PROVIDER_ENDPOINT" saved-chat)
-      (mistral-provider-test--restore-environment
+      (mistral-provider-test/restore-environment
        "AUTOLITH_MISTRAL_MODELS_ENDPOINT" saved-models)
       (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore)))
   nil)
@@ -319,7 +319,7 @@ NAMES is the identifier of the model or a list of the identifier and the aliases
 (-> test-mistral-provider () null)
 (defun test-mistral-provider ()
   "Run the offline Mistral provider tests."
-  (let ((registry-snapshot (provider--registry-snapshot)))
+  (let ((registry-snapshot (provider/registry-snapshot)))
     (unwind-protect
          (progn
            (register-provider
@@ -332,11 +332,11 @@ NAMES is the identifier of the model or a list of the identifier and the aliases
             :endpoint *mistral-chat-completions-endpoint*
             :factory  (partial #'provider-family-create ':mistral)
             :source   ':runtime)
-           (mistral-provider-test--credentials)
-           (mistral-provider-test--request-fields)
-           (mistral-provider-test--thinking-replay)
-           (mistral-provider-test--cache-diagnostics)
-           (mistral-provider-test--retries)
-           (mistral-provider-test--endpoints-and-discovery))
-      (provider--registry-restore registry-snapshot)))
+           (mistral-provider-test/credentials)
+           (mistral-provider-test/request-fields)
+           (mistral-provider-test/thinking-replay)
+           (mistral-provider-test/cache-diagnostics)
+           (mistral-provider-test/retries)
+           (mistral-provider-test/endpoints-and-discovery))
+      (provider/registry-restore registry-snapshot)))
   nil)

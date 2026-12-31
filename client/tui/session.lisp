@@ -1,10 +1,10 @@
 (in-package #:autolith)
 
-(defmethod main--start-session
+(defmethod main/start-session
     ((command clingon:command) &key open-requested-p open-id new-directory authenticate-p
                                     authentication-selection authentication-method)
   "Start an Autolith session from COMMAND and create a new channel for NEW-DIRECTORY when supplied."
-  (main--register-local-source-trees)
+  (main/register-local-source-trees)
   (let* ((pristine-p               (not (null (getopt* command ':pristine))))
          (read-only-p              (and open-requested-p (getopt command ':read-only)))
          (attachment-mode          (if read-only-p ':read-only ':control))
@@ -12,7 +12,7 @@
                                        (not (null (getopt* command ':immutable)))))
          (explicit-permission-mode (getopt* command ':permissions))
          (configuration
-            (let ((base (main--session-configuration command immutable-p new-directory)))
+            (let ((base (main/session-configuration command immutable-p new-directory)))
               (terminal-theme-install (config :terminal-theme base))
               base))
          (permission-mode          (or (config :permission-mode configuration) ':ask))
@@ -25,7 +25,7 @@
                     (not (typep *active-application* 'application))))))
     (when image-state-loaded-p
       (image-state-load configuration :pristine-p pristine-p))
-    (when (main--client-site-init-p configuration :pristine-p pristine-p)
+    (when (main/client-site-init-p configuration :pristine-p pristine-p)
       (user-init-load-site configuration))
     (when authenticate-p
       (unless pristine-p
@@ -33,15 +33,15 @@
       (main-authenticate (provider-bootstrap-configuration configuration)
                          authentication-selection
                          authentication-method))
-    (when (and (main--interactive-input-p) (not pristine-p) (not authenticate-p))
+    (when (and (main/interactive-input-p) (not pristine-p) (not authenticate-p))
       (user-init-load-client-layer configuration ':terminal))
     (when read-only-p
-      (unless (main--interactive-input-p)
+      (unless (main/interactive-input-p)
         (error 'configuration-error :message "Read-only opening requires an interactive terminal."))
       (when explicit-permission-mode
         (error 'configuration-error :message "--read-only cannot be combined with --permissions.")))
-    (if (main--interactive-input-p)
-        (main--run-world-client
+    (if (main/interactive-input-p)
+        (main/run-world-client
          configuration
          :permission-mode permission-mode
          :immutable-p     immutable-p
@@ -51,7 +51,7 @@
          :inbox-p         inbox-p
          :latest-p        latest-p
          :welcome-p       inbox-p
-         :launch          (main--launch-options
+         :launch          (main/launch-options
                            command :permission-mode explicit-permission-mode))
         (let ((connection (world-startup-connect configuration :start-p         t
                                                                :permission-mode permission-mode
@@ -64,33 +64,33 @@
                                           :directory       (config :working-directory configuration)
                                           :conversation-id conversation-id
                                           :permission-mode permission-mode
-                                          :launch          (main--launch-options
+                                          :launch          (main/launch-options
                                                             command :permission-mode explicit-permission-mode)
                                           :latest-p        latest-p))
             (world-mux-close connection)))))
   nil)
 
-(-> main--interactive-input-p () boolean)
-(defun main--interactive-input-p ()
+(-> main/interactive-input-p () boolean)
+(defun main/interactive-input-p ()
   "Return true when standard input is a terminal someone types at, not piped input."
   (not (null (interactive-stream-p *standard-input*))))
 
-(-> main--channel-failure (string condition) string)
-(defun main--channel-failure (context condition)
+(-> main/channel-failure (string condition) string)
+(defun main/channel-failure (context condition)
   "Return sanitized CONTEXT with the public request message, if available."
   (sanitize-text (if (typep condition 'world-mux-request-error)
                      (format nil "~A: ~A" context (autolith-error-message condition))
                      context)
                  :single-line-p t))
 
-(-> main--switch-failure (string condition) string)
-(defun main--switch-failure (identifier condition)
+(-> main/switch-failure (string condition) string)
+(defun main/switch-failure (identifier condition)
   "Return a sanitized failure for a switch to channel IDENTIFIER."
-  (main--channel-failure (format nil "could not switch to ~A" (conversation-identifier-display identifier))
-                         condition))
+  (main/channel-failure (format nil "could not switch to ~A" (conversation-identifier-display identifier))
+                        condition))
 
-(-> main--call-with-channel-wait (world-terminal-screen function &key (:startup-p boolean)) t)
-(defun main--call-with-channel-wait (screen function &key startup-p)
+(-> main/call-with-channel-wait (world-terminal-screen function &key (:startup-p boolean)) t)
+(defun main/call-with-channel-wait (screen function &key startup-p)
   "Return the values of FUNCTION while one joined pump serves SCREEN."
   (let* ((owner     (current-thread))
          (lock      (make-lock "Autolith channel wait"))
@@ -189,10 +189,10 @@
               ; mallet:suppress no-ignore-errors -- releasing the watch must not mask the switch result
               (ignore-errors (platform-unwatch-terminal-resize *platform* watch)))))))))
 
-(-> main--call-with-channel-loading
+(-> main/call-with-channel-loading
     (world-terminal-screen string function
      &key (:start-p boolean) (:boot-p boolean) (:agent-name (option string)) (:cancellable-p boolean)) t)
-(defun main--call-with-channel-loading
+(defun main/call-with-channel-loading
     (screen title function &key start-p boot-p agent-name cancellable-p)
   "Pass FUNCTION a callback to update the loading screen as the channel opens.
 
@@ -211,19 +211,19 @@ The boot pump handles client cancellation. With CANCELLABLE-P, let Escape cancel
                                                            :agent-name  agent-name)))))
       (cond
         (boot-p
-         (main--call-with-channel-wait screen #'load-channel :startup-p t))
+         (main/call-with-channel-wait screen #'load-channel :startup-p t))
         (cancellable-p
-         (main--call-with-channel-wait screen #'load-channel))
+         (main/call-with-channel-wait screen #'load-channel))
         (t
          (load-channel))))))
 
-(-> main--attach-world-channel
+(-> main/attach-world-channel
     (t string keyword
      &key (:screen world-terminal-screen) (:notice (option string)) (:client-version (option string))
           (:attached-function (option function)) (:wait-p boolean) (:initial-input list)
           (:update-notice (option string)) (:incarnation (option string)))
     list)
-(defun main--attach-world-channel
+(defun main/attach-world-channel
     (connection identifier mode &key screen notice client-version attached-function wait-p initial-input
                                      update-notice incarnation)
   "Show channel IDENTIFIER on SCREEN until the terminal leaves it."
@@ -238,17 +238,17 @@ The boot pump handles client cancellation. With CANCELLABLE-P, let Escape cancel
                       :boot-linger-p     (and boot-p (not wait-p) (config :boot-screen-linger-p))
                       :wait-function     (when wait-p
                                            (lambda (function)
-                                             (main--call-with-channel-wait screen function)))
+                                             (main/call-with-channel-wait screen function)))
                       :attached-function attached-function
                       :initial-input     initial-input)))
 
-(-> main--welcome-agent-counts (t string) (values integer integer))
-(defun main--welcome-agent-counts (connection directory)
+(-> main/welcome-agent-counts (t string) (values integer integer))
+(defun main/welcome-agent-counts (connection directory)
   "Return the total number of agents and the number in DIRECTORY as two values."
   (let ((workspaces (make-hash-table :test #'equal))
         (agents     nil)
         (workspace  (uiop:ensure-directory-pathname directory)))
-    (main--map-catalogue
+    (main/map-catalogue
      connection
      (lambda (row)
        (case (getf row :kind)
@@ -261,12 +261,12 @@ The boot pump handles client cancellation. With CANCELLABLE-P, let Escape cancel
     (values (length agents)
             (count workspace agents :key (lambda (channel) (gethash channel workspaces)) :test #'equal))))
 
-(-> main--welcome-frame
+(-> main/welcome-frame
     (world-terminal-screen string &key (:total (option integer)) (:local (option integer))
      (:immutable-p boolean) (:tip list) (:height-limit (option integer)) (:notice (option string))
      (:update-notice (option string)))
     clinedi:frame-snapshot)
-(defun main--welcome-frame
+(defun main/welcome-frame
     (screen directory &key total local immutable-p tip notice height-limit update-notice)
   "Render safe client startup information centered in the current pane."
   (multiple-value-bind (height width) (world-terminal-screen-pane-size screen)
@@ -276,13 +276,13 @@ The boot pump handles client cancellation. With CANCELLABLE-P, let Escape cancel
            (title
              (list (terminal-span ':brand (format nil "~:@(~A~) v~A" (product-name) *autolith-version*))))
            (details
-             (list* (application--banner-metadata-field "workspace"
+             (list* (application/banner-metadata-field "workspace"
                      (sanitize-text directory :single-line-p t))
-                    (application--banner-metadata-field
+                    (application/banner-metadata-field
                      "agents" (if total (format nil "~D (~D here)" total local)
                                   "catalogue unavailable"))
                     (when immutable-p
-                      (list (application--banner-metadata-field "mode" "immutable")))))
+                      (list (application/banner-metadata-field "mode" "immutable")))))
            (divider-width
              (min content-width
                   (loop for row in (cons title details) maximize (termdown:spans-width row))))
@@ -291,21 +291,21 @@ The boot pump handles client cancellation. With CANCELLABLE-P, let Escape cancel
                     details))
            (header
              (cond
-               ((>= content-width (+ (application--banner-logo-width)
+               ((>= content-width (+ (application/banner-logo-width)
                                      (text-cell-width *application-banner-gap*)
                                      *application-banner-minimum-metadata-width*))
-                (application--banner-side-by-side-spans metadata content-width))
+                (application/banner-side-by-side-spans metadata content-width))
                (t
-                (application--banner-stacked-spans metadata content-width))))
+                (application/banner-stacked-spans metadata content-width))))
            (spans
              (append header
                      (when update-notice
-                       (application--banner-terminate-row (list (terminal-span ':notice update-notice))))
+                       (application/banner-terminate-row (list (terminal-span ':notice update-notice))))
                      (list (terminal-span ':dim "Sidebar: select channel. Enter: new. Ctrl-C/Z: quit.")
                            (terminal-span ':plain (format nil "~%"))))))
       (labels ((rows (content &optional (columns content-width))
-                 (wrap-styled-text (terminal--spans-text content)
-                                   (terminal--render-spans terminal content) columns)))
+                 (wrap-styled-text (terminal/spans-text content)
+                                   (terminal/render-spans terminal content) columns)))
         (let* ((lines          (rows spans))
                (failure-rows   (when notice
                                  (rows (terminal-failure-line (sanitize-text notice :single-line-p t)) width)))
@@ -318,7 +318,7 @@ The boot pump handles client cancellation. With CANCELLABLE-P, let Escape cancel
           (when (> (length lines) banner-height)
             (setf lines
                   (rows (append
-                         (loop for row in metadata append (application--banner-terminate-row row))
+                         (loop for row in metadata append (application/banner-terminate-row row))
                          (nthcdr (length header) spans)))))
           (when (<= (+ (length lines) 1 (length warning)) banner-height)
             (setf lines (append lines (list (list "" "")) warning)))
@@ -335,8 +335,8 @@ The boot pump handles client cancellation. With CANCELLABLE-P, let Escape cancel
                                collect (list row (second line))))
              :height height :width width :complete-p t)))))))
 
-(-> main--welcome-context-usage (t configuration) list)
-(defun main--welcome-context-usage (connection configuration)
+(-> main/welcome-context-usage (t configuration) list)
+(defun main/welcome-context-usage (connection configuration)
   "Return zero usage and model limits from CONNECTION, or NIL if they are unavailable."
   (when (configuration-model-selected-p configuration)
     (handler-case
@@ -352,12 +352,12 @@ The boot pump handles client cancellation. With CANCELLABLE-P, let Escape cancel
       ((or autolith-error world-protocol-error) ()
         nil))))
 
-(-> main--welcome-world-client
+(-> main/welcome-world-client
     (world-terminal-screen configuration &key (:connection t) (:directory string)
      (:immutable-p boolean) (:notice (option string)) (:update-notice (option string))
      (:launch list) (:input t))
     (option list))
-(defun main--welcome-world-client
+(defun main/welcome-world-client
     (screen configuration &key connection directory immutable-p notice launch input update-notice)
   "Show startup information above the normal composer and retain its first input for a new channel."
   (let* ((overrides     (loop for (key setting) on '(:model :model :provider :model-provider) by #'cddr
@@ -365,29 +365,29 @@ The boot pump handles client cancellation. With CANCELLABLE-P, let Escape cancel
                              when value append (list setting value)))
          (configuration (apply #'configuration-copy configuration
                                :working-directory (pathname directory) overrides))
-         (tip           (application--startup-tip-spans))
+         (tip           (application/startup-tip-spans))
          (total         nil)
          (local         nil))
     (handler-case
         (multiple-value-setq (total local)
-          (main--welcome-agent-counts connection directory))
+          (main/welcome-agent-counts connection directory))
       ((or autolith-error world-protocol-error) ()
         nil))
     (welcome-view-run
      screen configuration
      (lambda (height)
-       (main--welcome-frame screen directory :total total :local local :immutable-p immutable-p
+       (main/welcome-frame screen directory :total total :local local :immutable-p immutable-p
                            :tip tip :notice notice :update-notice update-notice :height-limit height))
      :input input :update-notice update-notice
-     :context-usage (main--welcome-context-usage connection configuration))))
+     :context-usage (main/welcome-context-usage connection configuration))))
 
-(-> main--run-world-client
+(-> main/run-world-client
     (configuration &key (:permission-mode keyword) (:immutable-p boolean)
      (:conversation-id (option string)) (:attachment-mode (member :control :read-only))
      (:new-p boolean) (:inbox-p boolean) (:latest-p boolean) (:welcome-p boolean)
      (:launch list))
     (values boolean list))
-(defun main--run-world-client
+(defun main/run-world-client
     (configuration &key (permission-mode ':ask) immutable-p conversation-id (attachment-mode ':control)
                         new-p inbox-p latest-p welcome-p launch)
   "Serve one terminal and restore the previous terminal view if a channel switch fails."
@@ -416,7 +416,7 @@ The boot pump handles client cancellation. With CANCELLABLE-P, let Escape cancel
                      :panel         panel
                      :configuration configuration))
               (multiple-value-bind (session-id started-p incarnation)
-                  (main--call-with-channel-loading
+                  (main/call-with-channel-loading
                    screen (if welcome-p "Loading home" "Opening channel")
                    (lambda (progress)
                      (world-client-open connection :directory         launch-directory
@@ -442,7 +442,7 @@ The boot pump handles client cancellation. With CANCELLABLE-P, let Escape cancel
                       for exit =
                         (handler-case
                             (if (null session-id)
-                                (main--welcome-world-client
+                                (main/welcome-world-client
                                   screen configuration :connection connection :directory launch-directory
                                  :immutable-p   immutable-p
                                  :notice        (shiftf notice nil)
@@ -450,7 +450,7 @@ The boot pump handles client cancellation. With CANCELLABLE-P, let Escape cancel
                                  :launch        launch
                                  :input         (getf pending-input :payload))
                                 (prog1
-                                    (main--attach-world-channel
+                                    (main/attach-world-channel
                                      connection session-id attachment-mode
                                      :incarnation       incarnation
                                      :initial-input     pending-input
@@ -477,15 +477,15 @@ The boot pump handles client cancellation. With CANCELLABLE-P, let Escape cancel
                             (cond
                              (deletion-destination-p
                               (list ':attachment-lost :message
-                                    (main--channel-failure "Channel deleted. Could not attach to the inbox" condition)))
+                                    (main/channel-failure "Channel deleted. Could not attach to the inbox" condition)))
                              (switching-p
-                               (setf notice (main--switch-failure session-id condition)
+                               (setf notice (main/switch-failure session-id condition)
                                      pending-input nil)
                               (list ':return))
                              (restoring-p
                               (setf last-channel nil)
                               (list :status 1 :message
-                                    (main--channel-failure "Could not restore the source channel" condition)))
+                                    (main/channel-failure "Could not restore the source channel" condition)))
                              (t
                               (error condition)))))
                       do (case (first exit)
@@ -511,7 +511,7 @@ The boot pump handles client cancellation. With CANCELLABLE-P, let Escape cancel
                                          restoring-p t switching-p nil))
                               (error (condition)
                                 (setf final-exit (list :status 1 :message
-                                                      (main--channel-failure "Could not restore the source channel" condition)))
+                                                      (main/channel-failure "Could not restore the source channel" condition)))
                                 (return))))
                            ((:switch :deleted-switch)
                             (let* ((target    (getf (rest exit) :session-id))
@@ -524,7 +524,7 @@ The boot pump handles client cancellation. With CANCELLABLE-P, let Escape cancel
                              (handler-case
                                  (progn
                                    (multiple-value-setq (session-id started-p incarnation)
-                                     (main--call-with-channel-loading
+                                     (main/call-with-channel-loading
                                       screen (if target "Loading channel" "Opening channel")
                                       (lambda (progress)
                                         (world-client-open connection :channel           target
@@ -544,11 +544,11 @@ The boot pump handles client cancellation. With CANCELLABLE-P, let Escape cancel
                                (error (condition)
                                 (when deleted-p
                                  (setf final-exit (list :status 1 :message
-                                                       (main--channel-failure "Channel deleted. Could not open the inbox" condition)))
+                                                       (main/channel-failure "Channel deleted. Could not open the inbox" condition)))
                                  (return))
                                 (setf notice (if target
-                                                 (main--switch-failure target condition)
-                                                 (main--channel-failure "Could not open a channel" condition))
+                                                 (main/switch-failure target condition)
+                                                 (main/channel-failure "Could not open a channel" condition))
                                       session-id origin
                                       incarnation origin-incarnation
                                        pending-input nil
@@ -561,7 +561,7 @@ The boot pump handles client cancellation. With CANCELLABLE-P, let Escape cancel
          (flet ((cleanup (stage function)
                   (handler-case (funcall function)
                     (error (condition)
-                      (push (world-terminal--client-cleanup-failure stage condition) cleanup-failures)))))
+                      (push (world-terminal/client-cleanup-failure stage condition) cleanup-failures)))))
            (when screen
              (cleanup "client-screen" (lambda () (world-terminal-client-screen-release screen))))
            (when connection

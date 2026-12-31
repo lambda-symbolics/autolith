@@ -18,8 +18,8 @@
   (push event (client-subscription-test-events client))
   nil)
 
-(-> client-subscription-tests--start (function) (values t t cons))
-(defun client-subscription-tests--start (function)
+(-> client-subscription-tests/start (function) (values t t cons))
+(defun client-subscription-tests/start (function)
   "Start FUNCTION and return its thread, completion semaphore and tagged outcome cell."
   (let* ((done    (sb-thread:make-semaphore))
          (outcome (list nil nil))
@@ -36,14 +36,14 @@
             :name "Subscription boundary caller")))
     (values thread done outcome)))
 
-(-> client-subscription-tests--finished (string) list)
-(defun client-subscription-tests--finished (operation)
+(-> client-subscription-tests/finished (string) list)
+(defun client-subscription-tests/finished (operation)
   "Return a settlement for OPERATION on a channel that still has work."
   (list :event :topic ':work-finished :operation-id operation
         :data (list :outcome ':done :idle-p nil)))
 
-(-> client-subscription-tests--call (function) null)
-(defun client-subscription-tests--call (function)
+(-> client-subscription-tests/call (function) null)
+(defun client-subscription-tests/call (function)
   "Call FUNCTION with a frontend whose operation IDs are known to the test."
   (let* ((client (make-instance 'client-subscription-test-client
                                 :connection nil :identifier "channel" :topics '(:state :work-finished))))
@@ -66,7 +66,7 @@
 (-> test-client-subscription-exact-completion () null)
 (defun test-client-subscription-exact-completion ()
   "Test that only the matching operation settles the caller after presentation."
-  (client-subscription-tests--call
+  (client-subscription-tests/call
    (lambda (client)
      (let ((submitted (sb-thread:make-semaphore))
            (entered   (sb-thread:make-semaphore))
@@ -84,15 +84,15 @@
                  (sb-thread:signal-semaphore entered)
                  (sb-thread:wait-on-semaphore release))))
        (multiple-value-bind (thread done outcome)
-           (client-subscription-tests--start (lambda () (channel-subscription-await-submission client "one")))
+           (client-subscription-tests/start (lambda () (channel-subscription-await-submission client "one")))
          (unwind-protect
               (progn
                 (test-assert (sb-thread:wait-on-semaphore submitted :timeout 3) "the request is admitted")
                 (channel-subscription-event client '(:event :topic :state :data (:state :idle)))
-                (channel-subscription-event client (client-subscription-tests--finished "other:1"))
+                (channel-subscription-event client (client-subscription-tests/finished "other:1"))
                 (setf delivery (make-thread (lambda ()
                                               (channel-subscription-event client
-                                                                          (client-subscription-tests--finished "client:1")))))
+                                                                          (client-subscription-tests/finished "client:1")))))
                 (test-assert (sb-thread:wait-on-semaphore entered :timeout 3) "the matching completion reaches presentation")
                 (test-assert (not (sb-thread:wait-on-semaphore done :timeout 0.05))
                              "other events and unfinished presentation do not settle the request")
@@ -109,15 +109,15 @@
 (-> test-client-subscription-early-completion () null)
 (defun test-client-subscription-early-completion ()
   "Test that a settlement may arrive before the submission reply."
-  (client-subscription-tests--call
+  (client-subscription-tests/call
    (lambda (client)
      (setf (client-subscription-test-call-function client)
            (lambda (method fields)
              (declare (ignore method))
-             (channel-subscription-event client (client-subscription-tests--finished (getf fields :operation-id)))
+             (channel-subscription-event client (client-subscription-tests/finished (getf fields :operation-id)))
              '(:status :admitted)))
      (multiple-value-bind (thread done outcome)
-         (client-subscription-tests--start (lambda () (channel-subscription-await-submission client "early")))
+         (client-subscription-tests/start (lambda () (channel-subscription-await-submission client "early")))
        (unwind-protect
             (progn
               (test-assert (sb-thread:wait-on-semaphore done :timeout 3) "the early settlement releases the caller")
@@ -129,7 +129,7 @@
 (defun test-client-subscription-closure-wakes-waiter ()
   "Test that detach, connection loss, and cursor reset release an unsettled waiter."
   (dolist (kind '(:detach :loss :reset-required))
-    (client-subscription-tests--call
+    (client-subscription-tests/call
      (lambda (client)
        (let ((submitted (sb-thread:make-semaphore)))
          (setf (client-subscription-test-call-function client)
@@ -138,7 +138,7 @@
                  (sb-thread:signal-semaphore submitted)
                  '(:status :admitted)))
          (multiple-value-bind (thread done outcome)
-             (client-subscription-tests--start (lambda () (channel-subscription-await-submission client "pending")))
+             (client-subscription-tests/start (lambda () (channel-subscription-await-submission client "pending")))
            (unwind-protect
                 (progn
                   (test-assert (sb-thread:wait-on-semaphore submitted :timeout 3) "a submission awaits settlement")

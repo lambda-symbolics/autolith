@@ -531,8 +531,8 @@ REASONING-CONTEXT is the retention mode its response metadata reports."
                     (request (json-object "name" target "arguments" (json-object "namespace" "test.local")))
                     (lookup  (json-object "type" "function_call" "call_id" target "name" "use"
                                           "arguments" (json-encode request)))
-                    (plan    (first (agent--tool-call-plans agent (list lookup) :catalog catalog)))
-                    (page    (getf (agent--execute-tool-plan agent plan :observer observer) :result)))
+                    (plan    (first (agent/tool-call-plans agent (list lookup) :catalog catalog)))
+                    (page    (getf (agent/execute-tool-plan agent plan :observer observer) :result)))
                (test-assert (and (tool-result-success-p page)
                                  (search "test.local.echo.value" (tool-result-content page))
                                  (equal (json-get lookup "name") "learn"))
@@ -1199,7 +1199,7 @@ REASONING-CONTEXT is the retention mode its response metadata reports."
                                                :arguments "{\"value\":2}"))
                 (unique-call  (agent-test-call :call-id   "shared-2"
                                                :arguments "{\"value\":3}")))
-           (agent--validate-tool-call-identifiers
+           (agent/validate-tool-call-identifiers
             agent (list first-call second-call unique-call) :request-number 1)
            (test-assert (string= "shared" (json-get first-call "call_id"))
                         "the first call keeps its identifier")
@@ -1212,7 +1212,7 @@ REASONING-CONTEXT is the retention mode its response metadata reports."
            (conversation-append-provider-item conversation unique-call)
            (let ((later-call (agent-test-call :call-id   "shared"
                                               :arguments "{\"value\":4}")))
-             (agent--validate-tool-call-identifiers
+             (agent/validate-tool-call-identifiers
               agent (list later-call) :request-number 2)
              (test-assert (string= "shared-4" (json-get later-call "call_id"))
                           "an identifier the conversation already names is replaced")
@@ -1231,7 +1231,7 @@ REASONING-CONTEXT is the retention mode its response metadata reports."
   (with-test-configuration (configuration)
     (setf (config :annealing-p configuration) t)
     (procedure-define configuration "amount" "(lambda nil \"Return an amount.\" 1)")
-    (let ((workspace (knowledge--workspace configuration)))
+    (let ((workspace (knowledge/workspace configuration)))
       (dolist (scenario '(:duplicate :arguments :missing-identifier :accepted))
         (let* ((conversation (conversation-create
                               configuration :identifier (string-downcase (symbol-name scenario))))
@@ -1257,7 +1257,7 @@ REASONING-CONTEXT is the retention mode its response metadata reports."
                                  (progn
                                    (if (member scenario '(:missing-identifier :accepted))
                                        (agent-run-user-turn agent "Check the response.")
-                                       (agent--persist-provider-result agent result :request-number 1 :ordinary-p t))
+                                       (agent/persist-provider-result agent result :request-number 1 :ordinary-p t))
                                    nil)
                                (agent-loop-error () t))))
           (test-assert (eq failed-p (not accepted-p))
@@ -1275,8 +1275,8 @@ REASONING-CONTEXT is the retention mode its response metadata reports."
                          "Refusal and acceptance each append one usage record."))
           (unless accepted-p
             (experience-recover-compactions configuration conversation))
-          (let* ((state  (annealing--state (knowledge-base-read configuration) workspace))
-                 (object (annealing--object-state state "amount")))
+          (let* ((state  (annealing/state (knowledge-base-read configuration) workspace))
+                 (object (annealing/object-state state "amount")))
             (test-assert (= (if accepted-p 1 0) (getf object :turns 0))
                          "Only the accepted response earns maturity credit before compaction."))))))
   nil)
@@ -1644,7 +1644,7 @@ REASONING-CONTEXT is the retention mode its response metadata reports."
             configuration
             :identifier "provider-secret-failure"))
          (provider      (provider-create configuration))
-         (credentials   (provider-tests--credentials configuration))
+         (credentials   (provider-tests/credentials configuration))
          (secrets       (oauth-credentials-secret-values credentials))
          (source
            (test-sse-event-string
@@ -1700,7 +1700,7 @@ REASONING-CONTEXT is the retention mode its response metadata reports."
                 t))
             "a credential-echoing provider failure reaches the caller")
            (let ((records nil))
-             (conversation--map-storage-records
+             (conversation/map-storage-records
               (conversation-pathname conversation)
               (lambda (record)
                 (push record records)))
@@ -1720,7 +1720,7 @@ REASONING-CONTEXT is the retention mode its response metadata reports."
                       (getf
                        (getf (rest provider-record) :metadata)
                        :failure)))
-               (provider-tests--assert-credential-free
+               (provider-tests/assert-credential-free
                 (list records text)
                 secrets
                 "durable provider failure state contains no credential")
@@ -1756,8 +1756,8 @@ REASONING-CONTEXT is the retention mode its response metadata reports."
                                                                                 :turn-completion ':end))))
            (agent        (agent-create :configuration configuration :provider provider
                                        :conversation conversation :tool-registry registry :worker nil)))
-      (skill-tests--write (skill-global-root configuration) "alpha/SKILL.sexp"
-                          (skill-tests--definition "alpha" "Example skill." body))
+      (skill-tests/write (skill-global-root configuration) "alpha/SKILL.sexp"
+                          (skill-tests/definition "alpha" "Example skill." body))
       (agent-run-user-turn agent "Use alpha.")
       (agent-run-user-turn agent "Continue.")
       (dolist (items (list (first (scripted-provider-input-snapshots provider))
@@ -1770,11 +1770,11 @@ REASONING-CONTEXT is the retention mode its response metadata reports."
          "The provider and saved conversation contain both complete results in order."))))
   nil)
 
-(-> agent-tests--request-numbers (conversation) list)
-(defun agent-tests--request-numbers (conversation)
+(-> agent-tests/request-numbers (conversation) list)
+(defun agent-tests/request-numbers (conversation)
   "Return CONVERSATION's persisted provider request numbers with their compaction kinds."
   (let ((numbers nil))
-    (conversation--map-storage-records
+    (conversation/map-storage-records
      (conversation-pathname conversation)
      (lambda (record)
        (let ((metadata (and (eq (first record) ':provider)
@@ -1785,8 +1785,8 @@ REASONING-CONTEXT is the retention mode its response metadata reports."
                  numbers)))))
     (nreverse numbers)))
 
-(-> agent-tests--compaction-agent (configuration conversation list) agent)
-(defun agent-tests--compaction-agent (configuration conversation results)
+(-> agent-tests/compaction-agent (configuration conversation list) agent)
+(defun agent-tests/compaction-agent (configuration conversation results)
   "Return an agent for CONVERSATION whose scripted provider returns RESULTS in order."
   (agent-create :configuration configuration
                 :provider      (make-instance 'scripted-provider
@@ -1809,7 +1809,7 @@ REASONING-CONTEXT is the retention mode its response metadata reports."
                     "exactly one compaction.submit call"))
         do (with-test-configuration (configuration)
              (let* ((conversation (conversation-create configuration))
-                    (agent        (agent-tests--compaction-agent
+                    (agent        (agent-tests/compaction-agent
                                    configuration conversation
                                    (list (agent-test-result "rejected" (list rejected))
                                          (agent-test-result "accepted"
@@ -1825,7 +1825,7 @@ REASONING-CONTEXT is the retention mode its response metadata reports."
                                               (json-get correction "call_id"))
                                        (json-string= (json-get correction "role") "user"))
                                    (search problem (or (json-get correction "output")
-                                                       (context--message-text correction))))
+                                                       (context/message-text correction))))
                               "the follow-up answers the rejected response and names its problem"))
                (let ((kinds (mapcar #'first (test-conversation-records
                                              (conversation-pathname conversation)))))
@@ -1836,7 +1836,7 @@ REASONING-CONTEXT is the retention mode its response metadata reports."
                (test-assert (string= "Earlier context" (conversation-title conversation))
                             "a rejected title is not published by the accepted checkpoint")
                (test-assert (equal '((1 :summary) (2 :summary))
-                                   (agent-tests--request-numbers conversation))
+                                   (agent-tests/request-numbers conversation))
                             "both requests are accounted"))))
   nil)
 
@@ -1845,7 +1845,7 @@ REASONING-CONTEXT is the retention mode its response metadata reports."
   "Test a generation that fails after it began costs one request and is asked again."
   (with-test-configuration (configuration)
     (let* ((conversation (conversation-create configuration))
-           (agent        (agent-tests--compaction-agent
+           (agent        (agent-tests/compaction-agent
                           configuration conversation
                           (list (make-condition 'provider-stream-abandoned
                                                 :message     "The stream ended early."
@@ -1859,7 +1859,7 @@ REASONING-CONTEXT is the retention mode its response metadata reports."
                    "a failed generation is counted and the checkpoint is requested again")
       (test-assert (and (conversation-continuation conversation)
                         (equal '((1 :summary) (2 :summary))
-                               (agent-tests--request-numbers conversation)))
+                               (agent-tests/request-numbers conversation)))
                    "the retry publishes its checkpoint beside the record of the failure")))
   nil)
 
@@ -1871,7 +1871,7 @@ REASONING-CONTEXT is the retention mode its response metadata reports."
            (conversation                              (conversation-create configuration))
            (observer                                  (make-instance 'agent-observer))
            (agent
-             (agent-tests--compaction-agent
+             (agent-tests/compaction-agent
               configuration conversation
               (append (list (agent-test-result
                              "first" (list (agent-test-checkpoint-call
@@ -1885,7 +1885,7 @@ REASONING-CONTEXT is the retention mode its response metadata reports."
                              :turn-completion ':end)
                             (agent-test-result "refusal" (list (agent-test-refusal)))))))
            (sample
-             (let ((empty (provider-cache-prefix--entry #())))
+             (let ((empty (provider-cache-prefix/entry #())))
                (list :format 2 :soft-header empty :policy empty :prompt empty :tool-header empty
                      :measured-model (config :model configuration) :measured-effort (config :reasoning-effort configuration)
                      :history-count 0 :history-digest empty :wire-fields nil :encoder-fields nil
@@ -1950,8 +1950,8 @@ REASONING-CONTEXT is the retention mode its response metadata reports."
                        "failed compaction preserves the measured context anchor")))))
   nil)
 
-(-> agent-tests--revision (conversation string) string)
-(defun agent-tests--revision (conversation name)
+(-> agent-tests/revision (conversation string) string)
+(defun agent-tests/revision (conversation name)
   "Observe a file with the name NAME in CONVERSATION and return the revision alias."
   (resource-observation-state-alias
    (resource-observation-state-ensure
@@ -1971,8 +1971,8 @@ REASONING-CONTEXT is the retention mode its response metadata reports."
          (let* ((conversation (conversation-create configuration
                                                    :identifier
                                                    "agent-compaction"))
-                (cited        (agent-tests--revision conversation "cited"))
-                (forgotten    (agent-tests--revision conversation "forgotten"))
+                (cited        (agent-tests/revision conversation "cited"))
+                (forgotten    (agent-tests/revision conversation "forgotten"))
                 (agenda       (resource-observation-state-alias
                                (resource-observation-state-ensure
                                 conversation
@@ -2186,7 +2186,7 @@ REASONING-CONTEXT is the retention mode its response metadata reports."
          (job           nil))
     (unwind-protect
          (test-call-with-function-replacements
-          (list (list 'agent--execute-tool-plan
+          (list (list 'agent/execute-tool-plan
                       (lambda (&rest arguments)
                         (declare (ignore arguments))
                         (unwind-protect
@@ -2204,7 +2204,7 @@ REASONING-CONTEXT is the retention mode its response metadata reports."
                            (lambda (job)
                              (declare (ignore job))
                              (let ((*agent-maximum-concurrent-tool-workers* 1))
-                               (agent--run-tool-wave
+                               (agent/run-tool-wave
                                 agent
                                 (loop for index below 3
                                       collect (list :call
@@ -2214,7 +2214,7 @@ REASONING-CONTEXT is the retention mode its response metadata reports."
                                                      :arguments "{}")))
                                 :observer (callback-agent-observer-create)))))))))
             (test-assert
-             (task-tests--wait-until
+             (task-tests/wait-until
               (lambda () (with-lock-held (lock) (= started 1))) 2)
              (format nil "the first supervised tool body starts: ~S" (job-snapshot job)))
             (job-cancel job :reason ':test-cancel :cascade-p t)
@@ -2537,7 +2537,7 @@ REASONING-CONTEXT is the retention mode its response metadata reports."
 (defun test-agent-portable-value ()
   "Test portable provider metadata preserves strings and projects vectors."
   (test-assert
-   (equal (agent--portable-value (vector "label" 7))
+   (equal (agent/portable-value (vector "label" 7))
           '("label" 7))
    "portable provider metadata preserves strings inside vectors")
   nil)

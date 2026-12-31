@@ -91,7 +91,7 @@
       (snapshot-write pathname
                       (list ':permissions ':version *permissions-version*
                             ':rules (list (list ':directory
-                                                (permissions--directory-name root)
+                                                (permissions/directory-name root)
                                                 ':command "git diff"))))
       (test-assert (permissions-allowed-p (permissions-load configuration)
                                           "git diff" root)
@@ -141,15 +141,15 @@
                    "a replacement conversation cannot inherit the old channel mode")
       (application-set-channel-permission-mode application ':ask)
       (dolist (choice '(:once :always))
-        (test-assert (eq (application--apply-command-authorization-choice application "git status" root
+        (test-assert (eq (application/apply-command-authorization-choice application "git status" root
                                                                           :choice choice)
                          ':full-access)
                      "an exact approval grants this command")
-        (test-assert (eq (application--saved-permission-mode configuration conversation) ':ask)
+        (test-assert (eq (application/saved-permission-mode configuration conversation) ':ask)
                      "an exact approval does not change the saved channel mode"))
       (application-permissions-command application ':clear)
       (test-assert (and (null (permission-state-rules (application-permission-state application)))
-                        (eq (application--saved-permission-mode configuration conversation) ':ask))
+                        (eq (application/saved-permission-mode configuration conversation) ':ask))
                    "clearing exact approvals leaves the saved mode in place")
       (let* ((directory (merge-pathnames "channel-permissions/" (config :state-root configuration)))
              (pathname  (first (uiop:directory-files directory "*.sexp")))
@@ -162,7 +162,7 @@
                            (declare (ignore condition))
                            (setf warned-p t)
                            (muffle-warning))))
-          (test-assert (eq (application--saved-permission-mode configuration conversation) ':ask)
+          (test-assert (eq (application/saved-permission-mode configuration conversation) ':ask)
                        "corrupt mode data cannot grant full access"))
         (test-assert warned-p "corrupt mode data is reported")
         (delete-file pathname)
@@ -342,7 +342,7 @@
           (decision       ':deny)
           (classify-count 0))
       (test-call-with-function-replacements
-       (list (list 'application--current-user-instructions
+       (list (list 'application/current-user-instructions
                    (lambda (application) (declare (ignore application)) instructions))
              (list 'permissions-model-classify-command
                    (lambda (command directory &key provider configuration user-instructions)
@@ -351,7 +351,7 @@
                      (values decision "test policy"))))
        (lambda ()
          (flet ((classify (command)
-                  (application--model-command-permission application command root)))
+                  (application/model-command-permission application command root)))
            (test-assert (eq (classify "make") ':deny) "The initial policy denies the operation.")
            (setf decision ':full-access)
            (test-assert (and (eq (classify "make") ':deny) (= 1 classify-count))
@@ -376,13 +376,13 @@
         (second (make-instance 'tool :namespace "service" :name "second")))
     (test-assert
      (string=
-      (application--tool-permission-key first (json-object "a" 1 "b" 2))
-      (application--tool-permission-key first (json-object "b" 2 "a" 1)))
+      (application/tool-permission-key first (json-object "a" 1 "b" 2))
+      (application/tool-permission-key first (json-object "b" 2 "a" 1)))
      "object field order does not invalidate an exact external rule")
     (test-assert
      (not
-      (string= (application--tool-permission-key first (json-object))
-               (application--tool-permission-key second (json-object))))
+      (string= (application/tool-permission-key first (json-object))
+               (application/tool-permission-key second (json-object))))
      "tool identity is part of the remembered external rule")
     (let ((values (list (json-object) #() nil (json-false) "" 0)))
       (test-assert
@@ -391,7 +391,7 @@
            (remove-duplicates
             (mapcar
              (lambda (value)
-               (application--tool-permission-key first
+               (application/tool-permission-key first
                 (json-object "value" value)))
              values)
             :test #'string=)))
@@ -408,7 +408,7 @@
           (arguments (json-object))
           (application
            (make-instance 'application :configuration configuration))
-          (key       (application--tool-permission-key tool arguments)))
+          (key       (application/tool-permission-key tool arguments)))
      (test-assert
       (eq (application-authorize-tool application tool arguments) ':deny)
       "a headless session without a classifier cannot silently grant an external call")
@@ -421,7 +421,7 @@
      (test-assert
       (handler-case
        (progn
-        (application--apply-command-authorization-choice application key root
+        (application/apply-command-authorization-choice application key root
                                                          :choice ':always
                                                          :kind   ':external-tool)
         nil)

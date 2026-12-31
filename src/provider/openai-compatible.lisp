@@ -155,12 +155,12 @@ repeats. NIL leaves caching to the provider's own placement."))
         :stream-usage-p
         (openai-compatible-provider-stream-usage-p provider)))
 
-(-> openai-compatible--authenticate
+(-> openai-compatible/authenticate
     (model-provider &key
                     (:stream stream)
                     (:open-browser-p boolean))
     string)
-(defun openai-compatible--authenticate (provider &key stream open-browser-p)
+(defun openai-compatible/authenticate (provider &key stream open-browser-p)
   "Interactively store or replace PROVIDER's private API key."
   (declare (ignore open-browser-p))
   (let* ((manager       (provider-credential-manager provider))
@@ -188,20 +188,20 @@ repeats. NIL leaves caching to the provider's own placement."))
 (defmethod provider-authenticate ((provider openai-compatible-provider-mixin)
                                   &key stream open-browser-p)
   "Authenticate PROVIDER with its private API key."
-  (openai-compatible--authenticate provider
+  (openai-compatible/authenticate provider
                                    :stream         stream
                                    :open-browser-p open-browser-p))
 
 
 ;;;; -- Model Discovery --
 
-(-> openai-compatible--authenticated-headers
+(-> openai-compatible/authenticated-headers
     (oauth-credentials &key
                        (:accept non-empty-string)
                        (:content-type (option string))
                        (:custom list))
     list)
-(defun openai-compatible--authenticated-headers
+(defun openai-compatible/authenticated-headers
     (credentials &key accept content-type custom)
   "Return authenticated HTTP headers with non-reserved CUSTOM headers.
 
@@ -223,10 +223,10 @@ Ignore CUSTOM overrides for Authorization, Content-Type, Accept and User-Agent."
         (member (string-downcase (first header)) reserved :test #'string=))
       (copy-tree custom)))))
 
-(-> openai-compatible--decode-model-list
+(-> openai-compatible/decode-model-list
     (string &key (:entry-predicate (option function)) (:entry-properties (option function)))
     list)
-(defun openai-compatible--decode-model-list (body &key entry-predicate entry-properties)
+(defun openai-compatible/decode-model-list (body &key entry-predicate entry-properties)
   "Decode and optionally filter an OpenAI-compatible model-list response.
 
 Each kept entry becomes a property list with :NAME and, when the catalog
@@ -238,10 +238,10 @@ an entry are added to the list."
       (error 'configuration-error
              :message (cl-llm-provider-api:provider-api-error-message condition)))))
 
-(-> openai-compatible--signal-model-discovery-status
+(-> openai-compatible/signal-model-discovery-status
     (non-empty-string credential-manager integer)
     null)
-(defun openai-compatible--signal-model-discovery-status
+(defun openai-compatible/signal-model-discovery-status
     (provider-name manager status)
   "Signal the appropriate model discovery error for HTTP STATUS."
   (if (= status 401)
@@ -256,7 +256,7 @@ an entry are added to the list."
              (format nil "The model discovery endpoint returned HTTP ~D."
                      status))))
 
-(-> openai-compatible--fetch-models
+(-> openai-compatible/fetch-models
     (configuration &key
                    (:provider-name non-empty-string)
                    (:endpoint non-empty-string)
@@ -265,7 +265,7 @@ an entry are added to the list."
                    (:entry-predicate (option function))
                    (:entry-properties (option function)))
     list)
-(defun openai-compatible--fetch-models
+(defun openai-compatible/fetch-models
     (configuration &key provider-name endpoint headers credential-manager
                         entry-predicate entry-properties)
   "Fetch and optionally filter models from one OpenAI-compatible endpoint.
@@ -289,7 +289,7 @@ ENTRY-PROPERTIES returns additional properties of an entry."
                  (dexador:get
                   endpoint
                   :headers
-                  (openai-compatible--authenticated-headers
+                  (openai-compatible/authenticated-headers
                    credentials
                    :accept "application/json"
                    :custom headers)
@@ -302,13 +302,13 @@ ENTRY-PROPERTIES returns additional properties of an entry."
                      "The model discovery endpoint could not be reached."))
             (dexador.error:http-request-unauthorized (condition)
               (provider--error-body-text (response-body condition))
-              (openai-compatible--signal-model-discovery-status
+              (openai-compatible/signal-model-discovery-status
                provider-name manager 401))
             (http-request-failed (condition)
               (provider--error-body-text (response-body condition))
               (let ((status (response-status condition)))
                 (if (integerp status)
-                    (openai-compatible--signal-model-discovery-status
+                    (openai-compatible/signal-model-discovery-status
                      provider-name manager status)
                     (error 'configuration-error
                            :message
@@ -319,9 +319,9 @@ ENTRY-PROPERTIES returns additional properties of an entry."
                      "The model discovery endpoint could not be reached.")))
          (declare (ignore response-headers))
          (unless (and (integerp status) (<= 200 status 299))
-           (openai-compatible--signal-model-discovery-status
+           (openai-compatible/signal-model-discovery-status
             provider-name manager status))
-         (openai-compatible--decode-model-list
+         (openai-compatible/decode-model-list
           body
           :entry-predicate  entry-predicate
           :entry-properties entry-properties))))))
@@ -349,7 +349,7 @@ ENTRY-PROPERTIES returns additional properties of an entry."
     (&key (type ':chat-completions) name description family models models-endpoint endpoint
       headers request-headers (reasoning-parameter nil reasoning-parameter-p)
       api-key-environment-variable (stream-usage-p t stream-usage-supplied-p)
-      (source (provider--current-registration-source)))
+      (source (provider/current-registration-source)))
   "Register an OpenAI-compatible Chat Completions or Responses provider.
 
 The provider resolves its bearer key from API-KEY-ENVIRONMENT-VARIABLE when that
@@ -387,12 +387,12 @@ overridden. Model discovery uses only HEADERS."
            :message
            (format nil "Provider ~A has an invalid API-key environment variable."
                    name)))
-  (openai-compatible--validate-headers name headers)
+  (openai-compatible/validate-headers name headers)
   (let* ((effective-family (or family (provider-name-family name)))
          (model-discovery
            (and models-endpoint
                 (lambda (configuration)
-                  (openai-compatible--fetch-models
+                  (openai-compatible/fetch-models
                    configuration
                    :provider-name name
                    :endpoint      models-endpoint
@@ -411,7 +411,7 @@ overridden. Model discovery uses only HEADERS."
      :model-discovery-endpoint models-endpoint
      :protocol                 type
      :endpoint                 endpoint
-     :authenticator            #'openai-compatible--authenticate
+     :authenticator            #'openai-compatible/authenticate
      :factory
      (lambda (configuration &key reasoning-summaries-p)
        (declare (ignore reasoning-summaries-p))
@@ -494,8 +494,8 @@ overridden. Model discovery uses only HEADERS."
 
 ;;;; -- OpenAI-Compatible Transport --
 
-(-> openai-compatible--validate-headers (string t) list)
-(defun openai-compatible--validate-headers (name headers)
+(-> openai-compatible/validate-headers (string t) list)
+(defun openai-compatible/validate-headers (name headers)
   "Return HEADERS as a header alist, or signal a configuration error for NAME."
   (unless (and (proper-list-p headers)
                (every (lambda (header)
@@ -508,27 +508,27 @@ overridden. Model discovery uses only HEADERS."
                             name)))
   headers)
 
-(-> openai-compatible--request-headers
+(-> openai-compatible/request-headers
     (openai-compatible-provider-mixin oauth-credentials conversation)
     list)
-(defun openai-compatible--request-headers (provider credentials conversation)
+(defun openai-compatible/request-headers (provider credentials conversation)
   "Return authenticated headers with per-request additions for CONVERSATION."
   (let* ((function (openai-compatible-provider-request-headers provider))
          (dynamic  (when function
-                     (openai-compatible--validate-headers
+                     (openai-compatible/validate-headers
                       (openai-compatible-provider-display-name provider)
                       (funcall function conversation))))
          (custom   (remove-duplicates
                     (append dynamic (openai-compatible-provider-headers provider))
                     :key #'first :test #'string-equal :from-end t)))
-    (openai-compatible--authenticated-headers
+    (openai-compatible/authenticated-headers
      credentials
      :accept       "text/event-stream"
      :content-type "application/json"
      :custom       custom)))
 
-(-> openai-compatible--tool-choice-rejected-p (provider-error) boolean)
-(defun openai-compatible--tool-choice-rejected-p (condition)
+(-> openai-compatible/tool-choice-rejected-p (provider-error) boolean)
+(defun openai-compatible/tool-choice-rejected-p (condition)
   "Return true if CONDITION identifies a rejected tool choice."
   (let ((message (cl-llm-provider-api:provider-api-error-message condition)))
     (and (member (provider-error-status condition) '(400 422))
@@ -555,7 +555,7 @@ overridden. Model discovery uses only HEADERS."
             (provider--signal-http-status-failure provider status :headers safe :raw-body body)))
         (values stream status headers))
     (provider-error (condition)
-      (unless (openai-compatible--tool-choice-rejected-p condition)
+      (unless (openai-compatible/tool-choice-rejected-p condition)
         (error condition))
       (setf *openai-compatible-compaction-choice* ':auto
             (gethash "tool_choice" request)       "auto")
@@ -571,7 +571,7 @@ overridden. Model discovery uses only HEADERS."
   (provider-post-event-stream
    (config :provider-endpoint (provider-configuration provider))
    (json-encode-utf8 request)
-   :headers (openai-compatible--request-headers provider credentials conversation)))
+   :headers (openai-compatible/request-headers provider credentials conversation)))
 
 (defmethod provider-request-output-paths ((provider openai-compatible-provider))
   "Use the compatible provider's selected output field before standard aliases."

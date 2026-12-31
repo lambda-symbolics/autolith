@@ -8,8 +8,8 @@
 (defparameter *knowledge-catalog-description-limit* 100
   "The maximum number of characters in a catalog description, including the ellipsis.")
 
-(-> knowledge-catalog--base (request-context) (option knowledge-base))
-(defun knowledge-catalog--base (request)
+(-> knowledge-catalog/base (request-context) (option knowledge-base))
+(defun knowledge-catalog/base (request)
   "Read reusable knowledge for an ordinary request with active knowledge."
   (let ((configuration (request-context-configuration request)))
     (when (and (not (request-context-compaction-p request))
@@ -17,13 +17,13 @@
       (handler-case (knowledge-base-read configuration)
         (knowledge-error () nil)))))
 
-(-> knowledge-catalog--row (string (option string)) list)
-(defun knowledge-catalog--row (selector description)
+(-> knowledge-catalog/row (string (option string)) list)
+(defun knowledge-catalog/row (selector description)
   "Return a row that contains SELECTOR and an optional single-line DESCRIPTION."
   (list selector (and (non-empty-string-p description) (sanitize-text description :single-line-p t))))
 
-(-> knowledge-catalog--description-budget (list integer) integer)
-(defun knowledge-catalog--description-budget (rows budget)
+(-> knowledge-catalog/description-budget (list integer) integer)
+(defun knowledge-catalog/description-budget (rows budget)
   "Return the allowance per description after reserving the selectors of ROWS.
 
 BUDGET counts row characters. If the selectors exceed it, return zero."
@@ -36,8 +36,8 @@ BUDGET counts row characters. If the selectors exceed it, return zero."
                       (min *knowledge-catalog-description-limit*
                            (max 0 (- (floor (- budget selector-characters) description-count) 2)))))))
 
-(-> knowledge-catalog--description ((option string) integer) (option string))
-(defun knowledge-catalog--description (description limit)
+(-> knowledge-catalog/description ((option string) integer) (option string))
+(defun knowledge-catalog/description (description limit)
   "Return DESCRIPTION within LIMIT characters, or NIL if no excerpt fits."
   (cond
     ((or (null description) (zerop limit))
@@ -47,11 +47,11 @@ BUDGET counts row characters. If the selectors exceed it, return zero."
     ((> limit 3)
      (concatenate 'string (subseq description 0 (- limit 3)) "..."))))
 
-(-> knowledge-catalog--contribution
+(-> knowledge-catalog/contribution
     (&key (:identifier string) (:introduction string) (:rows list) (:resource string)
           (:description-limit integer))
     (option context-contribution))
-(defun knowledge-catalog--contribution (&key identifier introduction rows resource description-limit)
+(defun knowledge-catalog/contribution (&key identifier introduction rows resource description-limit)
   "Return a catalog of ROWS and a reference to RESOURCE for the full definitions."
   (when rows
     (make-context-contribution
@@ -61,7 +61,7 @@ BUDGET counts row characters. If the selectors exceed it, return zero."
        (format stream "~A~2%" introduction)
        (loop for (selector description) in rows
              do (format stream "- ~A~@[: ~A~]~%" selector
-                        (knowledge-catalog--description description description-limit)))
+                        (knowledge-catalog/description description description-limit)))
        (format stream "Read full definitions at ~A with resource.read. Use the label before the colon as query for one definition."
                resource))
      :priority          800
@@ -71,31 +71,31 @@ BUDGET counts row characters. If the selectors exceed it, return zero."
 
 ;;;; -- Symbolic Knowledge Catalogs --
 
-(-> knowledge-catalog--rule-rows (knowledge-base (option string)) list)
-(defun knowledge-catalog--rule-rows (base workspace)
+(-> knowledge-catalog/rule-rows (knowledge-base (option string)) list)
+(defun knowledge-catalog/rule-rows (base workspace)
   "Return rows for all active rules visible from WORKSPACE."
   (sort (loop for (entry version rule) in (knowledge-base-active-rules base :workspace workspace)
               for properties = (rest rule)
-              collect (knowledge-catalog--row
+              collect (knowledge-catalog/row
                        (format nil "~A ~(~A~) v~D" (getf entry :id) (getf entry :scope) version)
                        (or (getf properties :description) (pattern-display (getf properties :conclusion)))))
         #'string< :key #'first))
 
-(-> knowledge-catalog--predicate-rows (knowledge-base (option string)) list)
-(defun knowledge-catalog--predicate-rows (base workspace)
+(-> knowledge-catalog/predicate-rows (knowledge-base (option string)) list)
+(defun knowledge-catalog/predicate-rows (base workspace)
   "Return rows for all stored schemas used to resolve predicates in WORKSPACE."
   (sort (loop for (scope owner predicate) being the hash-keys of (knowledge-base-schemas base)
                 using (hash-value entry)
               for schema = (first entry)
               when (and (knowledge-visible-p scope owner workspace)
                         (eq schema (knowledge-base-schema base predicate :workspace workspace)))
-                collect (knowledge-catalog--row
+                collect (knowledge-catalog/row
                          (format nil "~A ~(~A~) v~D" predicate scope (second entry))
                          (getf (rest schema) :description)))
         #'string< :key #'first))
 
-(-> knowledge-catalog--diagnosis-rows (knowledge-base (option string)) list)
-(defun knowledge-catalog--diagnosis-rows (base workspace)
+(-> knowledge-catalog/diagnosis-rows (knowledge-base (option string)) list)
+(defun knowledge-catalog/diagnosis-rows (base workspace)
   "Return rows for all saved diagnoses available by name from WORKSPACE."
   (sort (loop for entry being the hash-values of (knowledge-base-diagnoses-table base)
               for diagnosis = (getf entry :diagnosis)
@@ -104,18 +104,18 @@ BUDGET counts row characters. If the selectors exceed it, return zero."
               for scope = (getf entry :scope)
               when (and (knowledge-visible-p scope (getf entry :workspace) workspace)
                         (eq diagnosis (knowledge-base-diagnosis base id :workspace workspace)))
-                collect (knowledge-catalog--row
+                collect (knowledge-catalog/row
                          (format nil "~A ~(~A~)" id scope) (getf properties :description)))
         #'string< :key #'first))
 
-(-> knowledge-catalog--contract-rows (knowledge-base (option string)) list)
-(defun knowledge-catalog--contract-rows (base workspace)
+(-> knowledge-catalog/contract-rows (knowledge-base (option string)) list)
+(defun knowledge-catalog/contract-rows (base workspace)
   "Return rows for all contracts visible from WORKSPACE."
   (sort (loop for entry being the hash-values of (knowledge-base-contracts-table base)
               for contract = (rest (getf entry :contract))
               for scope = (getf entry :scope)
               when (knowledge-visible-p scope (getf entry :workspace) workspace)
-                collect (knowledge-catalog--row
+                collect (knowledge-catalog/row
                          (format nil "~A ~(~A~) v~D"
                                  (getf contract :id) scope (getf entry :contract-version))
                          (format nil "~A~@[ may require ~{~A~^ and ~}~]~:[~; predicts effects~]~:[~; records observations~]~@[. ~A~]"
@@ -127,21 +127,21 @@ BUDGET counts row characters. If the selectors exceed it, return zero."
 (-> symbolic-knowledge-catalog-context (request-context) list)
 (defun symbolic-knowledge-catalog-context (request)
   "Return nonempty catalogs of active rules, predicates, diagnoses and contracts."
-  (when-let ((base (knowledge-catalog--base request)))
-    (let* ((workspace (knowledge--workspace (request-context-configuration request)))
+  (when-let ((base (knowledge-catalog/base request)))
+    (let* ((workspace (knowledge/workspace (request-context-configuration request)))
            (catalogs  (list (list "rule-catalog" "## Active rules" "fact:rules"
-                                  (knowledge-catalog--rule-rows base workspace))
+                                  (knowledge-catalog/rule-rows base workspace))
                             (list "predicate-catalog" "## Predicate schemas" "fact:predicates"
-                                  (knowledge-catalog--predicate-rows base workspace))
+                                  (knowledge-catalog/predicate-rows base workspace))
                             (list "diagnosis-catalog" "## Saved diagnoses" "fact:diagnoses"
-                                  (knowledge-catalog--diagnosis-rows base workspace))
+                                  (knowledge-catalog/diagnosis-rows base workspace))
                             (list "contract-catalog" "## Tool contracts" "fact:contracts"
-                                  (knowledge-catalog--contract-rows base workspace))))
-           (limit     (knowledge-catalog--description-budget
+                                  (knowledge-catalog/contract-rows base workspace))))
+           (limit     (knowledge-catalog/description-budget
                        (apply #'append (mapcar #'fourth catalogs)) *symbolic-knowledge-catalog-character-budget*)))
       (loop for (identifier introduction resource rows) in catalogs
             when rows
-              collect (knowledge-catalog--contribution
+              collect (knowledge-catalog/contribution
                        :identifier identifier :introduction introduction :resource resource
                        :rows rows :description-limit limit)))))
 

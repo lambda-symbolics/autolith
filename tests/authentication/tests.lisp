@@ -2,8 +2,8 @@
 
 ;;;; -- Subsystem Tests --
 
-(-> authentication-tests--test-oauth-error-code () null)
-(defun authentication-tests--test-oauth-error-code ()
+(-> authentication-tests/test-oauth-error-code () null)
+(defun authentication-tests/test-oauth-error-code ()
   "Test OAuth error extraction rejects malformed values and bounds strings."
   (dolist (body
             (list
@@ -27,8 +27,8 @@
      "OAuth error extraction bounds an untrusted string code"))
   nil)
 
-(-> authentication-tests--test-api-key-prompt () null)
-(defun authentication-tests--test-api-key-prompt ()
+(-> authentication-tests/test-api-key-prompt () null)
+(defun authentication-tests/test-api-key-prompt ()
   "Test API-key entry gives explicit hidden-input instructions without echoing."
   (let* ((escape (code-char 27))
          (key    "secret-test-key")
@@ -93,8 +93,8 @@
   (declare (ignore stream))
   (error "synthetic API-key input failure"))
 
-(-> authentication-tests--test-api-key-terminal-mode () null)
-(defun authentication-tests--test-api-key-terminal-mode ()
+(-> authentication-tests/test-api-key-terminal-mode () null)
+(defun authentication-tests/test-api-key-terminal-mode ()
   "Test hidden entry detects descriptors, fails closed, and always restores modes."
   (let ((restored nil))
     (test-call-with-function-replacements
@@ -250,8 +250,8 @@
         "API-key entry conceals a TTY reached through a noninteractive wrapper"))))
   nil)
 
-(-> authentication-tests--test-provider-api-key-prompts () null)
-(defun authentication-tests--test-provider-api-key-prompts ()
+(-> authentication-tests/test-provider-api-key-prompts () null)
+(defun authentication-tests/test-provider-api-key-prompts ()
   "Test that the built-in API-key providers use the shared hidden prompt."
   (let* ((configuration    (test-configuration))
          (root             (test-configuration-root configuration))
@@ -317,8 +317,8 @@
       (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore)))
   nil)
 
-(-> authentication-tests--test-api-key-store () null)
-(defun authentication-tests--test-api-key-store ()
+(-> authentication-tests/test-api-key-store () null)
+(defun authentication-tests/test-api-key-store ()
   "Check provider isolation and redacted rejection of a damaged private store."
   (let* ((configuration (test-configuration))
          (root          (test-configuration-root configuration))
@@ -351,8 +351,8 @@
       (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore)))
   nil)
 
-(-> authentication-tests--test-native-methods () null)
-(defun authentication-tests--test-native-methods ()
+(-> authentication-tests/test-native-methods () null)
+(defun authentication-tests/test-native-methods ()
   "Test native authentication dispatch and rejection before provider effects."
   (let ((provider (make-instance 'codex-subscription-provider))
         (observed nil))
@@ -386,8 +386,8 @@
         "rejected authentication requests have no provider effects"))))
   nil)
 
-(-> authentication-tests--test-main-input-descriptor () null)
-(defun authentication-tests--test-main-input-descriptor ()
+(-> authentication-tests/test-main-input-descriptor () null)
+(defun authentication-tests/test-main-input-descriptor ()
   "Test command-line authentication supplies terminal input and styling state."
   (let* ((configuration       (test-configuration))
          (root                (test-configuration-root configuration))
@@ -412,7 +412,7 @@
     (unwind-protect
          (progn
            (test-call-with-function-replacements
-            (list (list 'main--authentication-provider provider-function)
+            (list (list 'main/authentication-provider provider-function)
                   (list 'provider-authenticate-with-method authenticator))
             (lambda ()
               (let ((*standard-output* (make-string-output-stream)))
@@ -425,8 +425,8 @@
                         "command-line auth defaults its method selection")
            (setf observed-styled-p ':unset)
            (test-call-with-function-replacements
-            (list (list 'main--authentication-provider provider-function)
-                  (list 'main--output-styled-p
+            (list (list 'main/authentication-provider provider-function)
+                  (list 'main/output-styled-p
                         (lambda (stream)
                           (declare (ignore stream))
                           t))
@@ -440,8 +440,8 @@
       (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore)))
   nil)
 
-(-> authentication-tests--test-main-fullscreen-authentication-boot-policy () null)
-(defun authentication-tests--test-main-fullscreen-authentication-boot-policy ()
+(-> authentication-tests/test-main-fullscreen-authentication-boot-policy () null)
+(defun authentication-tests/test-main-fullscreen-authentication-boot-policy ()
   "Test fullscreen command-line authentication writes the provider prompt."
   (let* ((configuration (test-configuration))
          (root          (test-configuration-root configuration))
@@ -452,7 +452,7 @@
          (progn
            (test-call-with-function-replacements
             (list
-             (list 'main--authentication-provider
+             (list 'main/authentication-provider
                    (lambda (candidate selection)
                      (declare (ignore candidate selection))
                      provider))
@@ -472,14 +472,14 @@
 (-> test-authentication-store () null)
 (defun test-authentication-store ()
   "Test private credential storage without exposing real authentication data."
-  (authentication-tests--test-oauth-error-code)
-  (authentication-tests--test-api-key-prompt)
-  (authentication-tests--test-api-key-terminal-mode)
-  (authentication-tests--test-provider-api-key-prompts)
-  (authentication-tests--test-api-key-store)
-  (authentication-tests--test-main-input-descriptor)
-  (authentication-tests--test-main-fullscreen-authentication-boot-policy)
-  (authentication-tests--test-native-methods)
+  (authentication-tests/test-oauth-error-code)
+  (authentication-tests/test-api-key-prompt)
+  (authentication-tests/test-api-key-terminal-mode)
+  (authentication-tests/test-provider-api-key-prompts)
+  (authentication-tests/test-api-key-store)
+  (authentication-tests/test-main-input-descriptor)
+  (authentication-tests/test-main-fullscreen-authentication-boot-policy)
+  (authentication-tests/test-native-methods)
   (let* ((configuration (test-configuration))
          (root          (test-configuration-root configuration))
          (source        (make-instance 'autolith-credential-source
@@ -683,8 +683,8 @@
 
 ;;;; -- Provider Authentication Dispatch --
 
-(-> provider-authentication-test--dispatch (configuration string symbol) null)
-(defun provider-authentication-test--dispatch (configuration name login)
+(-> provider-authentication-test/dispatch (configuration string symbol) null)
+(defun provider-authentication-test/dispatch (configuration name login)
   "Exercise direct, registered and extension authentication for one account adapter."
   (let* ((original (provider-registration-find name))
          (factory  (provider-registration-factory original))
@@ -753,20 +753,20 @@
 (defun test-provider-authentication-dispatch ()
   "Authenticate built-in account adapters before model discovery, with callback overrides."
   (with-test-configuration (configuration)
-    (let ((snapshot (provider--registry-snapshot)))
+    (let ((snapshot (provider/registry-snapshot)))
       (unwind-protect
            (dolist (specification '(("chatgpt" chatgpt-oauth-login)
                                     ("grok" device-authentication-login)
                                     ("nous" device-authentication-login)
                                     ("anthropic" anthropic-api-key-login)
-                                    ("openai-api" openai-compatible--authenticate)
+                                    ("openai-api" openai-compatible/authenticate)
                                     ("opencode-go" opencode-api-key-login)
                                     ("opencode-zen" opencode-zen-api-key-login)
                                     ("openrouter" openrouter-api-key-login)
                                     ("mistral" mistral-api-key-login)
                                     ("copilot" device-authentication-login)))
-             (provider-authentication-test--dispatch configuration
+             (provider-authentication-test/dispatch configuration
                                                      (first specification)
                                                      (second specification)))
-        (provider--registry-restore snapshot))))
+        (provider/registry-restore snapshot))))
   nil)

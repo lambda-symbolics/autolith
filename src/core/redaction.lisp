@@ -18,13 +18,13 @@ This function runs locally, independently of telemetry consent, and sends no dat
         (let ((redactor (defingerprinter:make-redactor
                          :model-directory model-directory :runtime-library runtime-library)))
           (unwind-protect
-               (redaction--text redactor text language)
+               (redaction/text redactor text language)
             (defingerprinter:close-redactor redactor))))
     (defingerprinter:setup-error (condition)
       (values nil (defingerprinter:setup-error-status condition)))))
 
-(-> redaction--text (t string string) (values (option string) keyword))
-(defun redaction--text (redactor text language)
+(-> redaction/text (t string string) (values (option string) keyword))
+(defun redaction/text (redactor text language)
   "Redact all of TEXT in bounded sentence or word pieces using REDACTOR.
 Return the assembled string and :OK, or NIL and a failure status. Reject native
 output at the 1,024-character ABI limit rather than returning truncated text."

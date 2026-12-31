@@ -2,8 +2,8 @@
 
 ;;;; -- Persistent User Identifiers --
 
-(-> user-identifier-tests--deterministic (function) t)
-(defun user-identifier-tests--deterministic (function)
+(-> user-identifier-tests/deterministic (function) t)
+(defun user-identifier-tests/deterministic (function)
   "Run allocation checks with a fixed timestamp and initial seed."
   (let ((*random-index-function* (lambda (limit) (declare (ignore limit)) 10)))
     (unwind-protect
@@ -25,7 +25,7 @@
            (legacy      "aaaaaaaa-1111-4111-8111-111111111111")
            (other       "aaaaaaaa-2222-4222-8222-222222222222")
            (identifiers (list "K8vQ2mp" legacy other "abc" "abc-more")))
-      (agenda--call-with-transaction
+      (agenda/call-with-transaction
        configuration state
        (lambda (current)
          (setf (agenda-state-records current)
@@ -72,14 +72,14 @@
     (let ((identifiers '("aaaaaaaa-1111-4111-8111-111111111111"
                          "aaaaaaaa-2222-4222-8222-222222222222"
                          "K8vQ2mp" "abc" "abc-more")))
-      (papercut--transact
+      (papercut/transact
        configuration
        (lambda (active)
          (declare (ignore active))
          (values (loop for identifier in identifiers
-                       collect (papercut--record
+                       collect (papercut/record
                                 (make-instance 'papercut :identifier identifier
-                                               :workspace            (papercut--workspace configuration)
+                                               :workspace            (papercut/workspace configuration)
                                                :title identifier :content identifier
                                                :reported-at 1 :source-conversation nil)))
                  t t)))
@@ -110,7 +110,7 @@
 (defun test-persisted-user-identifier-collisions ()
   "Simulate reservation loss while agenda, closed reports, and journal IDs persist."
   (with-test-configuration (configuration)
-    (user-identifier-tests--deterministic
+    (user-identifier-tests/deterministic
      (lambda ()
        (let* ((state (agenda-load configuration))
               (first (agenda-add :configuration configuration :state state :text "first")))
@@ -152,10 +152,10 @@
                :lineage *active-image-lineage-identifier*
                :target (format nil "*test-~A*" identifier) :proposed "1")))
       (test-assert (string= (third identifiers)
-                            (getf (rest (self-discard--record configuration "aaaaaaaa-1")) :id))
+                            (getf (rest (self-discard/record configuration "aaaaaaaa-1")) :id))
                    "mutation references retain the selected full UUID")
       (test-assert
-       (handler-case (progn (self-discard--record configuration "aaaa") nil)
+       (handler-case (progn (self-discard/record configuration "aaaa") nil)
          (identifier-ambiguity (condition)
            (= 2 (length (identifier-ambiguity-identifiers condition)))))
        "ambiguous mutation references expose matching persistent identities")))

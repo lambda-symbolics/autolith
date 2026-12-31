@@ -39,8 +39,8 @@
   "Return true when NODE has a current stored support."
   (and (find ':current (fact-supports node) :key (lambda (support) (getf support :state))) t))
 
-(-> knowledge--make-view (knowledge-base &key (:workspace (option string)) (:now timestamp) (:check evidence-check)) knowledge-view)
-(defun knowledge--make-view (base &key workspace now (check (evidence-check-create)))
+(-> knowledge/make-view (knowledge-base &key (:workspace (option string)) (:now timestamp) (:check evidence-check)) knowledge-view)
+(defun knowledge/make-view (base &key workspace now (check (evidence-check-create)))
   "Return a view of BASE for WORKSPACE and NOW."
   (make-instance 'knowledge-view :base base :check check :workspace workspace :now now
                  :basis-order     *knowledge-basis-order*
@@ -98,11 +98,11 @@ alternatives; a disputed derivation does not disqualify a clean observation."
 
 ;;;; -- Building the View --
 
-(-> knowledge--view-node
+(-> knowledge/view-node
     (knowledge-view string
      &key (:proposition list) (:scope fact-scope) (:workspace (option string)) (:owner (option string)))
     fact)
-(defun knowledge--view-node (view identifier &key proposition scope workspace owner)
+(defun knowledge/view-node (view identifier &key proposition scope workspace owner)
   "Return VIEW's fact IDENTIFIER, creating its canonical projection when absent."
   (let ((existing (view-node view identifier)))
     (when (and existing
@@ -110,12 +110,12 @@ alternatives; a disputed derivation does not disqualify a clean observation."
                          (eq (fact-scope existing) scope)
                          (equal (fact-workspace existing) workspace)
                          (equal (fact-owner existing) owner))))
-      (knowledge--fail ':identifier-collision identifier "Fact identifier ~A names a different fact." identifier))
+      (knowledge/fail ':identifier-collision identifier "Fact identifier ~A names a different fact." identifier))
     (or existing
         (setf (gethash identifier (view-nodes view))
-              (fact--snapshot (knowledge-view-base view)
-                              (list :id identifier :proposition proposition
-                                    :scope scope :workspace workspace :owner owner))))))
+              (fact/snapshot (knowledge-view-base view)
+                             (list :id identifier :proposition proposition
+                                   :scope scope :workspace workspace :owner owner))))))
 
 (defmethod conclusion-node ((view knowledge-view) proposition &key rule owner version premises)
   "Return the scoped conclusion fact and stable justification identifier for VIEW."
@@ -132,15 +132,15 @@ alternatives; a disputed derivation does not disqualify a clean observation."
                              ':global)))
          (fact-owner  (and personal-p *fact-owner*))
          (workspace   (and workspace-p (not personal-p) (knowledge-view-workspace view)))
-         (stored      (fact--matching-claim base proposition :scope scope :workspace workspace :owner fact-owner))
+         (stored      (fact/matching-claim base proposition :scope scope :workspace workspace :owner fact-owner))
          (identifier  (or (getf stored :id)
-                          (knowledge--checked-claim-identifier base proposition :scope scope
+                          (knowledge/checked-claim-identifier base proposition :scope scope
                                                                :workspace workspace :owner fact-owner))))
-    (values (knowledge--view-node view identifier :proposition proposition :scope scope :workspace workspace :owner fact-owner)
+    (values (knowledge/view-node view identifier :proposition proposition :scope scope :workspace workspace :owner fact-owner)
             (knowledge-digest-identifier #\j (list owner version (mapcar #'node-identifier premises))))))
 
-(-> knowledge--note-boundaries (knowledge-view list (option list)) null)
-(defun knowledge--note-boundaries (view support evidence)
+(-> knowledge/note-boundaries (knowledge-view list (option list)) null)
+(defun knowledge/note-boundaries (view support evidence)
   "Lower VIEW's boundary to SUPPORT's or EVIDENCE's next validity change.
 
 A support becomes valid at its valid-from time and stops being valid the
@@ -156,8 +156,8 @@ second after its valid-until time, so those are the instants that change it."
         (setf (knowledge-view-boundary view) time))))
   nil)
 
-(-> knowledge--evaluate-stored (knowledge-view evidence-check) null)
-(defun knowledge--evaluate-stored (view check)
+(-> knowledge/evaluate-stored (knowledge-view evidence-check) null)
+(defun knowledge/evaluate-stored (view check)
   "Evaluate every visible stored fact and index formal propositions for rules."
   (let ((base      (knowledge-view-base view))
         (workspace (knowledge-view-workspace view)))
@@ -167,13 +167,13 @@ second after its valid-until time, so those are the instants that change it."
                                          :owner (getf entry :owner)))
             do (let ((node (or (view-node view (getf entry :id))
                               (setf (gethash (getf entry :id) (view-nodes view))
-                                    (fact--snapshot base entry)))))
+                                    (fact/snapshot base entry)))))
                  (setf (fact-supports node) nil)
                  (dolist (identifier (getf entry :supports))
                    (let ((support (knowledge-base-support base identifier)))
-                     (knowledge--note-boundaries view support nil)
+                     (knowledge/note-boundaries view support nil)
                      (dolist (evidence-id (knowledge-support-evidence-identifiers support))
-                       (knowledge--note-boundaries view support
+                       (knowledge/note-boundaries view support
                                                    (knowledge-base-evidence-record base evidence-id)))
                      (multiple-value-bind (state reason)
                          (evidence-check-support check base support)
@@ -188,13 +188,13 @@ second after its valid-until time, so those are the instants that change it."
                    (seed-node view node)))))
   nil)
 
-(-> knowledge--evaluate-rules (knowledge-view list) knowledge-view)
-(defun knowledge--evaluate-rules (view goals)
+(-> knowledge/evaluate-rules (knowledge-view list) knowledge-view)
+(defun knowledge/evaluate-rules (view goals)
   "Evaluate the active rules relevant to GOALS in VIEW."
   (evaluate-rules view
                   (loop for (entry version rule) in
                         (knowledge-base-active-rules (knowledge-view-base view) :workspace (knowledge-view-workspace view))
-                        collect (list (knowledge--rule-owner-key entry) version rule))
+                        collect (list (knowledge/rule-owner-key entry) version rule))
                   :goals goals))
 
 (-> knowledge-evaluate
@@ -208,7 +208,7 @@ contribute to them; by default every active rule runs. A view whose work
 limits were reached lists the unfinished rules as incomplete; their absent
 conclusions are unknown, never false."
   (let* ((check          (or check (evidence-check-create)))
-         (view           (knowledge--make-view base :check check :workspace workspace :now (evidence-check-now check)))
+         (view           (knowledge/make-view base :check check :workspace workspace :now (evidence-check-now check)))
          (dependencies-p (loop for evidence being the hash-values of (knowledge-base-evidence base)
                                thereis (eq (first (getf evidence :source)) ':fact))))
     (setf (evidence-check-base check) base
@@ -218,7 +218,7 @@ conclusions are unknown, never false."
                     (knowledge-visible-p (getf entry :scope) (getf entry :workspace) workspace
                                          :owner (getf entry :owner)))
             do (setf (gethash (getf entry :id) (evidence-check-facts check))
-                     (fact--snapshot base entry)))
+                     (fact/snapshot base entry)))
     (loop with progress = nil
           for previous = nil then progress
           repeat (if dependencies-p (1+ (hash-table-count (knowledge-base-claims base))) 1)
@@ -228,8 +228,8 @@ conclusions are unknown, never false."
                           (when (eq (first (getf (knowledge-base-evidence-record base id) :source)) ':fact)
                             (remhash id (evidence-check-results check))))
                         (evidence-check-results check)))
-             (knowledge--evaluate-stored view check)
-             (knowledge--evaluate-rules view (unless dependencies-p goals))
+             (knowledge/evaluate-stored view check)
+             (knowledge/evaluate-rules view (unless dependencies-p goals))
              (setf progress (list (view-matches view)
                                   (loop for node being the hash-values of (view-nodes view)
                                         count (node-supported-p node))))
@@ -250,8 +250,8 @@ without a limit every child would leave a whole view and its base behind.")
 (defvar *knowledge-view-cache-lock* (make-lock "knowledge view cache")
   "Serialize cache lookup, resizing, and conditional publication.")
 
-(-> knowledge--view-cache-current () structlisp:fifo-cache)
-(defun knowledge--view-cache-current ()
+(-> knowledge/view-cache-current () structlisp:fifo-cache)
+(defun knowledge/view-cache-current ()
   "Return the cache with the current policy, while its owner lock is held."
   (unless (typep *knowledge-view-cache* 'structlisp:fifo-cache)
     (setf *knowledge-view-cache*
@@ -266,25 +266,25 @@ without a limit every child would leave a whole view and its base behind.")
       (setf *knowledge-view-cache* replacement)))
   *knowledge-view-cache*)
 
-(-> knowledge--file-fingerprint (pathname source-observation-context) t)
-(defun knowledge--file-fingerprint (pathname sources)
+(-> knowledge/file-fingerprint (pathname source-observation-context) t)
+(defun knowledge/file-fingerprint (pathname sources)
   "Return PATHNAME's observed digest or failure from the shared pass SOURCES."
   (let ((entry (source-observation-context-file sources pathname)))
     (or (source-observation-digest entry) (source-observation-failure entry))))
 
-(-> knowledge--file-unchanged-p (list source-observation-context) boolean)
-(defun knowledge--file-unchanged-p (file sources)
+(-> knowledge/file-unchanged-p (list source-observation-context) boolean)
+(defun knowledge/file-unchanged-p (file sources)
   "Return true when cached FILE's fingerprint matches this pass's observation.
 
 Use the same observation for cache validation and any later evidence or prose
 assessment, including files modified within a filesystem timestamp tick."
   (destructuring-bind (pathname status fingerprint) file
     (declare (ignore status))
-    (and (equal (knowledge--file-fingerprint pathname sources) fingerprint) t)))
+    (and (equal (knowledge/file-fingerprint pathname sources) fingerprint) t)))
 
-(-> knowledge--view-cache-valid-p
+(-> knowledge/view-cache-valid-p
     (list knowledge-base &key (:now timestamp) (:sources source-observation-context)) boolean)
-(defun knowledge--view-cache-valid-p (entry base &key now sources)
+(defun knowledge/view-cache-valid-p (entry base &key now sources)
   "Return true when cached ENTRY describes BASE and the observed files at NOW."
   (let ((view (getf entry :view)))
     (and view
@@ -293,7 +293,7 @@ assessment, including files modified within a filesystem timestamp tick."
          (>= now (knowledge-view-now view))
          (let ((boundary (knowledge-view-boundary view)))
            (or (null boundary) (< now boundary)))
-         (every (lambda (file) (knowledge--file-unchanged-p file sources))
+         (every (lambda (file) (knowledge/file-unchanged-p file sources))
                 (getf entry :files))
          t)))
 
@@ -306,15 +306,15 @@ assessment, including files modified within a filesystem timestamp tick."
 
 Reuse a view while its fact graph, observed files and validity boundaries agree.
 Views are shared and must not be modified."
-  (let* ((workspace (or workspace (knowledge--workspace configuration)))
+  (let* ((workspace (or workspace (knowledge/workspace configuration)))
          (key       (list (namestring (configuration-fact-path configuration)) workspace *fact-owner*)))
     (multiple-value-bind (cache cached)
         (with-lock-held (*knowledge-view-cache-lock*)
-          (let ((cache (knowledge--view-cache-current)))
+          (let ((cache (knowledge/view-cache-current)))
             (values cache (structlisp:fifo-cache-get cache key))))
       (let* ((base (knowledge-base-read configuration))
              (now  (knowledge-now)))
-        (when (and cached (knowledge--view-cache-valid-p cached base :now now :sources sources))
+        (when (and cached (knowledge/view-cache-valid-p cached base :now now :sources sources))
           (return-from knowledge-view-current (getf cached :view)))
         (let* ((check (evidence-check-create :now     now
                                              :facts   (fact-list configuration :visibility ':all :base base)

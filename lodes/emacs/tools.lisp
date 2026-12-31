@@ -54,17 +54,17 @@
 (defmethod tool-execute ((tool emacs-tool) (context tool-context) (arguments hash-table))
   "Run TOOL's Emacs request, preserving an exact structured result when available."
   (handler-case
-      (let ((value (emacs-tool--execute tool context arguments)))
+      (let ((value (emacs-tool/execute tool context arguments)))
         (tool-success (json-encode value)
                       :native-value     value
                       :native-present-p (hash-table-p value)))
     (emacs-server-error (condition)
       (error 'tool-error :message (autolith-error-message condition)))))
 
-(defgeneric emacs-tool--execute (tool context arguments)
+(defgeneric emacs-tool/execute (tool context arguments)
   (:documentation "Return TOOL's JSON object result for ARGUMENTS."))
 
-(defmethod emacs-tool--execute ((tool emacs-visit-tool) context arguments)
+(defmethod emacs-tool/execute ((tool emacs-visit-tool) context arguments)
   "Show PATH at LINE and COLUMN in a file window of the selected frame."
   (declare (ignore tool))
   (let ((path   (tool-argument arguments "path" :required t))
@@ -78,13 +78,13 @@
                        (princ-to-string line)
                        (princ-to-string column))))
 
-(defmethod emacs-tool--execute ((tool emacs-eval-tool) context arguments)
+(defmethod emacs-tool/execute ((tool emacs-eval-tool) context arguments)
   "Evaluate FORM after full-access authorization for emacs.eval -- FORM."
   (declare (ignore tool))
   (let ((form (tool-argument arguments "form" :required t)))
     (unless (non-empty-string-p form)
       (error 'tool-error :message "emacs.eval needs a non-empty form."))
-    (unless (emacs-tool--authorized-p context form)
+    (unless (emacs-tool/authorized-p context form)
       (error 'tool-authority-denied :message "emacs.eval was not authorized."))
     (emacs-server-call (tool-context-configuration context) *emacs-eval-elisp*
                        form (princ-to-string *emacs-eval-value-limit*))))
@@ -120,8 +120,8 @@
                                              :parameters  parameters))))
   registry)
 
-(-> emacs-tool--authorized-p (tool-context string) boolean)
-(defun emacs-tool--authorized-p (context form)
+(-> emacs-tool/authorized-p (tool-context string) boolean)
+(defun emacs-tool/authorized-p (context form)
   "Return true when command authorization grants full access to emacs.eval -- FORM."
   (handler-case
       (eq (tool-context-authorize-command

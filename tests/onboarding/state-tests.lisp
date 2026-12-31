@@ -2,8 +2,8 @@
 
 ;;;; -- Versioned Onboarding State --
 
-(-> onboarding-state-test--write (configuration string) null)
-(defun onboarding-state-test--write (configuration text)
+(-> onboarding-state-test/write (configuration string) null)
+(defun onboarding-state-test/write (configuration text)
   "Replace a fixture snapshot with literal TEXT for malformed-reader probes."
   (test-write-text (onboarding-state-path configuration) text)
   nil)
@@ -37,7 +37,7 @@
       (onboarding-state-record configuration (list third) ':completed)
       (test-assert (null (onboarding-state-pending configuration pages))
                    "All acknowledged lessons survive repeated fresh reads")
-      (let ((saved (sexp-store:store-read (onboarding-state--store configuration))))
+      (let ((saved (sexp-store:store-read (onboarding-state/store configuration))))
         (test-assert (and (= (length saved) 3)
                           (every (lambda (page) (= (length page) 6)) saved))
                      "Opaque lesson content is omitted from portable roundtrip state")
@@ -71,7 +71,7 @@
              (dolist (thread threads)
                (join-thread thread))
              (setf threads nil)
-             (let* ((saved  (sexp-store:store-read (onboarding-state--store configuration)))
+             (let* ((saved  (sexp-store:store-read (onboarding-state/store configuration)))
                     (shared (find "shared" saved :test #'string=
                                   :key                 (lambda (page) (getf page :id)))))
                (test-assert (= (length saved) 9)
@@ -98,7 +98,7 @@
                       "(:onboarding :version 1 :pages #1=((:id \"intro\" :version 1 :status :completed) . #1#))"
                       "(:onboarding :version 1 :pages nil) (:extra)"
                       "#.(error \"Reader evaluation ran\")"))
-        (onboarding-state-test--write configuration text)
+        (onboarding-state-test/write configuration text)
         (test-assert
          (test-signals-p 'onboarding-state-error
           (lambda () (onboarding-state-pending configuration pages)))
@@ -112,7 +112,7 @@
                      "A failed read or record preserves the original bytes"))
       (let ((evaluated-p nil))
         (declare (special evaluated-p))
-        (onboarding-state-test--write
+        (onboarding-state-test/write
          configuration "#.(progn (setf autolith::evaluated-p t) '(:onboarding :version 1 :pages nil))")
         (test-assert
          (test-signals-p 'onboarding-state-error
@@ -126,7 +126,7 @@
   "Recover bad state via reset or retry and reject updates over the page limit."
   (with-test-configuration (configuration)
     (let ((pages '((:id "intro" :version 1))))
-      (onboarding-state-test--write configuration "(:unsupported)")
+      (onboarding-state-test/write configuration "(:unsupported)")
       (let ((pending
               (handler-bind
                   ((onboarding-state-error
@@ -146,14 +146,14 @@
         (onboarding-state-record configuration pages ':completed))
       (test-assert (null (onboarding-state-pending configuration pages))
                    "An explicit reset followed by successful recording publishes valid state")
-      (onboarding-state-test--write configuration "(:unsupported)")
+      (onboarding-state-test/write configuration "(:unsupported)")
       (let ((retried-p nil))
         (handler-bind
             ((onboarding-state-error
                (lambda (condition)
                  (unless retried-p
                    (setf retried-p t)
-                   (onboarding-state-test--write
+                   (onboarding-state-test/write
                     configuration "(:onboarding :version 1 :pages nil)")
                    (invoke-restart (find-restart 'retry-onboarding-state condition))))))
           (test-assert (equal (onboarding-state-pending configuration pages) pages)
@@ -204,7 +204,7 @@
 (defun test-onboarding-state-process-merge ()
   "Acknowledge slides in separate processes without losing either session's work."
   (with-test-configuration (configuration)
-    (let ((original-store (onboarding-state--store configuration)))
+    (let ((original-store (onboarding-state/store configuration)))
       (test-assert (null (sexp-store:store-read original-store))
                    "The parent initially observes an unacknowledged first launch")
       (multiple-value-bind (reaped-p clean-exit-p)

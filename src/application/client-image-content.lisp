@@ -18,29 +18,29 @@
     (world-mux-reject ':invalid-arguments "Invalid image identifier or byte range."))
   (handler-case
       (let* ((conversation (application-conversation application))
-             (descriptor   (application-client-image--find conversation image-id)))
+             (descriptor   (application-client-image/find conversation image-id)))
         (unless descriptor
           (world-mux-reject ':not-found "No retained image with that identifier exists on this channel."))
-        (application-client-image--read conversation descriptor :offset offset :limit limit))
+        (application-client-image/read conversation descriptor :offset offset :limit limit))
     (world-mux-request-error (condition)
       (error condition))
     (error ()
       (world-mux-reject ':unavailable "The retained image could not be read."))))
 
-(-> application-client-image--find (conversation string) (option list))
-(defun application-client-image--find (conversation image-id)
+(-> application-client-image/find (conversation string) (option list))
+(defun application-client-image/find (conversation image-id)
   "Find validated metadata for IMAGE-ID in CONVERSATION's durable records."
   (block found
     (conversation-map-records-reverse
      conversation
      (lambda (record)
-       (dolist (descriptor (image-attachment-public-records (conversation--record-image-descriptors record)))
+       (dolist (descriptor (image-attachment-public-records (conversation/record-image-descriptors record)))
          (when (string= image-id (getf descriptor :id))
            (return-from found descriptor)))))
     nil))
 
-(-> application-client-image--read (conversation list &key (:offset (integer 0)) (:limit (integer 1))) list)
-(defun application-client-image--read (conversation descriptor &key offset limit)
+(-> application-client-image/read (conversation list &key (:offset (integer 0)) (:limit (integer 1))) list)
+(defun application-client-image/read (conversation descriptor &key offset limit)
   "Read the requested byte window for a validated image DESCRIPTOR."
   (let* ((root     (uiop:ensure-directory-pathname
                     (platform-truename *platform* (conversation-image-artifact-root conversation))))

@@ -41,54 +41,54 @@
          :documentation "Either :proposal or :action."))
   (:documentation "An immutable proposed transformation against exact retained snapshots."))
 
-(declaim (inline lsp-semantic--fail))
+(declaim (inline lsp-semantic/fail))
 
-(-> lsp-semantic--fail (string) null)
-(defun lsp-semantic--fail (message)
+(-> lsp-semantic/fail (string) null)
+(defun lsp-semantic/fail (message)
   "Signal a policy failure with a bounded actionable MESSAGE."
   (error 'lsp-semantic-error :message message))
 
-(-> lsp-semantic--resource (tool-context string) workspace-file-resource)
-(defun lsp-semantic--resource (context uri)
+(-> lsp-semantic/resource (tool-context string) workspace-file-resource)
+(defun lsp-semantic/resource (context uri)
   "Resolve a local file URI through the ordinary workspace resource boundary."
   (unless (and (stringp uri) (uiop:string-prefix-p "file:///" uri)
                (not (find #\? uri)) (not (find #\# uri)))
-    (lsp-semantic--fail "Semantic edits require local file URIs without authorities, queries or fragments."))
+    (lsp-semantic/fail "Semantic edits require local file URIs without authorities, queries or fragments."))
   (let* ((name     (cl-lsp:lsp-file-uri-components uri))
          (path     (platform-file-uri-pathname *platform* name))
          (resource (resource-registry-resolve
                     (tool-registry-resource-registry (tool-context-registry context))
-                    (concatenate 'string "workspace:" (workspace-file--encode-identifier
+                    (concatenate 'string "workspace:" (workspace-file/encode-identifier
                                                        (uiop:native-namestring path)))
                     context)))
     (unless (typep resource 'workspace-file-resource)
-      (lsp-semantic--fail "Semantic edits support regular workspace files only."))
+      (lsp-semantic/fail "Semantic edits support regular workspace files only."))
     resource))
 
-(-> lsp-semantic--snapshot-function
+(-> lsp-semantic/snapshot-function
     (tool-context lsp-client &key (:snapshots hash-table) (:observations hash-table)) function)
-(defun lsp-semantic--snapshot-function (context client &key snapshots observations)
+(defun lsp-semantic/snapshot-function (context client &key snapshots observations)
   "Return a function that takes a URI and returns the text, the document version and the file kind.
 The function adds a new URI to SNAPSHOTS and the observed file to OBSERVATIONS."
   (let ((frozen (cl-lsp:lsp-client-document-snapshot client)))
     (lambda (uri)
       (unless (gethash uri snapshots)
-        (let* ((resource    (lsp-semantic--resource context uri))
-               (observation (workspace-file--call-with-authorized-access
+        (let* ((resource    (lsp-semantic/resource context uri))
+               (observation (workspace-file/call-with-authorized-access
                              resource context ':read
                              :function (lambda () (resource-observe resource context))))
                (kind        (workspace-file-observation-kind observation))
                (version     (multiple-value-list (funcall frozen uri))))
           (unless (member kind '(:file :missing))
-            (lsp-semantic--fail "Semantic edits do not support directories or service resources."))
+            (lsp-semantic/fail "Semantic edits do not support directories or service resources."))
           (when (and (eq (third version) ':file)
                      (not (and (eq kind ':file)
                                (equal (first version) (resource-observation-content observation)))))
-            (lsp-semantic--fail "Synchronized document differs from the observed file; retry the query."))
+            (lsp-semantic/fail "Synchronized document differs from the observed file; retry the query."))
           (maphash (lambda (other-uri other)
                      (when (and (not (equal uri other-uri))
                                 (equal (resource-uri resource) (resource-uri (first other))))
-                       (lsp-semantic--fail "A proposal addresses one resource through multiple URI aliases.")))
+                       (lsp-semantic/fail "A proposal addresses one resource through multiple URI aliases.")))
                    snapshots)
           (setf (gethash uri snapshots)
                 (list resource
@@ -99,43 +99,43 @@ The function adds a new URI to SNAPSHOTS and the observed file to OBSERVATIONS."
                                      :stamp          (fourth version))
                       (second version))
                 (gethash uri observations) observation)))
-      (lsp-semantic--snapshot-values uri :snapshots snapshots :observations observations))))
+      (lsp-semantic/snapshot-values uri :snapshots snapshots :observations observations))))
 
-(-> lsp-semantic--snapshot-values
+(-> lsp-semantic/snapshot-values
     (string &key (:snapshots hash-table) (:observations hash-table))
     (values (option string) t keyword &optional))
-(defun lsp-semantic--snapshot-values (uri &key snapshots observations)
+(defun lsp-semantic/snapshot-values (uri &key snapshots observations)
   "Return the text, the document version and the file kind of URI. The text of a missing file is NIL."
   (let ((record      (gethash uri snapshots))
         (observation (gethash uri observations)))
     (unless record
-      (lsp-semantic--fail "Proposal contains an unobserved resource."))
+      (lsp-semantic/fail "Proposal contains an unobserved resource."))
     (let ((kind (workspace-file-observation-kind observation)))
       (values (and (eq kind ':file) (resource-observation-content observation))
               (third record)
               kind))))
 
-(-> lsp-semantic--store (lsp-semantic-state tool-context lsp-semantic-entry) string)
-(defun lsp-semantic--store (state context entry)
+(-> lsp-semantic/store (lsp-semantic-state tool-context lsp-semantic-entry) string)
+(defun lsp-semantic/store (state context entry)
   "Retain ENTRY for the conversation of CONTEXT and return the identifier of ENTRY."
   (push entry (gethash (tool-context-conversation context) (lsp-semantic-state-entries state)))
   (lsp-semantic-entry-identifier entry))
 
-(-> lsp-semantic--find
+(-> lsp-semantic/find
     (lsp-semantic-state tool-context &key (:identifier string) (:kind symbol))
     (values lsp-semantic-entry &rest t))
-(defun lsp-semantic--find (state context &key identifier kind)
+(defun lsp-semantic/find (state context &key identifier kind)
   "Find a semantic choice of KIND in the current conversation."
   (let ((entry (find identifier (gethash (tool-context-conversation context) (lsp-semantic-state-entries state))
                      :key #'lsp-semantic-entry-identifier :test #'equal)))
     (unless entry
-      (lsp-semantic--fail "The proposal or choice is not available. Request a new one."))
+      (lsp-semantic/fail "The proposal or choice is not available. Request a new one."))
     (unless (eq kind (lsp-semantic-entry-kind entry))
-      (lsp-semantic--fail "Semantic choice has the wrong kind; request a fresh proposal."))
+      (lsp-semantic/fail "Semantic choice has the wrong kind; request a fresh proposal."))
     entry))
 
-(-> lsp-semantic--validate (tool-context lsp-semantic-entry) hash-table)
-(defun lsp-semantic--validate (context entry)
+(-> lsp-semantic/validate (tool-context lsp-semantic-entry) hash-table)
+(defun lsp-semantic/validate (context entry)
   "Return the current observations of the files in ENTRY, keyed by URI.
 Signal an error if a resource, a document or the language server changed after ENTRY was created."
   (let ((client       (lsp-semantic-entry-client entry))
@@ -144,23 +144,23 @@ Signal an error if a resource, a document or the language server changed after E
     (loop for uri being the hash-keys of snapshots using (hash-value record)
           for (resource state) = record
           do (setf (gethash uri observations)
-                   (text-resource--check-revision
+                   (text-resource/check-revision
                     resource state
-                    (workspace-file--call-with-authorized-access
+                    (workspace-file/call-with-authorized-access
                      resource context ':edit
                      :function (lambda () (resource-observe resource context))))))
     (unless (cl-lsp:lsp-client-snapshot-current-p client (lsp-semantic-entry-transport entry))
-      (lsp-semantic--fail "Language server restarted; request a fresh proposal."))
+      (lsp-semantic/fail "Language server restarted; request a fresh proposal."))
     (maphash (lambda (uri record)
                (unless (cl-lsp:lsp-client-snapshot-current-p
                         client (lsp-semantic-observation-stamp (second record)) :uri uri)
-                 (lsp-semantic--fail "Document version changed; request a fresh proposal.")))
+                 (lsp-semantic/fail "Document version changed; request a fresh proposal.")))
              snapshots)
     observations))
 
-(-> lsp-semantic--requests
+(-> lsp-semantic/requests
     (lsp-semantic-entry &key (:observations hash-table) (:snapshot (or null function))) list)
-(defun lsp-semantic--requests (entry &key observations snapshot)
+(defun lsp-semantic/requests (entry &key observations snapshot)
   "Return the publication requests for the effects of ENTRY on the files in OBSERVATIONS.
 SNAPSHOT returns the state of a URI. By default, only the files in ENTRY are known."
   (let* ((snapshots (lsp-semantic-entry-snapshots entry))
@@ -170,7 +170,7 @@ SNAPSHOT returns the state of a URI. By default, only the files in ENTRY are kno
             :snapshot
             (or snapshot
                 (lambda (uri)
-                  (lsp-semantic--snapshot-values uri :snapshots snapshots :observations observations))))))
+                  (lsp-semantic/snapshot-values uri :snapshots snapshots :observations observations))))))
     (loop for effect across effects
           for uri = (json-get effect "uri")
           for record = (gethash uri snapshots)
@@ -190,22 +190,22 @@ SNAPSHOT returns the state of a URI. By default, only the files in ENTRY are kno
                             :permission-donor
                             (and moved-p (gethash donor-uri observations))))))))
 
-(-> lsp-semantic--capture-plan
+(-> lsp-semantic/capture-plan
     (tool-context lsp-client &key (:snapshots hash-table) (:observations hash-table)
                                   (:plan json-object))
     (values lsp-semantic-entry &rest t))
-(defun lsp-semantic--capture-plan (context client &key snapshots observations plan)
+(defun lsp-semantic/capture-plan (context client &key snapshots observations plan)
   "Authorize all operation paths, retain snapshots and reject unsupported effects before presenting."
-  (let ((snapshot (lsp-semantic--snapshot-function
+  (let ((snapshot (lsp-semantic/snapshot-function
                    context client :snapshots snapshots :observations observations)))
     (let ((entry (make-instance 'lsp-semantic-entry :client client
                                 :transport (cl-lsp:lsp-client-session-snapshot client) :kind ':proposal
                                 :value plan :snapshots snapshots)))
-      (lsp-semantic--requests entry :observations observations :snapshot snapshot)
+      (lsp-semantic/requests entry :observations observations :snapshot snapshot)
       entry)))
 
-(-> lsp-semantic--approve (tool-context lsp-semantic-entry vector) null)
-(defun lsp-semantic--approve (context entry approved)
+(-> lsp-semantic/approve (tool-context lsp-semantic-entry vector) null)
+(defun lsp-semantic/approve (context entry approved)
   "Require explicit annotation approval and fresh host authority before applying."
   (maphash
    (lambda (identifier annotation)
@@ -225,16 +225,16 @@ SNAPSHOT returns the state of a URI. By default, only the files in ENTRY are kno
    (json-get (lsp-semantic-entry-value entry) "annotations"))
   nil)
 
-(-> lsp-semantic--remove (lsp-semantic-state tool-context lsp-semantic-entry) null)
-(defun lsp-semantic--remove (state context entry)
+(-> lsp-semantic/remove (lsp-semantic-state tool-context lsp-semantic-entry) null)
+(defun lsp-semantic/remove (state context entry)
   "Remove ENTRY from the entries of the conversation of CONTEXT."
   (let ((conversation (tool-context-conversation context))
         (entries      (lsp-semantic-state-entries state)))
     (setf (gethash conversation entries) (remove entry (gethash conversation entries))))
   nil)
 
-(-> lsp-semantic--observations (tool-context lsp-semantic-entry) hash-table)
-(defun lsp-semantic--observations (context entry)
+(-> lsp-semantic/observations (tool-context lsp-semantic-entry) hash-table)
+(defun lsp-semantic/observations (context entry)
   "Return the observation states of ENTRY as a value for *WORKSPACE-FILE-PROPOSAL-OBSERVATIONS*."
   (let ((observations (make-hash-table :test #'equal)))
     (loop for (resource state) being the hash-values of (lsp-semantic-entry-snapshots entry)
@@ -244,19 +244,19 @@ SNAPSHOT returns the state of a URI. By default, only the files in ENTRY are kno
                    state))
     observations))
 
-(-> lsp-semantic--apply
+(-> lsp-semantic/apply
     (lsp-semantic-state tool-context lsp-semantic-entry &key (:approved vector)) list)
-(defun lsp-semantic--apply (state context entry &key (approved #()))
+(defun lsp-semantic/apply (state context entry &key (approved #()))
   "Write the changes of ENTRY, remove ENTRY from STATE and return the published observations.
 
 APPROVED contains the identifiers of the approved annotations. If validation or
 publication fails, ENTRY can be applied again."
-  (lsp-semantic--approve context entry approved)
-  (let* ((*workspace-file-proposal-observations* (lsp-semantic--observations context entry))
+  (lsp-semantic/approve context entry approved)
+  (let* ((*workspace-file-proposal-observations* (lsp-semantic/observations context entry))
          (results
            (with-recursive-lock-held (*workspace-file-mutation-lock*)
-             (when-let ((requests (lsp-semantic--requests
-                                   entry :observations (lsp-semantic--validate context entry))))
+             (when-let ((requests (lsp-semantic/requests
+                                   entry :observations (lsp-semantic/validate context entry))))
                (workspace-change-set-apply context requests)))))
-    (lsp-semantic--remove state context entry)
+    (lsp-semantic/remove state context entry)
     results))

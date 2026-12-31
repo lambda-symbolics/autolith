@@ -2,31 +2,31 @@
 
 ;;;; -- Papercut Resource Test Support --
 
-(-> papercut-resource-tests--operation (string &rest t) json-object)
-(defun papercut-resource-tests--operation (name &rest fields)
+(-> papercut-resource-tests/operation (string &rest t) json-object)
+(defun papercut-resource-tests/operation (name &rest fields)
   "Return one JSON papercut resource operation named NAME with FIELDS."
   (apply #'json-object "op" name fields))
 
-(-> papercut-resource-tests--persist
+(-> papercut-resource-tests/persist
     (configuration non-empty-string
      &key (:title non-empty-string) (:content non-empty-string))
     papercut)
-(defun papercut-resource-tests--persist (configuration identifier &key title content)
+(defun papercut-resource-tests/persist (configuration identifier &key title content)
   "Persist one active report with exact IDENTIFIER for URI encoding tests."
   (let ((papercut
           (make-instance 'papercut
                          :identifier          identifier
                          :reported-at         (get-universal-time)
-                         :workspace           (papercut--workspace configuration)
+                         :workspace           (papercut/workspace configuration)
                          :title               title
                          :content             content
                          :source-conversation "papercut-resource-fixture")))
     (with-lock-held (*papercut-lock*)
-      (papercut--transact
+      (papercut/transact
        configuration
        (lambda (active)
          (declare (ignore active))
-         (values (list (papercut--record papercut)) nil t))))
+         (values (list (papercut/record papercut)) nil t))))
     papercut))
 
 
@@ -123,7 +123,7 @@
                            "papercut:current"
                            (revision
                             (read-resource first-context "papercut:current"))
-                           (papercut-resource-tests--operation
+                           (papercut-resource-tests/operation
                             "papercut-assess"
                             "verdict" "worse"
                             "note" "Wrong target."))))
@@ -133,7 +133,7 @@
                              first-context
                              uri
                              item-revision
-                             (papercut-resource-tests--operation
+                             (papercut-resource-tests/operation
                               "papercut-assess"
                               "verdict" "worse"
                               "note" "The attempted fix increased failures.")))
@@ -155,7 +155,7 @@
                              first-context
                              uri
                              item-revision
-                             (papercut-resource-tests--operation
+                             (papercut-resource-tests/operation
                               "papercut-assess"
                               "verdict" "unchanged"
                               "note" "Stale assessment."))))
@@ -174,7 +174,7 @@
                              first-context
                              uri
                              worse-revision
-                             (papercut-resource-tests--operation
+                             (papercut-resource-tests/operation
                               "papercut-close"
                               "resolution" "Outcome remains unfavorable."))))
                       "resource closure rejects worse latest assessments")
@@ -184,7 +184,7 @@
                              first-context
                              uri
                              worse-revision
-                             (papercut-resource-tests--operation
+                             (papercut-resource-tests/operation
                               "papercut-assess"
                               "verdict" "unknown"
                               "note" "Invalid verdict."))))
@@ -194,7 +194,7 @@
                                first-context
                                uri
                                worse-revision
-                               (papercut-resource-tests--operation
+                               (papercut-resource-tests/operation
                                 "papercut-assess"
                                 "verdict" "improved"
                                 "note" "Follow-up confirms the fix.")))
@@ -213,7 +213,7 @@
                                 first-context
                                 uri
                                 improved-revision
-                                (papercut-resource-tests--operation
+                                (papercut-resource-tests/operation
                                  "papercut-close"
                                  "resolution" "Implemented through resources."))))
                          (test-assert (tool-result-success-p closed)
@@ -236,13 +236,13 @@
                                  first-context
                                  uri
                                  improved-revision
-                                 (papercut-resource-tests--operation
+                                 (papercut-resource-tests/operation
                                   "papercut-close"
                                   "resolution" "Close twice."))))
                           "closed exact reports reject reuse of their old revision"))))))
               (let* ((identifier "custom/id å")
                      (fixture
-                       (papercut-resource-tests--persist
+                       (papercut-resource-tests/persist
                         configuration identifier :title   "Encoded identifier"
                                                  :content "Encoded body."))
                      (uri        (resource-item-uri "papercut" identifier))
@@ -254,11 +254,11 @@
               (let* ((item          (first (papercut-list configuration)))
                      (uri           (resource-item-uri "papercut" (papercut-identifier item)))
                      (base          (revision (read-resource first-context uri)))
-                     (assess        (papercut-resource-tests--operation "papercut-assess"
+                     (assess        (papercut-resource-tests/operation "papercut-assess"
                                                                        "verdict" "worse" "note" "Fixture"))
                      (invalid-extra
                       (edit-resource first-context uri base
-                                     (papercut-resource-tests--operation "papercut-assess"
+                                     (papercut-resource-tests/operation "papercut-assess"
                                                                          "verdict" "worse" "note" "Fixture"
                                                                          "resolution" "Not accepted.")))
                      (invalid-count (edit-resource first-context uri base assess assess)))

@@ -11,8 +11,8 @@
 (defvar *user-init-layer* nil
   "The site, directory, or user initialization layer currently being loaded.")
 
-(-> user-init--registry-lifecycle (symbol symbol symbol) registry-lifecycle)
-(defun user-init--registry-lifecycle
+(-> user-init/registry-lifecycle (symbol symbol symbol) registry-lifecycle)
+(defun user-init/registry-lifecycle
     (snapshot-function restore-function remove-source-function)
   "Adapt named registry operations, resolving their current definitions on each call."
   (make-registry-lifecycle
@@ -22,34 +22,34 @@
 
 (defparameter *extension-registry-lifecycles*
   (list
-   (user-init--registry-lifecycle
-    'context--registry-snapshot
-    'context--registry-restore
-    'context--remove-registration-source)
-   (user-init--registry-lifecycle
-    'application-command--registry-snapshot
-    'application-command--registry-restore
-    'application-command--remove-registration-source)
-   (user-init--registry-lifecycle
-    'mcp--registry-snapshot
-    'mcp--registry-restore
-    'mcp--remove-registration-source)
-   (user-init--registry-lifecycle
-    'provider--registry-snapshot
-    'provider--registry-restore
-    'provider--remove-registration-source)
-   (user-init--registry-lifecycle
-    'lode--registry-snapshot
-    'lode--registry-restore
-    'lode--remove-registration-source))
+   (user-init/registry-lifecycle
+    'context/registry-snapshot
+    'context/registry-restore
+    'context/remove-registration-source)
+   (user-init/registry-lifecycle
+    'application-command/registry-snapshot
+    'application-command/registry-restore
+    'application-command/remove-registration-source)
+   (user-init/registry-lifecycle
+    'mcp/registry-snapshot
+    'mcp/registry-restore
+    'mcp/remove-registration-source)
+   (user-init/registry-lifecycle
+    'provider/registry-snapshot
+    'provider/registry-restore
+    'provider/remove-registration-source)
+   (user-init/registry-lifecycle
+    'lode/registry-snapshot
+    'lode/registry-restore
+    'lode/remove-registration-source))
   "Ordered participants in executable initialization's registration transaction.
 Each participant retains its own locks, validation, and derived-state publication.")
 
-(-> user-init--present-entry (pathname keyword string) list)
-(defun user-init--present-entry (pathname layer description)
+(-> user-init/present-entry (pathname keyword string) list)
+(defun user-init/present-entry (pathname layer description)
   "Return one LAYER entry when PATHNAME is a present regular file."
   (handler-case
-      (when (mcp-configuration--source-present-p
+      (when (mcp-configuration/source-present-p
              pathname :description description)
         (list (list layer pathname)))
     (mcp-configuration-error (cause)
@@ -65,8 +65,8 @@ Each participant retains its own locks, validation, and derived-state publicatio
                :layer    layer
                :cause    cause)))))
 
-(-> user-init--directory-entries (configuration) list)
-(defun user-init--directory-entries (configuration)
+(-> user-init/directory-entries (configuration) list)
+(defun user-init/directory-entries (configuration)
   "Return trusted directory initialization entries in inheritance order."
   (handler-case
       (mapcar (lambda (pathname)
@@ -88,40 +88,40 @@ Each participant retains its own locks, validation, and derived-state publicatio
 (defparameter *user-init-layers* '(:site :directory :user)
   "The executable initialization layers in load order.")
 
-(-> user-init--layers-valid-p (t) boolean)
-(defun user-init--layers-valid-p (value)
+(-> user-init/layers-valid-p (t) boolean)
+(defun user-init/layers-valid-p (value)
   "Return whether VALUE names a nonempty set of initialization layers without duplicates."
   (and (consp value)
        (= (length value) (length (remove-duplicates value)))
        (every (lambda (layer) (member layer *user-init-layers*)) value)))
 
-(-> user-init--check-layers (list) list)
-(defun user-init--check-layers (layers)
+(-> user-init/check-layers (list) list)
+(defun user-init/check-layers (layers)
   "Return LAYERS after refusing names outside *USER-INIT-LAYERS*."
-  (unless (user-init--layers-valid-p layers)
+  (unless (user-init/layers-valid-p layers)
     (error 'configuration-error
            :message (format nil "~S is not a list of executable initialization layers."
                             layers)))
   layers)
 
-(-> user-init--registry-sources (list) list)
-(defun user-init--registry-sources (layers)
+(-> user-init/registry-sources (list) list)
+(defun user-init/registry-sources (layers)
   "Return the registration sources that loading LAYERS replaces."
   (remove-duplicates
    (mapcar (lambda (layer) (if (eq layer ':site) ':site ':user)) layers)))
 
-(-> user-init--entries (configuration &key (:layers list)) list)
-(defun user-init--entries (configuration &key (layers *user-init-layers*))
+(-> user-init/entries (configuration &key (:layers list)) list)
+(defun user-init/entries (configuration &key (layers *user-init-layers*))
   "Return the LAYERS initialization entries in load order."
   (let ((site (configuration-site-init-path configuration))
         (user (configuration-user-init-path configuration)))
     (append
      (when (and site (member ':site layers))
-       (user-init--present-entry site ':site "site initialization file"))
+       (user-init/present-entry site ':site "site initialization file"))
      (when (member ':directory layers)
-       (user-init--directory-entries configuration))
+       (user-init/directory-entries configuration))
      (when (and user (member ':user layers))
-       (user-init--present-entry user ':user "user initialization file")))))
+       (user-init/present-entry user ':user "user initialization file")))))
 
 (-> user-init-load (configuration &key (:layers list)) (option pathname))
 (defun user-init-load (configuration &key (layers *user-init-layers*))
@@ -133,16 +133,16 @@ user file. The files are read in the AUTOLITH package after tracked and
 privately committed definitions have loaded, with the user's full privileges.
 Registration changes roll back after failure, but arbitrary Lisp side effects
 do not generally have reversible semantics."
-  (let ((layers (user-init--check-layers layers)))
+  (let ((layers (user-init/check-layers layers)))
     (with-extension-registry-transaction
-      (let* ((entries         (user-init--entries configuration :layers layers))
+      (let* ((entries         (user-init/entries configuration :layers layers))
              (registries      (copy-list *extension-registry-lifecycles*))
              (snapshots       (mapcar #'registry-snapshot registries))
              (loaded-pathname nil)
              (current-entry   nil))
         (handler-case
             (progn
-              (dolist (source (user-init--registry-sources layers))
+              (dolist (source (user-init/registry-sources layers))
                 (dolist (registry registries)
                   (registry-remove-source registry source)))
               (dolist (entry entries loaded-pathname)

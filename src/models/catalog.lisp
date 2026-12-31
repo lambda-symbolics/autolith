@@ -34,10 +34,10 @@
 (defparameter *model-catalog-poll-seconds* 60
   "Interval for checking the daily refresh and failure backoff, including idle sessions.")
 
-(-> model-catalog--timer
+(-> model-catalog/timer
     (model-catalog &key (:context t) (:fetch (option function)) (:interval real))
     null)
-(defun model-catalog--timer (catalog &key context fetch interval)
+(defun model-catalog/timer (catalog &key context fetch interval)
   "Wake periodically while CONTEXT remains active; retirement interrupts the wait."
   (let ((*model-catalog-fetch-function* fetch))
     (loop
@@ -57,21 +57,21 @@
              (format stream "Invalid public model catalog: ~A."
                      (model-catalog-invalid-reason condition)))))
 
-(-> model-catalog--id-p (t) boolean)
-(defun model-catalog--id-p (value)
+(-> model-catalog/id-p (t) boolean)
+(defun model-catalog/id-p (value)
   "Accept exact printable ASCII IDs, including internal spaces, without normalization."
   (and (stringp value) (<= 1 (length value) 256)
        (not (char= (char value 0) #\Space))
        (not (char= (char value (1- (length value))) #\Space))
        (every (lambda (character) (<= 32 (char-code character) 126)) value) t))
 
-(-> model-catalog--reject (string) nil)
-(defun model-catalog--reject (reason)
+(-> model-catalog/reject (string) nil)
+(defun model-catalog/reject (reason)
   "Reject public data with a fixed diagnostic, without echoing arbitrary input."
   (error 'model-catalog-invalid :reason reason))
 
-(-> model-catalog--limits ((integer 0)) json-limits)
-(defun model-catalog--limits (maximum)
+(-> model-catalog/limits ((integer 0)) json-limits)
+(defun model-catalog/limits (maximum)
   "Bound JSON parsing and encoding, including ignored public metadata."
   (make-json-limits :maximum-characters maximum :maximum-depth 32
                    :maximum-nodes 2000000 :maximum-string-characters maximum
@@ -87,71 +87,71 @@ Optional canonical_model_id must be a valid ID. Other public metadata is ignored
   (unless (and (<= (length text) *model-catalog-maximum-bytes*)
                (<= (length (babel:string-to-octets text :encoding :utf-8))
                    *model-catalog-maximum-bytes*))
-    (model-catalog--reject "size limit"))
-  (let ((root        (json-decode text :limits (model-catalog--limits
+    (model-catalog/reject "size limit"))
+  (let ((root        (json-decode text :limits (model-catalog/limits
                                                 *model-catalog-maximum-bytes*)))
         (identifiers (make-hash-table :test #'equal))
         (entries     0))
     (unless (and (hash-table-p root) (plusp (hash-table-count root)))
-      (model-catalog--reject "provider object required"))
+      (model-catalog/reject "provider object required"))
     (maphash
      (lambda (provider record)
        (declare (ignore provider))
        (unless (and (hash-table-p record) (hash-table-p (gethash "models" record)))
-         (model-catalog--reject "models object required"))
+         (model-catalog/reject "models object required"))
        (maphash
         (lambda (key model)
           (incf entries)
-          (unless (and (<= entries 100000) (model-catalog--id-p key)
+          (unless (and (<= entries 100000) (model-catalog/id-p key)
                        (hash-table-p model) (equal key (gethash "id" model)))
-            (model-catalog--reject "invalid model record"))
+            (model-catalog/reject "invalid model record"))
           (setf (gethash key identifiers) t)
           (multiple-value-bind (canonical present) (gethash "canonical_model_id" model)
             (when present
-              (unless (model-catalog--id-p canonical)
-                (model-catalog--reject "invalid canonical ID"))
+              (unless (model-catalog/id-p canonical)
+                (model-catalog/reject "invalid canonical ID"))
               (setf (gethash canonical identifiers) t)))
           (when (> (hash-table-count identifiers) 100000)
-            (model-catalog--reject "ID count limit")))
+            (model-catalog/reject "ID count limit")))
         (gethash "models" record)))
      root)
     (unless (plusp (hash-table-count identifiers))
-      (model-catalog--reject "empty model catalog"))
+      (model-catalog/reject "empty model catalog"))
     (values identifiers root)))
 
-(-> model-catalog--path (model-catalog) pathname)
-(defun model-catalog--path (controller)
+(-> model-catalog/path (model-catalog) pathname)
+(defun model-catalog/path (controller)
   "Locate the shared last-good public catalog cache."
   (merge-pathnames "models/models-dev.json"
                    (model-catalog-cache-root controller)))
 
-(-> model-catalog--read-file (pathname (integer 0)) string)
-(defun model-catalog--read-file (path maximum)
+(-> model-catalog/read-file (pathname (integer 0)) string)
+(defun model-catalog/read-file (path maximum)
   "Read UTF-8 only after checking the file byte bound."
   (with-open-file (stream path :element-type '(unsigned-byte 8))
     (let ((size (file-length stream)))
-      (when (> size maximum) (model-catalog--reject "cache size limit"))
+      (when (> size maximum) (model-catalog/reject "cache size limit"))
       (let ((bytes (make-array size :element-type '(unsigned-byte 8))))
         (unless (= (read-sequence bytes stream) size)
-          (model-catalog--reject "incomplete cache"))
+          (model-catalog/reject "incomplete cache"))
         (babel:octets-to-string bytes :encoding :utf-8)))))
 
-(-> model-catalog--cache-limit () (integer 0))
-(defun model-catalog--cache-limit ()
+(-> model-catalog/cache-limit () (integer 0))
+(defun model-catalog/cache-limit ()
   "Allow JSON string escaping plus the fixed cache metadata envelope."
   (+ (* 2 *model-catalog-maximum-bytes*) 1024))
 
-(-> model-catalog--load (model-catalog) null)
-(defun model-catalog--load (controller)
+(-> model-catalog/load (model-catalog) null)
+(defun model-catalog/load (controller)
   "Load and validate the cache once, only while holding consent and its lock."
   (unless (model-catalog-loaded controller)
     (setf (model-catalog-loaded controller) t)
     ; mallet:suppress no-ignore-errors -- a missing, unreadable or damaged cache leaves the catalog cold
     (ignore-errors
-      (let* ((maximum (model-catalog--cache-limit))
-             (cache   (json-decode (model-catalog--read-file
-                                    (model-catalog--path controller) maximum)
-                                  :limits (model-catalog--limits maximum)))
+      (let* ((maximum (model-catalog/cache-limit))
+             (cache   (json-decode (model-catalog/read-file
+                                    (model-catalog/path controller) maximum)
+                                  :limits (model-catalog/limits maximum)))
              (time    (and (hash-table-p cache) (gethash "fetched_at" cache)))
              (body    (and (hash-table-p cache) (gethash "body" cache))))
         (unless (and (hash-table-p cache)
@@ -159,27 +159,27 @@ Optional canonical_model_id must be a valid ID. Other public metadata is ignored
                      (eql (gethash "version" cache) 1)
                      (typep time '(integer 0)) (<= time (get-universal-time))
                      (stringp body))
-          (model-catalog--reject "cache metadata mismatch"))
+          (model-catalog/reject "cache metadata mismatch"))
         (multiple-value-bind (identifiers providers) (model-catalog-parse body)
           (setf (model-catalog-identifiers controller) identifiers
                 (model-catalog-providers controller) providers
                 (model-catalog-fetched-at controller) time)))))
   nil)
 
-(-> model-catalog--publish
+(-> model-catalog/publish
     (model-catalog &key (:source string) (:body string) (:time (integer 0)))
     null)
-(defun model-catalog--publish (controller &key source body time)
+(defun model-catalog/publish (controller &key source body time)
   "Atomically publish one validated last-good catalog with its source and time metadata."
-  (let* ((path      (model-catalog--path controller))
+  (let* ((path      (model-catalog/path controller))
          (temporary (make-pathname :name (string-downcase
                                           (format nil "models-dev-~{~2,'0X~}"
                                                   (coerce (ironclad:random-data 8) 'list)))
                                    :type "tmp" :defaults path))
-         (maximum   (model-catalog--cache-limit))
+         (maximum   (model-catalog/cache-limit))
          (content   (json-encode (json-object "version" 1 "source" source
                                             "fetched_at" time "body" body)
-                                 :limits (model-catalog--limits maximum))))
+                                 :limits (model-catalog/limits maximum))))
     (ensure-directories-exist path)
     (unwind-protect
          (progn
@@ -190,8 +190,8 @@ Optional canonical_model_id must be a valid ID. Other public metadata is ignored
       (when (probe-file temporary) (delete-file temporary))))
   nil)
 
-(-> model-catalog--http-fetch (string) (option string))
-(defun model-catalog--http-fetch (source)
+(-> model-catalog/http-fetch (string) (option string))
+(defun model-catalog/http-fetch (source)
   "Read one anonymous, complete, byte-bounded response from SOURCE."
   (multiple-value-bind (stream status)
       (platform-public-http-response *platform* source)
@@ -202,13 +202,13 @@ Optional canonical_model_id must be a valid ID. Other public metadata is ignored
              (loop for byte = (read-byte stream nil nil)
                    while byte
                    do (when (>= (length bytes) *model-catalog-maximum-bytes*)
-                        (model-catalog--reject "size limit"))
+                        (model-catalog/reject "size limit"))
                       (vector-push-extend byte bytes))
              (babel:octets-to-string bytes :encoding :utf-8)))
       (when (streamp stream) (close stream)))))
 
-(-> model-catalog--try-sources (model-catalog t (option function)) (option list))
-(defun model-catalog--try-sources (controller context fetch)
+(-> model-catalog/try-sources (model-catalog t (option function)) (option list))
+(defun model-catalog/try-sources (controller context fetch)
   "Return (SOURCE BODY IDENTIFIERS PROVIDERS) for the first usable source."
   (block nil
     (dolist (source *model-catalog-sources*)
@@ -230,10 +230,10 @@ Optional canonical_model_id must be a valid ID. Other public metadata is ignored
             (when identifiers
               (return (list source body identifiers providers)))))))))
 
-(-> model-catalog--refresh (model-catalog t (option function)) null)
-(defun model-catalog--refresh (controller context fetch)
+(-> model-catalog/refresh (model-catalog t (option function)) null)
+(defun model-catalog/refresh (controller context fetch)
   "Try each source outside the owner's lock; publish only while the original CONTEXT is active."
-  (let ((result (model-catalog--try-sources controller context fetch)))
+  (let ((result (model-catalog/try-sources controller context fetch)))
     (bt:with-lock-held ((model-catalog-lock controller))
       (when (model-catalog-context-active-p context)
         (let ((time (get-universal-time)))
@@ -242,7 +242,7 @@ Optional canonical_model_id must be a valid ID. Other public metadata is ignored
             (destructuring-bind (source body identifiers providers) result
               ;; Keep valid membership even when the last-good disk cache cannot be updated.
               ; mallet:suppress no-ignore-errors -- the disk cache write is best effort
-              (ignore-errors (model-catalog--publish controller :source source :body body :time time))
+              (ignore-errors (model-catalog/publish controller :source source :body body :time time))
               (setf (model-catalog-identifiers controller) identifiers
                     (model-catalog-providers controller) providers
                     (model-catalog-fetched-at controller) time)))))))
@@ -253,12 +253,12 @@ Optional canonical_model_id must be a valid ID. Other public metadata is ignored
   "Load once and start one refresh; back off five minutes after a failed completion."
   (bt:with-lock-held ((model-catalog-lock controller))
     (when (model-catalog-context-active-p context)
-      (model-catalog--load controller)
+      (model-catalog/load controller)
       (unless (model-catalog-timer controller)
         (let ((fetch    *model-catalog-fetch-function*)
               (interval *model-catalog-poll-seconds*))
           (setf (model-catalog-timer controller)
-                (bt:make-thread (lambda () (model-catalog--timer controller :context context
+                (bt:make-thread (lambda () (model-catalog/timer controller :context context
                                                                           :fetch fetch :interval interval))
                                 :name "model catalog refresh timer"))))
       (let ((thread (model-catalog-thread controller))
@@ -271,7 +271,7 @@ Optional canonical_model_id must be a valid ID. Other public metadata is ignored
           (let ((fetch *model-catalog-fetch-function*))
             (setf (model-catalog-thread controller)
                   (bt:make-thread
-                   (lambda () (model-catalog--refresh controller context fetch))
+                   (lambda () (model-catalog/refresh controller context fetch))
                    :name "public model catalog")))))))
   nil)
 

@@ -581,7 +581,7 @@ the portable metadata its transcript entry shows in place of the text."))
     (let ((conversation        (agent-conversation agent))
           (compaction-requests 0))
       (conversation-flush-async-lisp-events conversation)
-      (when (conversation-async-lisp--safe-boundary-p conversation)
+      (when (conversation-async-lisp/safe-boundary-p conversation)
         (task-completion-deliver agent))
       (multiple-value-bind (item record)
           (conversation-append-user-message
@@ -601,10 +601,10 @@ the portable metadata its transcript entry shows in place of the text."))
       (unwind-protect
            (progn
              (when initial-steering-function
-               (agent--persist-steering-input
+               (agent/persist-steering-input
                 agent observer :messages       (funcall initial-steering-function)
                                :request-number (1+ compaction-requests)))
-             (agent--run-provider-loop
+             (agent/run-provider-loop
               agent observer
               :goal-context       goal-context
               :tool-allowlist     tool-allowlist
@@ -615,32 +615,32 @@ the portable metadata its transcript entry shows in place of the text."))
 
 ;;;; -- Provider and Persistence Flow --
 
-(-> agent--portable-value (t) t)
-(defun agent--portable-value (value)
+(-> agent/portable-value (t) t)
+(defun agent/portable-value (value)
   "Convert provider VALUE into portable readable conversation metadata."
   (cond
     ((hash-table-p value)
      (sort
       (loop for key being the hash-keys of value
               using (hash-value child)
-            collect (list key (agent--portable-value child)))
+            collect (list key (agent/portable-value child)))
       #'string<
       :key #'first))
     ((stringp value)
      value)
     ((vectorp value)
      (loop for child across value
-           collect (agent--portable-value child)))
+           collect (agent/portable-value child)))
     ((listp value)
-     (mapcar #'agent--portable-value value))
+     (mapcar #'agent/portable-value value))
     (t
      value)))
 
-(-> agent--provider-event-callback
+(-> agent/provider-event-callback
     (agent-observer &key (:conversation (option conversation))
                          (:request-number (option integer)))
     function)
-(defun agent--provider-event-callback
+(defun agent/provider-event-callback
     (observer &key conversation request-number)
   "Return a provider callback that forwards streaming presentation events to OBSERVER.
 
@@ -682,10 +682,10 @@ retries stay auditable next to the request they belong to."
                      :retryable-p
                      (provider-attempt-failed-event-retryable-p event)
                      :usage
-                     (agent--portable-value
+                     (agent/portable-value
                       (provider-usage-normalize (provider-attempt-failed-event-usage event)))
                      :failure
-                     (agent--provider-error-metadata
+                     (agent/provider-error-metadata
                       (provider-attempt-failed-event-condition event)))))
          (when conversation
            (conversation-append-provider-metadata conversation details))
@@ -709,11 +709,11 @@ retries stay auditable next to the request they belong to."
       (t
        nil))))
 
-(-> agent--persist-provider-result
+(-> agent/persist-provider-result
     (agent provider-result
      &key (:request-number integer) (:call-plans list) (:items list) (:ordinary-p boolean))
     null)
-(defun agent--persist-provider-result
+(defun agent/persist-provider-result
     (agent result &key request-number call-plans (items (provider-result-output-items result)) ordinary-p)
   "Append ITEMS in wire order and record the billed usage of RESULT.
 
@@ -738,14 +738,14 @@ Record usage even if an item is refused. Mark successful ordinary responses for 
                             :test #'equal))))
                (when (and plan (getf plan :argument-error))
                  (setf (gethash "arguments" item) "{}"))
-               (agent--append-provider-item
+               (agent/append-provider-item
                 agent
                 item
-                :edited-lines   (agent--call-edited-lines agent plan)
+                :edited-lines   (agent/call-edited-lines agent plan)
                 :persistence    (if plan (getf plan :persistence) ':durable)
                 :request-number request-number)))
            (setf completed-p t))
-      (agent--record-provider-result-usage
+      (agent/record-provider-result-usage
        agent result :request-number request-number
                     :annealing-turn-p
                     (and ordinary-p completed-p
@@ -755,28 +755,28 @@ Record usage even if an item is refused. Mark successful ordinary responses for 
                                   (knowledge-error () (config :annealing-p configuration)))))))))
   nil)
 
-(-> agent--record-provider-result-usage
+(-> agent/record-provider-result-usage
     (agent provider-result &key (:request-number integer) (:annealing-turn-p boolean))
     null)
-(defun agent--record-provider-result-usage (agent result &key request-number annealing-turn-p)
+(defun agent/record-provider-result-usage (agent result &key request-number annealing-turn-p)
   "Record billed usage and whether RESULT qualifies for maturity credit."
   (let ((conversation (agent-conversation agent)))
     (conversation-append-provider-metadata
      conversation
      (append (list :request-number   request-number
                    :response-id      (provider-result-response-id result)
-                   :usage            (agent--portable-value
+                   :usage            (agent/portable-value
                                       (provider-usage-normalize
                                        (provider-result-usage result)))
                    :request-identity (conversation-request-identity conversation)
                    :annealing-turn-p annealing-turn-p)
              ;; The service's effective retention mode, when it reports one.
-             (let ((context (agent--result-reasoning-context result)))
+             (let ((context (agent/result-reasoning-context result)))
                (and context (list :reasoning-context context))))))
   nil)
 
-(-> agent--call-edited-lines (agent list) list)
-(defun agent--call-edited-lines (agent plan)
+(-> agent/call-edited-lines (agent list) list)
+(defun agent/call-edited-lines (agent plan)
   "Return the lines that the tool call in PLAN replaces, or NIL if the lines are unknown."
   (when-let ((tool (getf plan :tool)))
     ;; Execution reports the reason if the edit is invalid.
@@ -791,13 +791,13 @@ Record usage even if an item is refused. Mark successful ordinary responses for 
       (error ()
         nil))))
 
-(-> agent--append-provider-item
+(-> agent/append-provider-item
     (agent json-object
      &key (:edited-lines list)
           (:persistence tool-conversation-persistence)
           (:request-number (option integer)))
     json-object)
-(defun agent--append-provider-item
+(defun agent/append-provider-item
     (agent item &key edited-lines (persistence ':durable) request-number)
   "Append ITEM and report a refused item as an agent-loop-error.
 
@@ -816,10 +816,10 @@ knowledge of which store invariant a response broke."
                :conversation-id (conversation-identifier conversation)
                :request-number  request-number)))))
 
-(-> agent--note-persisted-assistant-response
+(-> agent/note-persisted-assistant-response
     (agent-observer provider-result integer)
     null)
-(defun agent--note-persisted-assistant-response (observer result request-number)
+(defun agent/note-persisted-assistant-response (observer result request-number)
   "Report RESULT's durable verbal assistant text through OBSERVER, when present."
   (let ((text (provider-result-assistant-text result)))
     (when (and (non-empty-string-p text)
@@ -835,8 +835,8 @@ knowledge of which store invariant a response broke."
              :time           (get-universal-time)))))
   nil)
 
-(-> agent--sanitize-tool-call-arguments (json-object) (option string))
-(defun agent--sanitize-tool-call-arguments (call)
+(-> agent/sanitize-tool-call-arguments (json-object) (option string))
+(defun agent/sanitize-tool-call-arguments (call)
   "Make CALL replayable and return a mechanics message for malformed arguments."
   (unless (json-object-source-p (json-get call "arguments"))
     (setf (gethash "arguments" call) "{}")
@@ -844,8 +844,8 @@ knowledge of which store invariant a response broke."
             "Tool ~A was not executed because the provider returned arguments that were not a valid JSON object."
             (function-call-canonical-name call))))
 
-(-> agent--tool-signature-value (t) t)
-(defun agent--tool-signature-value (value)
+(-> agent/tool-signature-value (t) t)
+(defun agent/tool-signature-value (value)
   "Return a type-preserving deterministic tree for EQUAL call comparison."
   (cond
     ((stringp value)
@@ -854,36 +854,36 @@ knowledge of which store invariant a response broke."
      (cons ':object
            (sort (loop for key being the hash-keys of value
                          using (hash-value child)
-                       collect (cons key (agent--tool-signature-value child)))
+                       collect (cons key (agent/tool-signature-value child)))
                  #'string< :key #'first)))
     ((vectorp value)
-     (cons ':array (map 'list #'agent--tool-signature-value value)))
+     (cons ':array (map 'list #'agent/tool-signature-value value)))
     (t
      value)))
 
-(-> agent--tool-call-signature (json-object) (option list))
-(defun agent--tool-call-signature (call)
+(-> agent/tool-call-signature (json-object) (option list))
+(defun agent/tool-call-signature (call)
   "Return CALL's canonical tool and argument signature, or NIL when malformed."
   (handler-case
       (let ((arguments (json-decode (json-get call "arguments"))))
         (when (json-object-p arguments)
           (list (function-call-canonical-name call)
-                (agent--tool-signature-value arguments))))
+                (agent/tool-signature-value arguments))))
     (error ()
       nil)))
 
-(-> agent--tool-call-plans
+(-> agent/tool-call-plans
     (agent list &key
            (:tool-failures (option hash-table))
            (:catalog (option learn-tool))
            (:restricted-tools list))
     list)
-(defun agent--tool-call-plans (agent calls &key tool-failures catalog restricted-tools)
+(defun agent/tool-call-plans (agent calls &key tool-failures catalog restricted-tools)
   "Return CALLS annotated with tools, request authority, and execution barriers."
   (let ((barrier-seen-p nil)
         (plans          nil))
     (dolist (call calls)
-      (let* ((argument-error (agent--sanitize-tool-call-arguments call))
+      (let* ((argument-error (agent/sanitize-tool-call-arguments call))
              (tool
                (when (and (not argument-error) (non-empty-string-p (json-get call "name")))
                  (handler-case
@@ -913,8 +913,8 @@ knowledge of which store invariant a response broke."
           (setf barrier-seen-p t))))
     (nreverse plans)))
 
-(-> agent--provider-error-metadata (provider-error) list)
-(defun agent--provider-error-metadata (condition)
+(-> agent/provider-error-metadata (provider-error) list)
+(defun agent/provider-error-metadata (condition)
   "Return portable terminal failure metadata for provider CONDITION."
   (list :message     (bounded-string (format nil "~A" condition) :limit 2000)
         :status      (provider-error-status condition)
@@ -927,10 +927,10 @@ knowledge of which store invariant a response broke."
         :response    (provider-error-response condition)
         :retryable-p (typep condition 'provider-retryable-error)))
 
-(-> agent--validate-tool-call-identifiers
+(-> agent/validate-tool-call-identifiers
     (agent list &key (:request-number integer))
     null)
-(defun agent--validate-tool-call-identifiers
+(defun agent/validate-tool-call-identifiers
     (agent calls &key request-number)
   "Validate CALLS and give each one an identifier the conversation does not name.
 
@@ -952,8 +952,8 @@ knowledge of which store invariant a response broke."
     (conversation-reconcile-call-identifiers conversation calls))
   nil)
 
-(-> agent--tool-call-allowed-p (json-object list) boolean)
-(defun agent--tool-call-allowed-p (call allowlist)
+(-> agent/tool-call-allowed-p (json-object list) boolean)
+(defun agent/tool-call-allowed-p (call allowlist)
   "Return true when CALL's canonical name appears in ALLOWLIST."
   (not
    (null
@@ -961,15 +961,15 @@ knowledge of which store invariant a response broke."
             allowlist
             :test #'string=))))
 
-(-> agent--validate-tool-call-allowlist
+(-> agent/validate-tool-call-allowlist
     (agent list list &key (:request-number integer))
     null)
-(defun agent--validate-tool-call-allowlist
+(defun agent/validate-tool-call-allowlist
     (agent calls allowlist &key request-number)
   "Reject CALLS outside ALLOWLIST before persistence or execution."
   (dolist (call calls)
     (unless (and (json-object-p call)
-                 (agent--tool-call-allowed-p call allowlist))
+                 (agent/tool-call-allowed-p call allowlist))
       (error 'agent-loop-error
              :message
              (format nil
@@ -982,11 +982,11 @@ knowledge of which store invariant a response broke."
              :request-number request-number)))
   nil)
 
-(-> agent--reject-tool-call-plans
+(-> agent/reject-tool-call-plans
     (agent list agent-observer
      &key (:tool-round integer) (:message string))
     null)
-(defun agent--reject-tool-call-plans
+(defun agent/reject-tool-call-plans
     (agent plans observer &key tool-round message)
   "Append one explicit MESSAGE failure output for every rejected call in PLANS."
   (dolist (plan plans)
@@ -994,7 +994,7 @@ knowledge of which store invariant a response broke."
            (call-id   (json-get call "call_id"))
            (tool-name (function-call-canonical-name call)))
       (when *telemetry-run*
-        (telemetry--call-safely
+        (telemetry/call-safely
          (lambda ()
            (telemetry-note-tool :run       *telemetry-run*
                                 :tool      tool-name
@@ -1018,11 +1018,11 @@ knowledge of which store invariant a response broke."
              :output     message))))
   nil)
 
-(-> agent--execute-tool-plan
+(-> agent/execute-tool-plan
     (agent list &key (:observer agent-observer) (:tool-restriction-p boolean)
                      (:record-timings-p boolean))
     list)
-(defun agent--execute-tool-plan
+(defun agent/execute-tool-plan
     (agent plan &key observer tool-restriction-p record-timings-p)
   "Execute one PLAN body and return its result, timings, or fatal condition."
   (let* ((call                                 (getf plan :call))
@@ -1066,7 +1066,7 @@ knowledge of which store invariant a response broke."
               (multiple-value-bind (terminal-p mission-context) (mission-agent-terminal-p agent)
                 (cond
                   (terminal-p
-                   (mission--stopped-tool-result mission-context))
+                   (mission/stopped-tool-result mission-context))
                   (argument-error
                    (tool-mechanics argument-error :code ':invalid-arguments))
                   ((and tool-restriction-p (null tool))
@@ -1089,7 +1089,7 @@ knowledge of which store invariant a response broke."
      :condition                     condition
      :telemetry-corrects-previous-p *telemetry-tool-corrects-previous-p*
      :telemetry-arguments           *telemetry-tool-arguments*
-     :telemetry-duration-ms         (telemetry--elapsed-milliseconds real-start)
+     :telemetry-duration-ms         (telemetry/elapsed-milliseconds real-start)
      :cpu-microseconds
      (and record-timings-p
           (round (* (- (get-internal-run-time) cpu-start) 1000000)
@@ -1099,8 +1099,8 @@ knowledge of which store invariant a response broke."
           (round (* (- (get-internal-real-time) real-start) 1000000)
                  internal-time-units-per-second)))))
 
-(-> agent--tool-retry-output (list tool-result) string)
-(defun agent--tool-retry-output (plan result)
+(-> agent/tool-retry-output (list tool-result) string)
+(defun agent/tool-retry-output (plan result)
   "Return model-facing recovery instructions or a changed diagnosis for the same PLAN."
   (let* ((tool     (getf plan :tool))
          (failures (getf plan :tool-failures))
@@ -1113,7 +1113,7 @@ knowledge of which store invariant a response broke."
                 (or (eq category ':failure)
                     (and (eq category ':success)
                          (plusp (hash-table-count failures))))
-                (agent--tool-call-signature (getf plan :call)))))
+                (agent/tool-call-signature (getf plan :call)))))
     (cond
       ((and (eq category ':mechanics) (getf plan :learn-p) (typep tool 'resource-tool))
        (format nil "~A~%Call learn with ~A to check the arguments."
@@ -1134,10 +1134,10 @@ knowledge of which store invariant a response broke."
                       content previous))
              content))))))
 
-(-> agent--complete-tool-executions
+(-> agent/complete-tool-executions
     (agent list &key (:observer agent-observer) (:tool-round integer))
     null)
-(defun agent--complete-tool-executions
+(defun agent/complete-tool-executions
     (agent executions &key observer tool-round)
   "Persist EXECUTIONS and report completions in provider wire order.
 
@@ -1164,13 +1164,13 @@ worker results become explicit unknown outcomes so provider history stays valid.
                (or result
                    (tool-failure *conversation-interrupted-tool-output*
                                  :code ':unknown-outcome)))
-             (error-type (when condition (telemetry--condition-error-type condition)))
+             (error-type (when condition (telemetry/condition-error-type condition)))
              (output
                (if result
-                   (agent--tool-retry-output plan result)
+                   (agent/tool-retry-output plan result)
                    *conversation-interrupted-tool-output*)))
         (when *telemetry-run*
-          (telemetry--call-safely
+          (telemetry/call-safely
            (lambda ()
              (telemetry-note-tool
               :run               *telemetry-run*
@@ -1180,7 +1180,7 @@ worker results become explicit unknown outcomes so provider history stays valid.
               :error-code        (tool-result-error-code effective-result)
               :error-type        error-type
               :exit-code         (getf (tool-result-details effective-result) :exit-code)
-              :outcome           (telemetry--outcome
+              :outcome           (telemetry/outcome
                                   :success-p  (tool-result-success-p effective-result)
                                   :error-type error-type
                                   :denied-p   (tool-result-denied-p effective-result)
@@ -1217,8 +1217,8 @@ worker results become explicit unknown outcomes so provider history stays valid.
     (error (getf failure :condition)))
   nil)
 
-(-> agent--tool-thread-function (function) function)
-(defun agent--tool-thread-function (function)
+(-> agent/tool-thread-function (function) function)
+(defun agent/tool-thread-function (function)
   "Return FUNCTION wrapped with the current turn-scoped tool bindings."
   (let ((worker-host-tool-policy    (copy-tree *worker-host-tool-policy*))
         (telemetry-run              *telemetry-run*)
@@ -1239,8 +1239,8 @@ worker results become explicit unknown outcomes so provider history stays valid.
 (defvar *agent-tool-wave-pool-lock* (make-lock "Autolith tool wave ownership")
   "Protect the retained wave registry, never held during pool shutdown.")
 
-(-> agent--make-tool-wave-pool (integer) job-pool)
-(defun agent--make-tool-wave-pool (count)
+(-> agent/make-tool-wave-pool (integer) job-pool)
+(defun agent/make-tool-wave-pool (count)
   "Create and register a wave before cancellation can unwind its owner."
   (sb-sys:without-interrupts
     (let ((pool (make-job-pool
@@ -1253,8 +1253,8 @@ worker results become explicit unknown outcomes so provider history stays valid.
               (list :parent (cl-jobpond:current-job) :closing-p nil)))
       pool)))
 
-(-> agent--close-tool-wave-pool (job-pool) null)
-(defun agent--close-tool-wave-pool (pool)
+(-> agent/close-tool-wave-pool (job-pool) null)
+(defun agent/close-tool-wave-pool (pool)
   "Bound shutdown while retaining every unfinished wave in the ownership registry."
   (sb-sys:without-interrupts
     (with-lock-held (*agent-tool-wave-pool-lock*)
@@ -1264,11 +1264,11 @@ worker results become explicit unknown outcomes so provider history stays valid.
       (remhash pool *agent-tool-wave-pools*)))
   nil)
 
-(-> agent--run-tool-wave
+(-> agent/run-tool-wave
     (agent list &key (:observer agent-observer) (:tool-round integer)
                      (:tool-restriction-p boolean))
     null)
-(defun agent--run-tool-wave
+(defun agent/run-tool-wave
     (agent plans &key observer tool-round tool-restriction-p)
   "Execute independent PLANS concurrently and complete them in wire order."
   (dolist (plan plans)
@@ -1286,7 +1286,7 @@ worker results become explicit unknown outcomes so provider history stays valid.
          (record-timings-p (= count 1)))
     (if (= count 1)
         (setf (aref executions 0)
-              (agent--execute-tool-plan agent (first plans)
+              (agent/execute-tool-plan agent (first plans)
                                         :observer           observer
                                         :tool-restriction-p tool-restriction-p
                                         :record-timings-p   t))
@@ -1296,7 +1296,7 @@ worker results become explicit unknown outcomes so provider history stays valid.
           (unwind-protect
                (progn
                  (sb-sys:without-interrupts
-                   (setf pool (agent--make-tool-wave-pool count)))
+                   (setf pool (agent/make-tool-wave-pool count)))
                  (setf jobs
                        (job-pool-submit-batch
                         pool
@@ -1306,10 +1306,10 @@ worker results become explicit unknown outcomes so provider history stays valid.
                               (let* ((plan  plan)
                                      (index index)
                                      (function
-                                       (agent--tool-thread-function
+                                       (agent/tool-thread-function
                                         (lambda ()
                                           (setf (aref executions index)
-                                                (agent--execute-tool-plan
+                                                (agent/execute-tool-plan
                                                  agent plan
                                                  :observer           observer
                                                  :tool-restriction-p tool-restriction-p
@@ -1328,18 +1328,18 @@ worker results become explicit unknown outcomes so provider history stays valid.
                    (unless completed-p
                      (dolist (job jobs)
                        (job-cancel job :reason ':wave-cancelled :cascade-p t)))
-                (agent--close-tool-wave-pool pool))))))
-    (agent--complete-tool-executions agent (coerce executions 'list)
+                (agent/close-tool-wave-pool pool))))))
+    (agent/complete-tool-executions agent (coerce executions 'list)
                                      :observer   observer
                                      :tool-round tool-round))
   nil)
 
-(-> agent--execute-tool-calls
+(-> agent/execute-tool-calls
     (agent list provider-result
      &key (:observer agent-observer) (:tool-round integer)
           (:tool-allowlist (option list)) (:tool-restriction-p boolean))
     null)
-(defun agent--execute-tool-calls
+(defun agent/execute-tool-calls
     (agent call-plans provider-result
      &key observer tool-round tool-allowlist (tool-restriction-p nil))
   "Execute planned calls in independent waves while respecting barriers."
@@ -1351,7 +1351,7 @@ worker results become explicit unknown outcomes so provider history stays valid.
           (list :restricted-p tool-restriction-p :allowlist (copy-list tool-allowlist))))
     (labels ((flush-wave ()
                (when wave
-                 (agent--run-tool-wave
+                 (agent/run-tool-wave
                   agent
                   (nreverse wave)
                   :observer           serialized-observer
@@ -1372,7 +1372,7 @@ worker results become explicit unknown outcomes so provider history stays valid.
             do
               (when (getf plan :blocked-p)
                 (flush-wave)
-                (agent--reject-tool-call-plans
+                (agent/reject-tool-call-plans
                  agent
                  remaining
                  serialized-observer
@@ -1391,7 +1391,7 @@ worker results become explicit unknown outcomes so provider history stays valid.
               (when (agent-turn-complete-p agent provider-result)
                 (flush-wave)
                 (when (rest remaining)
-                  (agent--reject-tool-call-plans
+                  (agent/reject-tool-call-plans
                    agent
                    (rest remaining)
                    serialized-observer
@@ -1402,25 +1402,25 @@ worker results become explicit unknown outcomes so provider history stays valid.
             finally (flush-wave))))
   nil)
 
-(-> agent--apply-steering-input (agent agent-observer integer) null)
-(defun agent--apply-steering-input (agent observer request-number)
+(-> agent/apply-steering-input (agent agent-observer integer) null)
+(defun agent/apply-steering-input (agent observer request-number)
   "Apply queued operations and persist steering at a safe provider boundary.
 
 Queued user operations run first so a replaced provider, configuration, or
 tool registry reaches the very next provider request."
   (agent-observer-apply-pending-operations observer agent)
   (conversation-flush-async-lisp-events (agent-conversation agent))
-  (when (conversation-async-lisp--safe-boundary-p (agent-conversation agent))
+  (when (conversation-async-lisp/safe-boundary-p (agent-conversation agent))
     (task-completion-deliver agent))
-  (agent--persist-steering-input
+  (agent/persist-steering-input
    agent observer
    :messages       (agent-observer-take-steering observer)
    :request-number request-number))
 
-(-> agent--persist-steering-input
+(-> agent/persist-steering-input
     (agent agent-observer &key (:messages list) (:request-number integer))
     null)
-(defun agent--persist-steering-input (agent observer &key messages request-number)
+(defun agent/persist-steering-input (agent observer &key messages request-number)
   "Persist MESSAGES before acknowledging each identifier through OBSERVER."
   (let ((conversation (agent-conversation agent)))
     (unless (listp messages)
@@ -1486,7 +1486,7 @@ the limit of the output tokens."))
     ((agent agent) &key tool-restriction-p tool-allowlist (tool-rounds 0)
                         goal-context maximum-output-tokens)
   "Compare the step's prepared request with the soft compaction threshold."
-  (>= (agent--prepared-input-tokens agent
+  (>= (agent/prepared-input-tokens agent
                                     :tool-restriction-p    tool-restriction-p
                                     :tool-allowlist        tool-allowlist
                                     :tool-rounds           tool-rounds
@@ -1494,14 +1494,14 @@ the limit of the output tokens."))
                                     :maximum-output-tokens maximum-output-tokens)
       (configuration-compaction-token-limit (agent-configuration agent))))
 
-(-> agent--note-compaction-request
+(-> agent/note-compaction-request
     (agent agent-observer &key (:request-number (integer 1))
                                (:usage t)
                                (:response-id (option string))
                                (:problem (option string))
                                (:experience-omissions list))
     null)
-(defun agent--note-compaction-request
+(defun agent/note-compaction-request
     (agent observer &key request-number usage response-id problem experience-omissions)
   "Persist and report one compaction request's USAGE under REQUEST-NUMBER.
 
@@ -1513,7 +1513,7 @@ EXPERIENCE-OMISSIONS lists diagnostics for ancillary traces that were not accept
           (append (list :request-number request-number
                         :compaction     ':summary
                         :response-id    response-id
-                        :usage          (agent--portable-value
+                        :usage          (agent/portable-value
                                          (provider-usage-normalize usage)))
                   (when problem
                     (list :problem problem))
@@ -1523,9 +1523,9 @@ EXPERIENCE-OMISSIONS lists diagnostics for ancillary traces that were not accept
     (agent-observer-status observer :compaction-request-completed details))
   nil)
 
-(-> agent--compaction-submission
+(-> agent/compaction-submission
     (provider-result list list) (values list (option string) list))
-(defun agent--compaction-submission (result references unsummarized)
+(defun agent/compaction-submission (result references unsummarized)
   "Return the checkpoint RESULT submits, a rejection reason and experience omission diagnostics.
 
 RESULT must contain one finished compaction.submit call without alphanumeric
@@ -1547,8 +1547,8 @@ is marked :CONTINUE. Pass REFERENCES and UNSUMMARIZED to CONTINUATION-SUBMISSION
              (values nil "the response holds text beside the call" nil)
              (continuation-submission arguments references :unsummarized unsummarized)))))))
 
-(-> agent--advance-compaction-view (conversation provider-result string) null)
-(defun agent--advance-compaction-view (view result problem)
+(-> agent/advance-compaction-view (conversation provider-result string) null)
+(defun agent/advance-compaction-view (view result problem)
   "Show the model its rejected RESULT in transient VIEW and name the PROBLEM to correct.
 
 Each call gets a correlated output and is never executed. A result that
@@ -1562,15 +1562,15 @@ called nothing, or that cannot be replayed, gets a user message instead."
              (every (lambda (call) (non-empty-string-p (json-get call "call_id"))) calls))
         (progn
           (dolist (item items)
-            (conversation--append-input-item view item))
+            (conversation/append-input-item view item))
           (dolist (call calls)
-            (conversation--append-input-item
+            (conversation/append-input-item
              view (function-call-output-item (json-get call "call_id") correction))))
-        (conversation--append-input-item view (user-message-item correction))))
+        (conversation/append-input-item view (user-message-item correction))))
   nil)
 
-(-> agent--compaction-failure-terminal-p (provider-error) boolean)
-(defun agent--compaction-failure-terminal-p (condition)
+(-> agent/compaction-failure-terminal-p (provider-error) boolean)
+(defun agent/compaction-failure-terminal-p (condition)
   "Return true when CONDITION ends compaction instead of costing one generation.
 
 A permission failure is one. So is a retryable failure that still reached
@@ -1580,13 +1580,13 @@ repair either, and a checkpoint without notes would only lose history."
   (or (eql (provider-error-status condition) 403)
       (typep condition 'provider-retryable-error)))
 
-(-> agent--request-checkpoint
+(-> agent/request-checkpoint
     (agent agent-observer conversation
      &key (:tool-namespaces vector) (:recovery compaction-recovery) (:request-context t)
           (:latest-request (option string)) (:references list) (:unsummarized list)
           (:request-number (integer 0)) (:experience-p boolean))
     (values (option list) (integer 0)))
-(defun agent--request-checkpoint
+(defun agent/request-checkpoint
     (agent observer view
      &key tool-namespaces recovery request-context latest-request references unsummarized
            request-number experience-p)
@@ -1639,7 +1639,7 @@ that maximum. A refusal and a terminal failure are signaled."
                                    (provider-request-object provider candidate tool-namespaces
                                                             :compaction-p t))))
                    (provider-error (condition)
-                     (when (agent--compaction-failure-terminal-p condition)
+                     (when (agent/compaction-failure-terminal-p condition)
                        (error condition))
                      condition))
                 (when (and *compaction-report-context* (typep result 'provider-result))
@@ -1647,17 +1647,17 @@ that maximum. A refusal and a terminal failure are signaled."
                (incf issued)
                (if (typep result 'provider-result)
                    (multiple-value-bind (continuation problem experience-omissions)
-                       (agent--compaction-submission result references unsummarized)
+                       (agent/compaction-submission result references unsummarized)
                      ;; Every completed paid request is accounted for before its
                      ;; response decides anything.
-                     (agent--note-compaction-request
+                     (agent/note-compaction-request
                       agent observer
                       :request-number       (+ request-number issued)
                       :usage                (provider-result-usage result)
                       :response-id          (provider-result-response-id result)
                       :problem              problem
                       :experience-omissions experience-omissions)
-                     (when (some #'provider--output-refusal-p
+                     (when (some #'provider/output-refusal-p
                                  (provider-result-output-items result))
                        (error 'provider-protocol-error
                               :message     "The provider refused to write the compaction checkpoint."
@@ -1670,20 +1670,20 @@ that maximum. A refusal and a terminal failure are signaled."
                      (when continuation
                        (return (values continuation issued)))
                      (setf view candidate)
-                     (agent--advance-compaction-view view result problem))
-                   (agent--note-compaction-request
+                     (agent/advance-compaction-view view result problem))
+                   (agent/note-compaction-request
                     agent observer
                     :request-number (+ request-number issued)
                     :problem        (princ-to-string result))))
           finally (return (values nil issued)))))
 
-(-> agent--compaction-checkpoint
+(-> agent/compaction-checkpoint
     (agent agent-observer conversation-compaction
      &key (:view conversation) (:tool-namespaces vector) (:recovery compaction-recovery)
           (:request-context t) (:unfinished-work list) (:request-number (integer 0))
           (:experience-p boolean))
     (values list (integer 0)))
-(defun agent--compaction-checkpoint
+(defun agent/compaction-checkpoint
     (agent observer compaction
      &key view tool-namespaces recovery request-context unfinished-work request-number experience-p)
   "Return the checkpoint for COMPACTION and the number of requests it took.
@@ -1695,7 +1695,7 @@ new evidence from the selected items as unsummarized."
   (let ((prior    (conversation-continuation (agent-conversation agent)))
         (evidence (conversation-compaction-evidence compaction)))
     (multiple-value-bind (submitted requests)
-        (agent--request-checkpoint
+        (agent/request-checkpoint
          agent observer view
          :tool-namespaces tool-namespaces
          :experience-p    experience-p
@@ -1711,14 +1711,14 @@ new evidence from the selected items as unsummarized."
       (values (or submitted (continuation-without-summary prior evidence))
               requests))))
 
-(-> agent--result-reasoning-context (provider-result) (option string))
-(defun agent--result-reasoning-context (result)
+(-> agent/result-reasoning-context (provider-result) (option string))
+(defun agent/result-reasoning-context (result)
   "Return the reasoning retention mode RESULT's response reports, or NIL."
   (let ((metadata (provider-result-metadata result)))
     (and metadata (provider-response-metadata-reasoning-context metadata))))
 
-(-> agent--prepare-provider-request (agent &optional (option agent-observer)) (integer 0))
-(defun agent--prepare-provider-request (agent &optional observer)
+(-> agent/prepare-provider-request (agent &optional (option agent-observer)) (integer 0))
+(defun agent/prepare-provider-request (agent &optional observer)
   "Bound cold-cache tool output for AGENT."
   (let ((provider      (agent-provider agent))
         (configuration (agent-configuration agent)))
@@ -1728,8 +1728,8 @@ new evidence from the selected items as unsummarized."
      :identity     (list (provider-family provider) (config :model configuration))
      :idle-seconds (provider-prompt-cache-lifetime-seconds provider))))
 
-(-> agent--request-tool-choice (boolean (integer 0)) (member :auto :none))
-(defun agent--request-tool-choice (tool-restriction-p tool-rounds)
+(-> agent/request-tool-choice (boolean (integer 0)) (member :auto :none))
+(defun agent/request-tool-choice (tool-restriction-p tool-rounds)
   "Resolve the next request's tool choice from its restricted round budget."
   (if (or (not tool-restriction-p)
           (null *agent-restricted-maximum-tool-rounds*)
@@ -1737,14 +1737,14 @@ new evidence from the selected items as unsummarized."
       ':auto
       ':none))
 
-(-> agent--configured-max-output-tokens (agent) (option integer))
-(defun agent--configured-max-output-tokens (agent)
+(-> agent/configured-max-output-tokens (agent) (option integer))
+(defun agent/configured-max-output-tokens (agent)
   "Return AGENT's configured generation cap, or NIL when none is set."
   (let ((value (config :max-output-tokens (agent-configuration agent))))
     (and (integerp value) (plusp value) value)))
 
-(-> agent--restricted-tools (agent list) list)
-(defun agent--restricted-tools (agent allowlist)
+(-> agent/restricted-tools (agent list) list)
+(defun agent/restricted-tools (agent allowlist)
   "Capture the exact tools in ALLOWLIST for declaration and dispatch."
   (let ((registry (agent-tool-registry agent)))
     (remove-if-not (lambda (tool)
@@ -1752,18 +1752,18 @@ new evidence from the selected items as unsummarized."
                    (append (tool-registry-tools registry)
                            (mcp-tool-registry-discovered-tools registry)))))
 
-(-> agent--tool-namespaces
+(-> agent/tool-namespaces
     (agent &key (:tool-restriction-p boolean) (:tool-allowlist (option list))
                 (:restricted-tools list) (:compaction-p boolean) (:experience-p boolean))
     vector)
-(defun agent--tool-namespaces
+(defun agent/tool-namespaces
     (agent &key tool-restriction-p tool-allowlist compaction-p
                 (restricted-tools (when tool-restriction-p
-                                    (agent--restricted-tools agent tool-allowlist)))
+                                    (agent/restricted-tools agent tool-allowlist)))
                 (experience-p (annealing-enabled-p (agent-configuration agent))))
   "Return the discovery pair for ordinary turns and explicit tools for restricted turns."
   (unless tool-restriction-p
-    (return-from agent--tool-namespaces
+    (return-from agent/tool-namespaces
       (if compaction-p
           (continuation-tool-namespaces :experience-p experience-p)
           (learn-tool-schemas (make-learn-tool (agent-tool-registry agent) (agent-provider agent))))))
@@ -1776,25 +1776,25 @@ new evidence from the selected items as unsummarized."
                      (continuation-tool-namespaces :experience-p experience-p))
         offered)))
 
-(-> agent--validate-compaction-projection
+(-> agent/validate-compaction-projection
     (agent conversation &key (:goal-context (option string))
                       (:tool-restriction-p boolean) (:tool-allowlist (option list))
                        (:tool-rounds (integer 0))
                        (:maximum-output-tokens (option integer)))
     null)
-(defun agent--validate-compaction-projection
+(defun agent/validate-compaction-projection
     (agent candidate &key goal-context tool-restriction-p tool-allowlist
                          (tool-rounds 0) maximum-output-tokens)
   "Reject a candidate checkpoint whose fresh ordinary request cannot fit."
   (let* ((provider        (agent-provider agent))
-         (tool-namespaces (agent--tool-namespaces agent
+         (tool-namespaces (agent/tool-namespaces agent
                                                   :tool-restriction-p tool-restriction-p
                                                   :tool-allowlist     tool-allowlist)))
     (let ((*provider-maximum-output-tokens*
             (or maximum-output-tokens
-                (agent--configured-max-output-tokens agent)))
+                (agent/configured-max-output-tokens agent)))
           (*provider-tool-choice*
-            (agent--request-tool-choice tool-restriction-p tool-rounds))
+            (agent/request-tool-choice tool-restriction-p tool-rounds))
           (*request-context-tool-registry* (agent-tool-registry agent))
           (*context-request-contributions*
             (unless tool-restriction-p
@@ -1805,12 +1805,12 @@ new evidence from the selected items as unsummarized."
         (declare (ignore delivery))
         (provider-check-request-context provider request)))))
 
-(-> agent--prepared-input-tokens
+(-> agent/prepared-input-tokens
     (agent &key (:tool-restriction-p boolean) (:tool-allowlist (option list))
                 (:tool-rounds (integer 0)) (:goal-context (option string))
                 (:maximum-output-tokens (option integer)))
     (integer 0))
-(defun agent--prepared-input-tokens
+(defun agent/prepared-input-tokens
     (agent &key tool-restriction-p tool-allowlist (tool-rounds 0) goal-context
                 maximum-output-tokens)
   "Estimate the input tokens of AGENT's next ordinary request for one step.
@@ -1824,13 +1824,13 @@ request the loop sends next reuses it instead of running contributors again.
 A provider without a request encoder gets the known-history estimate."
   (let ((provider     (agent-provider agent))
         (conversation (agent-conversation agent))
-        (tools        (agent--tool-namespaces agent
+        (tools        (agent/tool-namespaces agent
                                               :tool-restriction-p tool-restriction-p
                                               :tool-allowlist     tool-allowlist)))
     (unless (some (lambda (method) (null (method-qualifiers method)))
                   (compute-applicable-methods #'provider-request-object
                                               (list provider conversation tools)))
-      (return-from agent--prepared-input-tokens
+      (return-from agent/prepared-input-tokens
         (context-estimate-known-tokens
          (agent-configuration agent) conversation
          :tool-registry (agent-tool-registry agent)
@@ -1844,9 +1844,9 @@ A provider without a request encoder gets the known-history estimate."
              (participant-state-identity (agent-participant-state agent)))
            (*provider-hosted-tools-enabled-p* (not tool-restriction-p))
            (*provider-tool-choice*
-             (agent--request-tool-choice tool-restriction-p tool-rounds))
+             (agent/request-tool-choice tool-restriction-p tool-rounds))
            (*provider-maximum-output-tokens*
-             (or maximum-output-tokens (agent--configured-max-output-tokens agent)))
+             (or maximum-output-tokens (agent/configured-max-output-tokens agent)))
            (*provider-cache-request-prefix*   nil)
            ;; Encode as the loop does, which observes cache prefixes.
            (*provider-cache-prefix-function*  (lambda (prefix) (declare (ignore prefix))))
@@ -1854,24 +1854,24 @@ A provider without a request encoder gets the known-history estimate."
              (unless tool-restriction-p
                (mcp-tool-registry-context-contributions (agent-tool-registry agent))))
            (request
-             (agent--with-captured-delivery
+             (agent/with-captured-delivery
                (lambda ()
                  (provider-request-object provider conversation tools
                                           :goal-context goal-context)))))
       (values (provider-request-input-token-estimate provider request)))))
 
-(-> agent--with-captured-delivery (function) t)
-(defun agent--with-captured-delivery (function)
+(-> agent/with-captured-delivery (function) t)
+(defun agent/with-captured-delivery (function)
   "Call FUNCTION, capturing its ordinary context delivery for the step's next request.
 
 Outside a provider loop's step, just call FUNCTION."
   (let ((prepared *context-prepared-delivery*))
     (unless prepared
-      (return-from agent--with-captured-delivery (funcall function)))
+      (return-from agent/with-captured-delivery (funcall function)))
     (setf (context-prepared-delivery-state prepared) ':capture)
     (unwind-protect (funcall function)
       (when (eq (context-prepared-delivery-state prepared) ':capture)
-        (context--prepared-delivery-take prepared)))))
+        (context/prepared-delivery-take prepared)))))
 
 (-> agent-compact-conversation
     (agent agent-observer &key (:tool-allowlist (option list))
@@ -1897,7 +1897,7 @@ Return issued request count and optional next-request details."
   (compaction-report-call
    (agent-configuration agent)
    (lambda (report)
-     (agent--prepare-provider-request agent observer)
+     (agent/prepare-provider-request agent observer)
      (let* ((conversation    (agent-conversation agent))
             (request-prefix  nil)
             (compaction
@@ -1924,14 +1924,14 @@ Return issued request count and optional next-request details."
        (let ((*provider-hosted-tools-enabled-p* (not tool-restriction-p))
              (family                            (provider-family (agent-provider agent))))
          (multiple-value-bind (continuation issued)
-             (agent--compaction-checkpoint
+             (agent/compaction-checkpoint
               agent observer compaction
               :view            (conversation-compaction-summary-view
                                 request-prefix
                                 (conversation-input-items-for-family
                                  request-prefix family :include-ephemeral-p nil)
                                 family)
-              :tool-namespaces (agent--tool-namespaces agent
+              :tool-namespaces (agent/tool-namespaces agent
                                                        :tool-restriction-p tool-restriction-p
                                                        :tool-allowlist     tool-allowlist
                                                        :compaction-p       t
@@ -1949,9 +1949,9 @@ Return issued request count and optional next-request details."
                                  (list :request-number (+ request-number issued 1)
                                        :tool-rounds    next-request-tool-rounds))))
                           (or (and (integerp value) (plusp value) value)
-                              (agent--configured-max-output-tokens agent)))
+                              (agent/configured-max-output-tokens agent)))
                         (or *provider-maximum-output-tokens*
-                            (agent--configured-max-output-tokens agent))))
+                            (agent/configured-max-output-tokens agent))))
                   (next-request-details
                     (and next-request-status-details
                          (list :announced-p           t
@@ -1961,7 +1961,7 @@ Return issued request count and optional next-request details."
                           :recovery   (compaction-recovery-audit recovery :completed)
                           :validate-projection
                           (lambda (candidate)
-                            (agent--validate-compaction-projection
+                            (agent/validate-compaction-projection
                              agent candidate
                              :goal-context          goal-context
                              :tool-rounds           next-request-tool-rounds
@@ -1979,7 +1979,7 @@ Return issued request count and optional next-request details."
                             conversation continuation
                             :refresh-unfinished-work (lambda () (task-unfinished-work-snapshot agent))
                             :configuration           configuration
-                            :workspace               (knowledge--workspace configuration)
+                            :workspace               (knowledge/workspace configuration)
                             :experience-p            experience-p
                             publication)
                   (when title-changed-p
@@ -1994,13 +1994,13 @@ Return issued request count and optional next-request details."
    :notify (lambda (details)
              (agent-observer-status observer :compaction-failed details))))
 
-(-> agent--run-provider-loop
+(-> agent/run-provider-loop
     (agent agent-observer &key (:goal-context (option string))
                           (:tool-allowlist (option list))
                           (:tool-restriction-p boolean)
                           (:request-number (integer 0)))
     provider-result)
-(defun agent--run-provider-loop
+(defun agent/run-provider-loop
     (agent observer
      &key goal-context tool-allowlist (tool-restriction-p nil) (request-number 0))
   "Run provider and optional tool rounds until AGENT's turn completes.
@@ -2012,7 +2012,7 @@ compaction before the user message."
          (tool-failures                (make-hash-table :test #'equal))
          (tool-rounds                  0)
          (tool-calls                   0)
-         (maximum-output-tokens        (agent--configured-max-output-tokens agent))
+         (maximum-output-tokens        (agent/configured-max-output-tokens agent))
          (next-request-details         nil)
          (compact-context
            (lambda ()
@@ -2038,7 +2038,7 @@ compaction before the user message."
            (agent-tool-registry agent)
            :only-dirty-p t))
         ;; Estimate after the same cold-cache projection preparation as the send.
-        (agent--prepare-provider-request agent observer)
+        (agent/prepare-provider-request agent observer)
         (when (agent-should-compact-p agent
                                       :tool-restriction-p    tool-restriction-p
                                       :tool-allowlist        tool-allowlist
@@ -2048,10 +2048,10 @@ compaction before the user message."
           (setf recovery-used-p t)
           ;; Compaction changes the history and checkpoint the captured
           ;; context was resolved for, so the step's request resolves afresh.
-          (context--prepared-delivery-take *context-prepared-delivery*)
+          (context/prepared-delivery-take *context-prepared-delivery*)
           (funcall compact-context))
         (let* ((conversation    (agent-conversation agent))
-               (tool-choice     (agent--request-tool-choice tool-restriction-p tool-rounds))
+               (tool-choice     (agent/request-tool-choice tool-restriction-p tool-rounds))
                (final-tool      (when (and tool-restriction-p
                                            (or (eq tool-choice ':none)
                                                (agent-restricted-final-request-p agent)))
@@ -2063,18 +2063,18 @@ compaction before the user message."
                    (make-learn-tool (agent-tool-registry agent) (agent-provider agent))))
                (restricted-tools
                  (when tool-restriction-p
-                   (agent--restricted-tools agent tool-allowlist)))
+                   (agent/restricted-tools agent tool-allowlist)))
                (tool-namespaces
                  (if catalog
                      (learn-tool-schemas catalog)
-                     (agent--tool-namespaces agent
+                     (agent/tool-namespaces agent
                                              :tool-restriction-p tool-restriction-p
                                              :restricted-tools   restricted-tools)))
                (cache-prefix    nil)
                (context-request nil)
                (result
                  (loop
-                   (agent--prepare-provider-request agent observer)
+                   (agent/prepare-provider-request agent observer)
                    (incf request-number)
                    (let ((output-limit
                            (if (and next-request-details (getf next-request-details :announced-p))
@@ -2086,7 +2086,7 @@ compaction before the user message."
                            maximum-output-tokens
                            (or (and (integerp output-limit)
                                     (plusp output-limit) output-limit)
-                               (agent--configured-max-output-tokens agent))
+                               (agent/configured-max-output-tokens agent))
                            cache-prefix          nil))
                    (handler-case
                        (return
@@ -2110,7 +2110,7 @@ compaction before the user message."
                                    (unless tool-restriction-p
                                      (mcp-tool-registry-context-contributions (agent-tool-registry agent)))))
                             (flet ((generate (monitor)
-                                     (let ((callback (agent--provider-event-callback
+                                     (let ((callback (agent/provider-event-callback
                                                       observer :conversation   conversation
                                                                :request-number request-number)))
                                        (provider-stream-turn
@@ -2144,7 +2144,7 @@ compaction before the user message."
                         conversation
                         (list :request-number request-number
                               :failure
-                              (agent--provider-error-metadata condition)))
+                              (agent/provider-error-metadata condition)))
                        (error condition)))))
                (calls
                  (remove-if-not #'function-call-item-p
@@ -2155,7 +2155,7 @@ compaction before the user message."
                (completion-details
                  (list :request-number    request-number
                        :response-id       (provider-result-response-id result)
-                       :usage             (agent--portable-value
+                       :usage             (agent/portable-value
                                            (provider-usage-normalize (provider-result-usage result)))
                        :cache-prefix      cache-prefix
                        :output-item-count (length (provider-result-output-items result))
@@ -2168,7 +2168,7 @@ compaction before the user message."
                                (agent-turn-complete-p agent result))))))
           (conversation-note-provider-response conversation)
           (when (and empty-p (not (task-completion-wakeup-p agent)))
-            (agent--record-provider-result-usage agent result :request-number request-number)
+            (agent/record-provider-result-usage agent result :request-number request-number)
             (agent-observer-status observer :provider-request-completed completion-details)
             (error 'provider-error
                    :code        "empty_completion"
@@ -2188,7 +2188,7 @@ compaction before the user message."
                                :conversation-id (conversation-identifier conversation)
                                :request-number  request-number))
                       (when (and calls tool-restriction-p (not submission-p))
-                        (agent--validate-tool-call-allowlist
+                        (agent/validate-tool-call-allowlist
                          agent calls tool-allowlist :request-number request-number))
                       (conversation-clear-ephemeral-input-items conversation)
                       (let* ((items        (if submission-p
@@ -2197,22 +2197,22 @@ compaction before the user message."
                              (replay-calls (if submission-p
                                                (remove-if-not #'function-call-item-p items)
                                                calls)))
-                        (agent--validate-tool-call-identifiers agent replay-calls
+                        (agent/validate-tool-call-identifiers agent replay-calls
                                                               :request-number request-number)
                         ;; Preserve the original submission arguments for envelope validation.
                         (unless submission-p
-                          (setf call-plans (agent--tool-call-plans agent calls
+                          (setf call-plans (agent/tool-call-plans agent calls
                                                                   :tool-failures    tool-failures
                                                                   :catalog          catalog
                                                                   :restricted-tools restricted-tools)))
                         (setf persistence-started-p t)
-                        (agent--persist-provider-result agent result
+                        (agent/persist-provider-result agent result
                                                         :request-number request-number
                                                         :call-plans     call-plans
                                                         :items          items
                                                         :ordinary-p     (not tool-restriction-p))))
                   (unless persistence-started-p
-                    (agent--record-provider-result-usage
+                    (agent/record-provider-result-usage
                      agent result :request-number request-number)))
               (agent-loop-error (condition)
                 ;; Rejected calls still carry billable provider usage.
@@ -2221,7 +2221,7 @@ compaction before the user message."
             (unless tool-restriction-p
               (annealing-prepare (agent-configuration agent) conversation :observer observer))
             (provider-context-note-response context-request result)
-            (agent--note-persisted-assistant-response
+            (agent/note-persisted-assistant-response
              observer result request-number)
             (agent-observer-status observer :provider-request-completed completion-details)
             (when (or empty-p submission-p
@@ -2243,14 +2243,14 @@ compaction before the user message."
                 observer
                 :provider-follow-up
                 (list :request-number request-number))
-               (agent--apply-steering-input
+               (agent/apply-steering-input
                 agent observer request-number))
               (t
                (incf tool-rounds)
                (incf tool-calls (length calls))
                (let ((*provider-hosted-tools-enabled-p* (not tool-restriction-p))
                      (*provider-tool-choice*            (or final-tool tool-choice)))
-                 (agent--execute-tool-calls agent call-plans result
+                 (agent/execute-tool-calls agent call-plans result
                                             :observer           observer
                                             :tool-round         tool-rounds
                                             :tool-allowlist     tool-allowlist
@@ -2268,7 +2268,7 @@ compaction before the user message."
                              :response-id       (provider-result-response-id result))
                        (agent-turn-completion-details agent)))
                      (return result))
-                   (agent--apply-steering-input
+                   (agent/apply-steering-input
                      agent observer request-number)))))))))
 
 (defmethod initialize-instance :after ((agent agent) &key conversation)

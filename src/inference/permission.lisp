@@ -64,8 +64,8 @@ Use common sense and dont be stupid. Your task is to help the user, not fuck it 
 (defparameter *permissions-model-token-budget* 8000
   "The tokens one command classification frame may spend.")
 
-(-> application--command-sandbox-available-p () boolean)
-(defun application--command-sandbox-available-p ()
+(-> application/command-sandbox-available-p () boolean)
+(defun application/command-sandbox-available-p ()
   "Return whether the workspace command sandbox can enforce network isolation."
   (handler-case
       (and #+(or linux darwin openbsd)
@@ -75,17 +75,17 @@ Use common sense and dont be stupid. Your task is to help the user, not fuck it 
     (error ()
       nil)))
 
-(-> application--command-sandbox-unavailable-message () string)
-(defun application--command-sandbox-unavailable-message ()
+(-> application/command-sandbox-unavailable-message () string)
+(defun application/command-sandbox-unavailable-message ()
   "Explain the effect of running without a command sandbox."
   (when (and *protected-folder-targets* (not *protected-folder-warning*))
-    (return-from application--command-sandbox-unavailable-message
+    (return-from application/command-sandbox-unavailable-message
       "The workspace command sandbox is unavailable. Approved commands run with the permissions of the world server."))
   (format nil "The workspace command sandbox is unavailable. ~:[~;Install Bubblewrap (bwrap) for filesystem and network isolation. ~]Sandbox mode is disabled. Approved commands run with full user privileges."
           (string-equal (software-type) "Linux")))
 
-(-> permissions--model-decision-keyword (t) (option keyword))
-(defun permissions--model-decision-keyword (decision)
+(-> permissions/model-decision-keyword (t) (option keyword))
+(defun permissions/model-decision-keyword (decision)
   "Return the automatic permission keyword DECISION names, or NIL when unknown."
   (cond
     ((equal decision "full")
@@ -113,8 +113,8 @@ Every failure, malformed answer, or exhausted budget denies."
       (let* ((*telemetry-request-role* ':permission-classifier)
              (value
                  (multiple-value-bind (model model-provider effort)
-                     (rlm--purpose-model-route
-                      (or configuration (nth-value 1 (rlm--environment))) ':classifier-model :effort "low")
+                     (rlm/purpose-model-route
+                      (or configuration (nth-value 1 (rlm/environment))) ':classifier-model :effort "low")
                    (infer *permissions-model-decision-guidance*
                           :context
                           (list (list ':label "current user instructions"
@@ -137,7 +137,7 @@ Every failure, malformed answer, or exhausted budget denies."
                           :provider       provider
                           :configuration  configuration)))
              (pairs                    (rest value))
-             (decision                 (permissions--model-decision-keyword
+             (decision                 (permissions/model-decision-keyword
                                         (second (assoc "decision" pairs :test #'string=))))
              (reason                   (second (assoc "reason" pairs :test #'string=))))
         (cond
@@ -160,7 +160,7 @@ Every failure, malformed answer, or exhausted budget denies."
                       (rlm-inference-error
                        (rlm-inference-error-message condition))
                       (rlm-budget-exhausted
-                       (condition--report-text condition))
+                       (condition/report-text condition))
                       (provider-error
                        (format nil "~S~@[ (HTTP ~D)~]"
                                (type-of condition) (provider-error-status condition)))

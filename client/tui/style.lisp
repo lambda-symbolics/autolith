@@ -8,7 +8,7 @@
   (if (terminal-styled-p terminal)
       (sgr-sequence (make-style :foreground (terminal-theme-foreground *terminal-theme*)
                                 :background (terminal-theme-background *terminal-theme*))
-                    :level (terminal-style--level (terminal-environment-indexed-color-p)))
+                    :level (terminal-style/level (terminal-environment-indexed-color-p)))
       ""))
 
 (-> terminal-row-with-base-rendition (string string) string)
@@ -38,7 +38,7 @@
 ;;;; -- Styled Spans --
 
 (defstruct (terminal-rendered-row
-            (:constructor terminal--make-rendered-row (text display))
+            (:constructor terminal/make-rendered-row (text display))
             (:copier nil))
   "One fully rendered terminal row with matched plain and styled content."
   (text    "" :type string :read-only t)

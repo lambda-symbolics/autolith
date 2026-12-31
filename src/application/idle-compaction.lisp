@@ -30,8 +30,8 @@
                            :started-at   now))))
   nil)
 
-(-> application-idle-compaction--history-characters (t) (integer 0))
-(defun application-idle-compaction--history-characters (value)
+(-> application-idle-compaction/history-characters (t) (integer 0))
+(defun application-idle-compaction/history-characters (value)
   "Count summarizable text in VALUE, stopping at the idle-compaction threshold.
 
 Ignore image URLs, encoded private content, and provider metadata. This is a
@@ -60,11 +60,11 @@ size heuristic, not a token or pricing estimate."
                (eq (prompt-cache-episode-conversation episode)
                    (application-conversation application)))
       (setf (prompt-cache-episode-prompt-tokens episode)
-            (conversation--usage-field usage "input_tokens")
+            (conversation/usage-field usage "input_tokens")
             (prompt-cache-episode-sequence episode)
             (conversation-next-sequence (application-conversation application))
             (prompt-cache-episode-history-characters episode)
-            (application-idle-compaction--history-characters
+            (application-idle-compaction/history-characters
              (conversation-input-items (application-conversation application))))))
   nil)
 
@@ -114,9 +114,9 @@ Neither successful nor failed compaction can rearm this opportunity."
 
 ;;;; -- Native Controller Admission --
 
-(-> application-input-controller--idle-compaction-ready-p
+(-> application-input-controller/idle-compaction-ready-p
     (application-input-controller &key (:claimed-p boolean)) boolean)
-(defun application-input-controller--idle-compaction-ready-p (controller &key claimed-p)
+(defun application-input-controller/idle-compaction-ready-p (controller &key claimed-p)
   "Check idle ownership under the controller lock."
   (let ((application (application-input-controller-application controller)))
     (and (not (application-input-controller-stopping-p controller))
@@ -135,27 +135,27 @@ Neither successful nor failed compaction can rearm this opportunity."
                       (application-input-controller-steering-in-flight-items controller)))
          t)))
 
-(-> application-input-controller--idle-compaction-wait
+(-> application-input-controller/idle-compaction-wait
     (application-input-controller) (option real))
-(defun application-input-controller--idle-compaction-wait (controller)
+(defun application-input-controller/idle-compaction-wait (controller)
   "Return the cache deadline delay, backing off while input blocks admission."
   (when-let ((delay (application-idle-compaction-delay
                      (application-input-controller-application controller))))
     (if (and (zerop delay)
-             (not (application-input-controller--idle-compaction-ready-p controller)))
+             (not (application-input-controller/idle-compaction-ready-p controller)))
         1
         delay)))
 
-(-> application-input-controller--run-idle-compaction
+(-> application-input-controller/run-idle-compaction
     (application-input-controller prompt-cache-episode) null)
-(defun application-input-controller--run-idle-compaction (controller episode)
+(defun application-input-controller/run-idle-compaction (controller episode)
   "Recheck pending input and compact on the owning main thread."
   (let* ((application (application-input-controller-application controller))
          (admit
            (lambda ()
              (with-lock-held ((application-input-controller-lock controller))
                (let ((accepted-p
-                       (and (application-input-controller--idle-compaction-ready-p
+                       (and (application-input-controller/idle-compaction-ready-p
                              controller :claimed-p t)
                             (application-idle-compaction-consume application episode))))
                  ;; Input arriving during selection ends this idle opportunity.
@@ -165,7 +165,7 @@ Neither successful nor failed compaction can rearm this opportunity."
          (admitted-p
            (funcall admit)))
     (when admitted-p
-      (application--call-with-model-error-handling
+      (application/call-with-model-error-handling
        application
        (lambda ()
          (application-present-document

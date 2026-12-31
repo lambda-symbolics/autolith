@@ -2,8 +2,8 @@
 
 ;;;; -- Shell Interpreter Discipline Tests --
 
-(-> interpreter-discipline-tests--job-call (string) json-object)
-(defun interpreter-discipline-tests--job-call (identifier)
+(-> interpreter-discipline-tests/job-call (string) json-object)
+(defun interpreter-discipline-tests/job-call (identifier)
   "Return one durable job.get function call for IDENTIFIER."
   (json-object
    "type" "function_call"
@@ -12,8 +12,8 @@
    "namespace" "job"
    "arguments" (json-encode (json-object "id" identifier))))
 
-(-> interpreter-discipline-tests--shell-call (string) json-object)
-(defun interpreter-discipline-tests--shell-call (command)
+(-> interpreter-discipline-tests/shell-call (string) json-object)
+(defun interpreter-discipline-tests/shell-call (command)
   "Return one durable shell.run function call executing COMMAND."
   (json-object
    "type" "function_call"
@@ -22,10 +22,10 @@
    "namespace" "shell"
    "arguments" (json-encode (json-object "command" command))))
 
-(-> interpreter-discipline-tests--contribution
+(-> interpreter-discipline-tests/contribution
     (configuration conversation &key (:identifier string))
     (option context-contribution))
-(defun interpreter-discipline-tests--contribution
+(defun interpreter-discipline-tests/contribution
     (configuration conversation &key (identifier "interpreter-discipline"))
   "Return the contribution named IDENTIFIER for CONVERSATION, if active."
   (find identifier
@@ -49,7 +49,7 @@
                                     :source ':built-in)
       (conversation-append-user-message conversation "sum the report numbers")
       (test-assert
-       (null (interpreter-discipline-tests--contribution configuration conversation))
+       (null (interpreter-discipline-tests/contribution configuration conversation))
        "a turn without shell calls draws no interpreter rebuke")
       (conversation-append-provider-item
        conversation
@@ -60,7 +60,7 @@
         "namespace" "lisp"
         "arguments" (json-encode (json-object "forms" (vector "(print \"python3 -c\")")))))
       (test-assert
-       (null (interpreter-discipline-tests--contribution configuration conversation))
+       (null (interpreter-discipline-tests/contribution configuration conversation))
        "a non-shell tool call mentioning the fragment draws no rebuke")
       (dolist (case
                (list
@@ -78,7 +78,7 @@
                 (list (format nil "cat <<'EOF'~%python3 -c 'print(42)'~%rg --files~%EOF~%") nil)))
         (conversation-append-user-message conversation "Inspect the workspace.")
         (conversation-append-provider-item
-         conversation (interpreter-discipline-tests--shell-call (first case)))
+         conversation (interpreter-discipline-tests/shell-call (first case)))
         (let ((delivery (context-resolve-request configuration conversation #())))
           (test-assert
            (equal (second case)
@@ -88,11 +88,11 @@
           (test-assert (null (context-delivery-failures delivery))
                        "valid requests produce no contributor failures")))
       (conversation-append-provider-item
-       conversation (interpreter-discipline-tests--shell-call "rg pattern src/"))
+       conversation (interpreter-discipline-tests/shell-call "rg pattern src/"))
       (conversation-append-provider-item
-       conversation (interpreter-discipline-tests--shell-call "python3 -c 'print(42)'"))
+       conversation (interpreter-discipline-tests/shell-call "python3 -c 'print(42)'"))
       (conversation-append-provider-item
-       conversation (interpreter-discipline-tests--shell-call "rg --files"))
+       conversation (interpreter-discipline-tests/shell-call "rg --files"))
       (let ((delivery (context-resolve-request configuration conversation #())))
         (test-assert
          (equal '("interpreter-discipline" "search-resource-discipline")
@@ -114,19 +114,19 @@
               (context-resolve-request configuration conversation #())))
        "a new logical turn clears prior reprimands")
       (conversation-append-provider-item
-       conversation (interpreter-discipline-tests--job-call "exec:1"))
+       conversation (interpreter-discipline-tests/job-call "exec:1"))
       (test-assert
-       (null (interpreter-discipline-tests--contribution
+       (null (interpreter-discipline-tests/contribution
               configuration conversation :identifier "job-polling-discipline"))
        "one job inspection does not trigger polling advice")
       (conversation-append-user-message conversation "An independent job completed." :automatic-p t)
       (conversation-append-provider-item
-       conversation (interpreter-discipline-tests--shell-call "echo unrelated"))
+       conversation (interpreter-discipline-tests/shell-call "echo unrelated"))
       (conversation-append-provider-item
-       conversation (interpreter-discipline-tests--job-call "exec:2"))
+       conversation (interpreter-discipline-tests/job-call "exec:2"))
       (let* ((delivery (context-resolve-request configuration conversation #()))
              (history  (remove-if-not #'komissar:tool-request-p
-                                     (interpreter-discipline--turn-history conversation))))
+                                     (interpreter-discipline/turn-history conversation))))
         (test-assert (null (context-delivery-failures delivery))
                      "timestamped requests do not fail the context contributor")
         (test-assert
@@ -144,19 +144,19 @@
               (context-resolve-request configuration conversation #() :compaction-p t)))
        "compaction omits polling advice")
       (flet ((jobs (source)
-               (loop for entry in (interpreter-discipline--turn-history source)
+               (loop for entry in (interpreter-discipline/turn-history source)
                      when (and (komissar:tool-request-p entry)
                                (equal "job.get" (komissar:tool-request-name entry)))
                        collect (json-get (komissar:tool-request-arguments entry) "id"))))
         (let ((*conversation-transcript-tail-record-limit* 1))
           (conversation-append-provider-item
-           conversation (interpreter-discipline-tests--job-call "exec:3"))
+           conversation (interpreter-discipline-tests/job-call "exec:3"))
           (conversation-append-user-message conversation "Job finished." :automatic-p t))
         (test-assert (equal (jobs conversation) '("exec:1" "exec:2" "exec:3"))
                      "recover an inspection evicted before the next request")
         (let ((*conversation-transcript-tail-octet-limit* 1))
           (conversation-append-provider-item
-           conversation (interpreter-discipline-tests--job-call "exec:4")))
+           conversation (interpreter-discipline-tests/job-call "exec:4")))
         (let ((expected '("exec:1" "exec:2" "exec:3" "exec:4")))
           (test-assert (equal (jobs conversation) expected)
                        "recover an inspection larger than the transcript budget")
@@ -165,7 +165,7 @@
                        "recover the same inspections after reopening the conversation")))
       (conversation-append-user-message conversation "Start another task.")
       (test-assert
-       (null (interpreter-discipline-tests--contribution
+       (null (interpreter-discipline-tests/contribution
               configuration conversation :identifier "job-polling-discipline"))
        "a new logical turn clears polling history")
       (let* ((rule
@@ -183,14 +183,14 @@
                               '("echo first" "echo second"))))))
              (*interpreter-discipline-policy* (komissar:make-policy :rules (list rule rule))))
         (conversation-append-provider-item
-         conversation (interpreter-discipline-tests--shell-call "echo first"))
+         conversation (interpreter-discipline-tests/shell-call "echo first"))
         (conversation-append-provider-item
-         conversation (interpreter-discipline-tests--shell-call "printf 'unterminated"))
+         conversation (interpreter-discipline-tests/shell-call "printf 'unterminated"))
         (conversation-append-provider-item
          conversation (json-object "type" "function_call" "call_id" (make-identifier)
                                    "namespace" "shell" "name" "run" "arguments" "{}"))
         (conversation-append-provider-item
-         conversation (interpreter-discipline-tests--shell-call "echo second"))
+         conversation (interpreter-discipline-tests/shell-call "echo second"))
         (let* ((delivery      (context-resolve-request configuration conversation #()))
                (contributions (context-delivery-contributions delivery))
                (contribution  (first contributions)))

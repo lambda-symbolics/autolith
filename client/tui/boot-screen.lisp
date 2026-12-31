@@ -64,16 +64,16 @@
 (defparameter *terminal-ui-boot-start-label* "start"
   "The Space action advertised in the boot panel footer.")
 
-(-> terminal-ui--boot-panel-width (integer) integer)
-(defun terminal-ui--boot-panel-width (columns)
+(-> terminal-ui/boot-panel-width (integer) integer)
+(defun terminal-ui/boot-panel-width (columns)
   "Return the boot panel width for the installed theme within COLUMNS."
   (min (if (eq (terminal-theme-name *terminal-theme*) ':almighty)
            *terminal-ui-boot-almighty-panel-width*
            *terminal-ui-boot-panel-width*)
        (max 1 (- columns 4))))
 
-(-> terminal-ui--boot-art () (values list string string))
-(defun terminal-ui--boot-art ()
+(-> terminal-ui/boot-art () (values list string string))
+(defun terminal-ui/boot-art ()
   "Return the installed theme's boot mark rows, panel title, and tagline."
   (ecase (terminal-theme-name *terminal-theme*)
     (:autolith
@@ -85,23 +85,23 @@
              "A L M I G H T Y  L I T H  /  LISP MACHINE"
              "ALMIGHTY TOOLS FOR ALMIGHTY PROGRAMMERS"))))
 
-(-> terminal-ui--boot-mascot-row-style (integer integer) terminal-style)
-(defun terminal-ui--boot-mascot-row-style (row total)
+(-> terminal-ui/boot-mascot-row-style (integer integer) terminal-style)
+(defun terminal-ui/boot-mascot-row-style (row total)
   "Return ROW's gradient style out of TOTAL rows of boot mark art."
   (let ((styles *terminal-ui-boot-mascot-styles*))
     (aref styles (min (1- (length styles))
                       (floor (* row (length styles)) (max 1 total))))))
 
-(-> terminal-ui--boot-screen-panel
+(-> terminal-ui/boot-screen-panel
     ((or string symbol) (option string) integer &key (:mark-rows list) (:runtime-label-p boolean))
     list)
-(defun terminal-ui--boot-screen-panel (phase detail columns &key mark-rows runtime-label-p)
+(defun terminal-ui/boot-screen-panel (phase detail columns &key mark-rows runtime-label-p)
   "Return horizontally centered styled rows for the actual PHASE and DETAIL.
 
 MARK-ROWS are the already height-limited rows of the theme's boot mark. They
 are centered as one block, so rows of unequal width stay aligned. Show the
 runtime label above the box when RUNTIME-LABEL-P is true."
-  (let* ((width        (terminal-ui--boot-panel-width columns))
+  (let* ((width        (terminal-ui/boot-panel-width columns))
          (inside       (max 0 (- width 4)))
          (mark-width   (loop for text in mark-rows maximize (text-cell-width text)))
          (mark-indent  (max 0 (floor (- inside mark-width) 2)))
@@ -117,7 +117,7 @@ runtime label above the box when RUNTIME-LABEL-P is true."
            (concatenate 'string "└" (make-string (max 0 (- width 2))
                                                  :initial-element #\─) "┘"))
          (mascot-count (length mark-rows)))
-    (multiple-value-bind (art title tagline) (terminal-ui--boot-art)
+    (multiple-value-bind (art title tagline) (terminal-ui/boot-art)
       (declare (ignore art))
      (labels ((row (style text)
                 (list (terminal-span ':plain left)
@@ -135,7 +135,7 @@ runtime label above the box when RUNTIME-LABEL-P is true."
                              (terminal-span ':brand " │")))))
 
               (mascot-row (index text)
-                (boxed (terminal-ui--boot-mascot-row-style index mascot-count)
+                (boxed (terminal-ui/boot-mascot-row-style index mascot-count)
                        (format nil "~A~A"
                                (make-string mark-indent :initial-element #\Space)
                                text))))
@@ -161,39 +161,39 @@ runtime label above the box when RUNTIME-LABEL-P is true."
                          "[ SYSTEM CONSOLE ]                         Ctrl-C: halt"))
               (row ':brand bottom-border)))))))
 
-(-> terminal-ui--boot-centered-rows (terminal-ui list integer) list)
-(defun terminal-ui--boot-centered-rows (ui spans columns)
+(-> terminal-ui/boot-centered-rows (terminal-ui list integer) list)
+(defun terminal-ui/boot-centered-rows (ui spans columns)
   "Return SPANS wrapped to the boot panel width and centered within COLUMNS."
   (mapcar (lambda (row)
             (concatenate 'string
                          (make-string (max 0 (floor (- columns (clinedi:ansi-display-width row)) 2))
                                       :initial-element #\Space)
                          row))
-          (terminal-ui-fullscreen--display-rows ui (list spans) (terminal-ui--boot-panel-width columns))))
+          (terminal-ui-fullscreen/display-rows ui (list spans) (terminal-ui/boot-panel-width columns))))
 
-(-> terminal-ui--boot-tip-rows (terminal-ui integer) list)
-(defun terminal-ui--boot-tip-rows (ui columns)
+(-> terminal-ui/boot-tip-rows (terminal-ui integer) list)
+(defun terminal-ui/boot-tip-rows (ui columns)
   "Wrap and center one cached startup tip."
   (let ((tip (or (terminal-ui-welcome-tip ui)
-                 (setf (terminal-ui-welcome-tip ui) (application--startup-tip-spans)))))
-    (terminal-ui--boot-centered-rows ui tip columns)))
+                 (setf (terminal-ui-welcome-tip ui) (application/startup-tip-spans)))))
+    (terminal-ui/boot-centered-rows ui tip columns)))
 
-(-> terminal-ui--boot-screen-frame
+(-> terminal-ui/boot-screen-frame
     (terminal-ui &key (:phase (or string symbol)) (:detail (option string)) (:height integer))
     (values list integer))
-(defun terminal-ui--boot-screen-frame (ui &key phase detail height)
+(defun terminal-ui/boot-screen-frame (ui &key phase detail height)
   "Return a centered boot panel and tip, reserving a row for direct input.
 
 While the boot screen waits for the operator, a bold call to action follows
 the tip."
   (let* ((terminal        (terminal-ui-terminal ui))
          (columns         (max 1 (terminal-columns terminal)))
-         (tip             (terminal-ui--boot-tip-rows ui columns))
+         (tip             (terminal-ui/boot-tip-rows ui columns))
          (prompt          (when *terminal-ui-boot-linger-p*
-                            (cons "" (terminal-ui--boot-centered-rows
+                            (cons "" (terminal-ui/boot-centered-rows
                                       ui (list (terminal-span ':strong *terminal-ui-boot-linger-prompt*)) columns))))
          (notice          (when *terminal-ui-boot-notice*
-                            (append (terminal-ui--boot-centered-rows
+                            (append (terminal-ui/boot-centered-rows
                                      ui (list (terminal-span ':notice *terminal-ui-boot-notice*)) columns)
                                     (list ""))))
          (available       (max 0 (1- height)))
@@ -201,10 +201,10 @@ the tip."
          (panel-budget    (- available (if tip (1+ (length tip)) 0) (length prompt) (length notice)))
          (runtime-label-p (>= panel-budget 12))
          (mascot-limit    (max 0 (- panel-budget (if runtime-label-p 12 11))))
-         (art             (terminal-ui--boot-art))
+         (art             (terminal-ui/boot-art))
          (mark-rows       (subseq art 0 (min mascot-limit (length art))))
-         (panel           (mapcar (lambda (row) (terminal--render-spans terminal row))
-                                  (terminal-ui--boot-screen-panel phase detail columns
+         (panel           (mapcar (lambda (row) (terminal/render-spans terminal row))
+                                  (terminal-ui/boot-screen-panel phase detail columns
                                                                    :mark-rows       mark-rows
                                                                    :runtime-label-p runtime-label-p)))
          (rows            (if (and notice (< panel-budget 11))
@@ -222,7 +222,7 @@ the tip."
   (with-terminal-ui-locked (ui)
     (when (terminal-ui-screen-status ui)
       (multiple-value-bind (rows cursor-row)
-          (terminal-ui--boot-screen-frame ui :phase phase :detail detail
+          (terminal-ui/boot-screen-frame ui :phase phase :detail detail
                                          :height (terminal-rows (terminal-ui-terminal ui)))
         (if (terminal-ui-active-p ui)
             (terminal-ui-fullscreen-paint
@@ -230,8 +230,8 @@ the tip."
             (setf (terminal-ui-pending-boot-frame ui) (list rows cursor-row))))))
   nil)
 
-(-> terminal-ui--await-interactive (terminal (or null function) number) boolean)
-(defun terminal-ui--await-interactive (terminal wait-function timeout)
+(-> terminal-ui/await-interactive (terminal (or null function) number) boolean)
+(defun terminal-ui/await-interactive (terminal wait-function timeout)
   "Poll TERMINAL for up to TIMEOUT seconds until it reports interactive.
 
 A detached world-terminal terminal becomes interactive after the attaching client
@@ -251,27 +251,27 @@ for that handshake before concluding the terminal is non-interactive."
 (defparameter *terminal-ui-boot-tip-default-seconds* 10
   "Default seconds between startup tips while the boot screen waits.")
 
-(-> terminal-ui--boot-start-event-p (t) boolean)
-(defun terminal-ui--boot-start-event-p (event)
+(-> terminal-ui/boot-start-event-p (t) boolean)
+(defun terminal-ui/boot-start-event-p (event)
   "Return true when EVENT is Space or Enter, the keys that start the session."
   (or (eq event ':submit)
       (and (consp event)
            (eq (first event) ':insert)
            (equal (second event) " "))))
 
-(-> terminal-ui--boot-rotate-tip (terminal-ui) null)
-(defun terminal-ui--boot-rotate-tip (ui)
+(-> terminal-ui/boot-rotate-tip (terminal-ui) null)
+(defun terminal-ui/boot-rotate-tip (ui)
   "Replace the cached startup tip with a different one, when another exists."
   (let ((current (terminal-ui-welcome-tip ui)))
-    (loop for candidate = (application--startup-tip-spans)
+    (loop for candidate = (application/startup-tip-spans)
           repeat 8
           unless (equal candidate current)
             do (setf (terminal-ui-welcome-tip ui) candidate)
                (return)))
   nil)
 
-(-> terminal-ui--boot-listener-event-p (t) boolean)
-(defun terminal-ui--boot-listener-event-p (event)
+(-> terminal-ui/boot-listener-event-p (t) boolean)
+(defun terminal-ui/boot-listener-event-p (event)
   "Return true when EVENT requests the listener instead of the startup presentation."
   (or (eq event ':escape)
       (and (consp event)
@@ -293,10 +293,10 @@ Interrupts and stream ends also pass through to the reader."
     ((or (not (terminal-ui-boot-waiting-p ui))
          (eq (terminal-ui-boot-request ui) ':listener))
      nil)
-    ((terminal-ui--boot-start-event-p event)
+    ((terminal-ui/boot-start-event-p event)
      (setf (terminal-ui-boot-request ui) ':start)
      t)
-    ((terminal-ui--boot-listener-event-p event)
+    ((terminal-ui/boot-listener-event-p event)
      (setf (terminal-ui-boot-request ui) ':listener)
      (eq event ':escape))
     ((member event '(:interrupt :end-of-input :stream-end))
@@ -304,12 +304,12 @@ Interrupts and stream ends also pass through to the reader."
     (t
      t)))
 
-(-> terminal-ui--boot-linger
+(-> terminal-ui/boot-linger
     (terminal-ui &key (:wait-function function) (:tip-seconds real)
                       (:halted-function function) (:direct-input-p-function function)
                       (:resize-callback (option function)))
     keyword)
-(defun terminal-ui--boot-linger
+(defun terminal-ui/boot-linger
     (ui &key wait-function tip-seconds halted-function direct-input-p-function resize-callback)
   "Hold the boot screen until the operator chooses a presentation or the listener.
 
@@ -335,9 +335,9 @@ DIRECT-INPUT-P-FUNCTION permits. Rotate tips on WAIT-FUNCTION intervals."
            (cond
             ((terminal-ui-fullscreen-state-event-p ui event)
              nil)
-            ((terminal-ui--boot-start-event-p event)
+            ((terminal-ui/boot-start-event-p event)
              (return ':start))
-            ((terminal-ui--boot-listener-event-p event)
+            ((terminal-ui/boot-listener-event-p event)
              (unless (eq event ':escape)
                (terminal-ui-process-event
                 ui (if (eq (first event) ':line)
@@ -353,7 +353,7 @@ DIRECT-INPUT-P-FUNCTION permits. Rotate tips on WAIT-FUNCTION intervals."
          (incf elapsed *terminal-ui-boot-linger-poll-seconds*)
          (when (>= elapsed tip-seconds)
            (setf elapsed 0)
-           (terminal-ui--boot-rotate-tip ui)
+           (terminal-ui/boot-rotate-tip ui)
            (terminal-ui-boot-screen ui ':listener-ready)))))))
 
 (-> terminal-ui-boot-sequence
@@ -376,7 +376,7 @@ DIRECT-INPUT-P-FUNCTION allows it. HALTED-FUNCTION checks for exit requests.
 Poll RESIZE-CALLBACK while waiting and repaint resized frames.
 Return :START, :LISTENER when Escape or typing bypasses the presentation,
 or :INTERRUPT when the wait is interrupted."
-  (when (terminal-ui--await-interactive
+  (when (terminal-ui/await-interactive
          (terminal-ui-terminal ui) wait-function 1.0)
     ;; TERMINAL-UI-START may have run before the detached client attached.
     (with-terminal-ui-locked (ui)
@@ -392,7 +392,7 @@ or :INTERRUPT when the wait is interrupted."
         (return-from terminal-ui-boot-sequence
           (unwind-protect
                (let ((*terminal-ui-boot-notice* notice))
-                 (terminal-ui--boot-linger
+                 (terminal-ui/boot-linger
                   ui
                   :wait-function           wait-function
                   :resize-callback         resize-callback
@@ -404,5 +404,5 @@ or :INTERRUPT when the wait is interrupted."
               (setf (terminal-ui-pending-boot-frame ui) nil)
               (setf (terminal-ui-live-output-suspended-p ui) suspended-p)
               (unless suspended-p
-                (terminal-ui--paint-live ui))))))))
+                (terminal-ui/paint-live ui))))))))
   ':start)

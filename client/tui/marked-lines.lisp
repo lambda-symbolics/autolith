@@ -2,8 +2,8 @@
 
 ;;;; -- Transcript Lines --
 
-(-> terminal--line-text (string) string)
-(defun terminal--line-text (text)
+(-> terminal/line-text (string) string)
+(defun terminal/line-text (text)
   "Return TEXT formatted for a marked transcript line.
 
 Lowercase the first character if it is uppercase and followed by a lowercase
@@ -30,7 +30,7 @@ character. Indent each line after the first by two spaces."
 (-> terminal-marked-line (terminal-style string string) list)
 (defun terminal-marked-line (style marker text)
   "Return a span of STYLE with MARKER followed by normalized TEXT."
-  (list (terminal-span style (format nil "~A ~A" marker (terminal--line-text text)))))
+  (list (terminal-span style (format nil "~A ~A" marker (terminal/line-text text)))))
 
 (-> terminal-notice-line (string) list)
 (defun terminal-notice-line (text)

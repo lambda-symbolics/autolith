@@ -23,7 +23,7 @@
   "Require an absolute HTTP or HTTPS endpoint, or an unset value."
   (call-next-method)
   (let ((endpoint (setting-coerce setting value configuration)))
-    (when (and endpoint (not (web-search--endpoint-p endpoint)))
+    (when (and endpoint (not (web-search/endpoint-p endpoint)))
       (setting-reject setting "[invalid endpoint]"
                       "Use an absolute HTTP or HTTPS URL without credentials, a query or a fragment.")))
   nil)
@@ -37,14 +37,14 @@
     (unless endpoint
       (error 'tool-error
              :message "Configure searxng-endpoint in (settings) before searching."))
-    (let ((url (web-search--request-url endpoint arguments)))
+    (let ((url (web-search/request-url endpoint arguments)))
       (handler-case
           (multiple-value-bind (body status)
               (dexador:get url :headers '(("Accept" . "application/json"))
                                :force-string t :keep-alive nil
                                :connect-timeout nil :read-timeout nil)
             (unless (and (integerp status) (<= 200 status 299))
-              (web-search--http-error status))
+              (web-search/http-error status))
             (let ((document (json-decode body)))
               (unless (and (json-object-p document)
                            (vectorp (json-get document "results"))
@@ -54,7 +54,7 @@
               (tool-success (json-encode document))))
         (tool-error (condition) (error condition))
         (http-request-failed (condition)
-          (web-search--http-error (response-status condition)))
+          (web-search/http-error (response-status condition)))
         (error ()
           (error 'tool-error
                  :message "SearXNG could not be reached or returned invalid JSON. Enable the json search format on the instance."))))))
@@ -70,8 +70,8 @@
     "time-range" (tool-string-property "An optional time filter: day, month or year."))
    '("query")))
 
-(-> web-search--endpoint-p (string) boolean)
-(defun web-search--endpoint-p (endpoint)
+(-> web-search/endpoint-p (string) boolean)
+(defun web-search/endpoint-p (endpoint)
   "Return true for an absolute credential-free HTTP or HTTPS ENDPOINT."
   (handler-case
       (let ((uri (quri:uri endpoint)))
@@ -87,8 +87,8 @@
              t))
     (error () nil)))
 
-(-> web-search--request-url (string json-object) string)
-(defun web-search--request-url (endpoint arguments)
+(-> web-search/request-url (string json-object) string)
+(defun web-search/request-url (endpoint arguments)
   "Append validated and encoded SearXNG search arguments to ENDPOINT."
   (let ((query      (tool-argument arguments "query" :required t))
         (page       (gethash "page" arguments 1))
@@ -111,8 +111,8 @@
                      (when time-range (list (cons "time_range" time-range))))))
       (quri:render-uri uri))))
 
-(-> web-search--http-error (t) nil)
-(defun web-search--http-error (status)
+(-> web-search/http-error (t) nil)
+(defun web-search/http-error (status)
   "Signal a named search failure for HTTP STATUS."
   (error 'tool-error
          :message (format nil "SearXNG returned HTTP ~A. Check the endpoint and enable the json search format on the instance."

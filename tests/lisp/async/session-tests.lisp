@@ -64,7 +64,7 @@
                    "no user observation interrupts the unfinished call batch")
       (conversation-append-provider-item
        conversation (function-call-output-item "first" "done"))
-      (agent--apply-steering-input agent (make-instance 'agent-observer) 1)
+      (agent/apply-steering-input agent (make-instance 'agent-observer) 1)
       (test-assert (= 5 (length (conversation-input-items conversation)))
                    "the safe agent boundary delivers the pending submission")
       (test-assert (zerop (conversation-flush-async-lisp-events conversation))
@@ -99,7 +99,7 @@
        "a result without an identifier is rejected")
       (test-assert
        (handler-case
-           (progn (conversation--project-record ':async-lisp-event conversation
+           (progn (conversation/project-record ':async-lisp-event conversation
                                                  '(:source "? x" :kind :result)) nil)
          (conversation-invariant-error () t))
        "malformed persisted async events are rejected")))

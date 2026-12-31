@@ -536,7 +536,7 @@ a result at a page boundary until the call of the result arrives.
 - cl-colorist is used for ANSI capability detection
 - Text is sanitized before styles are added
 - =:surface=, =:surface-code=, =:surface-diff-add=, and =:surface-diff-remove= carry
-    backgrounds for whole-row fills. =terminal--render-spans= takes a
+    backgrounds for whole-row fills. =terminal/render-spans= takes a
     =:background= style and =termdown:pad-spans= extends a row to the terminal
     width, so a theme fills panels, code, and diff rows without losing span colors
 - Ctrl-C on an empty prompt exits.

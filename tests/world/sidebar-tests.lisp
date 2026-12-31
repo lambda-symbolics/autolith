@@ -5,14 +5,14 @@
 (defparameter *world-sidebar-tests-width* 30
   "The sidebar width the row tests render at.")
 
-(-> world-sidebar-tests--channel (string string &key (:parent (option string)) (:title (option string))) channel)
-(defun world-sidebar-tests--channel (identifier workspace &key parent title)
+(-> world-sidebar-tests/channel (string string &key (:parent (option string)) (:title (option string))) channel)
+(defun world-sidebar-tests/channel (identifier workspace &key parent title)
   "Return channel IDENTIFIER in WORKSPACE, nested under PARENT, titled TITLE."
   (make-instance 'channel :identifier identifier :owner "user" :workspace workspace
                           :parent parent :title title :created-at 1 :updated-at 1))
 
-(-> world-sidebar-tests--take (world-sidebar list) boolean)
-(defun world-sidebar-tests--take (sidebar observation)
+(-> world-sidebar-tests/take (world-sidebar list) boolean)
+(defun world-sidebar-tests/take (sidebar observation)
   "Project a presentation fixture into the catalogue records the panel consumes."
   (let* ((channels (getf observation :channels))
          (names    (make-hash-table :test #'equal))
@@ -27,39 +27,39 @@
           do (if record
                  (setf (getf (rest (rest record)) :pending) count)
                  (push (list :channel-id identifier :pending count) statuses)))
-    (world-sidebar--take
+    (world-sidebar/take
      sidebar
      (list :topology (test-call-with-function-replacements
-                      (list (list 'world-catalogue--group-key #'identity))
+                      (list (list 'world-catalogue/group-key #'identity))
                       (lambda ()
-                        (world-catalogue--display-records channels :inbox (getf observation :inbox)
+                        (world-catalogue/display-records channels :inbox (getf observation :inbox)
                                                                   :groups groups :names names
-                                                                  :paths  (make-hash-table :test #'equal))))
+                                                                  :paths (make-hash-table :test #'equal))))
            :statuses statuses))))
 
-(-> world-sidebar-tests--lines (world-sidebar &key (:height integer) (:focused-p boolean)) list)
-(defun world-sidebar-tests--lines (sidebar &key (height 16) focused-p)
+(-> world-sidebar-tests/lines (world-sidebar &key (:height integer) (:focused-p boolean)) list)
+(defun world-sidebar-tests/lines (sidebar &key (height 16) focused-p)
   "Return SIDEBAR rendered at the test width as plain text lines."
   (let ((terminal (make-instance 'recording-terminal :columns 120 :rows 24)))
     (mapcar #'clinedi:ansi-strip
             (screen-panel-rows sidebar terminal :height height :width *world-sidebar-tests-width*
                                                 :focused-p focused-p))))
 
-(-> world-sidebar-tests--entries (world-sidebar) list)
-(defun world-sidebar-tests--entries (sidebar)
+(-> world-sidebar-tests/entries (world-sidebar) list)
+(defun world-sidebar-tests/entries (sidebar)
   "Return the entries of the current result of SIDEBAR, in order."
   (map 'list #'sidebar-item-entry (world-sidebar-result sidebar)))
 
-(-> world-sidebar-tests--keys (world-sidebar) list)
-(defun world-sidebar-tests--keys (sidebar)
+(-> world-sidebar-tests/keys (world-sidebar) list)
+(defun world-sidebar-tests/keys (sidebar)
   "Return the channel identifiers and workspace keys of SIDEBAR's entries, in order."
   (mapcar (lambda (entry) (second (sidebar-entry-key entry)))
-          (world-sidebar-tests--entries sidebar)))
+          (world-sidebar-tests/entries sidebar)))
 
-(-> world-sidebar-tests--entry (world-sidebar string) (option sidebar-entry))
-(defun world-sidebar-tests--entry (sidebar identifier)
+(-> world-sidebar-tests/entry (world-sidebar string) (option sidebar-entry))
+(defun world-sidebar-tests/entry (sidebar identifier)
   "Return SIDEBAR's entry of channel IDENTIFIER."
-  (find identifier (world-sidebar-tests--entries sidebar)
+  (find identifier (world-sidebar-tests/entries sidebar)
         :key (lambda (entry) (second (sidebar-entry-key entry))) :test #'equal))
 
 (-> test-world-sidebar-rows () null)
@@ -68,15 +68,15 @@
   (with-test-configuration (configuration)
     (declare (ignore configuration))
     (let ((sidebar  (world-sidebar-create (constantly nil)))
-          (channels (list (world-sidebar-tests--channel "b6uouHJ" "/w/frob/" :title "Sidebar checks")
-                          (world-sidebar-tests--channel "c6uouHJ" "/w/frob/" :parent "b6uouHJ" :title "task")
-                          (world-sidebar-tests--channel "d6uouHJ" "/w/frob/" :title "Tools")
-                          (world-sidebar-tests--channel "e6uouHJ" "/w/frob/")
-                          (world-sidebar-tests--channel "f6uouHJ" "/srv/www/")))
+          (channels (list (world-sidebar-tests/channel "b6uouHJ" "/w/frob/" :title "Sidebar checks")
+                          (world-sidebar-tests/channel "c6uouHJ" "/w/frob/" :parent "b6uouHJ" :title "task")
+                          (world-sidebar-tests/channel "d6uouHJ" "/w/frob/" :title "Tools")
+                          (world-sidebar-tests/channel "e6uouHJ" "/w/frob/")
+                          (world-sidebar-tests/channel "f6uouHJ" "/srv/www/")))
           (names    '(("b6uouHJ" . "keeper") ("d6uouHJ" . "fixer"))))
       (flet ((refresh (messages mentions)
                "Refresh the sidebar with the fixer's MESSAGES and MENTIONS counts."
-               (world-sidebar-tests--take
+               (world-sidebar-tests/take
                 sidebar
                 (list :inbox    (make-instance 'channel :identifier "h6uouHJ" :owner "user" :inbox-p t
                                                         :workspace "/w/" :created-at 1 :updated-at 1)
@@ -91,7 +91,7 @@
         (refresh 4 0)
         (test-assert (refresh 7 2) "new messages change the entries")
         (test-assert (not (refresh 7 2)) "the same world leaves the entries as they are")
-        (let ((lines (world-sidebar-tests--lines sidebar)))
+        (let ((lines (world-sidebar-tests/lines sidebar)))
           (test-assert (and (= (length lines) 16)
                             (every (lambda (line) (= (text-cell-width line) *world-sidebar-tests-width*))
                                    lines))
@@ -133,9 +133,9 @@
                                        (eighth (screen-panel-rows sidebar terminal
                                                                   :height 16 :width 30))))
                        "a changed channel renders the rows again"))
-        (world-sidebar--toggle sidebar (world-sidebar-tests--entry sidebar "b6uouHJ"))
+        (world-sidebar/toggle sidebar (world-sidebar-tests/entry sidebar "b6uouHJ"))
         (loop for height from 0 to 5
-              do (test-assert (= height (length (world-sidebar-tests--lines sidebar :height height)))
+              do (test-assert (= height (length (world-sidebar-tests/lines sidebar :height height)))
                               "a short sidebar still fills exactly its height")))
       (dolist (case '((:working t nil :notice "● ")
                       (:working nil t :agent-spinner "● ")
@@ -145,7 +145,7 @@
                       (:paused nil t :notice "○ ")
                       (:absent nil t :dim "· ")))
         (destructuring-bind (state jobs-p agents-p style glyph) case
-          (test-assert (equal (world-sidebar--state-span state jobs-p agents-p) (terminal-span style glyph))
+          (test-assert (equal (world-sidebar/state-span state jobs-p agents-p) (terminal-span style glyph))
                        (format nil "state ~S with jobs ~S and agents ~S has the expected indicator"
                                state jobs-p agents-p))))))
   nil)
@@ -158,18 +158,18 @@
     (let ((sidebar (world-sidebar-create (constantly nil))))
       (flet ((click (column row)
                "Render the sidebar, then click it at COLUMN and ROW."
-               (world-sidebar-tests--lines sidebar)
+               (world-sidebar-tests/lines sidebar)
                (screen-panel-click sidebar column row))
 
              (refresh (messages mentions)
                "Refresh the sidebar with the far channel's MESSAGES and MENTIONS counts."
-               (world-sidebar-tests--take
+               (world-sidebar-tests/take
                 sidebar
                 (list :inbox    (make-instance 'channel :identifier "h6uouHJ" :owner "user" :inbox-p t
                                                         :workspace "/w/" :created-at 1 :updated-at 1)
-                      :channels (list (world-sidebar-tests--channel "b6uouHJ" "/w/frob/"
+                      :channels (list (world-sidebar-tests/channel "b6uouHJ" "/w/frob/"
                                                                     :title "Sidebar checks")
-                                      (world-sidebar-tests--channel "c6uouHJ" "/srv/www/"))
+                                      (world-sidebar-tests/channel "c6uouHJ" "/srv/www/"))
                       :names    '(("b6uouHJ" . "keeper"))
                       :pending  '(("h6uouHJ" . 2))
                       :statuses (list (list :session-id "c6uouHJ" :state ':idle
@@ -177,8 +177,8 @@
         (setf (world-sidebar-current sidebar) "b6uouHJ")
         (refresh 0 0)
         (refresh 3 1)
-        (let ((lines (world-sidebar-tests--lines sidebar)))
-          (test-assert (and (equal (world-sidebar-tests--keys sidebar)
+        (let ((lines (world-sidebar-tests/lines sidebar)))
+          (test-assert (and (equal (world-sidebar-tests/keys sidebar)
                                    '("h6uouHJ" "/w/frob/" "b6uouHJ" "/srv/www/"))
                             (search " ▾ home" (third lines))
                             (search "   ▾ frob" (fourth lines)))
@@ -188,8 +188,8 @@
                             (= 2 (count #\▌ (format nil "~{~A~}" lines))))
                        "the edge bar runs down both rows of the current channel and nowhere else"))
         (test-assert (eq (click 2 3) ':redraw) "a click on home's marker closes the tree")
-        (let ((line (third (world-sidebar-tests--lines sidebar))))
-          (test-assert (and (equal (world-sidebar-tests--keys sidebar) '("h6uouHJ"))
+        (let ((line (third (world-sidebar-tests/lines sidebar))))
+          (test-assert (and (equal (world-sidebar-tests/keys sidebar) '("h6uouHJ"))
                             (search " ▸ home" line)
                             (search "@1" line)
                             (search "5 unread" line))
@@ -199,9 +199,9 @@
         (screen-panel-focus sidebar)
         (setf (world-sidebar-selected sidebar) 0)
         (test-assert (and (eq (screen-panel-event sidebar ':right) ':redraw)
-                          (= 4 (length (world-sidebar-tests--entries sidebar)))
+                          (= 4 (length (world-sidebar-tests/entries sidebar)))
                           (eq (screen-panel-event sidebar ':left) ':redraw)
-                          (= 1 (length (world-sidebar-tests--entries sidebar))))
+                          (= 1 (length (world-sidebar-tests/entries sidebar))))
                      "Right and Left open and close home from the keyboard")
         (test-assert (equal (screen-panel-event sidebar ':submit) '(:switch :session-id "h6uouHJ"))
                      "Enter on home opens the inbox"))))
@@ -215,32 +215,32 @@
     (let ((sidebar (world-sidebar-create (constantly nil))))
       (flet ((click (column row)
                "Render the sidebar, then click it at COLUMN and ROW."
-               (world-sidebar-tests--lines sidebar :height 20)
+               (world-sidebar-tests/lines sidebar :height 20)
                (screen-panel-click sidebar column row)))
         (setf (world-sidebar-current sidebar) "bkid1")
-        (world-sidebar-tests--take
+        (world-sidebar-tests/take
          sidebar
-         (list :channels (list (world-sidebar-tests--channel "broot1" "/w/a/")
-                               (world-sidebar-tests--channel "bkid1" "/w/a/" :parent "broot1")
-                               (world-sidebar-tests--channel "bkid2" "/w/a/" :parent "broot1")
-                               (world-sidebar-tests--channel "bfar1" "/w/b/")
-                               (world-sidebar-tests--channel "bfar2" "/w/b/" :parent "bfar1"))
+         (list :channels (list (world-sidebar-tests/channel "broot1" "/w/a/")
+                               (world-sidebar-tests/channel "bkid1" "/w/a/" :parent "broot1")
+                               (world-sidebar-tests/channel "bkid2" "/w/a/" :parent "broot1")
+                               (world-sidebar-tests/channel "bfar1" "/w/b/")
+                               (world-sidebar-tests/channel "bfar2" "/w/b/" :parent "bfar1"))
                :names    '(("bkid1" . "helper"))))
-        (test-assert (equal (world-sidebar-tests--keys sidebar) '("/w/a/" "broot1" "bkid1" "bkid2" "/w/b/"))
+        (test-assert (equal (world-sidebar-tests/keys sidebar) '("/w/a/" "broot1" "bkid1" "bkid2" "/w/b/"))
                      "the current channel's workspace and parent are open; other workspaces are closed")
         (test-assert (equal (click 2 4) ':redraw)
                      "a click on a channel's marker closes it")
-        (test-assert (equal (world-sidebar-tests--keys sidebar) '("/w/a/" "broot1" "/w/b/"))
+        (test-assert (equal (world-sidebar-tests/keys sidebar) '("/w/a/" "broot1" "/w/b/"))
                      "a closed channel hides its nested channels")
         (click 2 5)
-        (test-assert (equal (world-sidebar-tests--keys sidebar) '("/w/a/" "broot1" "/w/b/" "bfar1"))
+        (test-assert (equal (world-sidebar-tests/keys sidebar) '("/w/a/" "broot1" "/w/b/" "bfar1"))
                      "a click on a closed workspace opens it, its own nests still closed")
         (test-assert (equal (click 10 6) '(:switch :session-id "bfar1"))
                      "a click on another channel's name asks to switch to it")
         (click 2 6)
         (setf (world-sidebar-current sidebar) "bfar2")
-        (world-sidebar--take sidebar (world-sidebar-inputs sidebar))
-        (test-assert (equal (world-sidebar-tests--keys sidebar) '("/w/b/" "bfar1" "bfar2" "/w/a/"))
+        (world-sidebar/take sidebar (world-sidebar-inputs sidebar))
+        (test-assert (equal (world-sidebar-tests/keys sidebar) '("/w/b/" "bfar1" "bfar2" "/w/a/"))
                      "a node the person opened stays open when the terminal moves into it")
         (test-assert (eq (click 10 5) ':dismiss)
                      "a click on the current channel asks to return to its composer")
@@ -258,7 +258,7 @@
                                            :created-at 1 :updated-at 1)))
       (let ((group (first
                     (test-call-with-function-replacements
-                     (list (list 'world-repository--git-output
+                     (list (list 'world-repository/git-output
                                  (lambda (directory arguments)
                                    (declare (ignore directory arguments)) nil)))
                      (lambda () (world-repository-groups (list root child)))))))
@@ -269,26 +269,26 @@
                        (declare (ignore arguments))
                        (error "Pure sidebar rebuild attempted repository discovery"))))
          (lambda ()
-           (world-sidebar-tests--take sidebar (list :channels (list root child) :groups (list group)))
-           (test-assert (equal (world-sidebar-tests--keys sidebar)
+           (world-sidebar-tests/take sidebar (list :channels (list root child) :groups (list group)))
+           (test-assert (equal (world-sidebar-tests/keys sidebar)
                                '("git:/repo/.git/" "repo-root" "repo-child"))
                         "precomputed repository groups nest a child from a distinct worktree")
-           (test-assert (= 1 (sidebar-channel-depth (third (world-sidebar-tests--entries sidebar))))
+           (test-assert (= 1 (sidebar-channel-depth (third (world-sidebar-tests/entries sidebar))))
                         "the isolated child nests beneath its actual parent")
-           (world-sidebar--toggle sidebar (first (world-sidebar-tests--entries sidebar)))
-           (test-assert (= 1 (length (world-sidebar-tests--entries sidebar)))
+           (world-sidebar/toggle sidebar (first (world-sidebar-tests/entries sidebar)))
+           (test-assert (= 1 (length (world-sidebar-tests/entries sidebar)))
                         "folding a resolved repository uses the supplied snapshot without discovery")
            (let* ((index    (world-sidebar-index sidebar))
                   (old-item (aref (world-sidebar-result sidebar) 0))
                   (inputs   (copy-list (world-sidebar-inputs sidebar))))
              (setf (world-sidebar-current sidebar) "repo-root"
                    (getf inputs :statuses) '((:channel-id "repo-child" :state :idle :message-count 4 :mention-count 1)))
-             (world-sidebar--take sidebar inputs)
+             (world-sidebar/take sidebar inputs)
              (setf inputs (copy-list inputs)
                    (getf inputs :statuses) '((:channel-id "repo-child" :state :idle :message-count 7 :mention-count 2)))
-             (test-assert (world-sidebar--take sidebar inputs)
+             (test-assert (world-sidebar/take sidebar inputs)
                           "A status update changes the counts shown on the folded workspace.")
-             (let ((workspace (first (world-sidebar-tests--entries sidebar))))
+             (let ((workspace (first (world-sidebar-tests/entries sidebar))))
                (test-assert (and (eq (sidebar-index-topology index) (sidebar-index-topology (world-sidebar-index sidebar)))
                                  (= 3 (sidebar-fold-hidden-unread workspace))
                                  (= 1 (sidebar-fold-hidden-mentions workspace))
@@ -306,20 +306,20 @@
     (declare (ignore configuration))
     (let ((sidebar (world-sidebar-create (constantly nil))))
       (setf (world-sidebar-current sidebar) "bchan03")
-      (world-sidebar-tests--take
+      (world-sidebar-tests/take
        sidebar
        (list :channels (loop for index below 12
-                             collect (world-sidebar-tests--channel
+                             collect (world-sidebar-tests/channel
                                       (format nil "bchan~2,'0D" index) "/w/"
                                       :title (and (= index 3) "Titled")))
              :names    '(("bchan03" . "third"))))
       (flet ((selected ()
                "Return the selected entry's key."
                (second (sidebar-entry-key (nth (world-sidebar-selected sidebar)
-                                               (world-sidebar-tests--entries sidebar)))))
+                                               (world-sidebar-tests/entries sidebar)))))
              (rendered ()
                "Return a nine-row rendering, five of them the tree."
-               (world-sidebar-tests--lines sidebar :height 9 :focused-p t)))
+               (world-sidebar-tests/lines sidebar :height 9 :focused-p t)))
         (screen-panel-focus sidebar)
         (test-assert (equal (selected) "bchan03") "taking the focus selects the current channel")
         (test-assert (and (search "third" (sixth (rendered))) (search "Titled" (seventh (rendered))))
@@ -339,9 +339,9 @@
                      "the wheel scrolls the tree and keeps the selection among the rows that show")
         (screen-panel-event sidebar ':home)
         (test-assert (and (eq (screen-panel-event sidebar ':left) ':redraw)
-                          (equal (world-sidebar-tests--keys sidebar) '("/w/"))
+                          (equal (world-sidebar-tests/keys sidebar) '("/w/"))
                           (eq (screen-panel-event sidebar ':right) ':redraw)
-                          (= 13 (length (world-sidebar-tests--entries sidebar))))
+                          (= 13 (length (world-sidebar-tests/entries sidebar))))
                      "Left closes the selected node and Right opens it again")
         (screen-panel-event sidebar ':down)
         (test-assert (equal (screen-panel-event sidebar ':submit) '(:switch :session-id "bchan00"))
@@ -356,7 +356,7 @@
                           (equal (screen-panel-click sidebar 12 8) '(:channel-command :delete))
                           (null (screen-panel-click sidebar 8 8)))
                      "the footer buttons ask for a new channel or to delete the current one")
-        (world-sidebar-tests--take sidebar (list :channels (list (world-sidebar-tests--channel "bchan00" "/w/"))))
+        (world-sidebar-tests/take sidebar (list :channels (list (world-sidebar-tests/channel "bchan00" "/w/"))))
         (rendered)
         (test-assert (and (< (world-sidebar-selected sidebar) 2)
                           (zerop (world-sidebar-scroll-offset sidebar)))
@@ -382,37 +382,37 @@
     (declare (ignore configuration))
     (let ((sidebar (world-sidebar-create (constantly nil))))
       (setf (world-sidebar-current sidebar) "b6uouHJ")
-      (world-sidebar-tests--take
+      (world-sidebar-tests/take
        sidebar
-       (list :channels (list (world-sidebar-tests--channel "b6uouHJ" "/w/frob/" :title "Sidebar checks")
-                             (world-sidebar-tests--channel "c6uouHJ" "/srv/www/" :title "Landing page")
-                             (world-sidebar-tests--channel "d6uouHJ" "/srv/www/" :title "Marta's review"))
+       (list :channels (list (world-sidebar-tests/channel "b6uouHJ" "/w/frob/" :title "Sidebar checks")
+                             (world-sidebar-tests/channel "c6uouHJ" "/srv/www/" :title "Landing page")
+                             (world-sidebar-tests/channel "d6uouHJ" "/srv/www/" :title "Marta's review"))
              :names    '(("b6uouHJ" . "keeper") ("c6uouHJ" . "marta") ("d6uouHJ" . "otto"))))
       (flet ((enter (text)
                "Type TEXT into the focused sidebar."
                (screen-panel-event sidebar (list ':insert text))))
-        (test-assert (equal (world-sidebar-tests--keys sidebar) '("/w/frob/" "b6uouHJ" "/srv/www/"))
+        (test-assert (equal (world-sidebar-tests/keys sidebar) '("/w/frob/" "b6uouHJ" "/srv/www/"))
                      "without a filter the other workspace is closed")
         (test-assert (and (eq (enter "marta") ':redraw)
-                          (equal (world-sidebar-tests--keys sidebar) '("c6uouHJ" "d6uouHJ")))
+                          (equal (world-sidebar-tests/keys sidebar) '("c6uouHJ" "d6uouHJ")))
                      "a filter finds channels in closed groups, a name before a title")
-        (let ((lines (world-sidebar-tests--lines sidebar :focused-p t)))
+        (let ((lines (world-sidebar-tests/lines sidebar :focused-p t)))
           (test-assert (search "/ marta" (second lines)) "the filter shows under the heading")
           (test-assert (and (search "marta Landing page" (third lines))
                             (search "c-6uouHJ  /srv/www" (fourth lines)))
                        "a match shows its title beside its name, then its identifier and workspace"))
         (screen-panel-event sidebar ':kill-line)
-        (test-assert (progn (enter "www check") (null (world-sidebar-tests--entries sidebar)))
+        (test-assert (progn (enter "www check") (null (world-sidebar-tests/entries sidebar)))
                      "every word must match one channel")
         (screen-panel-event sidebar ':kill-line)
-        (test-assert (progn (enter "d6u") (equal (world-sidebar-tests--keys sidebar) '("d6uouHJ")))
+        (test-assert (progn (enter "d6u") (equal (world-sidebar-tests/keys sidebar) '("d6uouHJ")))
                      "an identifier fragment matches")
         (test-assert (and (eq (screen-panel-event sidebar ':backspace) ':redraw)
                           (string= (world-sidebar-filter sidebar) "d6"))
                      "Backspace shortens the filter")
         (test-assert (and (eq (screen-panel-event sidebar ':escape) ':redraw)
                           (string= (world-sidebar-filter sidebar) "")
-                          (= 3 (length (world-sidebar-tests--entries sidebar)))
+                          (= 3 (length (world-sidebar-tests/entries sidebar)))
                           (eq (screen-panel-event sidebar ':escape) ':dismiss))
                      "Escape clears the filter first and leaves the sidebar next")
         (enter "otto")
@@ -424,14 +424,14 @@
                      "the filter is bounded")
         (screen-panel-event sidebar ':kill-line)
         (enter "not-matched")
-        (world-sidebar-tests--take
-         sidebar (list :channels (list (world-sidebar-tests--channel "bfirst1" "/w/a/" :title "queue")
-                                       (world-sidebar-tests--channel "bsecnd2" "/w/b/" :title "queue"))
+        (world-sidebar-tests/take
+         sidebar (list :channels (list (world-sidebar-tests/channel "bfirst1" "/w/a/" :title "queue")
+                                       (world-sidebar-tests/channel "bsecnd2" "/w/b/" :title "queue"))
                        :statuses '((:session-id "bfirst1" :state :idle :message-count 7 :mention-count 2)
                                    (:session-id "bsecnd2" :state :idle :message-count 3 :mention-count 1))))
         (screen-panel-event sidebar ':kill-line)
         (enter "queue")
-        (test-assert (equal (world-sidebar-tests--keys sidebar) '("bfirst1" "bsecnd2"))
+        (test-assert (equal (world-sidebar-tests/keys sidebar) '("bfirst1" "bsecnd2"))
                      "equal scores retain catalogue order")
         (screen-panel-event sidebar ':kill-line)
         (enter "not-matched")
@@ -439,12 +439,12 @@
           (setf (getf inputs :statuses)
                 '((:channel-id "bfirst1" :state :idle :message-count 9 :mention-count 3)
                   (:channel-id "bsecnd2" :state :idle :message-count 5 :mention-count 2)))
-          (world-sidebar--take sidebar inputs))
+          (world-sidebar/take sidebar inputs))
         (screen-panel-event sidebar ':kill-line)
         (enter "queue")
         (test-assert (equal (mapcar (lambda (entry) (list (sidebar-entry-unread entry)
                                                          (sidebar-channel-mentions entry)))
-                                    (world-sidebar-tests--entries sidebar))
+                                    (world-sidebar-tests/entries sidebar))
                             '((2 1) (2 1)))
                      "channels hidden by folds and unmatched by a filter start counting from their first observation"))))
   nil)
@@ -521,9 +521,9 @@
              (screen   (world-terminal-screen-create :terminal terminal :panel sidebar)))
         (progn
           (setf (world-sidebar-current sidebar) "bhere1")
-          (world-sidebar-tests--take sidebar (list :channels (list (world-sidebar-tests--channel "bhere1" "/w/")
-                                                              (world-sidebar-tests--channel "bthere1" "/w/"))))
-          (test-world-terminal--show-rows screen
+          (world-sidebar-tests/take sidebar (list :channels (list (world-sidebar-tests/channel "bhere1" "/w/")
+                                                              (world-sidebar-tests/channel "bthere1" "/w/"))))
+          (test-world-terminal/show-rows screen
                                       (append (make-list 19 :initial-element "") '("composer draft"))
                                       :height 20 :width 80 :cursor-row 19 :cursor-column 14)
           (test-assert (and (eq (world-terminal-screen-layout screen) ':session)
@@ -555,12 +555,12 @@
 (defun test-world-sidebar-command-events ()
   "Test that opening a channel from the sidebar preserves the draft in the previous channel."
   ;; Compile the Lisp highlighter before timing the channel switch.
-  (syntax--highlight-spans "(new)" :language *application-common-lisp-language*)
-  (world-server-tests--call
+  (syntax/highlight-spans "(new)" :language *application-common-lisp-language*)
+  (world-server-tests/call
    (lambda (server configuration root)
-     (let* ((workspace  (world-tests--workspace root "sidebar-commands"))
+     (let* ((workspace  (world-tests/workspace root "sidebar-commands"))
             (identifier (getf (world-server-open server (list :directory workspace)) :channel-id)))
-       (world-server-tests--call-with-terminal-client
+       (world-server-tests/call-with-terminal-client
         configuration identifier
         (lambda (type-event await-exit view)
           (funcall type-event '(:insert "draft"))
@@ -569,7 +569,7 @@
           (multiple-value-bind (exit ended-p) (funcall await-exit)
             (let ((target (getf (rest exit) :session-id)))
               (test-assert (and ended-p (eq (first exit) ':switch) target
-                                (not (equal target identifier)) (world-server--find-host server target))
+                                (not (equal target identifier)) (world-server/find-host server target))
                            "The terminal switched to a new channel."))
             (when ended-p
               (let* ((screen (channel-view-screen view))
@@ -589,11 +589,11 @@
                                     (:kind :channel :channel-id "bsecnd2" :display-id "bsecnd2" :depth 0 :rank 1)))))
     (flet ((entry (identifier)
              "Return the sidebar's row for IDENTIFIER."
-             (world-sidebar-tests--entry sidebar identifier))
+             (world-sidebar-tests/entry sidebar identifier))
 
            (observe (statuses)
              "Present STATUS records against the common topology."
-             (world-sidebar--take sidebar (list* :statuses statuses inputs))))
+             (world-sidebar/take sidebar (list* :statuses statuses inputs))))
       (setf (world-sidebar-current sidebar) "bfirst1")
       (observe '((:channel-id "bfirst1" :state :idle :terminal-attached-p t :message-count 4 :mention-count 1)
                  (:channel-id "bsecnd2" :state :idle :message-count 7 :mention-count 0)))

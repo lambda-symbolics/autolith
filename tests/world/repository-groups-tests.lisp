@@ -2,8 +2,8 @@
 
 ;;;; -- Local Repository Group Tests --
 
-(-> world-repository-tests--git (pathname list) string)
-(defun world-repository-tests--git (directory arguments)
+(-> world-repository-tests/git (pathname list) string)
+(defun world-repository-tests/git (directory arguments)
   "Run a bounded Git fixture command in the disposable test root."
   (let ((result
           (run-sandboxed
@@ -19,19 +19,19 @@
                  (format nil "Git fixture ~S: ~A" arguments (cl-exec-sandbox:sandbox-result-error-output result)))
     (sandbox-result-output result)))
 
-(-> world-repository-tests--channel (string pathname &key (:parent (option string))) channel)
-(defun world-repository-tests--channel (identifier directory &key parent)
+(-> world-repository-tests/channel (string pathname &key (:parent (option string))) channel)
+(defun world-repository-tests/channel (identifier directory &key parent)
   "Return a channel executing in DIRECTORY, optionally under PARENT."
   (make-instance 'channel :identifier identifier :owner "user"
                          :workspace (world-workspace-name directory)
                          :parent parent :created-at 1 :updated-at 1))
 
-(-> world-repository-tests--initialize (pathname) pathname)
-(defun world-repository-tests--initialize (directory)
+(-> world-repository-tests/initialize (pathname) pathname)
+(defun world-repository-tests/initialize (directory)
   "Create one committed repository owned exclusively by the test fixture."
   (ensure-directories-exist directory)
-  (world-repository-tests--git directory '("init" "-q"))
-  (world-repository-tests--git directory '("commit" "--allow-empty" "-qm" "fixture"))
+  (world-repository-tests/git directory '("init" "-q"))
+  (world-repository-tests/git directory '("commit" "--allow-empty" "-qm" "fixture"))
   directory)
 
 (-> test-world-repository-groups () null)
@@ -39,11 +39,11 @@
   "Exercise real main/linked grouping, gather batching, and host attribution policy."
   (with-test-configuration (configuration root)
     (declare (ignore configuration))
-    (let* ((main   (world-repository-tests--initialize (merge-pathnames "main/" root)))
+    (let* ((main   (world-repository-tests/initialize (merge-pathnames "main/" root)))
            (linked (merge-pathnames "linked/" root)))
-      (world-repository-tests--git main (list "worktree" "add" "-qb" "linked" (namestring linked)))
-      (let* ((channels (list (world-repository-tests--channel "child" linked :parent "main")
-                             (world-repository-tests--channel "main" main)))
+      (world-repository-tests/git main (list "worktree" "add" "-qb" "linked" (namestring linked)))
+      (let* ((channels (list (world-repository-tests/channel "child" linked :parent "main")
+                             (world-repository-tests/channel "main" main)))
              (groups   (world-repository-groups channels)))
         (test-assert (= 1 (length groups)) "Main and linked workspaces form one local repository group.")
         (test-assert (equal '("child" "main")
@@ -53,27 +53,27 @@
                               (world-repository-group-directory (first groups)))
                      "The originating main folder supplies the heading."))
       (let* ((other         (merge-pathnames "other/" root))
-             (child         (world-repository-tests--channel "linked" linked))
-             (outside       (world-repository-tests--channel "outside" other))
-             (primary       (world-repository-tests--channel "primary" main))
-             (third         (world-repository-tests--channel "third" (merge-pathnames "third/" root)))
-             (outside-next  (world-repository-tests--channel "outside-next" other))
+             (child         (world-repository-tests/channel "linked" linked))
+             (outside       (world-repository-tests/channel "outside" other))
+             (primary       (world-repository-tests/channel "primary" main))
+             (third         (world-repository-tests/channel "third" (merge-pathnames "third/" root)))
+             (outside-next  (world-repository-tests/channel "outside-next" other))
              (channels      (list child outside primary third outside-next))
              (outside-group (list outside outside-next)))
         (let ((expected (list (list child primary) outside-group (list third))))
           (test-assert (equal expected
                               (mapcar #'world-repository-group-channels (world-repository-groups channels)))
                        "Groups and members follow their first appearance.")))
-      (let ((describe-function (symbol-function 'world-repository--describe))
-            (git-output        (symbol-function 'world-repository--git-output))
+      (let ((describe-function (symbol-function 'world-repository/describe))
+            (git-output        (symbol-function 'world-repository/git-output))
             (descriptions      (make-hash-table :test #'equal))
             (main-entries      0))
         (test-call-with-function-replacements
-         (list (list 'world-repository--describe
+         (list (list 'world-repository/describe
                      (lambda (directory)
                        (incf (gethash directory descriptions 0))
                        (funcall describe-function directory)))
-               (list 'world-repository--git-output
+               (list 'world-repository/git-output
                      (lambda (directory arguments)
                        (when (equal arguments '("worktree" "list" "--porcelain" "-z"))
                          (incf main-entries))
@@ -81,22 +81,22 @@
          (lambda ()
            (let ((groups (world-repository-groups
                           (loop for id in '("one" "two" "three")
-                                collect (world-repository-tests--channel id linked)))))
+                                collect (world-repository-tests/channel id linked)))))
              (test-assert (= 1 (length groups)) "linked-only channels recover the main folder from Git")
              (test-assert (= 1 main-entries) "one common identity requires one worktree-list query")
              (test-assert (loop for count being the hash-values of descriptions always (= 1 count))
                           "each workspace, including the discovered origin, is resolved once per gather")))))
-      (let* ((primary (world-repository-tests--channel "separate-main" (merge-pathnames "separate/" root)))
-             (child   (world-repository-tests--channel "separate-child" (merge-pathnames "separate-linked/" root)))
+      (let* ((primary (world-repository-tests/channel "separate-main" (merge-pathnames "separate/" root)))
+             (child   (world-repository-tests/channel "separate-child" (merge-pathnames "separate-linked/" root)))
              (common  (world-workspace-name (merge-pathnames "arbitrary-admin/" root)))
              (private (world-workspace-name (merge-pathnames "worktrees/linked/" (pathname common)))))
         (test-call-with-function-replacements
-         (list (list 'world-repository--describe
+         (list (list 'world-repository/describe
                      (lambda (directory)
                        (if (equal directory (channel-workspace primary))
                            (list :common common :private common :root directory)
                            (list :common common :private private :root directory))))
-               (list 'world-repository--git-output (constantly nil)))
+               (list 'world-repository/git-output (constantly nil)))
          (lambda ()
            (let ((unresolved (first (world-repository-groups (list child))))
                  (observed   (world-repository-groups (list child primary))))
@@ -130,8 +130,8 @@ Test that the observation invalidates the catalogue if it changes the groups."
                       :key (lambda (record) (getf record :kind)))))
         (unwind-protect
              (test-call-with-function-replacements
-              (list (list 'world-repository--git-output (constantly nil))
-                    (list 'world-repository--describe
+              (list (list 'world-repository/git-output (constantly nil))
+                    (list 'world-repository/describe
                           (lambda (directory)
                             (if (eq (current-thread) reader)
                                 (setf waited-p t)
@@ -143,7 +143,7 @@ Test that the observation invalidates the catalogue if it changes the groups."
                   (test-assert (and (= 2 (group-count)) (not waited-p))
                                "A page groups unobserved workspaces separately and does not wait for Git.")
                   (sb-thread:signal-semaphore gate 2)
-                  (test-assert (task-tests--wait-until (lambda () (> (world-catalogue-revision catalogue) revision)) 10)
+                  (test-assert (task-tests/wait-until (lambda () (> (world-catalogue-revision catalogue) revision)) 10)
                                "An observation that changes the groups invalidates the catalogue."))
                 (test-assert (= 1 (group-count)) "The next page groups both workspaces under the observed repository.")))
           (world-change-unlisten listener)))))
@@ -158,11 +158,11 @@ Test that the observation invalidates the catalogue if it changes the groups."
            (nested  (merge-pathnames "nested/" main))
            (missing (merge-pathnames "missing/" root)))
       (ensure-directories-exist nested)
-      (let ((channels (list (world-repository-tests--channel "main" main)
-                            (world-repository-tests--channel "nested" nested))))
+      (let ((channels (list (world-repository-tests/channel "main" main)
+                            (world-repository-tests/channel "nested" nested))))
         (test-assert (= 2 (length (world-repository-groups channels)))
                      "non-repositories retain exact workspace groups")
-        (world-repository-tests--initialize main)
+        (world-repository-tests/initialize main)
         (test-assert (= 1 (length (world-repository-groups channels)))
                      "the next gather sees a repository created after a negative lookup")
         (with-test-environment (("GIT_DIR" (namestring missing))
@@ -182,10 +182,10 @@ Test that the observation invalidates the catalogue if it changes the groups."
         (test-assert (equal (world-workspace-name missing)
                             (world-repository-group-key
                              (first (world-repository-groups
-                                     (list (world-repository-tests--channel "missing" missing))))))
+                                     (list (world-repository-tests/channel "missing" missing))))))
                      "a channel whose directory disappeared retains its workspace group")
         (test-call-with-function-replacements
-         (list (list 'world-repository--git-output
+         (list (list 'world-repository/git-output
                      (lambda (directory arguments)
                        (declare (ignore directory arguments))
                        nil)))
@@ -193,10 +193,10 @@ Test that the observation invalidates the catalogue if it changes the groups."
            (test-assert (= 2 (length (world-repository-groups channels)))
                         "unavailable metadata does not prevent other groups from rendering"))))))
   (with-test-configuration (configuration root)
-    (let* ((main   (world-repository-tests--initialize (merge-pathnames "durable-main/" root)))
+    (let* ((main   (world-repository-tests/initialize (merge-pathnames "durable-main/" root)))
            (linked (merge-pathnames "durable-worktree/workspace/" root))
-           (other  (world-repository-tests--initialize (merge-pathnames "other-repository/" root))))
-      (world-repository-tests--git main (list "worktree" "add" "-qb" "durable" (namestring linked)))
+           (other  (world-repository-tests/initialize (merge-pathnames "other-repository/" root))))
+      (world-repository-tests/git main (list "worktree" "add" "-qb" "durable" (namestring linked)))
       (let ((home (world-channel-register configuration "durable-root" :workspace (namestring main))))
         (let* ((child  (world-channel-register configuration "durable-child"
                                                            :parent    (channel-identifier home)
@@ -205,7 +205,7 @@ Test that the observation invalidates the catalogue if it changes the groups."
                (origin (channel-repository-directory child)))
           (test-assert (and key (equal origin (world-workspace-name main)))
                        "A channel captures the originating repository when created in a linked worktree.")
-          (world-repository-tests--git main (list "worktree" "remove" "--force" (namestring linked)))
+          (world-repository-tests/git main (list "worktree" "remove" "--force" (namestring linked)))
           (platform-delete-directory-tree *platform* main :validate t)
           (let* ((loaded (world-channel-find (world-load configuration) "durable-child"))
                  (group  (first (world-repository-groups (list loaded)))))
@@ -228,9 +228,9 @@ Test that the observation invalidates the catalogue if it changes the groups."
              (old-main (world-workspace-name (merge-pathnames "old-main/" root)))
              (removed  (merge-pathnames "removed-child/" root)))
         (ensure-directories-exist admin)
-        (world-repository-tests--git root (list "init" "-q" "--separate-git-dir" (namestring admin)
+        (world-repository-tests/git root (list "init" "-q" "--separate-git-dir" (namestring admin)
                                                (namestring main)))
-        (world-repository-tests--git main '("commit" "--allow-empty" "-qm" "fixture"))
+        (world-repository-tests/git main '("commit" "--allow-empty" "-qm" "fixture"))
         (let ((key (concatenate 'string "git:" (world-workspace-name admin))))
           (let ((inbox (world-ensure-inbox configuration)))
             (let* ((channels

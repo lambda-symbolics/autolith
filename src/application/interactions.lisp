@@ -43,9 +43,9 @@
              (write-string (application-interaction-error-message condition) stream)))
   (:documentation "An error signalled when an answer cannot be admitted to an interaction."))
 
-(-> application-interaction--audience-locked
+(-> application-interaction/audience-locked
     (application keyword (or null keyword string) &key (:route t)) list)
-(defun application-interaction--audience-locked (application kind owner &key route)
+(defun application-interaction/audience-locked (application kind owner &key route)
   "Return the principals admitted for KIND, OWNER and ROUTE under the hub lock."
   (cond
     ((and (eq owner ':channel) (eq kind ':approval))
@@ -56,10 +56,10 @@
           (equal owner (world-mux-route-principal route)))
      (list owner))))
 
-(-> application-interaction--audience (application-interaction) list)
-(defun application-interaction--audience (interaction)
+(-> application-interaction/audience (application-interaction) list)
+(defun application-interaction/audience (interaction)
   "Return the principals admitted for INTERACTION under the hub lock."
-  (application-interaction--audience-locked
+  (application-interaction/audience-locked
    (application-interaction-application interaction)
    (getf (application-interaction-descriptor interaction) :kind)
    (application-interaction-owner interaction)
@@ -72,14 +72,14 @@
   "Return true if APPLICATION has an eligible client for KIND and OWNER.
 For an owned interaction, test ROUTE."
   (with-lock-held ((client-hub-lock (application-client-hub application)))
-    (not (null (application-interaction--audience-locked application kind owner :route route)))))
+    (not (null (application-interaction/audience-locked application kind owner :route route)))))
 
-(-> application-interaction--publish-locked (application-interaction keyword &key (:status keyword)) t)
-(defun application-interaction--publish-locked (interaction topic &key status)
+(-> application-interaction/publish-locked (application-interaction keyword &key (:status keyword)) t)
+(defun application-interaction/publish-locked (interaction topic &key status)
   "Publish the descriptor or settlement of INTERACTION under the hub lock."
   (let* ((application (application-interaction-application interaction))
          (descriptor  (application-interaction-descriptor interaction))
-         (audience    (application-interaction--audience interaction)))
+         (audience    (application-interaction/audience interaction)))
     (if audience
         (application-interaction-publish-locked
          application topic (if status
@@ -105,7 +105,7 @@ For an owned interaction, test ROUTE."
 Return NIL if no client is eligible."
   (let ((hub (application-client-hub application)))
     (with-lock-held ((client-hub-lock hub))
-      (if (application-interaction--audience-locked application kind owner :route route)
+      (if (application-interaction/audience-locked application kind owner :route route)
           (let* ((identifier  (make-identifier))
                  (descriptor  (list :id identifier :revision 1 :kind kind :title title
                                     :content content :actions actions :answer-schema answer-schema))
@@ -115,7 +115,7 @@ Return NIL if no client is eligible."
                                              :operation-id operation-id :descriptor descriptor
                                              :validate-answer validate-answer)))
             (setf (gethash identifier (client-hub-interactions hub)) interaction)
-            (application-interaction--publish-locked interaction ':interaction-opened)
+            (application-interaction/publish-locked interaction ':interaction-opened)
             interaction)))))
 
 (-> application-interaction-await (application-interaction) (values (option keyword) t keyword))
@@ -174,7 +174,7 @@ supplied, require that revision number. Return two NIL values if the update fail
                  (application-interaction-action interaction) nil
                  (application-interaction-answer-taken-p interaction) nil
                  (application-interaction-value interaction) nil)
-           (application-interaction--publish-locked interaction ':interaction-updated)
+           (application-interaction/publish-locked interaction ':interaction-updated)
            (values t (getf descriptor :revision))))))))
 
 (-> application-interaction-revises-p (list (option keyword)) boolean)
@@ -185,8 +185,8 @@ supplied, require that revision number. Return two NIL values if the update fail
                     (:restart
                      (member action '(:choose :diagnose :cancel-diagnosis :back))))))))
 
-(-> application-interaction--close-locked (application-interaction keyword &key (:preserve-answer-p boolean)) null)
-(defun application-interaction--close-locked (interaction reason &key preserve-answer-p)
+(-> application-interaction/close-locked (application-interaction keyword &key (:preserve-answer-p boolean)) null)
+(defun application-interaction/close-locked (interaction reason &key preserve-answer-p)
   "Close INTERACTION under the hub lock and notify the waiter.
 Record REASON, or :CANCELLED if a cancellation was accepted. If
 PRESERVE-ANSWER-P is false, discard the answer. Return NIL."
@@ -202,7 +202,7 @@ PRESERVE-ANSWER-P is false, discard the answer. Return NIL."
       ;; Close clients that still await the revision after an accepted answer.
       (when (or (null (application-interaction-action interaction))
                 (application-interaction-revises-p descriptor (application-interaction-action interaction)))
-        (application-interaction--publish-locked interaction ':interaction-settled :status reason))
+        (application-interaction/publish-locked interaction ':interaction-settled :status reason))
       (condition-notify (application-interaction-condition-variable interaction))))
   nil)
 
@@ -211,11 +211,11 @@ PRESERVE-ANSWER-P is false, discard the answer. Return NIL."
   "Close INTERACTION with REASON and return the recorded closing reason.
 Return :CANCELLED if a cancellation was accepted before closure."
   (with-lock-held ((client-hub-lock (application-client-hub (application-interaction-application interaction))))
-    (application-interaction--close-locked interaction reason)
+    (application-interaction/close-locked interaction reason)
     (application-interaction-reason interaction)))
 
-(-> application-interaction--object-p (list t) boolean)
-(defun application-interaction--object-p (schema value)
+(-> application-interaction/object-p (list t) boolean)
+(defun application-interaction/object-p (schema value)
   "Return true if VALUE is a native object that satisfies SCHEMA."
   (and (hash-table-p value)
        (loop with properties = (getf schema :properties)
@@ -223,20 +223,20 @@ Return :CANCELLED if a cancellation was accepted before closure."
              always (and (stringp key)
                          (let ((property (assoc key properties :test #'equal)))
                            (or (null properties)
-                               (and property (application-interaction--value-p (second property) member t))))))
+                               (and property (application-interaction/value-p (second property) member t))))))
        (every (lambda (key) (nth-value 1 (gethash key value))) (getf schema :required))))
 
-(-> application-interaction--array-p (list t) boolean)
-(defun application-interaction--array-p (schema value)
+(-> application-interaction/array-p (list t) boolean)
+(defun application-interaction/array-p (schema value)
   "Return true if VALUE is a native array that satisfies SCHEMA."
   (let ((items (getf schema :items)))
     (and (vectorp value) (not (stringp value))
          (<= (length value) (getf schema :max-items (length value)))
          (or (null items)
-             (every (lambda (item) (application-interaction--value-p items item t)) value)))))
+             (every (lambda (item) (application-interaction/value-p items item t)) value)))))
 
-(-> application-interaction--value-p (list t &optional boolean) boolean)
-(defun application-interaction--value-p (schema value &optional structured-p)
+(-> application-interaction/value-p (list t &optional boolean) boolean)
+(defun application-interaction/value-p (schema value &optional structured-p)
   "Return true if VALUE satisfies SCHEMA with distinct collection null and false values."
   (let* ((missing (list nil))
          (enum    (getf schema :enum missing)))
@@ -250,9 +250,9 @@ Return :CANCELLED if a cancellation was accepted before closure."
            (:boolean
             (or (eq value t) (json-false-p value) (and (not structured-p) (null value))))
            (:object
-            (application-interaction--object-p schema value))
+            (application-interaction/object-p schema value))
            (:array
-            (application-interaction--array-p schema value)))
+            (application-interaction/array-p schema value)))
          (or (eq enum missing)
              (member (cond
                        ((json-false-p value)
@@ -279,24 +279,24 @@ Return :CANCELLED if a cancellation was accepted before closure."
                                       :key (lambda (entry) (getf entry :action))) :schema)))
         (unless (and interaction
                      (member route (client-hub-routes hub))
-                     (application-interaction--route-matches-p interaction route principal)
+                     (application-interaction/route-matches-p interaction route principal)
                      (= revision (getf descriptor :revision))
                      (not (application-interaction-action interaction)))
           (error 'application-interaction-error :code ':conflict :message "The interaction revision is unavailable."))
         (let ((validate-answer (application-interaction-validate-answer interaction)))
           (unless (and (find action (getf descriptor :actions) :key (lambda (entry) (getf entry :id)))
-                       (application-interaction--value-p schema value)
+                       (application-interaction/value-p schema value)
                        (or (not validate-answer) (funcall validate-answer action value)))
             (error 'application-interaction-error :code ':invalid-arguments :message "Invalid interaction answer.")))
         (setf (application-interaction-action interaction) action
               (application-interaction-value interaction) value)
-        (application-interaction--publish-locked interaction ':interaction-settled
+        (application-interaction/publish-locked interaction ':interaction-settled
                                                  :status (if (eq action ':cancel) ':cancelled ':accepted))
         (condition-notify (application-interaction-condition-variable interaction))
         (list :interaction-id interaction-id :revision revision :status ':accepted)))))
 
-(-> application-interaction--route-matches-p (application-interaction t string) boolean)
-(defun application-interaction--route-matches-p (interaction route principal)
+(-> application-interaction/route-matches-p (application-interaction t string) boolean)
+(defun application-interaction/route-matches-p (interaction route principal)
   "Return true if ROUTE is eligible for INTERACTION and matches PRINCIPAL.
 For owned interactions, also require the original route and owner."
   (let ((owner (application-interaction-owner interaction)))
@@ -315,7 +315,7 @@ The hub lock must be held."
                 for action = (application-interaction-action interaction)
                 if (and (or (null action)
                             (application-interaction-revises-p (application-interaction-descriptor interaction) action))
-                        (application-interaction--route-matches-p interaction route principal))
+                        (application-interaction/route-matches-p interaction route principal))
                   collect interaction)))
     (mapcar (lambda (interaction)
               (application-interaction-public-descriptor (application-interaction-descriptor interaction)))
@@ -329,10 +329,10 @@ The hub lock must be held."
   "With the hub lock held, close interactions that no admitted client can answer."
   (maphash (lambda (identifier interaction)
              (declare (ignore identifier))
-             (unless (application-interaction--audience interaction)
+             (unless (application-interaction/audience interaction)
                (let* ((owner (application-interaction-owner interaction))
                       (kind  (getf (application-interaction-descriptor interaction) :kind)))
-                 (application-interaction--close-locked
+                 (application-interaction/close-locked
                   interaction (if (eq owner ':channel) ':unavailable ':disconnected)
                   :preserve-answer-p (and (not (eq kind ':restart))
                                           (not (null (application-interaction-action interaction))))))))
@@ -351,6 +351,6 @@ The hub lock must be held."
                  (if (and (or (not owner) (equal owner (application-interaction-owner interaction)))
                           (or (not operation-id)
                               (equal operation-id (application-interaction-operation-id interaction))))
-                     (application-interaction--close-locked interaction reason)))
+                     (application-interaction/close-locked interaction reason)))
                (client-hub-interactions hub))))
   nil)

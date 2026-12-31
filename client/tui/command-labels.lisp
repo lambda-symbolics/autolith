@@ -1,16 +1,16 @@
 (in-package #:autolith)
 
-(-> terminal-ui--job-cancel-text (string) string)
-(defun terminal-ui--job-cancel-text (identifier)
+(-> terminal-ui/job-cancel-text (string) string)
+(defun terminal-ui/job-cancel-text (identifier)
   "Return a portable job.cancel call for IDENTIFIER, independent of printer bindings."
   (with-standard-io-syntax
     (let ((*print-readably* nil))
       (format nil "(job.cancel :id ~S)" identifier))))
 
-(-> terminal-ui--job-cancel-widget (list t) list)
-(defun terminal-ui--job-cancel-widget (spans identifier)
+(-> terminal-ui/job-cancel-widget (list t) list)
+(defun terminal-ui/job-cancel-widget (spans identifier)
   "Highlight fully visible cancellation calls and insert the complete quoted call."
-  (let ((text (and (stringp identifier) (terminal-ui--job-cancel-text identifier))))
+  (let ((text (and (stringp identifier) (terminal-ui/job-cancel-text identifier))))
     (if (null text)
         spans
         (loop for span in spans
@@ -25,7 +25,7 @@
                              (termdown:make-widget (terminal-span-style token)
                                                   (terminal-span-text token)
                                                   action))
-                           (or (syntax--highlight-spans
+                           (or (syntax/highlight-spans
                                 text :language *application-common-lisp-language*)
                                (list (terminal-span ':code text))))))
               else

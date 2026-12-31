@@ -32,8 +32,8 @@
   ()
   (:documentation "Search indexed workspace file contents."))
 
-(-> search--validated-library-path (configuration) pathname)
-(defun search--validated-library-path (configuration)
+(-> search/validated-library-path (configuration) pathname)
+(defun search/validated-library-path (configuration)
   "Return CONFIGURATION's private fff library path after clifff verifies the pinned revision.
 
 AUTOLITH_FFF_LIBRARY overrides the library path; the Nix package uses this override."
@@ -58,8 +58,8 @@ AUTOLITH_FFF_LIBRARY overrides the library path; the Nix package uses this overr
 
 ;;;; -- Tool Arguments --
 
-(-> search-tool--common-content-options (json-object) list)
-(defun search-tool--common-content-options (arguments)
+(-> search-tool/common-content-options (json-object) list)
+(defun search-tool/common-content-options (arguments)
   "Return validated keyword options shared by content search tools."
   (list :file-offset
         (tool-integer-argument arguments "file-offset" :fallback 0 :maximum #xffffffff)
@@ -78,26 +78,26 @@ AUTOLITH_FFF_LIBRARY overrides the library path; the Nix package uses this overr
 
 ;;;; -- Dependency Source Search --
 
-(-> search-tool--asdf-content
+(-> search-tool/asdf-content
     (tool-context string list &key (:file-offset integer) (:maximum-results integer)
                                   (:maximum-matches-per-file integer) (:context-lines integer))
     string)
-(defun search-tool--asdf-content
+(defun search-tool/asdf-content
     (context root patterns &key file-offset maximum-results maximum-matches-per-file context-lines)
   "Search the declared files of ROOT in URI order and return one page of literal matches."
   (multiple-value-bind (scheme identifier) (resource-uri-parse root)
     (unless (string= scheme "asdf")
       (error 'tool-error :message "Use asdf:SYSTEM as the search root."))
     (resource-check-readable-scheme root scheme)
-    (let* ((primary                         (string-right-trim "/" (workspace-file--decode-identifier scheme identifier)))
+    (let* ((primary                         (string-right-trim "/" (workspace-file/decode-identifier scheme identifier)))
            (declared                        (asdf-source-files primary))
            (directory                       (uiop:native-namestring (asdf-source-root (first declared))))
            (allowed                         (workspace-tool-path context directory :tool-name "search.content"))
            (files                           (remove-if-not #'tool-path-visible-p declared :key #'asdf-source-pathname))
            (*workspace-tool-readable-roots* (list allowed)))
-      (search-tool--content-page
+      (search-tool/content-page
        files (lambda (file) (text-resource-observation-lines (resource-observe file context)))
-       (search-tool--literal-matcher patterns)
+       (search-tool/literal-matcher patterns)
        :path-function #'resource-uri :total-files (length files) :file-offset file-offset
        :maximum-results maximum-results :maximum-matches-per-file maximum-matches-per-file
        :context-lines context-lines))))
@@ -105,8 +105,8 @@ AUTOLITH_FFF_LIBRARY overrides the library path; the Nix package uses this overr
 
 ;;;; -- Shared Content Pages --
 
-(-> search-tool--literal-matcher (list) function)
-(defun search-tool--literal-matcher (patterns)
+(-> search-tool/literal-matcher (list) function)
+(defun search-tool/literal-matcher (patterns)
   "Return a function that finds the first column of any of the literal PATTERNS."
   (lambda (line)
     (loop with best = nil
@@ -116,12 +116,12 @@ AUTOLITH_FFF_LIBRARY overrides the library path; the Nix package uses this overr
             do (setf best position)
           finally (return best))))
 
-(-> search-tool--content-page
+(-> search-tool/content-page
     (list function function &key (:path-function function) (:total-files integer) (:file-offset integer)
                                  (:maximum-results integer) (:maximum-matches-per-file integer)
                                  (:context-lines integer) (:regex-fallback-error (option string)))
     string)
-(defun search-tool--content-page
+(defun search-tool/content-page
     (files read-lines match-column &key path-function total-files file-offset maximum-results
                                       maximum-matches-per-file context-lines regex-fallback-error)
   "Render a page of FILES with READ-LINES and MATCH-COLUMN. Resume at the next complete file."
@@ -135,7 +135,7 @@ AUTOLITH_FFF_LIBRARY overrides the library path; the Nix package uses this overr
              (when-let ((lines (funcall read-lines file)))
                (let ((path (funcall path-function file)))
                  (multiple-value-bind (rows more-p)
-                     (search-tool--line-matches path lines match-column
+                     (search-tool/line-matches path lines match-column
                                                 :limit maximum-matches-per-file :context-lines context-lines)
                    (when more-p
                      (push path truncated))
@@ -152,9 +152,9 @@ AUTOLITH_FFF_LIBRARY overrides the library path; the Nix package uses this overr
              :regex-fallback-error     regex-fallback-error
              :next-file-offset         (if (< next eligible) next 0))))))
 
-(-> search-tool--line-matches
+(-> search-tool/line-matches
     (string vector function &key (:limit integer) (:context-lines integer)) (values list boolean))
-(defun search-tool--line-matches (path lines match-column &key limit context-lines)
+(defun search-tool/line-matches (path lines match-column &key limit context-lines)
   "Return up to LIMIT matching LINES of PATH and whether any matches were omitted."
   (let ((matches nil))
     (flet ((context (start end)
@@ -165,7 +165,7 @@ AUTOLITH_FFF_LIBRARY overrides the library path; the Nix package uses this overr
             for column = (funcall match-column line)
             when column
               do (when (zerop limit)
-                   (return-from search-tool--line-matches (values (nreverse matches) t)))
+                   (return-from search-tool/line-matches (values (nreverse matches) t)))
                  (push (list :path           path
                              :line-number    (1+ index)
                              :column         column

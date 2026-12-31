@@ -359,10 +359,10 @@
 
 ;;;; -- Construction and Reconnection --
 
-(-> application--configuration-for-conversation
+(-> application/configuration-for-conversation
     (configuration conversation)
     configuration)
-(defun application--configuration-for-conversation (configuration conversation)
+(defun application/configuration-for-conversation (configuration conversation)
   "Restore CONVERSATION's child execution settings and recorded model/provider.
 
 An explicit model selection for this launch overrides the recorded selection."
@@ -397,15 +397,15 @@ An explicit model selection for this launch overrides the recorded selection."
                (overrides (list :model model :model-provider provider)))
           (when
               (and effort
-                   (member effort (configuration--reasoning-efforts-for model provider)
+                   (member effort (configuration/reasoning-efforts-for model provider)
                            :test #'string=))
             (setf overrides (append overrides (list :reasoning-effort effort))))
           (apply #'configuration-copy configuration overrides)))))
 
-(-> application--task-orchestrator
+(-> application/task-orchestrator
     (application)
     (option task-orchestrator))
-(defun application--task-orchestrator (application)
+(defun application/task-orchestrator (application)
   "Return APPLICATION's task runtime, when its registry provides one."
   (let ((registry
           (and (slot-boundp application 'tool-registry)
@@ -414,8 +414,8 @@ An explicit model selection for this launch overrides the recorded selection."
       (let ((runtime (tool-registry-runtime-binding registry 'task-orchestrator)))
         (when (typep runtime 'task-orchestrator) runtime)))))
 
-(-> application--live-job-activities (application task-orchestrator) list)
-(defun application--live-job-activities (application orchestrator)
+(-> application/live-job-activities (application task-orchestrator) list)
+(defun application/live-job-activities (application orchestrator)
   "Return live rows visible in APPLICATION's current conversation."
   (let ((conversation (and (slot-boundp application 'conversation)
                            (application-conversation application))))
@@ -433,30 +433,30 @@ An explicit model selection for this launch overrides the recorded selection."
               changed-p t)))
     (when changed-p
       (application-client-publish-activities application)
-      (application--wake-input-controller application)))
+      (application/wake-input-controller application)))
   nil)
 
-(-> application--wake-input-controller (application) null)
-(defun application--wake-input-controller (application)
+(-> application/wake-input-controller (application) null)
+(defun application/wake-input-controller (application)
   "Wake APPLICATION's reader when one is available."
   (let ((controller (application-input-controller application)))
     (when controller
       (application-input-controller-wake controller)))
   nil)
 
-(-> application--refresh-task-presentation
+(-> application/refresh-task-presentation
     (application task-orchestrator &key (:progress-p boolean))
     null)
-(defun application--refresh-task-presentation (application orchestrator &key progress-p)
+(defun application/refresh-task-presentation (application orchestrator &key progress-p)
   "Publish the current client activity rows of APPLICATION if ORCHESTRATOR is still attached."
   (when (with-lock-held ((application-task-presentation-lock application))
           (eq orchestrator (application-task-presentation-orchestrator application)))
     (application-client-publish-activities application :progress-p progress-p)
-    (application--wake-input-controller application))
+    (application/wake-input-controller application))
   nil)
 
-(-> application--disconnect-task-presentation-locked (application) null)
-(defun application--disconnect-task-presentation-locked (application)
+(-> application/disconnect-task-presentation-locked (application) null)
+(defun application/disconnect-task-presentation-locked (application)
   "Disconnect the task observer of APPLICATION."
   (let ((orchestrator (application-task-presentation-orchestrator application))
         (listener     (application-task-presentation-listener application)))
@@ -471,25 +471,25 @@ An explicit model selection for this launch overrides the recorded selection."
   "Disconnect APPLICATION's task observer and clear its live session-job rows."
   (application-job-completions-disconnect application)
   (with-lock-held ((application-task-presentation-lock application))
-    (application--disconnect-task-presentation-locked application))
+    (application/disconnect-task-presentation-locked application))
   (application-client-publish-activities application)
-  (application--wake-input-controller application)
+  (application/wake-input-controller application)
   nil)
 
 (-> application-connect-task-presentation (application) null)
 (defun application-connect-task-presentation (application)
   "Atomically replace the task listener of APPLICATION."
   (with-lock-held ((application-task-presentation-lock application))
-    (application--disconnect-task-presentation-locked application)
-    (let ((orchestrator (application--task-orchestrator application)))
+    (application/disconnect-task-presentation-locked application)
+    (let ((orchestrator (application/task-orchestrator application)))
       (when orchestrator
         (let ((listener (lambda (channel payload)
                           (declare (ignore payload))
                           (case channel
                             (:tool-execution-lifecycle
-                             (application--refresh-task-presentation application orchestrator))
+                             (application/refresh-task-presentation application orchestrator))
                             (:tool-execution-progress
-                             (application--refresh-task-presentation application orchestrator :progress-p t))))))
+                             (application/refresh-task-presentation application orchestrator :progress-p t))))))
           (setf (application-task-presentation-orchestrator application)
                 orchestrator
                 (application-task-presentation-listener application)
@@ -497,11 +497,11 @@ An explicit model selection for this launch overrides the recorded selection."
           (task-orchestrator-add-listener orchestrator listener)))))
   (application-job-completions-connect application)
   (application-client-publish-activities application)
-  (application--wake-input-controller application)
+  (application/wake-input-controller application)
   nil)
 
-(-> application--create-tool-registry (configuration mcp-manager-pool) tool-registry)
-(defun application--create-tool-registry (configuration mcp-pool)
+(-> application/create-tool-registry (configuration mcp-manager-pool) tool-registry)
+(defun application/create-tool-registry (configuration mcp-pool)
   "Create the tool registry of CONFIGURATION and share MCP connections in MCP-POOL."
   (let ((registry nil) (completed-p nil))
     (unwind-protect
@@ -520,31 +520,31 @@ An explicit model selection for this launch overrides the recorded selection."
           (ignore-errors
             (tool-registry-close-runtime-state registry)))))))
 
-(-> application--extension-registry-snapshot () list)
-(defun application--extension-registry-snapshot ()
+(-> application/extension-registry-snapshot () list)
+(defun application/extension-registry-snapshot ()
   "Return exact MCP, context, command, and provider snapshots."
-  (list :mcp      (mcp--registry-snapshot)
-        :context  (context--registry-snapshot)
-        :command  (application-command--registry-snapshot)
-        :provider (provider--registry-snapshot)))
+  (list :mcp      (mcp/registry-snapshot)
+        :context  (context/registry-snapshot)
+        :command  (application-command/registry-snapshot)
+        :provider (provider/registry-snapshot)))
 
-(-> application--extension-registry-restore
+(-> application/extension-registry-restore
     (list &key (:application (option application)) (:tool-registry (option tool-registry)))
     null)
-(defun application--extension-registry-restore (snapshot &key application tool-registry)
+(defun application/extension-registry-restore (snapshot &key application tool-registry)
   "Restore SNAPSHOT, validating TOOL-REGISTRY in place of APPLICATION's current registry.
 
 Supply both when rolling back an application registry swap under the extension lock."
-  (mcp--registry-restore (getf snapshot :mcp))
-  (context--registry-restore (getf snapshot :context))
+  (mcp/registry-restore (getf snapshot :mcp))
+  (context/registry-restore (getf snapshot :context))
   (let ((*application-operation-registry-restore*
           (when application (list application tool-registry))))
-    (application-command--registry-restore (getf snapshot :command)))
-  (provider--registry-restore (getf snapshot :provider))
+    (application-command/registry-restore (getf snapshot :command)))
+  (provider/registry-restore (getf snapshot :provider))
   nil)
 
-(-> application--lode-startup-failure-detail (t) string)
-(defun application--lode-startup-failure-detail (detail)
+(-> application/lode-startup-failure-detail (t) string)
+(defun application/lode-startup-failure-detail (detail)
   "Return a bounded diagnostic string for one lode startup failure DETAIL."
   (bounded-string
    (cond
@@ -568,7 +568,7 @@ Supply both when rolling back an application registry swap under the extension l
       (document-paragraph
        (list "Lode " (document-span ':identifier (format nil "~S" system)) " did not start."))
       (document-paragraph
-       (document-span ':failure (application--lode-startup-failure-detail detail)))
+       (document-span ':failure (application/lode-startup-failure-detail detail)))
       (document-paragraph
        (document-span ':hint
                       (format nil "Fix the cause, then run (lode.install :system ~S) or restart Autolith."
@@ -576,8 +576,8 @@ Supply both when rolling back an application registry swap under the extension l
      :level   ':error
      :subject ':lode-startup)))
 
-(-> application--load-protected-init (configuration) null)
-(defun application--load-protected-init (configuration)
+(-> application/load-protected-init (configuration) null)
+(defun application/load-protected-init (configuration)
   "Publish the configured tool policy even if the kernel cannot enforce it."
   (setf *tool-path-blacklist*
         (let ((*tool-path-blacklist* (when (eq *protected-folder-policy* ':uninitialized)
@@ -588,26 +588,26 @@ Supply both when rolling back an application registry swap under the extension l
           *tool-path-blacklist*))
   nil)
 
-(-> application--load-extension-configuration
+(-> application/load-extension-configuration
     (configuration &key (:pristine-p boolean))
     list)
-(defun application--load-extension-configuration (configuration &key pristine-p)
+(defun application/load-extension-configuration (configuration &key pristine-p)
   "Load native MCP and executable user configuration for CONFIGURATION.
 
 Return the lode startup failures as (SYSTEM DETAIL) entries. PRISTINE-P
 skips executable initialization and lode startup."
   (mcp-configuration-load configuration)
   (unless pristine-p
-    (application--load-protected-init configuration)
+    (application/load-protected-init configuration)
     (multiple-value-bind (runs failures)
         (lode-startup configuration)
       (declare (ignore runs))
       failures)))
 
-(-> application--discard-connection-resources
+(-> application/discard-connection-resources
     ((option application) (option tool-registry) t)
     list)
-(defun application--discard-connection-resources
+(defun application/discard-connection-resources
     (application registry worker)
   "Best-effort close partial resources and return every serious cleanup failure."
   (let ((failures nil))
@@ -630,7 +630,7 @@ skips executable initialization and lode startup."
           (push condition failures))))
     (nreverse failures)))
 
-(-> application--rollback-runtime
+(-> application/rollback-runtime
     (application list tool-registry
      &key (:configuration configuration) (:provider (option model-provider))
           (:agent (option agent)) (:conversation (option conversation))
@@ -638,7 +638,7 @@ skips executable initialization and lode startup."
           (:retirement-started-p boolean) (:quiesced-tools list) (:reconnect-p boolean)
           (:restore-process (option function)) (:restore-workers (option function)))
     (values list list))
-(defun application--rollback-runtime
+(defun application/rollback-runtime
     (application snapshot registry
      &key configuration provider agent conversation candidate swapped-p
        retirement-started-p quiesced-tools reconnect-p restore-process restore-workers)
@@ -653,7 +653,7 @@ and the cleanup actions for CANDIDATE to run after releasing the lock."
       (when swapped-p
         (attempt (lambda () (application-disconnect-task-presentation application))))
       (attempt (lambda ()
-                 (application--extension-registry-restore
+                 (application/extension-registry-restore
                   snapshot :application application :tool-registry registry)))
       (when swapped-p
         (attempt (lambda () (setf (application-configuration application) configuration)))
@@ -666,20 +666,20 @@ and the cleanup actions for CANDIDATE to run after releasing the lock."
       (when restore-process (attempt restore-process))
       (when restore-workers (attempt restore-workers))
       (when candidate
-        (attempt (lambda () (setf actions (tool-registry--take-final-actions candidate nil)))))
+        (attempt (lambda () (setf actions (tool-registry/take-final-actions candidate nil)))))
       (when retirement-started-p
         (attempt (lambda () (tool-registry-resume-runtime-state registry :tools quiesced-tools)))
         (when reconnect-p
           (attempt (lambda () (application-connect-task-presentation application))))))
     (values (nreverse failures) actions)))
 
-(-> application--raise-runtime-replacement-error
+(-> application/raise-runtime-replacement-error
     (&key (:operation keyword)
           (:stage keyword)
           (:cause serious-condition)
           (:rollback-causes list))
     (values nil &optional))
-(defun application--raise-runtime-replacement-error
+(defun application/raise-runtime-replacement-error
     (&key operation stage cause rollback-causes)
   "Signal a structured runtime replacement error for OPERATION and STAGE.
 
@@ -692,23 +692,23 @@ the conversation. A warning follows if the previous runtime was not fully restor
            "Could not replace the application runtime during ~(~A~) ~(~A~): ~A~:[~; The previous runtime could not be restored completely.~]"
            operation
            stage
-           (application--runtime-replacement-cause-text cause)
+           (application/runtime-replacement-cause-text cause)
            (not (null rollback-causes)))
    :operation       operation
    :stage           stage
    :cause           cause
    :rollback-causes rollback-causes))
 
-(-> application--runtime-replacement-cause-text (serious-condition) string)
-(defun application--runtime-replacement-cause-text (cause)
+(-> application/runtime-replacement-cause-text (serious-condition) string)
+(defun application/runtime-replacement-cause-text (cause)
   "Return CAUSE's report as one bounded line, or its type when the report itself fails."
   (let ((report (handler-case (princ-to-string cause)
                   (serious-condition ()
                     (string-downcase (symbol-name (type-of cause)))))))
     (bounded-string (sanitize-text report :single-line-p t) :limit 400)))
 
-(-> application--validate-provider-registration (model-provider configuration) null)
-(defun application--validate-provider-registration (provider configuration)
+(-> application/validate-provider-registration (model-provider configuration) null)
+(defun application/validate-provider-registration (provider configuration)
   "Reject a reload that loses the provider serving the active model."
   (let* ((previous-registration (model-provider-registration provider))
          (selected-registration
@@ -760,25 +760,25 @@ the conversation. A warning follows if the previous runtime was not fully restor
          (progn
            (with-extension-registry-transaction
              (setf extension-registry-snapshot
-                   (application--extension-registry-snapshot))
+                   (application/extension-registry-snapshot))
              (unwind-protect
                   (handler-case
                       (progn
                         (mcp-configuration-load configuration)
                         (unless (application-pristine-p application)
-                          (application--load-protected-init configuration))
+                          (application/load-protected-init configuration))
                         (setf configuration
                               (provider-bootstrap-configuration configuration))
                         (when old-provider
-                          (application--validate-provider-registration
+                          (application/validate-provider-registration
                            old-provider configuration))
                         (setf new-provider
-                              (application--provider
+                              (application/provider
                                configuration
                                :reasoning-summaries-p
                                (application-reasoning-traces-p application))
                               new-registry
-                              (application--create-tool-registry
+                              (application/create-tool-registry
                                configuration
                                (world-server-mcp-pool (application-world-server application))))
                         (multiple-value-setq (added-tools removed-tools)
@@ -814,7 +814,7 @@ the conversation. A warning follows if the previous runtime was not fully restor
                       (setf failure condition)))
                (unless committed-p
                  (multiple-value-setq (rollback-failures rollback-actions)
-                   (application--rollback-runtime
+                   (application/rollback-runtime
                     application extension-registry-snapshot old-registry
                     :configuration        old-configuration
                     :provider             old-provider
@@ -826,11 +826,11 @@ the conversation. A warning follows if the previous runtime was not fully restor
                     :reconnect-p          presentation-disconnected-p)))))
            (setf transaction-returned-p t))
       (if transaction-returned-p
-          (setf rollback-failures (nconc rollback-failures (tool-registry--clean rollback-actions)))
-          (tool-registry--finish-cleanup rollback-actions :secondary-p t)))
+          (setf rollback-failures (nconc rollback-failures (tool-registry/clean rollback-actions)))
+          (tool-registry/finish-cleanup rollback-actions :secondary-p t)))
     (when failure
       (if retirement-started-p
-          (application--raise-runtime-replacement-error
+          (application/raise-runtime-replacement-error
            :operation       ':mcp-reload
            :stage           failure-stage
            :cause           failure
@@ -839,10 +839,10 @@ the conversation. A warning follows if the previous runtime was not fully restor
     (tool-registry-close-runtime-state old-registry :quiesced-tools quiesced-tools)
     (values added-tools removed-tools)))
 
-(-> application--conversation-lease-select
+(-> application/conversation-lease-select
     ((option application) configuration string)
     (values conversation-lease boolean))
-(defun application--conversation-lease-select
+(defun application/conversation-lease-select
     (application configuration identifier)
   "Return IDENTIFIER's held or newly acquired application lease.
 
@@ -861,17 +861,17 @@ lease."
          (conversation-lease-acquire configuration normalized)
          t))))
 
-(-> application--conversation-load-owned
+(-> application/conversation-load-owned
     ((option application) configuration string)
     (values conversation conversation-lease boolean))
-(defun application--conversation-load-owned
+(defun application/conversation-load-owned
     (application configuration identifier)
   "Claim IDENTIFIER before loading and possibly repairing its conversation.
 
 Return the conversation, its lease, and whether the caller owns cleanup of a
 newly acquired lease."
   (multiple-value-bind (lease acquired-p)
-      (application--conversation-lease-select
+      (application/conversation-lease-select
        application configuration identifier)
     (let ((completed-p nil))
       (unwind-protect
@@ -883,11 +883,11 @@ newly acquired lease."
           (when acquired-p
             (conversation-lease-release lease)))))))
 
-(-> application--conversation-create-owned
+(-> application/conversation-create-owned
     ((option application) configuration
      &key (:timestamp (option timestamp)))
     (values conversation conversation-lease boolean))
-(defun application--conversation-create-owned
+(defun application/conversation-create-owned
     (application configuration &key timestamp)
   "Create and claim a fresh conversation, probing another seed on lease races."
   (let ((last-conflict nil)
@@ -898,11 +898,11 @@ newly acquired lease."
                       configuration :created-at created-at)))
                (handler-case
                    (multiple-value-bind (lease acquired-p)
-                       (application--conversation-lease-select
+                       (application/conversation-lease-select
                         application
                         configuration
                         (conversation-identifier conversation))
-                     (return-from application--conversation-create-owned
+                     (return-from application/conversation-create-owned
                        (values conversation lease acquired-p)))
                  (conversation-in-use (condition)
                    (setf last-conflict condition)))))
@@ -919,8 +919,8 @@ newly acquired lease."
         (setf (application-conversation-lease application) nil))))
   nil)
 
-(-> application--saved-permission-mode (configuration conversation) (option keyword))
-(defun application--saved-permission-mode (configuration conversation)
+(-> application/saved-permission-mode (configuration conversation) (option keyword))
+(defun application/saved-permission-mode (configuration conversation)
   "Read the authority saved locally for CONVERSATION."
   (permissions-channel-mode configuration (conversation-pathname conversation)
                             (conversation-created-at conversation)))
@@ -941,10 +941,10 @@ newly acquired lease."
       (application-clients-publish-state application)))
   nil)
 
-(-> application--prepare-process
+(-> application/prepare-process
     (configuration &key (:pristine-p boolean) (:image-replay-failures list))
     list)
-(defun application--prepare-process
+(defun application/prepare-process
     (configuration &key pristine-p (image-replay-failures nil image-state-loaded-p))
   "Prepare this process for the applications it will build on CONFIGURATION.
 
@@ -958,12 +958,12 @@ IMAGE-REPLAY-FAILURES. Return the private image replay failures."
           (image-state-load configuration :pristine-p t)
           (image-state-load configuration))))
 
-(-> application--provider
+(-> application/provider
     (configuration &key
                    (:previous-provider (option model-provider))
                    (:reasoning-summaries-p boolean))
     (option model-provider))
-(defun application--provider (configuration &key previous-provider reasoning-summaries-p)
+(defun application/provider (configuration &key previous-provider reasoning-summaries-p)
   "Return the provider for the model selected in CONFIGURATION.
 
 If PREVIOUS-PROVIDER is supplied, use it to configure the provider. Return NIL
@@ -973,10 +973,10 @@ if no model is selected."
         (provider-with-configuration previous-provider configuration)
         (provider-create configuration :reasoning-summaries-p reasoning-summaries-p))))
 
-(-> application--prepare-connection-provider
+(-> application/prepare-connection-provider
     (configuration &key (:previous-provider (option model-provider)))
     (values (option model-provider) installation-provenance (option update-availability)))
-(defun application--prepare-connection-provider (configuration &key previous-provider)
+(defun application/prepare-connection-provider (configuration &key previous-provider)
   "Return a new provider, installation provenance, and cached update availability.
 
 Validate PREVIOUS-PROVIDER against the effective registrations if supplied.
@@ -984,14 +984,14 @@ Return NIL for the provider if no model is selected."
   (let* ((provenance (installation-provenance-detect configuration))
          (update     (update-availability-current configuration provenance)))
     (when previous-provider
-      (application--validate-provider-registration previous-provider configuration))
-    (values (application--provider
+      (application/validate-provider-registration previous-provider configuration))
+    (values (application/provider
              configuration
              :reasoning-summaries-p (config :reasoning-traces-p configuration))
             provenance
             update)))
 
-(-> application--make-connected-application
+(-> application/make-connected-application
     (&key (:configuration configuration) (:conversation conversation)
           (:conversation-lease (option conversation-lease))
           (:provider (option model-provider)) (:tool-registry tool-registry) (:worker t)
@@ -1001,7 +1001,7 @@ Return NIL for the provider if no model is selected."
           (:update-availability (option update-availability))
           (:agent (option agent)) (:world-server t))
     application)
-(defun application--make-connected-application
+(defun application/make-connected-application
     (&key configuration conversation conversation-lease provider tool-registry worker
           permission-state (permission-mode ':ask) pristine-p installation-provenance
           update-availability agent world-server)
@@ -1029,14 +1029,14 @@ AGENT, when supplied, retains its participant state and execution resources."
                    :installation-provenance installation-provenance
                    :update-availability     update-availability)))
 
-(-> application--initialize-connection (application) null)
-(defun application--initialize-connection (application)
+(-> application/initialize-connection (application) null)
+(defun application/initialize-connection (application)
   "Follow the conversation of APPLICATION and initialize the context estimate."
-  (application-clients--follow-conversation application)
+  (application-clients/follow-conversation application)
   (application-refresh-context-meter application)
   nil)
 
-(-> application--build
+(-> application/build
     (configuration &key (:conversation-id (option string))
                         (:permission-mode (member :ask :auto :sandboxed :full-access))
                         (:explicit-permission-mode (option keyword))
@@ -1047,7 +1047,7 @@ AGENT, when supplied, retains its participant state and execution resources."
                         (:tool-registry-function (option function))
                         (:world-server t))
     application)
-(defun application--build
+(defun application/build
     (configuration &key conversation-id (permission-mode ':ask) pristine-p
                           explicit-permission-mode mutation-replay-failures lode-startup-failures
                         tool-registry-function world-server (mark (constantly nil)))
@@ -1075,26 +1075,26 @@ MCP servers. Release acquired resources if construction fails."
            (multiple-value-setq
                (conversation conversation-lease conversation-lease-acquired-p)
              (if selected-conversation-id
-                 (application--conversation-load-owned
+                 (application/conversation-load-owned
                   nil configuration selected-conversation-id)
-                 (application--conversation-create-owned nil configuration)))
+                 (application/conversation-create-owned nil configuration)))
            (channel-loading-report 4 "Initializing provider and tools")
            (funcall mark :history-loaded-at)
            (let* ((permission-state (permissions-load configuration))
                   (configuration
-                    (application--configuration-for-conversation
+                    (application/configuration-for-conversation
                      configuration conversation)))
              (funcall mark :configuration-ready-at)
              (multiple-value-bind (provider provenance update)
-                 (application--prepare-connection-provider configuration)
+                 (application/prepare-connection-provider configuration)
                (funcall mark :provider-ready-at)
                (setf registry (if tool-registry-function
                                    (funcall tool-registry-function configuration conversation)
-                                   (application--create-tool-registry
+                                   (application/create-tool-registry
                                     configuration (world-server-mcp-pool world-server)))
                      worker   (lisp-worker-pool-create configuration)
                      application
-                     (application--make-connected-application
+                     (application/make-connected-application
                       :configuration           configuration
                       :conversation            conversation
                       :conversation-lease      conversation-lease
@@ -1105,7 +1105,7 @@ MCP servers. Release acquired resources if construction fails."
                       :permission-state        permission-state
                       :permission-mode         (or explicit-permission-mode
                                                    (unless pristine-p
-                                                     (application--saved-permission-mode configuration conversation))
+                                                     (application/saved-permission-mode configuration conversation))
                                                    permission-mode)
                       :pristine-p              pristine-p
                       :installation-provenance provenance
@@ -1117,26 +1117,26 @@ MCP servers. Release acquired resources if construction fails."
               (funcall mark :application-created-at)
               (annealing-sync configuration)
               (funcall mark :annealing-synced-at)
-              (application--initialize-connection application)
+              (application/initialize-connection application)
               (funcall mark :connection-initialized-at)
               (application-connect-task-presentation application)
               (funcall mark :task-presentation-connected-at)
-              (application--load-goal application)
+              (application/load-goal application)
               (when explicit-permission-mode
                 (application-set-channel-permission-mode application explicit-permission-mode))
               (application-world-sync application)
               (funcall mark :world-synced-at)
-              (telemetry--call-safely
+              (telemetry/call-safely
                (lambda () (telemetry-attach configuration)))
               (setf completed-p t)
               application)))
       (unless completed-p
-        (application--discard-connection-resources application registry worker)
+        (application/discard-connection-resources application registry worker)
         (when conversation-lease-acquired-p
           (conversation-lease-release conversation-lease))))))
 
-(-> application--context-estimate-key (application (option keyword)) list)
-(defun application--context-estimate-key (application family)
+(-> application/context-estimate-key (application (option keyword)) list)
+(defun application/context-estimate-key (application family)
   "Identify known request inputs without rebuilding prompt, session, or schemas.
 
 Conversation appends and request starts delimit mutable session snapshots.
@@ -1169,7 +1169,7 @@ the cache. External files are sampled at these boundaries."
                             (provider-family provider)
                             (model-family (config :model configuration)
                                           (config :model-provider configuration))))
-         (key           (application--context-estimate-key application family))
+         (key           (application/context-estimate-key application family))
          (cached        (application-context-estimate-cache application)))
     (unless (equal key (first cached))
       (multiple-value-bind (tokens exact-p)
@@ -1194,10 +1194,10 @@ the cache. External files are sampled at these boundaries."
     (application-context-usage application))
   nil)
 
-(-> application--install-configuration
+(-> application/install-configuration
     (application configuration &key (:conversation (option conversation)) (:persist-channel-model-p boolean))
     null)
-(defun application--install-configuration (application configuration
+(defun application/install-configuration (application configuration
                                             &key conversation persist-channel-model-p)
   "Switch APPLICATION to CONFIGURATION and optionally CONVERSATION.
 
@@ -1207,7 +1207,7 @@ it. Leave process-wide configuration alone in this case."
                                   (application-conversation application)))
          (previous-provider   (application-provider application))
          (provider
-           (application--provider configuration :previous-provider previous-provider))
+           (application/provider configuration :previous-provider previous-provider))
          (agent               (agent-create :participant-state (application-participant-state application)
                                              :configuration    configuration
                                             :provider          provider
@@ -1225,12 +1225,12 @@ it. Leave process-wide configuration alone in this case."
           (application-agent application) agent))
   (unless persist-channel-model-p
     (annealing-sync configuration)
-    (telemetry--call-safely (lambda () (telemetry-attach configuration)))
+    (telemetry/call-safely (lambda () (telemetry-attach configuration)))
     (application-refresh-context-meter application))
   nil)
 
-(-> application--agent-adopt-runtime (application agent) null)
-(defun application--agent-adopt-runtime (application agent)
+(-> application/agent-adopt-runtime (application agent) null)
+(defun application/agent-adopt-runtime (application agent)
   "Update running AGENT from APPLICATION between provider requests.
 
 Commands may replace APPLICATION's configuration, provider, or tool registry
@@ -1249,14 +1249,14 @@ still uses APPLICATION's active conversation."
         (setf (agent-tool-registry agent) registry))))
   nil)
 
-(-> application--working-directory-failure
+(-> application/working-directory-failure
     (&key (:requested-path t)
           (:previous-directory pathname)
           (:stage keyword)
           (:cause t)
           (:rollback-cause t))
     null)
-(defun application--working-directory-failure
+(defun application/working-directory-failure
     (&key requested-path previous-directory stage cause rollback-cause)
   "Signal a structured workspace change failure and include any rollback failure."
   (error 'working-directory-error
@@ -1274,8 +1274,8 @@ still uses APPLICATION's active conversation."
          :cause              cause
          :rollback-cause     rollback-cause))
 
-(-> application--abbreviated-directory ((option string)) (option string))
-(defun application--abbreviated-directory (namestring)
+(-> application/abbreviated-directory ((option string)) (option string))
+(defun application/abbreviated-directory (namestring)
   "Return NAMESTRING with the user home directory abbreviated to a tilde."
   (when (non-empty-string-p namestring)
     (let ((home (namestring (user-homedir-pathname))))
@@ -1326,7 +1326,7 @@ commitment; later failures do not roll back the move."
          (progn
           (with-extension-registry-transaction
             (setf extension-registry-snapshot
-                  (application--extension-registry-snapshot))
+                  (application/extension-registry-snapshot))
             (unwind-protect
                  (handler-case
                      (progn
@@ -1349,15 +1349,15 @@ commitment; later failures do not roll back the move."
                              *default-pathname-defaults* directory)
                        (setf failure-stage ':tools)
                        (setf lode-startup-failures
-                             (application--load-extension-configuration
+                             (application/load-extension-configuration
                               configuration
                               :pristine-p (application-pristine-p application)))
                        (setf configuration
                              (provider-bootstrap-configuration configuration))
-                       (application--validate-provider-registration
+                       (application/validate-provider-registration
                         previous-provider configuration)
-                       (setf provider (application--provider configuration :previous-provider previous-provider)
-                             registry (application--create-tool-registry
+                       (setf provider (application/provider configuration :previous-provider previous-provider)
+                             registry (application/create-tool-registry
                                        configuration
                                        (world-server-mcp-pool (application-world-server application)))
                              agent    (agent-create :participant-state (application-participant-state application)
@@ -1389,7 +1389,7 @@ commitment; later failures do not roll back the move."
                          (setf failure condition))))
               (unless committed-p
                 (multiple-value-setq (rollback-failures rollback-actions)
-                  (application--rollback-runtime
+                  (application/rollback-runtime
                    application extension-registry-snapshot previous-registry
                    :configuration        previous-configuration
                    :conversation         previous-conversation
@@ -1417,11 +1417,11 @@ commitment; later failures do not roll back the move."
                                             :quiesced-tools quiesced-tools
                                             :secondary-p    (not transaction-returned-p)))
         (transaction-returned-p
-         (setf rollback-failures (nconc rollback-failures (tool-registry--clean rollback-actions))))
+         (setf rollback-failures (nconc rollback-failures (tool-registry/clean rollback-actions))))
         (t
-         (tool-registry--finish-cleanup rollback-actions :secondary-p t))))
+         (tool-registry/finish-cleanup rollback-actions :secondary-p t))))
     (when failure
-      (application--working-directory-failure
+      (application/working-directory-failure
        :requested-path     location
        :previous-directory previous-directory
        :stage              failure-stage
@@ -1485,10 +1485,10 @@ to the recent window. Signal WORLD-FRAME-ERROR if one adjacent entry cannot fit.
 
 ;;;; -- Transcript Projection --
 
-(-> application--timestamp-text
+(-> application/timestamp-text
     ((option timestamp))
     (option string))
-(defun application--timestamp-text (timestamp)
+(defun application/timestamp-text (timestamp)
   "Return TIMESTAMP as a local minute-resolution label."
   (when (typep timestamp 'timestamp)
     (multiple-value-bind (second minute hour date month year)
@@ -1500,8 +1500,8 @@ to the recent window. Signal WORLD-FRAME-ERROR if one adjacent entry cannot fit.
 
 ;;;; -- Tool Transcript Protocol --
 
-(-> application--tool-execution-handoff (t keyword) (option list))
-(defun application--tool-execution-handoff (details status)
+(-> application/tool-execution-handoff (t keyword) (option list))
+(defun application/tool-execution-handoff (details status)
   "Return the background job in DETAILS for a successful STATUS."
   (handler-case
       (when (and (eq status ':ok)
@@ -1544,8 +1544,8 @@ to the recent window. Signal WORLD-FRAME-ERROR if one adjacent entry cannot fit.
       (t
        ""))))
 
-(-> application--visible-assistant-text (json-object) (option string))
-(defun application--visible-assistant-text (item)
+(-> application/visible-assistant-text (json-object) (option string))
+(defun application/visible-assistant-text (item)
   "Return ITEM's assistant text only when it has a non-whitespace character."
   (let ((text (response-item-assistant-text item)))
     (and text
@@ -1576,14 +1576,14 @@ input of that command as :COMMAND."
       (setf *application-command-presentation-pending-p* nil))
     t))
 
-(-> application--record-sequence (list) (option integer))
-(defun application--record-sequence (record)
+(-> application/record-sequence (list) (option integer))
+(defun application/record-sequence (record)
   "Return RECORD's durable sequence when it is a nonnegative integer."
   (let ((sequence (getf (rest record) :seq)))
     (and (typep sequence '(integer 0)) sequence)))
 
-(-> application--finish-stream (application) null)
-(defun application--finish-stream (application)
+(-> application/finish-stream (application) null)
+(defun application/finish-stream (application)
   "Release, flush and reconcile APPLICATION's stream atomically, including on turn unwind."
   (with-recursive-lock-held ((application-render-lock application))
     (let ((finish (shiftf (application-stream-finish-function application) nil)))
@@ -1619,10 +1619,10 @@ input of that command as :COMMAND."
   (setf (participant-state-conversation (application-participant-state application)) value
         (application-deferred-goal-continuation application) nil)
   (application-transcript-reset application)
-  (application-clients--follow-conversation application))
+  (application-clients/follow-conversation application))
 
-(-> application--take-deferred-goal-continuation-p (application list) boolean)
-(defun application--take-deferred-goal-continuation-p (application work)
+(-> application/take-deferred-goal-continuation-p (application list) boolean)
+(defun application/take-deferred-goal-continuation-p (application work)
   "Consume authority for WORK only in the unchanged goal and conversation that yielded."
   (let ((controller (application-input-controller application)))
     (when controller
@@ -1649,8 +1649,8 @@ input of that command as :COMMAND."
             :continuations 0
             :created-at    nil)))
 
-(-> application--record-goal (application) null)
-(defun application--record-goal (application)
+(-> application/record-goal (application) null)
+(defun application/record-goal (application)
   "Append APPLICATION's current goal state to the durable conversation."
   (setf (application-deferred-goal-continuation application) nil)
   (conversation-append-record (application-conversation application)
@@ -1670,8 +1670,8 @@ input of that command as :COMMAND."
       (loop while (remf goal :time))
       goal)))
 
-(-> application--load-goal (application) null)
-(defun application--load-goal (application)
+(-> application/load-goal (application) null)
+(defun application/load-goal (application)
   "Restore APPLICATION's goal from the newest durable goal record."
   (setf (application-goal application)
         (goal-record->goal (conversation-latest-goal-record
@@ -1685,16 +1685,16 @@ input of that command as :COMMAND."
   "Return the transient mission instructions for the next provider request."
   (application-mission-context application))
 
-(-> application--goal-continuation-message-p (string) boolean)
-(defun application--goal-continuation-message-p (content)
+(-> application/goal-continuation-message-p (string) boolean)
+(defun application/goal-continuation-message-p (content)
   "Return true when CONTENT is the synthetic goal continuation prompt."
   (string= content *application-goal-continuation-prompt*))
 
-(-> application--continuation-label (string) string)
-(defun application--continuation-label (content)
+(-> application/continuation-label (string) string)
+(defun application/continuation-label (content)
   "Name the event that caused the automatic continuation CONTENT."
   (cond
-    ((application--goal-continuation-message-p content)
+    ((application/goal-continuation-message-p content)
      "goal continues")
     ((string= content *application-job-completion-continuation-prompt*)
      "continuing with job results")
@@ -1708,8 +1708,8 @@ input of that command as :COMMAND."
   '("pondering" "exploring" "untangling" "crafting" "verifying" "connecting")
   "One-word activity labels sampled while the model prepares its next action.")
 
-(-> application--git-marker-pathname (pathname) (option pathname))
-(defun application--git-marker-pathname (directory)
+(-> application/git-marker-pathname (pathname) (option pathname))
+(defun application/git-marker-pathname (directory)
   "Return the nearest enclosing .git marker for DIRECTORY."
   (handler-case
       (loop with current = (uiop:ensure-directory-pathname directory)
@@ -1723,10 +1723,10 @@ input of that command as :COMMAND."
     (error ()
       nil)))
 
-(-> application--git-directory-pathname (pathname) (option pathname))
-(defun application--git-directory-pathname (directory)
+(-> application/git-directory-pathname (pathname) (option pathname))
+(defun application/git-directory-pathname (directory)
   "Return the Git metadata directory enclosing DIRECTORY."
-  (let ((marker (application--git-marker-pathname directory)))
+  (let ((marker (application/git-marker-pathname directory)))
     (cond
       ((null marker)
        nil)
@@ -1745,11 +1745,11 @@ input of that command as :COMMAND."
          (error ()
            nil))))))
 
-(-> application--git-branch (pathname) (option string))
-(defun application--git-branch (directory)
+(-> application/git-branch (pathname) (option string))
+(defun application/git-branch (directory)
   "Return the enclosing Git worktree branch for DIRECTORY, when attached."
   (handler-case
-      (let* ((git-directory (application--git-directory-pathname directory))
+      (let* ((git-directory (application/git-directory-pathname directory))
              (head-pathname (and git-directory
                                  (merge-pathnames "HEAD" git-directory))))
         (when (and head-pathname (probe-file head-pathname))
@@ -1770,7 +1770,7 @@ input of that command as :COMMAND."
         :inbox-p     inbox-p
         :fast-mode-p (and (not inbox-p) (configuration-model-selected-p configuration)
                           (configuration-codex-fast-mode-active-p configuration))
-        :git-branch  (application--git-branch (config :working-directory configuration))))
+        :git-branch  (application/git-branch (config :working-directory configuration))))
 
 (-> application-status-state (application) list)
 (defun application-status-state (application)
@@ -1785,8 +1785,8 @@ input of that command as :COMMAND."
            (configuration-status-state (application-configuration application)
                                        (and conversation (conversation-inbox-p conversation))))))
 
-(-> application--worked-seconds (application) (option (integer 0)))
-(defun application--worked-seconds (application)
+(-> application/worked-seconds (application) (option (integer 0)))
+(defun application/worked-seconds (application)
   "Return the active conversation's accumulated working seconds, when bound."
   (and (slot-boundp application 'conversation)
        (conversation-working-seconds
@@ -1808,7 +1808,7 @@ input of that command as :COMMAND."
 (defun application-set-activity (application status)
   "Set APPLICATION's timed STATUS and snapshot its contextual details once."
   (application-refresh-context-meter application)
-  (let ((worked (and status (application--worked-seconds application))))
+  (let ((worked (and status (application/worked-seconds application))))
     (setf (application-activity application) (and status (list status (get-internal-real-time) worked)))
     (when (application-clients-attached-p application)
       (application-clients-publish-state application)))
@@ -1822,9 +1822,9 @@ input of that command as :COMMAND."
            *application-thinking-words*)
       "pondering"))
 
-(-> application--related-facts-notice
+(-> application/related-facts-notice
     ((integer 0) &key (:stale (integer 0)) (:unverified (integer 0)) (:ids list)) list)
-(defun application--related-facts-notice (count &key (stale 0) (unverified 0) ids)
+(defun application/related-facts-notice (count &key (stale 0) (unverified 0) ids)
   "Return the notice of COUNT related facts with the STALE and UNVERIFIED counts and a lookup of each of IDS."
   (document-line
    (append (list (document-span ':title (format nil "~D related fact~:P" count)))
@@ -1832,23 +1832,23 @@ input of that command as :COMMAND."
              (list (document-span ':warning
                                   (format nil "~@[, ~D stale~]~@[, ~D unverified~]"
                                           (and (plusp stale) stale) (and (plusp unverified) unverified)))))
-           (application--fact-lookups ids))
+           (application/fact-lookups ids))
    :subject ':related-facts))
 
-(-> application--fact-lookups (list) list)
-(defun application--fact-lookups (ids)
+(-> application/fact-lookups (list) list)
+(defun application/fact-lookups (ids)
   "Return the inline (fact ID) command of each of IDS. Each command inserts itself."
   (loop for id in ids
         for call = (format nil "(fact ~S)" id)
         collect " "
         collect (document-span ':command call :action (list ':insert call))))
 
-(-> application--knowledge-changes-notice ((integer 1) &key (:ids list)) list)
-(defun application--knowledge-changes-notice (count &key ids)
+(-> application/knowledge-changes-notice ((integer 1) &key (:ids list)) list)
+(defun application/knowledge-changes-notice (count &key ids)
   "Return the notice that COUNT facts given earlier changed, with a lookup of each of IDS."
   (document-line
    (cons (format nil "~D fact~:P given earlier changed" count)
-         (application--fact-lookups (mapcar #'application-fact--short ids)))
+         (application/fact-lookups (mapcar #'application-fact/short ids)))
    :subject ':knowledge-changes))
 
 (defvar *application-permission-turn* nil
@@ -1885,7 +1885,7 @@ The sequence is NIL before the first message and :CLOSED after the turn.")
                         (multiple-value-prog1 (funcall callback)
                           (setf completed-p t))
                      (unless completed-p
-                       (application--finish-stream application))))))
+                       (application/finish-stream application))))))
 
              (stream-begin ()
                "Register the settlement of the active structured stream."
@@ -1940,7 +1940,7 @@ The sequence is NIL before the first message and :CLOSED after the turn.")
                (unless related-facts-shown-p
                  (application-present-document
                   application
-                  (application--related-facts-notice
+                  (application/related-facts-notice
                    (getf details :count)
                    :stale      (getf details :stale 0)
                    :unverified (getf details :unverified 0)
@@ -1948,9 +1948,9 @@ The sequence is NIL before the first message and :CLOSED after the turn.")
                  (setf related-facts-shown-p t)))
               (:knowledge-changes
                (application-present-document
-                application (application--knowledge-changes-notice (getf details :count) :ids (getf details :ids))))
+                application (application/knowledge-changes-notice (getf details :count) :ids (getf details :ids))))
               (:annealing-completed
-               (application-present-document application (application--annealing-completion-document details)))
+               (application-present-document application (application/annealing-completion-document details)))
               (:plan-changes
                (application-present-document
                 application
@@ -1958,7 +1958,7 @@ The sequence is NIL before the first message and :CLOSED after the turn.")
                                        (getf details :count))
                                :subject ':plan-changes)))
               (:provider-request-started
-               (application--finish-stream application)
+               (application/finish-stream application)
                (stream-begin)
                (setf request-empty-p t
                      request-output-p nil
@@ -1966,7 +1966,7 @@ The sequence is NIL before the first message and :CLOSED after the turn.")
                (application-note-prompt-cache-request-started application)
                (application-set-activity application activity-label))
               (:provider-retries-exhausted
-               (application--finish-stream application)
+               (application/finish-stream application)
                (application-set-activity application nil)
                (application-present-document
                 application
@@ -1976,7 +1976,7 @@ The sequence is NIL before the first message and :CLOSED after the turn.")
                                :level ':error)))
               (:provider-retrying
                (let ((partial-output-p request-output-p))
-                 (application--finish-stream application)
+                 (application/finish-stream application)
                  (when partial-output-p
                    (application-present-document
                     application
@@ -2002,7 +2002,7 @@ The sequence is NIL before the first message and :CLOSED after the turn.")
                (when (plusp (getf details :tool-call-count 0))
                  (setf request-empty-p nil)
                  (incf (application-action-count application) (getf details :tool-call-count)))
-               (application--finish-stream application)
+               (application/finish-stream application)
                (application-refresh-context-meter application)
                (when (application-clients-attached-p application)
                  (application-clients-publish-state application))
@@ -2033,7 +2033,7 @@ The sequence is NIL before the first message and :CLOSED after the turn.")
                (setf (application-prompt-cache-baseline application) nil)
                (application-set-activity application activity-label))
               (:turn-completed
-               (application--finish-stream application)
+               (application/finish-stream application)
                (application-set-compacting application nil)
                (when request-empty-p
                  (setf request-empty-p nil)
@@ -2098,17 +2098,17 @@ The third user turn names it too, whichever comes first.")
 (defparameter *application-conversation-title-message-maximum-count* 6
   "The maximum first-and-recent message count supplied to title generation.")
 
-(-> application--conversation-title-context (conversation) (option list))
-(defun application--conversation-title-context (conversation)
+(-> application/conversation-title-context (conversation) (option list))
+(defun application/conversation-title-context (conversation)
   "Return bounded first-and-recent message excerpts for naming CONVERSATION."
   (let ((messages nil)
         (count    0))
     (when (conversation-persisted-p conversation)
       (with-recursive-lock-held ((conversation-append-lock conversation))
-        (conversation--map-record-window
+        (conversation/map-record-window
          conversation
          (lambda (record)
-           (when-let ((message (conversation--record-preview record)))
+           (when-let ((message (conversation/record-preview record)))
              (let ((excerpt (subseq message 0 (min (length message) *conversation-title-context-maximum-characters*))))
                (if (< count *application-conversation-title-message-maximum-count*)
                    (progn
@@ -2123,17 +2123,17 @@ The third user turn names it too, whichever comes first.")
                   (subseq message 0 (min (length message) characters-per-message)))
                 messages)))))
 
-(-> application--conversation-title-request (list) string)
-(defun application--conversation-title-request (context)
+(-> application/conversation-title-request (list) string)
+(defun application/conversation-title-request (context)
   "Return a title request containing one structurally escaped transcript."
   (format nil
           "Name the session from this JSON object. Messages are ordered oldest to newest; some middle messages may be omitted or shortened:~%~%~A"
           (json-encode
            (json-object "transcript" (coerce context 'vector)))))
 
-(-> application--conversation-title-response
+(-> application/conversation-title-response
     (string) (values (option non-empty-string) (option non-empty-string)))
-(defun application--conversation-title-response (text)
+(defun application/conversation-title-response (text)
   "Return the title and the agent handle in one isolated inference response, each NIL when it is not valid."
   (handler-case
       (let* ((response (json-decode text))
@@ -2146,21 +2146,21 @@ The third user turn names it too, whichever comes first.")
     (error ()
       (values nil nil))))
 
-(-> application--conversation-title-generate
+(-> application/conversation-title-generate
     (application) (values (option non-empty-string) (option non-empty-string)))
-(defun application--conversation-title-generate (application)
+(defun application/conversation-title-generate (application)
   "Generate a session title and an agent handle in one isolated tool-free inference."
   (let* ((configuration (application-configuration application))
          (provider      (application-provider application))
          (context
-           (application--conversation-title-context
+           (application/conversation-title-context
             (application-conversation application))))
     (if (and provider context)
       (let* ((conversation
                (conversation-create
                 configuration
                 :storage-root (configuration-inference-root configuration)))
-             (request                           (application--conversation-title-request context))
+             (request                           (application/conversation-title-request context))
              (*system-prompt-override*
                *application-conversation-title-system-prompt*)
              (*provider-maximum-output-tokens*
@@ -2169,7 +2169,7 @@ The third user turn names it too, whichever comes first.")
              (*provider-hosted-tools-enabled-p* nil))
         (setf (conversation-input-items conversation)
               (list (user-message-item request)))
-        (application--conversation-title-response
+        (application/conversation-title-response
          (or
           (provider-result-assistant-text
            (provider-stream-turn
@@ -2183,8 +2183,8 @@ The third user turn names it too, whichever comes first.")
           "")))
       (values nil nil))))
 
-(-> application--agent-awaiting-name (application) (option participant))
-(defun application--agent-awaiting-name (application)
+(-> application/agent-awaiting-name (application) (option participant))
+(defun application/agent-awaiting-name (application)
   "Return APPLICATION's agent when it has worked long enough under its starting name to be named for its work.
 
 That is after the turns that earn the session its title or after
@@ -2212,8 +2212,8 @@ it once."
                  *application-agent-name-attempt-limit*)
            nil))))))
 
-(-> application--maybe-name-session (application &key (:title-p boolean)) null)
-(defun application--maybe-name-session (application &key (title-p t))
+(-> application/maybe-name-session (application &key (:title-p boolean)) null)
+(defun application/maybe-name-session (application &key (title-p t))
   "Best-effort infer APPLICATION's session title and its agent's name, each when it is due.
 
 One inference answers both. The title is due after a few durable turns, and
@@ -2227,13 +2227,13 @@ replaces only that name, once, and a process stops asking after
       (let ((title-p (and title-p (conversation-title-refresh-reserve-p conversation))))
         (unwind-protect
              (handler-case
-                 (let ((agent (application--agent-awaiting-name application)))
+                 (let ((agent (application/agent-awaiting-name application)))
                    (when (or title-p agent)
                      ;; Charge the attempt even if inference or durable publication fails.
                      (when agent
                        (incf (application-agent-name-attempts application)))
                      (multiple-value-bind (title name)
-                         (application--conversation-title-generate application)
+                         (application/conversation-title-generate application)
                        (when (and agent name)
                          (world-participant-rename
                           configuration (participant-identifier agent) name
@@ -2251,8 +2251,8 @@ replaces only that name, once, and a process stops asking after
             (conversation-title-refresh-release conversation))))))
   nil)
 
-(-> application--turn-final-text (provider-result) (option string))
-(defun application--turn-final-text (result)
+(-> application/turn-final-text (provider-result) (option string))
+(defun application/turn-final-text (result)
   "Return the joined assistant text of RESULT's final provider step."
   (let ((parts (loop for item in (provider-result-output-items result)
                      for text = (and (json-object-p item)
@@ -2262,11 +2262,11 @@ replaces only that name, once, and a process stops asking after
     (when parts
       (format nil "~{~A~^~%~}" parts))))
 
-(-> application--note-goal-turn (application provider-result) null)
-(defun application--note-goal-turn (application result)
+(-> application/note-goal-turn (application provider-result) null)
+(defun application/note-goal-turn (application result)
   "Use the final assistant marker to request verification of the active mission."
   (let ((goal (application-goal application))
-        (text (application--turn-final-text result)))
+        (text (application/turn-final-text result)))
     (when (and (mission-goal-p goal)
                (eq (getf goal :status) ':active)
                text
@@ -2294,7 +2294,7 @@ replaces only that name, once, and a process stops asking after
     :level ':error))
   nil)
 
-(-> application--run-turn
+(-> application/run-turn
     (application (or string user-message-input)
      &key (:continuation-p boolean)
           (:steering-function (option function))
@@ -2305,7 +2305,7 @@ replaces only that name, once, and a process stops asking after
           (:pending-input-identifier (option non-empty-string))
           (:operation-request (option list)))
     (values null t))
-(defun application--run-turn
+(defun application/run-turn
     (application content
      &key continuation-p steering-function steering-persisted-function
           initial-steering-function
@@ -2350,12 +2350,12 @@ refusal, as a secondary value."
              (:no-error (&optional result &rest secondary-values)
                (declare (ignore secondary-values))
                (setf turn-result result)
-               (application--note-goal-turn application result)
-               (application--maybe-name-session
+               (application/note-goal-turn application result)
+               (application/maybe-name-session
                 application :title-p (not (or continuation-p operation-request))))))
       (setf (rest permission-turn) ':closed)
       (application-set-compacting application nil)
-      (application--finish-stream application)
+      (application/finish-stream application)
       (application-set-activity application nil))
     ;; Only a finished provider turn on this controller's owning lane counts.
     (let ((controller (application-input-controller application)))
@@ -2367,13 +2367,13 @@ refusal, as a secondary value."
             (setf (application-input-controller-completed-turn-p controller) t)))))
     (values nil turn-result)))
 
-(-> application--run-goal-continuations
+(-> application/run-goal-continuations
     (application
      &key (:steering-function (option function))
           (:steering-persisted-function (option function))
           (:pending-operations-function (option function)))
     null)
-(defun application--run-goal-continuations
+(defun application/run-goal-continuations
     (application &key steering-function steering-persisted-function
                       pending-operations-function)
   "Run continuation turns while the mission is active.
@@ -2410,10 +2410,10 @@ scheduled wakeup before continuing."
       (when (application-mission-schedules-awaited-p application)
         (return))
       (incf (getf (application-goal application) :continuations))
-      (application--record-goal application)
+      (application/record-goal application)
       (when (eq ':failed
                 (nth-value 1
-                           (application--run-turn
+                           (application/run-turn
                             application *application-goal-continuation-prompt*
                             :continuation-p              t
                             :steering-function           steering-function
@@ -2450,7 +2450,7 @@ the controller's steering hooks for command-driven messages."
   (flet ((run (steering-function steering-persisted-function)
            (let ((result
                    (nth-value 1
-                              (application--run-turn
+                              (application/run-turn
                                application content
                                :steering-function               steering-function
                                :initial-steering-function       initial-steering-function
@@ -2459,7 +2459,7 @@ the controller's steering hooks for command-driven messages."
                                :pending-operations-function     pending-operations-function
                                :pending-input-identifier        pending-input-identifier))))
              (when (and goal-continuations-p (not (eq result ':failed)))
-               (application--run-goal-continuations
+               (application/run-goal-continuations
                 application
                 :steering-function           steering-function
                 :steering-persisted-function steering-persisted-function

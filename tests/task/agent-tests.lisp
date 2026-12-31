@@ -7,7 +7,7 @@
          (root          (test-configuration-root configuration))
          (registry      (task-augment-tool-registry (make-default-tool-registry)))
          (primary
-          (task-tests--primary-agent configuration "task-default-types" registry))
+          (task-tests/primary-agent configuration "task-default-types" registry))
          (conversation  (agent-conversation primary))
          (context
           (make-instance 'tool-context :configuration configuration :worker nil

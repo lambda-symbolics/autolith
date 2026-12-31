@@ -27,13 +27,13 @@
              :documentation "Portable durable capture manifest."))
   (:documentation "One invocation's private raw captures and durable ownership."))
 
-(-> shell-log--fail (string &optional t) nil)
-(defun shell-log--fail (message &optional path)
+(-> shell-log/fail (string &optional t) nil)
+(defun shell-log/fail (message &optional path)
   "Signal a typed refusal before an unsafe filesystem operation."
   (error 'shell-log-error :message message :path path))
 
-(-> shell-log--component-p (t) boolean)
-(defun shell-log--component-p (value)
+(-> shell-log/component-p (t) boolean)
+(defun shell-log/component-p (value)
   "Accept only opaque identifiers safe in both native paths and URI segments."
   (and (stringp value) (plusp (length value)) (<= (length value) 128)
        (every (lambda (character)
@@ -42,8 +42,8 @@
                           :test #'char=))) value)
        t))
 
-(-> shell-log--capture-file-p (t) boolean)
-(defun shell-log--capture-file-p (value)
+(-> shell-log/capture-file-p (t) boolean)
+(defun shell-log/capture-file-p (value)
   "Accept only the executor's plain basename, never a path or manifest name."
   (and (stringp value) (<= 1 (length value) 240)
        (not (member value '("." ".." "manifest.sexp" "owner.lock") :test #'string=))
@@ -53,30 +53,30 @@
                           :test #'char=))) value)
        t))
 
-(-> shell-log--safe-path (configuration pathname) pathname)
-(defun shell-log--safe-path (configuration path)
+(-> shell-log/safe-path (configuration pathname) pathname)
+(defun shell-log/safe-path (configuration path)
   "Reject links and non-directory ancestors under the managed data root."
   (let ((root (uiop:ensure-directory-pathname (config :data-root configuration))))
     (unless (uiop:subpathp path root)
-      (shell-log--fail "Shell log path escaped private storage." path))
+      (shell-log/fail "Shell log path escaped private storage." path))
     (let* ((inspection (ls-compat.files:confined-path-inspect
                         path root :root-policy ':root-inclusive))
            (status     (ls-compat.files:confined-path-inspection-status inspection)))
       (unless (member status '(:file :directory :missing))
-        (shell-log--fail
+        (shell-log/fail
          (or (ls-compat.files:confined-path-inspection-message inspection)
              "Shell log storage contains a link or special file.")
          (or (ls-compat.files:confined-path-inspection-failure-pathname inspection)
              path)))))
   path)
 
-(-> shell-log--manifest-path (pathname) pathname)
-(defun shell-log--manifest-path (directory)
+(-> shell-log/manifest-path (pathname) pathname)
+(defun shell-log/manifest-path (directory)
   "Return the private portable manifest in DIRECTORY."
   (merge-pathnames "manifest.sexp" directory))
 
-(-> shell-log--active-p (pathname) boolean)
-(defun shell-log--active-p (directory)
+(-> shell-log/active-p (pathname) boolean)
+(defun shell-log/active-p (directory)
   "Return true if a running command of any process uses the capture DIRECTORY."
   (let ((lease (gethash (namestring directory) *shell-log-active*))
         (path  (merge-pathnames "owner.lock" directory)))
@@ -84,11 +84,11 @@
         t
         (when-let ((status (platform-path-status *platform* path :follow-links-p nil)))
           (unless (eq (platform-file-status-kind status) ':file)
-            (shell-log--fail "Unsafe shell log owner lock." path))
+            (shell-log/fail "Unsafe shell log owner lock." path))
           (values (ls-flock:file-lock-busy-p path))))))
 
-(-> shell-log--release-lease (shell-log-artifact) null)
-(defun shell-log--release-lease (artifact)
+(-> shell-log/release-lease (shell-log-artifact) null)
+(defun shell-log/release-lease (artifact)
   "Release the lease of the capture directory of ARTIFACT if it is held."
   (let ((key (namestring (shell-log-capture-directory artifact))))
     (when-let ((lease (gethash key *shell-log-active*)))
@@ -96,27 +96,27 @@
       (lease-release lease)))
   nil)
 
-(-> shell-log--measure-captures (configuration pathname list) null)
-(defun shell-log--measure-captures (configuration directory metadata)
+(-> shell-log/measure-captures (configuration pathname list) null)
+(defun shell-log/measure-captures (configuration directory metadata)
   "Update the captures in METADATA with the state of the files in DIRECTORY."
   (let ((active-p      (eq (getf metadata :state) ':active))
         (interrupted-p (eq (getf metadata :state) ':interrupted)))
     (loop for captures on (getf metadata :captures)
           for capture = (first captures)
-          do (unless (shell-log--capture-file-p (getf capture :file))
-               (shell-log--fail "Invalid shell capture filename in manifest."))
-             (let* ((path   (shell-log--safe-path
+          do (unless (shell-log/capture-file-p (getf capture :file))
+               (shell-log/fail "Invalid shell capture filename in manifest."))
+             (let* ((path   (shell-log/safe-path
                              configuration (merge-pathnames (getf capture :file) directory)))
                     (status (handler-case
                                 (platform-path-status *platform* path :follow-links-p nil)
                               (platform-error (condition)
-                                (shell-log--fail
+                                (shell-log/fail
                                  (format nil "Cannot inspect shell capture: ~A" condition)
                                  path))))
                     (size   (if status (platform-file-status-size status) 0))
                     (limit  (getf metadata :capture-byte-limit)))
                (when (and status (not (eq (platform-file-status-kind status) ':file)))
-                 (shell-log--fail "Shell capture is not a regular file." path))
+                 (shell-log/fail "Shell capture is not a regular file." path))
                (cond
                  ((and limit (> size limit))
                   (setf (getf capture :oversized-p) t
@@ -138,37 +138,37 @@
                      (first captures) capture))))
   nil)
 
-(-> shell-log--read-manifest (configuration pathname &key (:measure-p boolean)) list)
-(defun shell-log--read-manifest (configuration directory &key (measure-p t))
+(-> shell-log/read-manifest (configuration pathname &key (:measure-p boolean)) list)
+(defun shell-log/read-manifest (configuration directory &key (measure-p t))
   "Return the manifest of the capture in DIRECTORY.
 
 If MEASURE-P is true, update the returned state and captures from the lease and
 the files in DIRECTORY. The manifest file is not changed."
-  (let* ((path     (shell-log--safe-path configuration (shell-log--manifest-path directory)))
-         (metadata (task-continuity--read path)))
+  (let* ((path     (shell-log/safe-path configuration (shell-log/manifest-path directory)))
+         (metadata (task-continuity/read path)))
     (let ((root      (getf metadata :root-conversation))
           (execution (getf metadata :execution-id))
           (artifact  (getf metadata :artifact-id)))
-      (unless (and (every #'shell-log--component-p (list root execution artifact))
+      (unless (and (every #'shell-log/component-p (list root execution artifact))
                    (uiop:pathname-equal
                     directory
                     (merge-pathnames (format nil "~A/shell-log/~A/" execution artifact)
-                                     (task--artifact-group-root configuration root))))
-        (shell-log--fail "Shell capture identity disagrees with its directory." directory)))
+                                     (task/artifact-group-root configuration root))))
+        (shell-log/fail "Shell capture identity disagrees with its directory." directory)))
     (when measure-p
-      (when (and (eq (getf metadata :state) ':active) (not (shell-log--active-p directory)))
+      (when (and (eq (getf metadata :state) ':active) (not (shell-log/active-p directory)))
         (setf (getf metadata :state) ':interrupted
               (getf metadata :status) ':interrupted))
-      (shell-log--measure-captures configuration directory metadata))
+      (shell-log/measure-captures configuration directory metadata))
     metadata))
 
-(-> shell-log--write-manifest (shell-log-artifact) pathname)
-(defun shell-log--write-manifest (artifact)
+(-> shell-log/write-manifest (shell-log-artifact) pathname)
+(defun shell-log/write-manifest (artifact)
   "Write the manifest of ARTIFACT and return the pathname of the file."
   (let ((metadata (shell-log-artifact-metadata artifact))
-        (path     (shell-log--manifest-path (shell-log-capture-directory artifact))))
-    (shell-log--safe-path (shell-log-artifact-configuration artifact) path)
-    (task-continuity--write path metadata)
+        (path     (shell-log/manifest-path (shell-log-capture-directory artifact))))
+    (shell-log/safe-path (shell-log-artifact-configuration artifact) path)
+    (task-continuity/write path metadata)
     (platform-make-private *platform* path)
     path))
 
@@ -176,7 +176,7 @@ the files in DIRECTORY. The manifest file is not changed."
 (defun shell-log-reference (artifact &optional (stream ':output))
   "Return a stable opaque raw stream reference, independent of filesystem paths."
   (unless (member stream '(:output :error))
-    (shell-log--fail "Unknown shell log stream."))
+    (shell-log/fail "Unknown shell log stream."))
   (let ((metadata (shell-log-artifact-metadata artifact)))
     (format nil "shell-log:~A/~A/~A/~(~A~)"
             (getf metadata :root-conversation) (getf metadata :execution-id)
@@ -204,16 +204,16 @@ RECEIVE cannot miss an artifact. The directory is deleted if the creation fails.
          (identifier           (idsmall:integer->base58
                                 (ironclad:octets-to-integer (ironclad:random-data 32))))
          (directory            (merge-pathnames (format nil "~A/shell-log/~A/" execution identifier)
-                                                (task--artifact-group-root configuration root)))
+                                                (task/artifact-group-root configuration root)))
          (allocation-started-p nil)
          (published-p          nil)
          (lease                nil))
-    (unless (every #'shell-log--component-p (list root execution identifier))
-      (shell-log--fail "Invalid private shell log execution identity."))
+    (unless (every #'shell-log/component-p (list root execution identifier))
+      (shell-log/fail "Invalid private shell log execution identity."))
     (unwind-protect
          (handler-case
              (progn
-               (shell-log--safe-path configuration directory)
+               (shell-log/safe-path configuration directory)
                (setf allocation-started-p t)
                (ensure-directories-exist (merge-pathnames "manifest.sexp" directory))
                (loop for current = directory then (uiop:pathname-parent-directory-pathname current)
@@ -236,7 +236,7 @@ RECEIVE cannot miss an artifact. The directory is deleted if the creation fails.
                                             :capture-byte-limit *shell-log-capture-byte-limit*))))
                  (setf lease (lease-acquire (merge-pathnames "owner.lock" directory)))
                  (platform-make-private *platform* (merge-pathnames "owner.lock" directory))
-                 (shell-log--write-manifest artifact)
+                 (shell-log/write-manifest artifact)
                  (sb-sys:without-interrupts
                    (setf (gethash (namestring directory) *shell-log-active*) lease
                          published-p t)
@@ -246,8 +246,8 @@ RECEIVE cannot miss an artifact. The directory is deleted if the creation fails.
            (shell-log-error (condition)
              (error condition))
            (error (condition)
-             (shell-log--fail (format nil "Could not allocate private shell capture: ~A" condition)
-                              directory)))
+             (shell-log/fail (format nil "Could not allocate private shell capture: ~A" condition)
+                             directory)))
       (unless published-p
         (when lease (lease-release lease))
         (when allocation-started-p
@@ -256,15 +256,15 @@ RECEIVE cannot miss an artifact. The directory is deleted if the creation fails.
             (ignore-errors
               (platform-delete-directory-tree *platform* directory :validate t))))))))
 
-(-> shell-log--capture-metadata (shell-log-artifact t keyword) list)
-(defun shell-log--capture-metadata (artifact capture stream)
+(-> shell-log/capture-metadata (shell-log-artifact t keyword) list)
+(defun shell-log/capture-metadata (artifact capture stream)
   "Project generic capture evidence without exposing model-controlled paths."
   (when capture
     (let* ((path      (cl-exec-sandbox:sandbox-capture-path capture))
            (directory (shell-log-capture-directory artifact)))
       (unless (equal (uiop:pathname-directory-pathname path) directory)
-        (shell-log--fail "Executor returned a capture outside its private directory." path))
-      (shell-log--safe-path (shell-log-artifact-configuration artifact) path)
+        (shell-log/fail "Executor returned a capture outside its private directory." path))
+      (shell-log/safe-path (shell-log-artifact-configuration artifact) path)
       (when (probe-file path) (platform-make-private *platform* path))
       (list :stream stream :reference (shell-log-reference artifact stream)
             :file                (file-namestring path)
@@ -288,19 +288,19 @@ capture directory. The lease is also released if the manifest cannot be written.
                (getf metadata :cancelled-p) (cl-exec-sandbox:sandbox-result-cancelled-p result)
                (getf metadata :status) (cl-exec-sandbox:sandbox-result-status result)
                (getf metadata :captures)
-               (remove nil (list (shell-log--capture-metadata
+               (remove nil (list (shell-log/capture-metadata
                                   artifact (cl-exec-sandbox:sandbox-result-output-capture result) ':output)
-                                 (shell-log--capture-metadata
+                                 (shell-log/capture-metadata
                                   artifact (cl-exec-sandbox:sandbox-result-error-capture result) ':error))))
          (when (shell-log-artifact-job artifact)
            (setf (getf metadata :detached-p)
                  (session-job-detached-p (shell-log-artifact-job artifact))))
          (when closed-p (setf (getf metadata :closed-at) (get-universal-time)))
          (setf (shell-log-artifact-metadata artifact) metadata)
-         (shell-log--write-manifest artifact)
+         (shell-log/write-manifest artifact)
          (copy-tree metadata))
     (when closed-p
-      (shell-log--release-lease artifact))))
+      (shell-log/release-lease artifact))))
 
 (-> shell-log-release-artifact (shell-log-artifact) null)
 (defun shell-log-release-artifact (artifact)
@@ -319,17 +319,17 @@ capture directory. The lease is also released if the manifest cannot be written.
                            capture)
                          (getf metadata :captures))
                  (shell-log-artifact-metadata artifact) metadata)
-           (shell-log--write-manifest artifact))
-      (shell-log--release-lease artifact)))
+           (shell-log/write-manifest artifact))
+      (shell-log/release-lease artifact)))
   nil)
 
-(-> shell-log--public-metadata (list) list)
-(defun shell-log--public-metadata (metadata)
+(-> shell-log/public-metadata (list) list)
+(defun shell-log/public-metadata (metadata)
   "Project bounded public evidence, excluding filenames and ancestor ownership."
-  (unless (every #'shell-log--component-p
+  (unless (every #'shell-log/component-p
                  (list (getf metadata :root-conversation) (getf metadata :execution-id)
                        (getf metadata :artifact-id)))
-    (shell-log--fail "Shell log manifest identity is invalid."))
+    (shell-log/fail "Shell log manifest identity is invalid."))
   (let ((public
           (loop for key in '(:version :execution-id :artifact-id :state :created-at :closed-at
                              :merge-output-p :capture-byte-limit :exit-code :timed-out-p
@@ -339,7 +339,7 @@ capture directory. The lease is also released if the manifest cannot be written.
           (loop for capture in (getf metadata :captures)
                 for stream = (getf capture :stream)
                 unless (member stream '(:output :error))
-                  do (shell-log--fail "Shell log manifest stream is invalid.")
+                  do (shell-log/fail "Shell log manifest stream is invalid.")
                 collect
                 (append
                  (list :stream    stream
@@ -353,12 +353,12 @@ capture directory. The lease is also released if the manifest cannot be written.
                  (list :observed-byte-count-known-p
                        (getf capture :observed-byte-count-known-p t)))))
     (unless (and (<= (length (getf public :captures)) 2)
-                 (<= (utf8-string-length (task--write-readable-sexp public)) 2048))
-      (shell-log--fail "Shell log public metadata exceeds its bounded allowance."))
+                 (<= (utf8-string-length (task/write-readable-sexp public)) 2048))
+      (shell-log/fail "Shell log public metadata exceeds its bounded allowance."))
     public))
 
-(-> shell-log--unavailable-metadata (session-job &optional pathname) list)
-(defun shell-log--unavailable-metadata (job &optional directory)
+(-> shell-log/unavailable-metadata (session-job &optional pathname) list)
+(defun shell-log/unavailable-metadata (job &optional directory)
   "Return a bounded missing-manifest diagnostic without exposing private paths."
   (list :execution-id (session-job-execution-identifier job)
         :artifact-id  (and directory (lastcar (pathname-directory directory)))
@@ -378,21 +378,21 @@ capture directory. The lease is also released if the manifest cannot be written.
   (handler-case
       (let* ((root    (merge-pathnames
                        (format nil "~A/shell-log/" (session-job-execution-identifier job))
-                       (task--artifact-group-root configuration
+                       (task/artifact-group-root configuration
                                                   (session-job-root-conversation-identifier job))))
              (entries
                (progn
-                 (shell-log--safe-path configuration root)
+                 (shell-log/safe-path configuration root)
                  (loop for directory in (when (uiop:directory-exists-p root)
                                           (uiop:subdirectories root))
                        collect (handler-case
-                                   (shell-log--public-metadata
-                                    (shell-log--read-manifest configuration directory))
-                                 (error () (shell-log--unavailable-metadata job directory))))))
+                                   (shell-log/public-metadata
+                                    (shell-log/read-manifest configuration directory))
+                                 (error () (shell-log/unavailable-metadata job directory))))))
              (ordered (sort entries #'> :key (lambda (entry) (or (getf entry :created-at) 0))))
              (count   (length ordered)))
         (list :shell-logs         (subseq ordered 0 (min 16 count))
               :shell-logs-omitted (max 0 (- count 16))))
     (error ()
-      (list :shell-logs         (list (shell-log--unavailable-metadata job))
+      (list :shell-logs         (list (shell-log/unavailable-metadata job))
             :shell-logs-omitted 0))))

@@ -128,13 +128,13 @@
   "Return CONFIGURATION's native versioned MCP file."
   (merge-pathnames "mcp.sexp" (config :config-root configuration)))
 
-(-> mcp-configuration--error
+(-> mcp-configuration/error
     (string &key (:pathname (option pathname))
                  (:server-name (option string))
                  (:field (option keyword))
                  (:cause t))
     nil)
-(defun mcp-configuration--error
+(defun mcp-configuration/error
     (message &key pathname server-name field cause)
   "Signal a structured native MCP configuration failure."
   (error 'mcp-configuration-error
@@ -144,8 +144,8 @@
          :field       field
          :cause       cause))
 
-(-> mcp-configuration--single-line-string-p (t) boolean)
-(defun mcp-configuration--single-line-string-p (value)
+(-> mcp-configuration/single-line-string-p (t) boolean)
+(defun mcp-configuration/single-line-string-p (value)
   "Return true if VALUE is a nonempty string on a single line.
 NUL and terminal control characters are rejected."
   (and (non-empty-string-p value)
@@ -155,8 +155,8 @@ NUL and terminal control characters are rejected."
                   (or (graphic-char-p character)
                       (char= character #\Space))))))
 
-(-> mcp-configuration--native-value-p (t) boolean)
-(defun mcp-configuration--native-value-p (value)
+(-> mcp-configuration/native-value-p (t) boolean)
+(defun mcp-configuration/native-value-p (value)
   "Return true when VALUE is one atom native MCP configuration may contain."
   (not (null (or (null value)
                  (eq value t)
@@ -164,8 +164,8 @@ NUL and terminal control characters are rejected."
                  (stringp value)
                  (realp value)))))
 
-(-> mcp-configuration--source-grammar () source-grammar)
-(defun mcp-configuration--source-grammar ()
+(-> mcp-configuration/source-grammar () source-grammar)
+(defun mcp-configuration/source-grammar ()
   "Return the native data grammar of an MCP configuration.
 
 The grammar is rebuilt for every read so that a live change to the keywords
@@ -175,19 +175,19 @@ takes effect without reloading this file."
    :keywords                   *mcp-configuration-native-keywords*
    :maximum-nodes              most-positive-fixnum
    :improper-lists-permitted-p t
-   :allowed-atom-predicate     #'mcp-configuration--native-value-p))
+   :allowed-atom-predicate     #'mcp-configuration/native-value-p))
 
-(-> mcp-configuration--validate-plist
+(-> mcp-configuration/validate-plist
     (t list &key (:pathname (option pathname))
                  (:server-name (option string)))
     list)
-(defun mcp-configuration--validate-plist
+(defun mcp-configuration/validate-plist
     (value allowed-keys &key pathname server-name)
   "Return VALUE after validating a proper keyword plist against ALLOWED-KEYS."
   (multiple-value-bind (problem key)
       (plist-schema-problem value :allowed-keys allowed-keys)
     (when problem
-      (mcp-configuration--error
+      (mcp-configuration/error
        (case problem
          (:improper
           "An MCP native object must be a proper property list.")
@@ -204,50 +204,50 @@ takes effect without reloading this file."
        :field       (and (member problem '(:unknown :duplicate)) key))))
   value)
 
-(-> mcp-configuration--property
+(-> mcp-configuration/property
     (list keyword &key (:required-p boolean)
                   (:pathname (option pathname))
                   (:server-name (option string)))
     t)
-(defun mcp-configuration--property
+(defun mcp-configuration/property
     (properties key &key required-p pathname server-name)
   "Return KEY from PROPERTIES and reject an absent required value."
   (loop for (candidate value) on properties by (partial #'nthcdr 2)
         when (eq candidate key)
-          do (return-from mcp-configuration--property value))
+          do (return-from mcp-configuration/property value))
   (when required-p
-    (mcp-configuration--error
+    (mcp-configuration/error
      (format nil "MCP configuration is missing required key ~S." key)
      :pathname    pathname
      :server-name server-name
      :field       key))
   nil)
 
-(-> mcp-configuration--positive-timeout
+(-> mcp-configuration/positive-timeout
     (t keyword &key (:pathname (option pathname))
                     (:server-name (option string)))
     real)
-(defun mcp-configuration--positive-timeout
+(defun mcp-configuration/positive-timeout
     (value field &key pathname server-name)
   "Return VALUE if it is a positive real number. Otherwise reject FIELD."
   (unless (and (realp value) (plusp value))
-    (mcp-configuration--error
+    (mcp-configuration/error
      (format nil "MCP timeout ~S must be a positive number of seconds." field)
      :pathname    pathname
      :server-name server-name
      :field       field))
   value)
 
-(-> mcp-configuration--transport
+(-> mcp-configuration/transport
     (t &key (:pathname (option pathname))
             (:server-name (option string)))
     mcp-transport-configuration)
-(defun mcp-configuration--transport (form &key pathname server-name)
+(defun mcp-configuration/transport (form &key pathname server-name)
   "Read a shared declarative transport and attach native error context."
   (handler-case
       (mcparen:mcp-read-transport-configuration form)
     (mcparen:mcp-configuration-error (condition)
-      (mcp-configuration--error
+      (mcp-configuration/error
        (mcparen:mcp-error-message condition)
        :pathname pathname :server-name server-name
        :field (mcparen:mcp-configuration-error-field condition)))))
@@ -271,19 +271,19 @@ takes effect without reloading this file."
       (trusted-read-only-tools nil)
       pathname)
   "Create one validated MCP server configuration from native Lisp values."
-  (unless (mcp-configuration--single-line-string-p name)
-    (mcp-configuration--error
+  (unless (mcp-configuration/single-line-string-p name)
+    (mcp-configuration/error
      "An MCP server name must be a nonempty string on a single line."
      :pathname pathname
      :field    ':name))
   (unless (or (null required-p) (eq required-p t))
-    (mcp-configuration--error
+    (mcp-configuration/error
      "MCP :REQUIRED-P must be exactly T or NIL."
      :pathname    pathname
      :server-name name
      :field       ':required-p))
   (unless (member approval *mcp-approval-policies*)
-    (mcp-configuration--error
+    (mcp-configuration/error
      "Unsupported MCP approval policy."
      :pathname    pathname
      :server-name name
@@ -291,18 +291,18 @@ takes effect without reloading this file."
   (unless
       (and
        (proper-list-p trusted-read-only-tools)
-       (every #'mcp-configuration--single-line-string-p trusted-read-only-tools)
+       (every #'mcp-configuration/single-line-string-p trusted-read-only-tools)
        (= (length trusted-read-only-tools)
           (length
            (remove-duplicates trusted-read-only-tools :test #'string=))))
-    (mcp-configuration--error
+    (mcp-configuration/error
      "MCP :TRUSTED-READ-ONLY-TOOLS must be a proper list of unique raw tool names."
      :pathname    pathname
      :server-name name
      :field       ':trusted-read-only-tools))
   (when (and trusted-read-only-tools
              (not (eq approval :read-only)))
-    (mcp-configuration--error
+    (mcp-configuration/error
      "MCP :TRUSTED-READ-ONLY-TOOLS requires :APPROVAL :READ-ONLY."
      :pathname    pathname
      :server-name name
@@ -311,19 +311,19 @@ takes effect without reloading this file."
    'mcp-server-configuration
    :name            (copy-seq name)
    :transport
-   (mcp-configuration--transport
+   (mcp-configuration/transport
     transport
     :pathname    pathname
     :server-name name)
    :required-p      (and required-p t)
    :startup-timeout-seconds
-   (mcp-configuration--positive-timeout
+   (mcp-configuration/positive-timeout
     startup-timeout-seconds
     :startup-timeout-seconds
     :pathname pathname
     :server-name name)
    :tool-timeout-seconds
-   (mcp-configuration--positive-timeout
+   (mcp-configuration/positive-timeout
     tool-timeout-seconds
     :tool-timeout-seconds
     :pathname pathname
@@ -332,67 +332,67 @@ takes effect without reloading this file."
    :trusted-read-only-tools
    (mapcar #'copy-seq trusted-read-only-tools)))
 
-(-> mcp-configuration--server
+(-> mcp-configuration/server
     (t &key (:pathname (option pathname)))
     mcp-server-configuration)
-(defun mcp-configuration--server (form &key pathname)
+(defun mcp-configuration/server (form &key pathname)
   "Parse one strict native MCP server FORM."
-  (mcp-configuration--validate-plist
+  (mcp-configuration/validate-plist
    form
    '(:name :transport :required-p :startup-timeout-seconds
      :tool-timeout-seconds :approval :trusted-read-only-tools)
    :pathname pathname)
   (let ((name
-          (mcp-configuration--property
+          (mcp-configuration/property
            form :name :required-p t :pathname pathname)))
     (mcp-server-configuration-create
      :name     name
      :transport
-     (mcp-configuration--property
+     (mcp-configuration/property
       form :transport
       :required-p t
       :pathname    pathname
       :server-name (and (stringp name) name))
      :required-p
-     (or (mcp-configuration--property form :required-p) nil)
+     (or (mcp-configuration/property form :required-p) nil)
      :startup-timeout-seconds
      (if (plist-key-present-p form :startup-timeout-seconds)
-         (mcp-configuration--property form :startup-timeout-seconds)
+         (mcp-configuration/property form :startup-timeout-seconds)
          *mcp-default-startup-timeout-seconds*)
      :tool-timeout-seconds
      (if (plist-key-present-p form :tool-timeout-seconds)
-         (mcp-configuration--property form :tool-timeout-seconds)
+         (mcp-configuration/property form :tool-timeout-seconds)
          *mcp-default-tool-timeout-seconds*)
      :approval
      (if (plist-key-present-p form :approval)
-         (mcp-configuration--property form :approval)
+         (mcp-configuration/property form :approval)
          :prompt)
      :trusted-read-only-tools
      (or
-      (mcp-configuration--property form :trusted-read-only-tools)
+      (mcp-configuration/property form :trusted-read-only-tools)
       nil)
      :pathname pathname)))
 
-(-> mcp-configuration--read-source (pathname) string)
-(defun mcp-configuration--read-source (pathname)
+(-> mcp-configuration/read-source (pathname) string)
+(defun mcp-configuration/read-source (pathname)
   "Read the regular file PATHNAME once as UTF-8 without blocking or racing."
   (handler-case
       (read-file-text pathname :follow-links-p t)
     (not-regular-file ()
-      (mcp-configuration--error
+      (mcp-configuration/error
        "The native MCP configuration must be a regular file."
        :pathname pathname))
     (serious-condition (cause)
-      (mcp-configuration--error
+      (mcp-configuration/error
        (format nil "Could not read native MCP configuration at ~A: ~A"
                pathname cause)
        :pathname pathname
        :cause    cause))))
 
-(-> mcp-configuration--source-present-p
+(-> mcp-configuration/source-present-p
     (pathname &key (:description string))
     boolean)
-(defun mcp-configuration--source-present-p
+(defun mcp-configuration/source-present-p
     (pathname &key (description "native MCP configuration"))
   "Return true when PATHNAME resolves to a regular file named by DESCRIPTION."
   (handler-case
@@ -401,68 +401,68 @@ takes effect without reloading this file."
         (cond
           ((null status)
            (when (platform-path-status *platform* pathname)
-             (mcp-configuration--error
+             (mcp-configuration/error
               (format nil "The ~A link has no regular target." description)
               :pathname pathname))
            nil)
           ((eq (platform-file-status-kind status) ':file)
            t)
           (t
-           (mcp-configuration--error
+           (mcp-configuration/error
             (format nil "The ~A must be a regular file." description)
             :pathname pathname))))
     (platform-error (condition)
-      (mcp-configuration--error
+      (mcp-configuration/error
        (format nil "Could not inspect ~A at ~A: ~A"
                description pathname condition)
        :pathname pathname
        :cause    condition))))
 
-(-> mcp-configuration--read-form (pathname) t)
-(defun mcp-configuration--read-form (pathname)
+(-> mcp-configuration/read-form (pathname) t)
+(defun mcp-configuration/read-form (pathname)
   "Read exactly one native MCP form from PATHNAME."
-  (let ((source (mcp-configuration--read-source pathname)))
+  (let ((source (mcp-configuration/read-source pathname)))
     (handler-case
-        (read-source source (mcp-configuration--source-grammar))
+        (read-source source (mcp-configuration/source-grammar))
       (sexp-config-error (condition)
-        (mcp-configuration--error (sexp-config-error-message condition)
-                                  :pathname pathname)))))
+        (mcp-configuration/error (sexp-config-error-message condition)
+                                 :pathname pathname)))))
 
 (-> mcp-configuration-read-path (pathname) list)
 (defun mcp-configuration-read-path (pathname)
   "Read and validate native MCP server definitions from PATHNAME."
-  (unless (mcp-configuration--source-present-p pathname)
+  (unless (mcp-configuration/source-present-p pathname)
     (return-from mcp-configuration-read-path nil))
-  (let ((form (mcp-configuration--read-form pathname)))
-    (mcp-configuration--validate-plist
+  (let ((form (mcp-configuration/read-form pathname)))
+    (mcp-configuration/validate-plist
      form '(:version :servers) :pathname pathname)
     (unless (eql
-             (mcp-configuration--property
+             (mcp-configuration/property
               form :version :required-p t :pathname pathname)
              *mcp-configuration-version*)
-      (mcp-configuration--error
+      (mcp-configuration/error
        (format nil "MCP configuration must use version ~D."
                *mcp-configuration-version*)
        :pathname pathname
        :field    ':version))
     (let ((servers
-            (mcp-configuration--property
+            (mcp-configuration/property
              form :servers :required-p t :pathname pathname)))
       (unless (proper-list-p servers)
-        (mcp-configuration--error
+        (mcp-configuration/error
          "MCP :SERVERS must be a proper list."
          :pathname pathname
          :field    ':servers))
       (let ((definitions
               (mapcar
                (lambda (server)
-                 (mcp-configuration--server server :pathname pathname))
+                 (mcp-configuration/server server :pathname pathname))
                servers))
             (seen (make-hash-table :test #'equal)))
         (dolist (definition definitions)
           (let ((name (mcp-server-configuration-name definition)))
             (when (gethash name seen)
-              (mcp-configuration--error
+              (mcp-configuration/error
                (format nil "Duplicate MCP server name ~S." name)
                :pathname    pathname
                :server-name name
@@ -485,52 +485,52 @@ takes effect without reloading this file."
 (defvar *mcp-server-registrations* nil
   "Ordered source-attributed MCP server registration layers.")
 
-(-> mcp--current-registration-source () registration-source-designator)
-(defun mcp--current-registration-source ()
+(-> mcp/current-registration-source () registration-source-designator)
+(defun mcp/current-registration-source ()
   "Return the registration source appropriate to the current load context."
   (current-registration-source))
 
-(-> mcp--registration-source-rank (registration-source-designator) integer)
-(defun mcp--registration-source-rank (source)
+(-> mcp/registration-source-rank (registration-source-designator) integer)
+(defun mcp/registration-source-rank (source)
   "Return SOURCE's explicit MCP precedence rank or reject SOURCE."
   (let ((layer (registration-source-layer (registration-source-coerce source))))
     (or (rest (assoc layer *mcp-registration-source-precedence*))
-        (mcp-configuration--error
+        (mcp-configuration/error
          (format nil "Unsupported MCP registration source ~S." source)))))
 
-(-> mcp--validate-registration-list (list) list)
-(defun mcp--validate-registration-list (registrations)
+(-> mcp/validate-registration-list (list) list)
+(defun mcp/validate-registration-list (registrations)
   "Return REGISTRATIONS after validating every MCP registration layer."
   (unless (proper-list-p registrations)
-    (mcp-configuration--error
+    (mcp-configuration/error
      "The MCP server registry snapshot must be a proper list."))
   (let ((seen (make-hash-table :test #'equal)))
     (dolist (registration registrations)
       (unless (typep registration 'mcp-server-registration)
-        (mcp-configuration--error
+        (mcp-configuration/error
          "The MCP server registry contains an invalid registration layer."))
       (let* ((source (mcp-server-registration-source registration))
              (configuration
                (mcp-server-registration-configuration registration)))
         (unless (and (registration-source-designator-p source)
                      (typep configuration 'mcp-server-configuration))
-          (mcp-configuration--error
+          (mcp-configuration/error
            "The MCP server registry contains an invalid registration layer."))
-        (mcp--registration-source-rank source)
+        (mcp/registration-source-rank source)
         (let ((name (mcp-server-configuration-name configuration)))
-          (unless (mcp-configuration--single-line-string-p name)
-            (mcp-configuration--error
+          (unless (mcp-configuration/single-line-string-p name)
+            (mcp-configuration/error
              "The MCP server registry contains an invalid server name."))
           (let ((key (cons source name)))
             (when (gethash key seen)
-              (mcp-configuration--error
+              (mcp-configuration/error
                "The MCP server registry contains a duplicate source and server layer."
                :server-name (rest key)))
             (setf (gethash key seen) t))))))
   registrations)
 
-(-> mcp--effective-registrations (list) list)
-(defun mcp--effective-registrations (registrations)
+(-> mcp/effective-registrations (list) list)
+(defun mcp/effective-registrations (registrations)
   "Return each server's highest-precedence registration layer."
   (layered-registry-effective
    registrations
@@ -538,7 +538,7 @@ takes effect without reloading this file."
      (mcp-server-configuration-name
       (mcp-server-registration-configuration registration)))
    (lambda (registration)
-     (mcp--registration-source-rank
+     (mcp/registration-source-rank
       (mcp-server-registration-source registration)))))
 
 (-> mcp-server-registrations () list)
@@ -547,26 +547,26 @@ takes effect without reloading this file."
   (with-extension-registry-transaction
     (with-lock-held (*mcp-server-registry-lock*)
       (copy-list
-       (mcp--effective-registrations *mcp-server-registrations*)))))
+       (mcp/effective-registrations *mcp-server-registrations*)))))
 
 (-> register-mcp-server
     ((or list mcp-server-configuration) &key (:source registration-source-designator))
     mcp-server-configuration)
 (defun register-mcp-server
-    (definition &key (source (mcp--current-registration-source)))
+    (definition &key (source (mcp/current-registration-source)))
   "Register one native MCP server DEFINITION in SOURCE and return it.
 
 DEFINITION may be an MCP-SERVER-CONFIGURATION or the same strict property list
 accepted in mcp.sexp. The same source and case-sensitive server name replace
 their prior layer without destroying shadowed lower layers."
   (setf source (registration-source-coerce source))
-  (mcp--registration-source-rank source)
+  (mcp/registration-source-rank source)
   (let* ((configuration
            (etypecase definition
              (mcp-server-configuration
               definition)
              (list
-              (mcp-configuration--server definition))))
+              (mcp-configuration/server definition))))
          (replacement
            (make-instance 'mcp-server-registration
                           :configuration configuration
@@ -583,31 +583,31 @@ their prior layer without destroying shadowed lower layers."
                  :source-function #'mcp-server-registration-source
                  :key-test        #'string=
                  :source          source)))
-          (mcp--validate-registration-list candidate)
+          (mcp/validate-registration-list candidate)
           (setf *mcp-server-registrations* candidate))))
     configuration))
 
-(-> mcp--registry-snapshot () list)
-(defun mcp--registry-snapshot ()
+(-> mcp/registry-snapshot () list)
+(defun mcp/registry-snapshot ()
   "Return an exact ordered snapshot of MCP registration layers."
   (with-extension-registry-transaction
     (with-lock-held (*mcp-server-registry-lock*)
       (copy-list *mcp-server-registrations*))))
 
-(-> mcp--registry-restore (list) null)
-(defun mcp--registry-restore (snapshot)
+(-> mcp/registry-restore (list) null)
+(defun mcp/registry-restore (snapshot)
   "Restore exact MCP registration SNAPSHOT after validating it."
-  (mcp--validate-registration-list snapshot)
+  (mcp/validate-registration-list snapshot)
   (with-extension-registry-transaction
     (with-lock-held (*mcp-server-registry-lock*)
       (setf *mcp-server-registrations* (copy-list snapshot))))
   nil)
 
-(-> mcp--remove-registration-source (registration-source-designator) null)
-(defun mcp--remove-registration-source (source)
+(-> mcp/remove-registration-source (registration-source-designator) null)
+(defun mcp/remove-registration-source (source)
   "Remove every MCP registration layer attributed to SOURCE."
   (setf source (registration-source-coerce source))
-  (mcp--registration-source-rank source)
+  (mcp/registration-source-rank source)
   (with-extension-registry-transaction
     (with-lock-held (*mcp-server-registry-lock*)
       (setf *mcp-server-registrations*

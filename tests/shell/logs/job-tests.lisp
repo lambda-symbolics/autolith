@@ -2,8 +2,8 @@
 
 ;;;; -- Shell Log Job Continuity --
 
-(-> shell-log-job-tests--fixture (function) t)
-(defun shell-log-job-tests--fixture (function)
+(-> shell-log-job-tests/fixture (function) t)
+(defun shell-log-job-tests/fixture (function)
   "Call FUNCTION with a private shell context and supervised session runtime."
   (with-test-configuration (configuration root)
     (let* ((configuration (configuration-copy configuration :working-directory root))
@@ -30,7 +30,7 @@
 (-> test-shell-log-job-results () null)
 (defun test-shell-log-job-results ()
   "Exercise sync and detached shell results through durable job metadata."
-  (shell-log-job-tests--fixture
+  (shell-log-job-tests/fixture
    (lambda (configuration parent orchestrator context registry)
      (let ((tool (tool-registry-find registry "shell" "run")))
        (dolist (async-p '(nil t))
@@ -60,9 +60,9 @@
                               job (session-job-snapshot job) parent))
                   (directory (merge-pathnames
                               (format nil "~A/" (session-job-execution-identifier job))
-                              (task--artifact-group-root
+                              (task/artifact-group-root
                                configuration (session-job-root-conversation-identifier job))))
-                  (persisted (task-continuity--read
+                  (persisted (task-continuity/read
                               (merge-pathnames "terminal.sexp" directory))))
              (test-assert (and logs (getf (first logs) :captures))
                           "shell logs survive terminal job publication")
@@ -82,12 +82,12 @@
                              "compaction evidence retains the terminal metadata reference")
                 (test-assert
                  (equal logs
-                        (getf (getf (task-continuity--read (pathname (getf row :artifact-path)))
+                        (getf (getf (task-continuity/read (pathname (getf row :artifact-path)))
                                     :result) :shell-logs))
                  "the compaction reference reopens captures without replay")))
             (let ((fresh (task-orchestrator-create)))
               (unwind-protect
-                   (let* ((entry      (task-continuity--find
+                   (let* ((entry      (task-continuity/find
                                        parent (session-job-execution-identifier job)))
                           (classified (task-continuity-classify entry parent fresh))
                           (references (getf (getf classified :result)
@@ -96,7 +96,7 @@
                                   "a fresh runtime reopens stable log references")
                      (test-assert
                       (equal references
-                             (getf (task--shell-log-reference-summary logs)
+                             (getf (task/shell-log-reference-summary logs)
                                    :shell-log-references))
                       "reopening preserves the original capture identities"))
                 (task-orchestrator-close fresh)))))))))
@@ -105,7 +105,7 @@
 (-> test-shell-log-job-cancellation () null)
 (defun test-shell-log-job-cancellation ()
   "Retain allocated log references when cancellation prevents a normal tool result."
-  (shell-log-job-tests--fixture
+  (shell-log-job-tests/fixture
    (lambda (configuration parent orchestrator context registry)
      (let* ((result
               (tool-execute
@@ -118,7 +118,7 @@
                   (getf (getf (rest (tool-result-details result)) :job) :id)
                   :viewer    parent)))
        (test-assert
-        (task-tests--wait-until
+        (task-tests/wait-until
          (lambda ()
            (getf (first (getf (shell-log-job-metadata configuration job) :shell-logs))
                  :captures)) 10)
@@ -141,9 +141,9 @@
             (equal logs (getf (tool-result-details
                                (tool-execution-job-result->tool-result job)) :shell-logs))
             "the failed tool result retains references without an operation result")
-           (let* ((entry     (task-continuity--find parent (session-job-execution-identifier job)))
+           (let* ((entry     (task-continuity/find parent (session-job-execution-identifier job)))
                   (directory (uiop:pathname-directory-pathname (getf entry :path)))
-                  (metadata  (task-completion--metadata
+                  (metadata  (task-completion/metadata
                               (getf entry :record) :directory directory :result record
                               :state ':aborted)))
              (test-assert (getf metadata :shell-log-references)
@@ -158,7 +158,7 @@
                                       (list (list :reference
                                                   (format nil "shell-log:root/job/~D/output" index)
                                                   :byte-count 1000000)))))
-         (summary (task--shell-log-reference-summary logs)))
+         (summary (task/shell-log-reference-summary logs)))
     (test-assert (= 4 (length (getf summary :shell-log-references)))
                  "completion evidence retains a bounded latest reference set")
     (test-assert (= 4 (getf summary :shell-log-omitted-count))
@@ -212,25 +212,25 @@
 (-> test-shell-log-publication-failures () null)
 (defun test-shell-log-publication-failures ()
   "Keep final evidence after publication failure and roll back failed allocations."
-  (shell-log-job-tests--fixture
+  (shell-log-job-tests/fixture
    (lambda (configuration parent orchestrator context registry)
      (let* ((*shell-log-active* (make-hash-table :test #'equal))
-            (writer             (symbol-function 'shell-log--write-manifest))
+            (writer             (symbol-function 'shell-log/write-manifest))
             (tool               (tool-registry-find registry "shell" "run"))
             (result             nil))
        (unwind-protect
             (progn
-              (setf (symbol-function 'shell-log--write-manifest)
+              (setf (symbol-function 'shell-log/write-manifest)
                     (lambda (artifact)
                       (if (eq (getf (shell-log-artifact-metadata artifact) :state) ':closed)
-                          (shell-log--fail "Injected final manifest publication failure.")
+                          (shell-log/fail "Injected final manifest publication failure.")
                           (funcall writer artifact))))
               (setf result
                     (tool-execute
                      tool context
                      (json-object "command"
                                   "printf retained-after-failure"))))
-         (setf (symbol-function 'shell-log--write-manifest) writer))
+         (setf (symbol-function 'shell-log/write-manifest) writer))
        (let* ((job       (first (last (task-orchestrator-list-visible-jobs orchestrator parent))))
               (details   (tool-result-details result))
               (logs      (getf details :shell-logs))
@@ -240,8 +240,8 @@
                           (make-instance 'shell-log-resolver :scheme "shell-log")
                           (subseq reference 10) context))
               (directory (shell-log-resource-directory resource))
-              (disk      (shell-log--read-manifest configuration directory))
-              (terminal  (task-continuity--read
+              (disk      (shell-log/read-manifest configuration directory))
+              (terminal  (task-continuity/read
                           (merge-pathnames "../terminal.sexp"
                                            (uiop:pathname-parent-directory-pathname directory)))))
          (test-assert (and (not (tool-result-success-p result))
@@ -267,18 +267,18 @@
        (let ((directory nil))
          (unwind-protect
               (progn
-                (setf (symbol-function 'shell-log--write-manifest)
+                (setf (symbol-function 'shell-log/write-manifest)
                       (lambda (artifact)
                         (funcall writer artifact)
                         (let ((metadata (shell-log-artifact-metadata artifact)))
                           (when (and (eq (getf metadata :state) ':active)
                                      (null (getf metadata :captures)))
                             (setf directory (shell-log-capture-directory artifact))
-                            (shell-log--fail "Injected failure after initial publication.")))))
+                            (shell-log/fail "Injected failure after initial publication.")))))
                 (test-assert (handler-case (progn (shell-log-allocate context) nil)
                                (shell-log-error () t))
                              "An initial publication failure refuses launch"))
-           (setf (symbol-function 'shell-log--write-manifest) writer))
+           (setf (symbol-function 'shell-log/write-manifest) writer))
          (test-assert (and directory (not (probe-file directory))
                            (zerop (hash-table-count *shell-log-active*)))
                       "Failed allocation removes its partial manifest, directory and lease")))))
@@ -290,7 +290,7 @@
   (with-test-configuration (configuration root)
     (let* ((*shell-log-active* (make-hash-table :test #'equal))
            (configuration      (configuration-copy configuration :working-directory root))
-           (application        (mission-test--application configuration))
+           (application        (mission-test/application configuration))
            (registry           (task-augment-tool-registry (application-tool-registry application)))
            (orchestrator       (task-orchestrator-tool-orchestrator
                                 (tool-registry-find registry "child" "spawn"))))
@@ -298,13 +298,13 @@
            (dolist (exit-code '(0 7))
              (application-mission-start
               application
-              (mission-test--specification
+              (mission-test/specification
                :gates (list (list :id "retained-gate" :kind ':command
                                   :command (format nil "printf gate-output; exit ~D" exit-code)))))
              (let* ((mission (mission-context-find (application-conversation application)))
                     (gate    (first (getf (application-goal application) :gates)))
-                    (context (mission-test--context application)))
-               (test-assert (eq (zerop exit-code) (mission--check-gate mission gate context))
+                    (context (mission-test/context application)))
+               (test-assert (eq (zerop exit-code) (mission/check-gate mission gate context))
                             "Command-gate acceptance follows its actual exit status")
                (let* ((logs      (getf (getf gate :tool-details) :shell-logs))
                       (reference (getf (first (getf (first logs) :captures)) :reference))

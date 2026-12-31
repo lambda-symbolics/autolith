@@ -2,7 +2,7 @@
 
 ;;;; -- Credential Commands --
 
-(define-application-command application--builtin-logout-command
+(define-application-command application/builtin-logout-command
     (:name              "logout"
      :help-topic        :models
      :help-order        20
@@ -12,7 +12,7 @@
      :busy-behavior     :apply
      :terminal-behavior :shared)
     (application provider)
-  (let* ((name    (provider--canonical-name (string provider)))
+  (let* ((name    (provider/canonical-name (string provider)))
          (client  (provider-authentication-provider (application-configuration application) name))
          (manager (provider-credential-manager client))
          (source  (and manager (credential-manager-primary-source manager))))

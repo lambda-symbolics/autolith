@@ -14,8 +14,8 @@
   "Execute the fixture through the same generic boundary as production tools."
   (funcall (worker-host-test-tool-function tool) context arguments))
 
-(-> worker-host-tests--register (tool-registry string function) tool)
-(defun worker-host-tests--register (registry name function)
+(-> worker-host-tests/register (tool-registry string function) tool)
+(defun worker-host-tests/register (registry name function)
   "Register one ordinary fixture in REGISTRY."
   (tool-registry-register
    registry (make-instance 'worker-host-test-tool
@@ -24,8 +24,8 @@
                            :parameters  (tool-object-schema (json-object) nil)
                            :function    function)))
 
-(-> worker-host-tests--fixture (function) null)
-(defun worker-host-tests--fixture (function)
+(-> worker-host-tests/fixture (function) null)
+(defun worker-host-tests/fixture (function)
   "Call FUNCTION with a disposable configuration, registry, agent and worker context."
   (let* ((configuration (test-configuration))
          (root          (test-configuration-root configuration))
@@ -45,19 +45,19 @@
                                       :if-does-not-exist        ':ignore)))
   nil)
 
-(-> worker-host-tests--call (tool-context string string) list)
-(defun worker-host-tests--call (context name arguments)
+(-> worker-host-tests/call (tool-context string string) list)
+(defun worker-host-tests/call (context name arguments)
   "Dispatch one correlated callback with explicit fixture capabilities."
-  (worker-host--dispatch
+  (worker-host/dispatch
    (list :tool name :arguments arguments)
-   :context     (list context (list name) (worker-host--bindings) "default" nil)
+   :context     (list context (list name) (worker-host/bindings) "default" nil)
    :identity    (list :session "fixture" :request-id 9 :call-id 3)
    :cancelled-p (constantly nil)))
 
 (-> test-worker-host-dispatch-authority () null)
 (defun test-worker-host-dispatch-authority ()
   "Exercise exact context, authorization, condition/restart and audit boundaries."
-  (worker-host-tests--fixture
+  (worker-host-tests/fixture
    (lambda (origin)
      (let* ((registry            (tool-context-registry origin))
             (configuration       (tool-context-configuration origin))
@@ -86,7 +86,7 @@
                              :call-id                        "origin-call"
                              :command-authorization-function command-function
                              :tool-authorization-function    tool-function)))
-       (worker-host-tests--register
+       (worker-host-tests/register
         registry "authority"
         (lambda (actual arguments)
           (declare (ignore arguments))
@@ -109,11 +109,11 @@
                                              (tool-registry-find registry "host-test" "authority")
                                              (json-object))
                 (tool-failure "Denied by original authority." :code ':access-denied)))))
-       (let ((result (worker-host-tests--call context "host-test.authority" "{}")))
+       (let ((result (worker-host-tests/call context "host-test.authority" "{}")))
          (test-assert (eq (getf result :code) ':access-denied) "capability grant cannot grant command/tool authority")
          (test-assert (= authorization-count 2) "both ordinary callbacks were invoked")
          (test-assert (zerop effect-count) "denied callback has no external effect"))
-       (worker-host-tests--register
+       (worker-host-tests/register
         registry "restart"
         (lambda (actual arguments)
           (declare (ignore actual arguments))
@@ -122,19 +122,19 @@
                              (declare (ignore condition))
                              (invoke-restart 'supply-result))))
             (restart-case
-                (worker-host--reject ':fixture "Recoverable fixture failure.")
+                (worker-host/reject ':fixture "Recoverable fixture failure.")
               (supply-result () :report "Return a verified fixture result."
                 (tool-success "recovered"))))))
-       (test-assert (string= (getf (worker-host-tests--call context "host-test.restart" "{}") :content)
+       (test-assert (string= (getf (worker-host-tests/call context "host-test.restart" "{}") :content)
                              "recovered") "ordinary condition restart remains in host dynamic extent")
-       (worker-host-tests--register
+       (worker-host-tests/register
         registry "failure"
         (lambda (actual arguments)
           (declare (ignore actual arguments))
-          (worker-host--reject ':fixture "Typed fixture failure.")))
-       (test-assert (eq (getf (worker-host-tests--call context "host-test.failure" "{}") :code) ':fixture)
+          (worker-host/reject ':fixture "Typed fixture failure.")))
+       (test-assert (eq (getf (worker-host-tests/call context "host-test.failure" "{}") :code) ':fixture)
                     "normal registry translates structured condition")
-       (worker-host-tests--register
+       (worker-host-tests/register
         registry "cancel"
         (lambda (actual arguments)
           (declare (ignore actual arguments))
@@ -142,7 +142,7 @@
                              :message "Fixture cancellation.")))
        (test-assert
         (handler-case
-            (progn (worker-host-tests--call context "host-test.cancel" "{}") nil)
+            (progn (worker-host-tests/call context "host-test.cancel" "{}") nil)
           (job-aborted (condition)
             (eq (job-aborted-reason condition) ':cancelled)))
         "ordinary cancellation remains control flow through the callback")
@@ -153,8 +153,8 @@
          (unwind-protect
               (progn
                 (mission-context-bind admitted agent)
-                (setf function (worker-host--bound-function
-                                (lambda () (setf captured (mission--agent-context agent)))
+                (setf function (worker-host/bound-function
+                                (lambda () (setf captured (mission/agent-context agent)))
                                 :context context))
                 (mission-context-bind replacement agent)
                 (join-thread (make-thread function :name "Worker mission admission fixture"))
@@ -180,7 +180,7 @@
                                (let ((bindings (third context)))
                                  (progv (mapcar #'first bindings) (mapcar #'rest bindings)
                                    (test-assert *worker-host-admission* "request captures an explicit admission snapshot")
-                                   (test-assert (eq expected (mission--agent-context agent))
+                                   (test-assert (eq expected (mission/agent-context agent))
                                                 "callback and nested admission retain exact mission or explicit absence")))
                                '(:response :status :ok))))
                  (lambda ()
@@ -188,8 +188,8 @@
            (with-lock-held (*mission-contexts-lock*)
              (remhash agent *mission-contexts*))))
        (let ((records nil))
-         (conversation--map-storage-records (conversation-pathname conversation)
-                                            (lambda (record) (push record records)))
+         (conversation/map-storage-records (conversation-pathname conversation)
+                                           (lambda (record) (push record records)))
          (test-assert (= (count :worker-tool-call records :key #'first) 4) "durable callback audit admission")
          (test-assert (= (count :worker-tool-result records :key #'first) 4) "durable callback audit outcomes")
          (test-assert (find-if (lambda (record)
@@ -206,39 +206,39 @@
 (-> test-worker-host-capabilities () null)
 (defun test-worker-host-capabilities ()
   "Reject malformed, unavailable and self capabilities, including restricted turns."
-  (worker-host-tests--fixture
+  (worker-host-tests/fixture
    (lambda (context)
-     (worker-host-tests--register (tool-context-registry context) "echo"
+     (worker-host-tests/register (tool-context-registry context) "echo"
                                  (lambda (actual arguments)
                                    (declare (ignore actual arguments)) (tool-success "echo")))
      (dolist (requested (list "host-test.echo" #(12) #("unknown.tool") #("self.status")))
        (test-assert
         (handler-case
-            (progn (worker-host--allowlist context (json-object "host-tools" requested)) nil)
+            (progn (worker-host/allowlist context (json-object "host-tools" requested)) nil)
           (worker-host-call-error () t)) "invalid requested capability rejected"))
      (let ((*worker-host-tool-policy* (list :restricted-p t :allowlist '("lisp.eval"))))
        (test-assert
         (handler-case
-            (progn (worker-host--allowlist context (json-object "host-tools" #("host-test.echo"))) nil)
+            (progn (worker-host/allowlist context (json-object "host-tools" #("host-test.echo"))) nil)
           (worker-host-call-error (condition)
             (eq (worker-host-call-error-code condition) ':capability-denied)))
         "originating restricted turn cannot escape through worker"))
-     (multiple-value-bind (names enabled-p) (worker-host--allowlist context (json-object))
+     (multiple-value-bind (names enabled-p) (worker-host/allowlist context (json-object))
        (test-assert (and (null names) (null enabled-p)) "ordinary eval remains explicitly unenabled"))
      (test-assert
-      (eq (getf (worker-host-tests--call context "typo.nonexistent" "{}") :code)
+      (eq (getf (worker-host-tests/call context "typo.nonexistent" "{}") :code)
           ':tool-unavailable) "a host tool removed after admission is unavailable, not denied")
      (test-assert
-      (eq (getf (worker-host-tests--call context "lisp.eval" "{\"form\":\"42\"}") :code)
+      (eq (getf (worker-host-tests/call context "lisp.eval" "{\"form\":\"42\"}") :code)
           ':worker-reentrancy) "same-worker eval rejected before admission")
      (test-assert
-      (eq (getf (worker-host-tests--call context "lisp.source" "{\"target\":\"self\",\"symbol\":\"CL:CONS\"}") :code)
+      (eq (getf (worker-host-tests/call context "lisp.source" "{\"target\":\"self\",\"symbol\":\"CL:CONS\"}") :code)
           ':capability-denied) "worker has no active-image authority"))))
 
 (-> test-worker-host-persistent-transport () null)
 (defun test-worker-host-persistent-transport ()
   "Exercise opted-in eval, compile, scratchpad, sequential callbacks and other REPLs."
-  (worker-host-tests--fixture
+  (worker-host-tests/fixture
    (lambda (context)
      (let* ((registry (tool-context-registry context))
             (effects  0)
@@ -248,7 +248,7 @@
                                                 '(:forms ("(package-name *package*)")))) :values)
                '("\"AUTOLITH\""))
         "plain eval uses the configured Autolith package")
-       (worker-host-tests--register
+       (worker-host-tests/register
         registry "echo" (lambda (actual arguments)
                            (declare (ignore arguments))
                            (test-assert (eq (tool-context-agent actual) (tool-context-agent context)) "supervised callback thread retains agent")

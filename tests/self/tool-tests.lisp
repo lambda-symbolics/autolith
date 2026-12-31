@@ -11,7 +11,7 @@
           (*active-image-history-commit*     "previous-history")
           (*active-image-lineage-identifier* nil))
       (test-call-with-function-replacements
-       (list (list 'image-commit--pointer-state
+       (list (list 'image-commit/pointer-state
                    (lambda (active-configuration)
                      (declare (ignore active-configuration))
                      (error "Pristine startup read the private commit pointer."))))
@@ -170,7 +170,7 @@
                         '("complete-before" "complete-after" "context-id" nil "another-id"))
                  "journal reducers consume complete records in append order"))
               (test-assert
-               (equal (self-repair--journal-context configuration "context-id")
+               (equal (self-repair/journal-context configuration "context-id")
                       '(:incident-id "new"))
                "repair context uses the last exact identity or mutation match")))
            (with-open-file (stream pathname :direction ':output :if-exists ':append)
@@ -182,7 +182,7 @@
             "a malformed complete suffix is not treated as an interrupted tail")
            (test-assert
             (handler-case
-                (progn (self-repair--journal-context configuration "context-id") nil)
+                (progn (self-repair/journal-context configuration "context-id") nil)
               (source-mutation-error () t))
             "an identity match does not bypass a corrupt suffix"))
       (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore)))
@@ -382,7 +382,7 @@
               :identifier "implementation-replay"
               :title      "Replay implementation instrumentation"
               :entries
-              (list (image-commit--record->entry implementation-record)))
+              (list (image-commit/record->entry implementation-record)))
              (call-with-package-unlocked
               implementation-package
               (lambda ()
@@ -552,8 +552,8 @@
          (existing-name                     'test-self-atomic-existing)
          (new-name                          'test-self-atomic-new)
          (existing-identifier
-           (context--definition-identifier existing-name))
-         (new-identifier                    (context--definition-identifier new-name))
+           (context/definition-identifier existing-name))
+         (new-identifier                    (context/definition-identifier new-name))
          (baseline-source
            "(define-context-contributor test-self-atomic-existing (context) (declare (ignore context)) :baseline)")
          (replacement-source
@@ -578,9 +578,9 @@
            (unregister-context-contributor new-identifier)
            (remhash existing-target *exploratory-definitions*)
            (remhash new-target *exploratory-definitions*)
-           (self--install-definition baseline-definition baseline-source)
+           (self/install-definition baseline-definition baseline-source)
            (let ((baseline-registration
-                   (context--registration-snapshot existing-identifier)))
+                   (context/registration-snapshot existing-identifier)))
              (setf (symbol-function 'mutation-journal-append)
                    (lambda (checked-configuration record)
                      (if (and (eq (getf (rest record) :kind) :definition)
@@ -601,7 +601,7 @@
               (eq (funcall (symbol-function existing-name) nil) :baseline)
               "failed installation restores the exact preceding function")
              (test-assert
-              (equal (context--registration-snapshot existing-identifier)
+              (equal (context/registration-snapshot existing-identifier)
                      baseline-registration)
               "failed installation restores the preceding side registration")
              (test-assert
@@ -624,7 +624,7 @@
             "a partial defining-form failure rejects the new definition")
            (test-assert (not (fboundp new-name))
                         "partial installation restores an unbound function")
-           (test-assert (null (context--registration-snapshot new-identifier))
+           (test-assert (null (context/registration-snapshot new-identifier))
                         "partial installation removes a new side registration")
            (test-assert
             (not (nth-value 1
@@ -661,7 +661,7 @@
   (let* ((*package*                    (find-package '#:autolith))
          (configuration                (test-configuration))
          (root                         (test-configuration-root configuration))
-         (registry-snapshot            (application-command--registry-snapshot))
+         (registry-snapshot            (application-command/registry-snapshot))
          (definition-names
            '(test-self-command-existing
              test-self-command-new
@@ -790,7 +790,7 @@
            (let ((baseline-binding
                    (fdefinition 'test-self-command-existing))
                  (baseline-registration
-                   (application-command--registration-snapshot
+                   (application-command/registration-snapshot
                     'test-self-command-existing
                     ':runtime))
                  (baseline-command
@@ -817,7 +817,7 @@
               "discard restores an existing command's exact function")
              (test-assert
               (equal
-               (application-command--registration-snapshot
+               (application-command/registration-snapshot
                 'test-self-command-existing
                 ':runtime)
                baseline-registration)
@@ -841,7 +841,7 @@
            (test-assert
             (and (not (fboundp 'test-self-command-new))
                  (null
-                  (application-command--registration-snapshot
+                  (application-command/registration-snapshot
                    'test-self-command-new
                    ':runtime))
                  (null (application-command-find "self-command-new")))
@@ -863,7 +863,7 @@
               (and
                (not (fboundp 'test-self-command-collision-rejected))
                (null
-                (application-command--registration-snapshot
+                (application-command/registration-snapshot
                  'test-self-command-collision-rejected
                  ':runtime))
                (eq (application-command-find "self-command-collision")
@@ -890,7 +890,7 @@
              (load script)
              (load script))
            (test-assert
-            (= (loop for registration in (application-command--registry-snapshot)
+            (= (loop for registration in (application-command/registry-snapshot)
                      for command = (application-command-registration-command registration)
                      count (and (eq (application-command-registration-source registration) ':runtime)
                                 (eq (application-command-definition-name command) 'test-self-command-replay)))
@@ -910,7 +910,7 @@
                nil)
               ':continue))
             "private replay reconstructs command metadata and behavior"))
-      (application-command--registry-restore registry-snapshot)
+      (application-command/registry-restore registry-snapshot)
       (dolist (snapshot function-snapshots)
         (function-binding-restore (first snapshot) (second snapshot)))
       (dolist (target targets)
@@ -1219,7 +1219,7 @@
       (with-test-configuration (configuration root)
         (let* ((old-id       (make-identifier))
                (directory    (if (= version 1)
-                                 (image-commit--directory configuration old-id)
+                                 (image-commit/directory configuration old-id)
                                  (merge-pathnames "original/" root)))
                (manifest     (merge-pathnames "manifest.sexp" directory))
                (script       (merge-pathnames "reconstruct.lisp" directory))
@@ -1233,10 +1233,10 @@
                                          :id     "adjust-setting"
                                          :target "AUTOLITH::*TEST-SELF-SETTING*"
                                          :source "(1+ *test-self-setting*)"))))
-          (image-commit--write-string-atomically script "(error \"Do not load the old script.\")")
-          (image-commit--write-form-atomically
+          (image-commit/write-string-atomically script "(error \"Do not load the old script.\")")
+          (image-commit/write-form-atomically
            manifest
-           (image-commit--manifest-form :identifier                    old-id
+           (image-commit/manifest-form :identifier                     old-id
                                         :title                         "Legacy setting"
                                         :script-pathname               script
                                         :entries                       entries
@@ -1264,12 +1264,12 @@
                            (*image-replay-skips* nil))
                        (image-commit-replay
                         probe-configuration
-                        (image-commit--load-directory (uiop:pathname-directory-pathname replay) identifier))
+                        (image-commit/load-directory (uiop:pathname-directory-pathname replay) identifier))
                        (test-assert (= *test-self-setting* 7)
                                     "converted assignment evaluates after its preceding definition")
                        (test-assert (null *image-replay-skips*) "converted definitions replay"))
                      nil)))
-            (image-commit--write-form-atomically pointer-path pointer)
+            (image-commit/write-form-atomically pointer-path pointer)
             (test-assert
              (handler-case (progn (convert-image configuration) nil)
                (image-commit-error (condition)
@@ -1285,7 +1285,7 @@
               (test-assert (and (eql (getf (rest selected) :version) 2)
                                 (string= (image-commit-parent-identifier restored) old-id)
                                 (equal (image-commit-entries restored) (image-commit-entries converted))
-                                (every #'image-commit--entry-p (image-commit-entries restored))
+                                (every #'image-commit/entry-p (image-commit-entries restored))
                                 (= (image-commit-journal-position restored) 19)
                                 (equal (image-commit-consumed-mutation-identifiers restored)
                                        '("define-setting" "adjust-setting")))
@@ -1320,7 +1320,7 @@
                   (list :mutation :kind ':definition :result ':installed
                         :id identifier :lineage *active-image-lineage-identifier*
                         :target target :previous previous :proposed proposed :package "AUTOLITH"))))
-        (let ((parent (image-commit--publish-snapshot
+        (let ((parent (image-commit/publish-snapshot
                        configuration
                        :identifier           (make-identifier)
                        :title                "Seed fold fixture"
@@ -1444,7 +1444,7 @@
               (let* ((current-source
                        "(defun test-self-target () \"Return the v0.31.1 committed value.\" 10)")
                      (identifier        (make-identifier))
-                     (directory         (image-commit--directory configuration identifier))
+                     (directory         (image-commit/directory configuration identifier))
                      (script-pathname   (merge-pathnames "reconstruct.lisp" directory))
                      (manifest-pathname (merge-pathnames "manifest.sexp" directory))
                      (entries
@@ -1459,9 +1459,9 @@
                  :identifier identifier
                  :title      "Selected private commit"
                  :entries    entries)
-                (image-commit--write-form-atomically
+                (image-commit/write-form-atomically
                  manifest-pathname
-                 (image-commit--manifest-form
+                 (image-commit/manifest-form
                   :identifier        identifier
                   :parent-identifier nil
                   :title             "Selected private commit"
@@ -1479,7 +1479,7 @@
                          :title             "Selected private commit"
                          :manifest-pathname manifest-pathname
                          :script-pathname   script-pathname)))
-                  (image-commit--write-form-atomically
+                  (image-commit/write-form-atomically
                    (configuration-current-image-commit-path configuration)
                    (list :current-image-commit
                          :version 2
@@ -1590,7 +1590,7 @@
                     (canonical-directory
                       (image-commit-directory committed))
                     (history-directory
-                      (image-history--artifact-directory
+                      (image-history/artifact-directory
                        configuration identifier)))
                (platform-delete-directory-tree
                 *platform*
@@ -1668,8 +1668,8 @@
                                       :if-does-not-exist ':ignore)))
   nil)
 
-(-> test-image-replay--dependency-baseline (configuration) null)
-(defun test-image-replay--dependency-baseline (configuration)
+(-> test-image-replay/dependency-baseline (configuration) null)
+(defun test-image-replay/dependency-baseline (configuration)
   "Test that replay compares an override with the exact dependency method."
   (let* ((*package*      (find-package '#:autolith))
          (name           'cl-llm-provider-api:provider-request-output-paths)
@@ -1702,7 +1702,7 @@
                                          :tracked      baseline)
                  (cons (funcall name provider) (mapcar #'image-replay-skip-reason *image-replay-skips*)))))
       (let* ((override (method-form "private"))
-             (restore  (self--definition-state-undo-action override nil *package*))
+             (restore  (self/definition-state-undo-action override nil *package*))
              (entry    (list :kind         ':definition
                              :package      (package-name *package*)
                              :home-package (package-name (symbol-package name))
@@ -1716,10 +1716,10 @@
                                 (funcall component-path item)))))
               (lambda ()
                 (install-tracked "before")
-                (let* ((published (image-commit--complete-entry configuration entry))
+                (let* ((published (image-commit/complete-entry configuration entry))
                        (baseline  (getf published :tracked)))
                   (test-assert (and (stringp baseline)
-                                    (self--definition-sources-equal-p
+                                    (self/definition-sources-equal-p
                                      baseline (write-to-string (method-form "before") :readably t)
                                      *package*))
                                "publication records the exact dependency method")
@@ -1731,7 +1731,7 @@
                   (test-assert (equal (replay published nil) '((("after")) :tracked-appeared))
                                "the dependency method runs if the old entry recorded no baseline")
                   (delete-file pathname)
-                  (test-assert (and (not (get-properties (image-commit--complete-entry configuration entry)
+                  (test-assert (and (not (get-properties (image-commit/complete-entry configuration entry)
                                                         '(:tracked)))
                                     (equal (replay published baseline) '((("private")))))
                                "missing dependency source leaves the baseline unknown"))))
@@ -1823,13 +1823,13 @@
              (manifest-entry (commit)
                "Return COMMIT's replay entry for the override target."
                (find-if (lambda (entry)
-                          (image-commit--entry-matches-p
+                          (image-commit/entry-matches-p
                            entry :definition override-key))
                         (image-commit-entries commit))))
       (unwind-protect
            (progn
              (write-tracked tracked-source)
-             (test-image-replay--dependency-baseline configuration)
+             (test-image-replay/dependency-baseline configuration)
              (dolist (case
                       (list
                        (list "a matching recorded base replays"
@@ -1899,7 +1899,7 @@
                (test-assert
                 (and entry
                      (get-properties entry '(:tracked))
-                     (self--definition-sources-equal-p
+                     (self/definition-sources-equal-p
                       (getf entry :tracked) tracked-source package))
                 "publication records the tracked source the override shadows")
                (test-assert (search ":tracked" script)
@@ -2061,8 +2061,8 @@
    "methods on foreign generics stay replayable")
   nil)
 
-(-> test-self--foreign-definition (keyword symbol keyword) list)
-(defun test-self--foreign-definition (kind symbol value)
+(-> test-self/foreign-definition (keyword symbol keyword) list)
+(defun test-self/foreign-definition (kind symbol value)
   "Build a fixture definition of KIND under foreign SYMBOL returning VALUE."
   (ecase kind
     (:function
@@ -2098,8 +2098,8 @@
                        (lambda ()
                          (intern (format nil "AUTOLITH-FOREIGN-~A" (make-identifier))
                                  package))))
-                    (baseline    (test-self--foreign-definition kind symbol ':original))
-                    (replacement (test-self--foreign-definition kind symbol ':replacement))
+                    (baseline    (test-self/foreign-definition kind symbol ':original))
+                    (replacement (test-self/foreign-definition kind symbol ':replacement))
                     (source      (write-to-string replacement :readably t))
                     (script      (merge-pathnames "foreign-replay.lisp" root)))
                (flet ((observe ()
@@ -2121,7 +2121,7 @@
                         (test-assert (sb-ext:package-locked-p package)
                                      "installation restores the foreign package lock")
                         (let* ((record (first (image-commit-effective-pending-records configuration)))
-                               (entry  (image-commit--record->entry record)))
+                               (entry  (image-commit/record->entry record)))
                           (test-assert (equal (getf entry :home-package) "SB-EXT")
                                        "replay entries retain the mutation's actual owner")
                           (image-commit-write-script script :identifier "foreign-replay"
@@ -2141,7 +2141,7 @@
                           (let ((*image-replay-skips* nil))
                             (self-replay-definition
                              "AUTOLITH"
-                             (write-to-string (test-self--foreign-definition kind symbol ':wrong))
+                             (write-to-string (test-self/foreign-definition kind symbol ':wrong))
                              :home-package "AUTOLITH")
                             (test-assert (and *image-replay-skips*
                                               (eq (observe) ':replacement))
@@ -2396,7 +2396,7 @@
                               "(defun test-self-replay-fresh () 11)" nil)))
       (destructuring-bind (target entry-source expected) case
         (test-assert (eq expected
-                         (image-commit--entry-skipped-p
+                         (image-commit/entry-skipped-p
                           (list :kind :definition :target target
                                 :package "AUTOLITH" :source entry-source)))
                      (format nil "~A with source ~S ~:[is not~;is~] skipped"

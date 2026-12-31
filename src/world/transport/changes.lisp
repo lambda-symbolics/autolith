@@ -86,8 +86,8 @@ send :subscription-ready at the current cursor before delivering live events."
       (world-mux-route-retire route ':closed)))
   nil)
 
-(-> world-change--relay (configuration list) null)
-(defun world-change--relay (configuration domains)
+(-> world-change/relay (configuration list) null)
+(defun world-change/relay (configuration domains)
   "Relay committed catalogue invalidations to the serving host when present."
   (handler-case
       (when-let ((endpoint (world-startup-locator configuration)))
@@ -99,4 +99,4 @@ send :subscription-ready at the current cursor before delivering live events."
     ((or autolith-error world-protocol-error) () nil))
   nil)
 
-(setf *world-change-relay-function* #'world-change--relay)
+(setf *world-change-relay-function* #'world-change/relay)

@@ -50,18 +50,18 @@
                               :stream         stream
                               :open-browser-p open-browser-p))
 
-(-> nous-provider--messages-model-p (string) boolean)
-(defun nous-provider--messages-model-p (model)
+(-> nous-provider/messages-model-p (string) boolean)
+(defun nous-provider/messages-model-p (model)
   "Return true when MODEL uses Nous's native Anthropic Messages route."
   (if (uiop:string-prefix-p "anthropic/" (string-downcase model)) t nil))
 
-(-> nous-provider--make
+(-> nous-provider/make
     (configuration credential-manager non-empty-string
      &key (:registration (option provider-registration)))
     model-provider)
-(defun nous-provider--make (configuration manager session-id &key registration)
+(defun nous-provider/make (configuration manager session-id &key registration)
   "Create a Nous Messages client for anthropic/* models, or a Chat Completions client."
-  (if (nous-provider--messages-model-p (config :model configuration))
+  (if (nous-provider/messages-model-p (config :model configuration))
       (make-instance
        'nous-messages-provider
        :configuration      configuration
@@ -82,7 +82,7 @@
 (-> nous-provider-create (configuration) model-provider)
 (defun nous-provider-create (configuration)
   "Create the Nous provider selected by CONFIGURATION's model identifier."
-  (nous-provider--make
+  (nous-provider/make
    configuration
    (nous-credential-manager-create configuration)
    (make-identifier)))
@@ -95,12 +95,12 @@
   (declare (ignore family reasoning-summaries-p))
   (nous-provider-create configuration))
 
-(-> nous-provider--with-configuration
+(-> nous-provider/with-configuration
     (nous-provider-mixin configuration)
     model-provider)
-(defun nous-provider--with-configuration (provider configuration)
+(defun nous-provider/with-configuration (provider configuration)
   "Copy PROVIDER for CONFIGURATION while retaining credentials and session state."
-  (nous-provider--make
+  (nous-provider/make
    configuration
    (provider-credential-manager provider)
    (provider-session-id provider)
@@ -110,28 +110,28 @@
     ((provider nous-chat-completions-provider)
      (configuration configuration))
   "Reconfigure a Nous Chat Completions provider, switching wire protocols if needed."
-  (nous-provider--with-configuration provider configuration))
+  (nous-provider/with-configuration provider configuration))
 
 (defmethod provider-with-configuration
     ((provider nous-messages-provider)
      (configuration configuration))
   "Reconfigure a Nous Messages provider, switching wire protocols if needed."
-  (nous-provider--with-configuration provider configuration))
+  (nous-provider/with-configuration provider configuration))
 
 
 ;;;; -- Model Discovery --
 
-(-> nous-provider--model-identifier-usable-p (string) boolean)
-(defun nous-provider--model-identifier-usable-p (identifier)
+(-> nous-provider/model-identifier-usable-p (string) boolean)
+(defun nous-provider/model-identifier-usable-p (identifier)
   "Return true when IDENTIFIER is a non-Hermes Nous model."
   (if (null (search "hermes" identifier :test #'char-equal)) t nil))
 
-(-> nous--fetch-models (configuration) list)
-(defun nous--fetch-models (configuration)
+(-> nous/fetch-models (configuration) list)
+(defun nous/fetch-models (configuration)
   "Fetch Nous model identifiers, excluding Hermes models unsuitable for tools."
   (let ((seen nil))
     (loop for spec
-            in (openai-compatible--fetch-models
+            in (openai-compatible/fetch-models
                 configuration
                 :provider-name "Nous Research"
                 :endpoint      (nous-models-endpoint)
@@ -140,7 +140,7 @@
           for identifier = (or (model-spec-name spec) "")
           for trimmed = (string-trim *line-whitespace* identifier)
           when (and (non-empty-string-p trimmed)
-                    (nous-provider--model-identifier-usable-p trimmed)
+                    (nous-provider/model-identifier-usable-p trimmed)
                     (not (member trimmed seen :test #'string=)))
             do (push trimmed seen)
             and collect (model-spec-rename spec trimmed))))
@@ -148,10 +148,10 @@
 
 ;;;; -- Nous Messages Transport --
 
-(-> nous-messages--request-headers (oauth-credentials) list)
-(defun nous-messages--request-headers (credentials)
+(-> nous-messages/request-headers (oauth-credentials) list)
+(defun nous-messages/request-headers (credentials)
   "Return bearer-authenticated headers for Nous's native Messages route."
-  (openai-compatible--authenticated-headers
+  (openai-compatible/authenticated-headers
    credentials
    :accept       "text/event-stream"
    :content-type "application/json"
@@ -168,4 +168,4 @@
   (provider-post-event-stream
    (nous-messages-endpoint)
    (json-encode-utf8 request)
-   :headers (nous-messages--request-headers credentials)))
+   :headers (nous-messages/request-headers credentials)))

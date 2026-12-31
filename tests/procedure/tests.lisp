@@ -91,7 +91,7 @@
            (context       (make-instance 'tool-context :configuration configuration
                                                       :worker nil :registry registry
                                                       :conversation   conversation))
-           (workspace     (knowledge--workspace configuration))
+           (workspace     (knowledge/workspace configuration))
            (source        "(lambda (&key (amount 1)) \"Return AMOUNT.\" amount)"))
       (procedure-define configuration "amount" source)
       (let* ((snapshot (knowledge-base-read configuration))
@@ -104,7 +104,7 @@
         (procedure-define configuration "amount" source)
         (test-assert (equal source
                             (getf (knowledge-base-procedure
-                                   (knowledge-tests--reread configuration) workspace "amount")
+                                   (knowledge-tests/reread configuration) workspace "amount")
                                   :source))
                      "redefinition is reconstructed from the knowledge log")
         (test-assert (and (search "7" (tool-result-content (tool-execute tool context (json-object))))
@@ -113,7 +113,7 @@
         (test-assert (and (procedure-retire configuration "amount")
                           (not (procedure-retire configuration "amount"))
                           (getf (knowledge-base-procedure
-                                 (knowledge-tests--reread configuration) workspace "amount")
+                                 (knowledge-tests/reread configuration) workspace "amount")
                                 :retired-p)
                           (null (procedure-tools configuration))
                           (not (getf entry :retired-p)))

@@ -19,7 +19,7 @@ return NIL for tiered prices. Configured model prices take precedence."))
     ((provider model-provider) (configuration configuration) &key usage)
   "Return the configured model price."
   (declare (ignore provider usage))
-  (provider--configured-model-price configuration))
+  (provider/configured-model-price configuration))
 
 
 ;;;; -- Public Functions --
@@ -27,14 +27,14 @@ return NIL for tiered prices. Configured model prices take precedence."))
 (-> provider-cost-check (t) null)
 (defun provider-cost-check (provider)
   "Signal COST-LIMIT-REACHED if spending has reached PROVIDER's cost limit."
-  (let* ((configuration (provider--cost-configuration provider))
+  (let* ((configuration (provider/cost-configuration provider))
          (limit         (and configuration (config :cost-limit configuration))))
     (cost-ledger-check-limit *provider-cost-ledger* (and limit (plusp limit) limit))))
 
 (-> provider-cost-record (t t) list)
 (defun provider-cost-record (provider usage)
   "Record the cost of a request with USAGE in the process ledger and return the ledger entry."
-  (let ((configuration (provider--cost-configuration provider))
+  (let ((configuration (provider/cost-configuration provider))
         (usage         (provider-usage-normalize usage)))
     (cost-ledger-record *provider-cost-ledger* usage
                         :price (and configuration
@@ -46,15 +46,15 @@ return NIL for tiered prices. Configured model prices take precedence."))
 
 ;;;; -- Private Functions --
 
-(-> provider--cost-configuration (t) (option configuration))
-(defun provider--cost-configuration (provider)
+(-> provider/cost-configuration (t) (option configuration))
+(defun provider/cost-configuration (provider)
   "Return PROVIDER's configuration, or NIL for a provider without one."
   (and (typep provider 'subscription-provider)
        (typep (provider-configuration provider) 'configuration)
        (provider-configuration provider)))
 
-(-> provider--configured-model-price (configuration) (option model-price))
-(defun provider--configured-model-price (configuration)
+(-> provider/configured-model-price (configuration) (option model-price))
+(defun provider/configured-model-price (configuration)
   "Return CONFIGURATION's model price from the model prices setting, or NIL."
   (let ((text (config :model-prices configuration)))
     (unless (zerop (length text))

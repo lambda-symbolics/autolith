@@ -32,8 +32,8 @@
   (declare (ignore tool))
   ':parallel)
 
-(-> channel-tool--sender (tool-context) participant)
-(defun channel-tool--sender (context)
+(-> channel-tool/sender (tool-context) participant)
+(defun channel-tool/sender (context)
   "Return the participant that acts for the conversation of CONTEXT. Signal a TOOL-ERROR if there is none."
   (declare (special *application-local-user-evaluation-p*))
   (let ((configuration (tool-context-configuration context)))
@@ -49,8 +49,8 @@
   "Use @name or a bare agent name, inbox for the person's inbox, or an exact channel path such as :/parent/child. The form parent/child also works. You can also use a full ID or a unique ID fragment."
   "How every channel tool describes the channel it acts on.")
 
-(-> channel-tool--channel (tool-context hash-table &key (:sender (option participant))) string)
-(defun channel-tool--channel (context arguments &key sender)
+(-> channel-tool/channel (tool-context hash-table &key (:sender (option participant))) string)
+(defun channel-tool/channel (context arguments &key sender)
   "Return the designated channel ID, with SENDER for a relative message address."
   (let ((configuration (tool-context-configuration context)))
     (channel-identifier
@@ -58,20 +58,20 @@
                                (tool-argument arguments "channel" :required t)
                                :sender (and sender (eq (participant-kind sender) ':agent) sender)))))
 
-(-> channel-tool--current-channel (tool-context participant) string)
-(defun channel-tool--current-channel (context sender)
+(-> channel-tool/current-channel (tool-context participant) string)
+(defun channel-tool/current-channel (context sender)
   "Register a new current channel for its first send and return its identifier."
   (let* ((configuration (tool-context-configuration context))
          (conversation  (tool-context-conversation context))
          (identifier    (conversation-identifier conversation)))
     (unless (conversation-persisted-p conversation)
-      (world--transact
+      (world/transact
        configuration
        (lambda (world)
          (unless (world-channel-find world identifier)
-           (world--require-participant world (participant-identifier sender) ':create-channel)
+           (world/require-participant world (participant-identifier sender) ':create-channel)
            (let ((channel
-                   (world--new-channel
+                   (world/new-channel
                     configuration world
                     :home      (list :id        identifier
                                      :workspace (namestring (config :working-directory configuration))
@@ -80,11 +80,11 @@
                     :owner     (participant-identifier sender)
                     :now       (conversation-created-at conversation)
                     :operation ':create-channel)))
-             (values (list (world--channel-record channel)) channel))))))
+             (values (list (world/channel-record channel)) channel))))))
     identifier))
 
-(-> channel-tool--send-text (configuration list) string)
-(defun channel-tool--send-text (configuration result)
+(-> channel-tool/send-text (configuration list) string)
+(defun channel-tool/send-text (configuration result)
   "Return a short acknowledgment naming delivered and pending recipients."
   (let ((world (world-load configuration)))
     (flet ((names (identifiers)
@@ -115,16 +115,16 @@
   (let* ((operation     (tool-operation tool))
          (tool-name     (tool-canonical-name tool))
          (configuration (tool-context-configuration context))
-         (sender        (channel-tool--sender context))
+         (sender        (channel-tool/sender context))
          (channel       (progn
-                          (task--validate-tool-arguments
+                          (task/validate-tool-arguments
                            arguments
                            (if (eq operation ':send) '("channel" "text" "mentions" "images") '("channel"))
                            tool-name)
                           (if (and (eq operation ':send)
                                    (null (tool-argument arguments "channel")))
-                              (channel-tool--current-channel context sender)
-                              (channel-tool--channel context arguments
+                              (channel-tool/current-channel context sender)
+                              (channel-tool/channel context arguments
                                                      :sender (and (eq operation ':send) sender)))))
          (display       (conversation-identifier-display channel)))
     (case operation
@@ -142,7 +142,7 @@
                                                                  (and images (coerce images 'list)))))
                                          :mentions (let ((mentions (tool-argument arguments "mentions")))
                                                      (and mentions (coerce mentions 'list))))))
-         (task-tool-result (channel-tool--send-text configuration result) result)))
+         (task-tool-result (channel-tool/send-text configuration result) result)))
       (:subscribe
        (world-participant-subscribe configuration (participant-identifier sender) channel)
        (tool-success (format nil "Subscribed to channel ~A: its messages now reach you." display)))

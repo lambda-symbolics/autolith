@@ -22,8 +22,8 @@ Reply exactly in the requested shape with no preamble and no meta commentary."
 (defvar *rlm-submission-envelope* nil
   "The current frame's optional local validation schema for native submission arguments.")
 
-(-> rlm--frame-prompt ((option keyword) list) string)
-(defun rlm--frame-prompt (capabilities submission-tool)
+(-> rlm/frame-prompt ((option keyword) list) string)
+(defun rlm/frame-prompt (capabilities submission-tool)
   "Return the system prompt for CAPABILITIES or SUBMISSION-TOOL."
   (format nil "~A~%~A"
           *rlm-frame-system-prompt*
@@ -78,8 +78,8 @@ Reply exactly in the requested shape with no preamble and no meta commentary."
 (defparameter *rlm-partial-text-limit* 2000
   "The maximum characters per partial output; the complete output is in the trace.")
 
-(-> rlm--partial-items (conversation) list)
-(defun rlm--partial-items (conversation)
+(-> rlm/partial-items (conversation) list)
+(defun rlm/partial-items (conversation)
   "Extract bounded public outputs, excluding prompts and private provider reasoning."
   (let ((outputs nil))
     (dolist (item (conversation-input-items conversation))
@@ -108,11 +108,11 @@ Reply exactly in the requested shape with no preamble and no meta commentary."
                 outputs))))
     (nreverse (subseq outputs 0 (min (length outputs) *rlm-partial-item-limit*)))))
 
-(-> rlm--signal-partial
+(-> rlm/signal-partial
     (rlm-budget-exhausted conversation rlm-budget
      &key (:context (option string)) (:environment list))
     nil)
-(defun rlm--signal-partial (condition conversation budget &key context environment)
+(defun rlm/signal-partial (condition conversation budget &key context environment)
   "Signal recoverable budget exhaustion without returning an unvalidated value."
   (error 'rlm-partial-result
          :dimension (rlm-budget-exhausted-dimension condition)
@@ -123,7 +123,7 @@ Reply exactly in the requested shape with no preamble and no meta commentary."
                 :validated-p      nil
                 :dimension        (rlm-budget-exhausted-dimension condition)
                 :trace            (conversation-identifier conversation)
-                :partial-items    (rlm--partial-items conversation)
+                :partial-items    (rlm/partial-items conversation)
                 :calls-remaining  (rlm-budget-remaining-calls budget)
                 :tokens-remaining (rlm-budget-remaining-tokens budget))
           (when context
@@ -133,8 +133,8 @@ Reply exactly in the requested shape with no preamble and no meta commentary."
                     "Call rlm.complete with the same context and a fresh budget. The environment is retained in this process until evicted or stopped; inspect environment-names before continuing."
                     "Read the inference trace for complete outputs, then use that evidence in a new inference with a fresh budget.")))))
 
-(-> rlm--environment () (values model-provider configuration))
-(defun rlm--environment ()
+(-> rlm/environment () (values model-provider configuration))
+(defun rlm/environment ()
   "Return the active application's provider and configuration."
   (let ((application (and (boundp '*active-application*)
                           (symbol-value '*active-application*))))
@@ -144,8 +144,8 @@ Reply exactly in the requested shape with no preamble and no meta commentary."
     (values (application-provider application)
             (application-configuration application))))
 
-(-> rlm--environment-registry () tool-registry)
-(defun rlm--environment-registry ()
+(-> rlm/environment-registry () tool-registry)
+(defun rlm/environment-registry ()
   "Return the active application's tool registry for frame capabilities."
   (let ((application (and (boundp '*active-application*)
                           (symbol-value '*active-application*))))
@@ -154,10 +154,10 @@ Reply exactly in the requested shape with no preamble and no meta commentary."
              :message "No active application supplies a frame tool registry; pass :source-registry."))
     (application-tool-registry application)))
 
-(-> rlm--child-route
+(-> rlm/child-route
     (configuration t t)
     (values (option string) (option string) configuration))
-(defun rlm--child-route (configuration model effort)
+(defun rlm/child-route (configuration model effort)
   "Validate a child override and return its model, effort and pinned configuration.
 
 An omitted effort inherits the root effort. A different effort must rank below
@@ -185,7 +185,7 @@ it. Resolve both models within the effective registration of the root."
               (refuse "Unsupported model ~S in the root provider ~A." effective-model provider)))
           (unless (and (stringp effective-effort)
                        (member effective-effort
-                               (configuration--reasoning-efforts-for effective-model provider)
+                               (configuration/reasoning-efforts-for effective-model provider)
                                :test #'string=))
             (refuse "The model ~A does not support the effort ~S." effective-model effective-effort))
           (unless (equal effective-effort root)
@@ -197,10 +197,10 @@ it. Resolve both models within the effective registration of the root."
           (values (and model effective-model) effort
                   (configuration-copy configuration :model-provider (or provider "")))))))
 
-(-> rlm--purpose-model-route
+(-> rlm/purpose-model-route
     (configuration keyword &key (:effort (option string)))
     (values (option string) (option string) (option string)))
-(defun rlm--purpose-model-route (configuration setting &key effort)
+(defun rlm/purpose-model-route (configuration setting &key effort)
   "Return the model, provider name and compatible effort for SETTING.
 
 If the selection in SETTING is empty, return NIL for the model and provider.
@@ -212,7 +212,7 @@ If the model does not support EFFORT, use the lowest supported effort. If
 EFFORT is NIL and the model does not support the main effort, prefer medium."
   (flet ((compatible-effort (model provider)
            "Choose an effort from the levels supported by MODEL in PROVIDER."
-           (let ((efforts   (configuration--reasoning-efforts-for model provider))
+           (let ((efforts   (configuration/reasoning-efforts-for model provider))
                  (preferred (or effort (config :reasoning-effort configuration))))
              (or (find preferred efforts :test #'string=)
                  (if effort
@@ -232,19 +232,19 @@ EFFORT is NIL and the model does not support the main effort, prefer medium."
                     (compatible-effort (config :model configuration)
                                        (config :model-provider configuration))))))))
 
-(-> rlm--resolve-environment
+(-> rlm/resolve-environment
     (&key (:model (option string))
           (:model-provider (option string))
           (:effort (option string))
           (:provider (option model-provider))
           (:configuration (option configuration)))
     (values model-provider configuration))
-(defun rlm--resolve-environment (&key model model-provider effort provider configuration)
+(defun rlm/resolve-environment (&key model model-provider effort provider configuration)
   "Return the provider and configuration one frame runs under."
   (multiple-value-bind (environment-provider environment-configuration)
       (if (and provider configuration)
           (values provider configuration)
-          (rlm--environment))
+          (rlm/environment))
     (let* ((mission-parent-configuration (or configuration environment-configuration))
            (mission-context              (mission-context-find mission-parent-configuration))
            (overrides
@@ -270,8 +270,8 @@ EFFORT is NIL and the model does not support the main effort, prefer medium."
       ':text
       (task-output-schema-normalize contract :source ':programmatic)))
 
-(-> rlm--contract-instructions (t) string)
-(defun rlm--contract-instructions (contract)
+(-> rlm/contract-instructions (t) string)
+(defun rlm/contract-instructions (contract)
   "Return the answer-shape instructions for normalized CONTRACT."
   (if (eq contract ':text)
       "Reply with the answer alone."
@@ -279,8 +279,8 @@ EFFORT is NIL and the model does not support the main effort, prefer medium."
               "Reply with exactly one JSON value satisfying this JSON Schema, and nothing else:~%~A"
               (json-encode (task-output-schema->json contract)))))
 
-(-> rlm--contract-value (t (option string)) (values t boolean (option string)))
-(defun rlm--contract-value (contract text)
+(-> rlm/contract-value (t (option string)) (values t boolean (option string)))
+(defun rlm/contract-value (contract text)
   "Return CONTRACT's value in TEXT, its validity, and any repair reason.
 
 A :TEXT contract accepts any nonempty answer; a schema contract reads one JSON
@@ -295,8 +295,8 @@ value from the text through the library's answer reader."
 (defparameter *rlm-frame-cancelled-p* nil
   "True while a cancelled frame unwinds, so its unreported request counts as spent.")
 
-(-> rlm--settle-unreported (rlm-budget (integer 0)) null)
-(defun rlm--settle-unreported (budget tranche)
+(-> rlm/settle-unreported (rlm-budget (integer 0)) null)
+(defun rlm/settle-unreported (budget tranche)
   "Settle a request TRANCHE that ended without reported usage.
 
 An unreported request is refunded, unless its frame was cancelled: the
@@ -304,8 +304,8 @@ provider may already bill a cancelled request, so it keeps its reservation."
   (rlm-budget-settle-output budget tranche (and *rlm-frame-cancelled-p* tranche))
   nil)
 
-(-> rlm--frame-request (string list string) (values (option string) string))
-(defun rlm--frame-request (task views instructions)
+(-> rlm/frame-request (string list string) (values (option string) string))
+(defun rlm/frame-request (task views instructions)
   "Compose the frame's user messages from TASK, VIEWS, and INSTRUCTIONS.
 
 Return the shared message and the task message. With VIEWS, the shared message
@@ -318,8 +318,8 @@ VIEWS there is nothing to share, and one message holds everything."
                 (format nil "Task: ~A" task))
         (values nil (format nil "~A~%~%Task: ~A" instructions task)))))
 
-(-> rlm--frame-conversation (configuration &key (:task string)) conversation)
-(defun rlm--frame-conversation (configuration &key task)
+(-> rlm/frame-conversation (configuration &key (:task string)) conversation)
+(defun rlm/frame-conversation (configuration &key task)
   "Create the private trace conversation for one inference frame titled by its TASK."
   (let ((root (configuration-inference-root configuration)))
     (ensure-directories-exist root)
@@ -329,8 +329,8 @@ VIEWS there is nothing to share, and one message holds everything."
         (conversation-set-title conversation task :source ':initial))
       conversation)))
 
-(-> rlm--record-response (conversation provider-result &key (:items list)) null)
-(defun rlm--record-response
+(-> rlm/record-response (conversation provider-result &key (:items list)) null)
+(defun rlm/record-response
     (conversation result &key (items (provider-result-output-items result)))
   "Append ITEMS and the billed usage of RESULT, including if an item is refused."
   (unwind-protect
@@ -340,13 +340,13 @@ VIEWS there is nothing to share, and one message holds everything."
            (conversation-append-provider-item conversation item)))
     (conversation-append-provider-metadata
      conversation
-     (list :usage (agent--portable-value
+     (list :usage (agent/portable-value
                    (provider-usage-normalize
                     (provider-result-usage result))))))
   nil)
 
-(-> rlm--context-designators (t) list)
-(defun rlm--context-designators (context)
+(-> rlm/context-designators (t) list)
+(defun rlm/context-designators (context)
   "Return CONTEXT as a list of view designators.
 
 A bare designator is wrapped: strings, pathnames, views, and plists
@@ -360,13 +360,13 @@ pass (context-slice ...) directly instead of wrapping it in a list."
     (t
      (list context))))
 
-(-> rlm--repair-request ((option string)) string)
-(defun rlm--repair-request (problem)
+(-> rlm/repair-request ((option string)) string)
+(defun rlm/repair-request (problem)
   "Compose the repair message for one contract violation PROBLEM."
   (format nil "~A Reply again in exactly the requested shape." problem))
 
-(-> rlm--note-activity ((option function) string) null)
-(defun rlm--note-activity (callback activity)
+(-> rlm/note-activity ((option function) string) null)
+(defun rlm/note-activity (callback activity)
   "Report bounded inference ACTIVITY without affecting the inference outcome."
   (when callback
     (handler-case
@@ -378,10 +378,10 @@ pass (context-slice ...) directly instead of wrapping it in a list."
 (defparameter *rlm-activity-clock-function* #'get-internal-real-time
   "The monotonic tick clock captured by inference stream progress reporters.")
 
-(-> rlm--stream-progress-callback
+(-> rlm/stream-progress-callback
     ((option function) &key (:activity string))
     function)
-(defun rlm--stream-progress-callback (callback &key (activity "receiving"))
+(defun rlm/stream-progress-callback (callback &key (activity "receiving"))
   "Return a provider event callback reporting content-free arrivals once per second.
 With no activity CALLBACK, return a no-op provider callback."
   (if (null callback)
@@ -398,10 +398,10 @@ With no activity CALLBACK, return a no-op provider callback."
                                      (>= (- now reported-at) internal-time-units-per-second))
                              (setf reported-at now)
                              t)))))
-            (rlm--note-activity callback activity))))))
+            (rlm/note-activity callback activity))))))
 
-(-> rlm--submission-namespaces (list list) vector)
-(defun rlm--submission-namespaces (tool schema)
+(-> rlm/submission-namespaces (list list) vector)
+(defun rlm/submission-namespaces (tool schema)
   "Declare TOOL as the only function, with strict argument SCHEMA."
   (destructuring-bind (namespace name) tool
     (json-array
@@ -414,27 +414,27 @@ With no activity CALLBACK, return a no-op provider callback."
                                         "strict" t
                                         "parameters" (task-output-schema->json schema)))))))
 
-(-> rlm--complete-submission-call-p (json-object) boolean)
-(defun rlm--complete-submission-call-p (call)
+(-> rlm/complete-submission-call-p (json-object) boolean)
+(defun rlm/complete-submission-call-p (call)
   "Return true if CALL has an identifier and is not marked unfinished."
   (multiple-value-bind (status present-p) (json-get-present call "status")
     (and (non-empty-string-p (json-get call "call_id"))
          (or (not present-p) (json-string= status "completed")))))
 
-(-> rlm--submission-replay-items (list) list)
-(defun rlm--submission-replay-items (items)
+(-> rlm/submission-replay-items (list) list)
+(defun rlm/submission-replay-items (items)
   "Return the response ITEMS that can be replayed with correlated outputs."
   (remove-duplicates
    (remove-if (lambda (item)
                 (and (function-call-item-p item)
-                     (not (and (rlm--complete-submission-call-p item)
+                     (not (and (rlm/complete-submission-call-p item)
                                (non-empty-string-p (json-get item "name"))
                                (json-object-source-p (json-get item "arguments"))))))
               items)
    :test #'eq :from-end t))
 
-(-> rlm--submission-value (list list list) (values t boolean (option string)))
-(defun rlm--submission-value (items tool schema)
+(-> rlm/submission-value (list list list) (values t boolean (option string)))
+(defun rlm/submission-value (items tool schema)
   "Return the validated arguments of the sole completed TOOL call in ITEMS."
   (let ((calls (remove-if-not #'function-call-item-p items)))
     (multiple-value-bind (arguments reason)
@@ -453,8 +453,8 @@ With no activity CALLBACK, return a no-op provider callback."
            (cl-llm-provider-api:output-value-error ()
              (values nil nil "The submission arguments are not one JSON object."))))))))
 
-(-> rlm--repair-submission (conversation list string &key (:items list)) null)
-(defun rlm--repair-submission (conversation tool problem &key items)
+(-> rlm/repair-submission (conversation list string &key (:items list)) null)
+(defun rlm/repair-submission (conversation tool problem &key items)
   "Record a correction for PROBLEM and correlate it to the calls in ITEMS."
   (let ((calls      (remove-if-not #'function-call-item-p items))
         (correction (format nil "~A Call ~A.~A once with the corrected arguments."
@@ -466,41 +466,41 @@ With no activity CALLBACK, return a no-op provider callback."
         (conversation-append-user-message conversation correction)))
   nil)
 
-(-> rlm--response-value
+(-> rlm/response-value
     (conversation provider-result t &key (:submission-tool list) (:items list))
     (values t boolean))
-(defun rlm--response-value (conversation result contract &key submission-tool items)
+(defun rlm/response-value (conversation result contract &key submission-tool items)
   "Return the validated value of RESULT or record a correction on CONVERSATION."
   (multiple-value-bind (value valid-p problem)
       (if submission-tool
-          (rlm--submission-value (provider-result-output-items result) submission-tool contract)
-          (rlm--contract-value contract (provider-result-assistant-text result)))
+          (rlm/submission-value (provider-result-output-items result) submission-tool contract)
+          (rlm/contract-value contract (provider-result-assistant-text result)))
     (if valid-p
         (values value t)
         (progn
           (if submission-tool
-              (rlm--repair-submission conversation submission-tool problem :items items)
-              (conversation-append-user-message conversation (rlm--repair-request problem)))
+              (rlm/repair-submission conversation submission-tool problem :items items)
+              (conversation-append-user-message conversation (rlm/repair-request problem)))
           (values nil nil)))))
 
-(-> rlm--run-direct-inference
+(-> rlm/run-direct-inference
     (string &key (:request string) (:contract t) (:budget (option rlm-budget))
      (:provider model-provider) (:conversation conversation)
      (:submission-tool list) (:activity-callback (option function)))
     (values t string (integer 0)))
-(defun rlm--run-direct-inference
+(defun rlm/run-direct-inference
     (task &key request contract budget provider conversation submission-tool activity-callback)
   "Run direct provider turns over CONVERSATION without executing tools."
   (conversation-append-user-message conversation request)
   (loop with request-count = 0
         with tokens-spent = 0
         with tool-namespaces = (if submission-tool
-                                   (rlm--submission-namespaces submission-tool contract)
+                                   (rlm/submission-namespaces submission-tool contract)
                                    #())
         do
            (let ((tranche   (when budget (rlm-budget-acquire-request budget :task task)))
                  (settled-p nil))
-             (rlm--note-activity
+             (rlm/note-activity
               activity-callback
               (format nil "request ~D~@[ · ~D calls left~]"
                       (incf request-count)
@@ -518,7 +518,7 @@ With no activity CALLBACK, return a no-op provider callback."
                                 (provider-stream-turn provider conversation
                                                       :tool-namespaces tool-namespaces
                                                       :event-callback
-                                                      (rlm--stream-progress-callback
+                                                      (rlm/stream-progress-callback
                                                        activity-callback
                                                        :activity
                                                        (format nil "request ~D~@[ · ~D calls left~] · receiving"
@@ -530,8 +530,8 @@ With no activity CALLBACK, return a no-op provider callback."
                                (setf items (provider-result-output-items result))
                                (when submission-tool
                                  ;; Keep the raw count for validation. The trace cannot replay broken calls.
-                                 (setf items (rlm--submission-replay-items items)))
-                               (rlm--record-response conversation result :items items))
+                                 (setf items (rlm/submission-replay-items items)))
+                               (rlm/record-response conversation result :items items))
                           (let ((billable (rlm-usage-billable-tokens
                                            (provider-usage-normalize
                                             (provider-result-usage result)))))
@@ -539,11 +539,11 @@ With no activity CALLBACK, return a no-op provider callback."
                             (when budget
                               (rlm-budget-settle-output budget tranche billable))
                             (setf settled-p t)))
-                       (rlm--response-value conversation result contract
+                       (rlm/response-value conversation result contract
                                             :submission-tool submission-tool
                                             :items           items))
                   (when (and budget (not settled-p))
-                     (rlm--settle-unreported budget tranche)))
+                     (rlm/settle-unreported budget tranche)))
                (when done-p
                  (return (values value
                                  (conversation-identifier conversation)
@@ -558,7 +558,7 @@ With no activity CALLBACK, return a no-op provider callback."
     :documentation "The namespace and name of the tool that submits the answer.")
    (budget
     :initarg       :budget
-    :reader        rlm-frame-agent--budget
+    :reader        rlm-frame-agent/budget
     :type          (option rlm-budget)
     :documentation "The shared budget for this frame and its descendants, or NIL without a frame budget."))
   (:documentation "An ephemeral inference frame agent."))
@@ -576,7 +576,7 @@ With no activity CALLBACK, return a no-op provider callback."
 
 (defmethod agent-restricted-final-request-p ((agent rlm-frame-agent))
   "Use the last locally available request for submission in a native answer frame."
-  (let ((budget (rlm-frame-agent--budget agent)))
+  (let ((budget (rlm-frame-agent/budget agent)))
     (and budget
          (not (null (agent-restricted-final-tool-choice agent)))
          (<= (rlm-budget-remaining-calls budget) 1))))
@@ -585,7 +585,7 @@ With no activity CALLBACK, return a no-op provider callback."
     ((agent rlm-frame-agent) (result provider-result))
   "Keep only items that can be replayed and correlated with a correction."
   (declare (ignore agent))
-  (rlm--submission-replay-items (provider-result-output-items result)))
+  (rlm/submission-replay-items (provider-result-output-items result)))
 
 (defclass rlm-submission-tool (tool) ()
   (:documentation "A frame-local native answer schema, intercepted before tool dispatch."))
@@ -596,8 +596,8 @@ With no activity CALLBACK, return a no-op provider callback."
     (setf (gethash "strict" schema) t)
     schema))
 
-(-> rlm--register-submission-tool (tool-registry list list) string)
-(defun rlm--register-submission-tool (registry tool schema)
+(-> rlm/register-submission-tool (tool-registry list list) string)
+(defun rlm/register-submission-tool (registry tool schema)
   "Declare TOOL under SCHEMA and return its canonical name."
   (destructuring-bind (namespace name) tool
     (let ((submission (make-instance 'rlm-submission-tool
@@ -622,10 +622,10 @@ request accounting, so disabling it keeps the budget invariant exact."
   "Leave compaction.submit out: a frame never compacts in the ordinary course."
   nil)
 
-(-> rlm--frame-budget-callback
+(-> rlm/frame-budget-callback
     ((option rlm-budget) string &key (:activity-callback (option function)))
     (values function function function))
-(defun rlm--frame-budget-callback (budget task &key activity-callback)
+(defun rlm/frame-budget-callback (budget task &key activity-callback)
   "Return an observer callback charging BUDGET and reporting provider requests.
 
 When BUDGET is non-NIL, each request atomically reserves one call and an output
@@ -641,13 +641,13 @@ tranche after an aborted turn, and the third returns the billable tokens so far.
        (case status
          (:provider-request-started
           (setf tranche (when budget (rlm-budget-acquire-request budget :task task)))
-          (rlm--note-activity
+          (rlm/note-activity
            activity-callback
            (format nil "request ~D~@[ · ~D calls left~]"
                    (incf request-count)
                    (when budget (rlm-budget-remaining-calls budget))))
           (setf stream-progress
-                (rlm--stream-progress-callback
+                (rlm/stream-progress-callback
                  activity-callback
                  :activity (format nil "request ~D~@[ · ~D calls left~] · receiving"
                                    request-count (when budget (rlm-budget-remaining-calls budget)))))
@@ -664,16 +664,16 @@ tranche after an aborted turn, and the third returns the billable tokens so far.
          (:tool-call-progress
           (let ((activity (getf details ':activity)))
             (when (non-empty-string-p activity)
-              (rlm--note-activity activity-callback activity))))))
+              (rlm/note-activity activity-callback activity))))))
      (lambda ()
        (when tranche
-         (rlm--settle-unreported budget (shiftf tranche nil)))
+         (rlm/settle-unreported budget (shiftf tranche nil)))
        nil)
      (lambda ()
        tokens-spent))))
 
-(-> rlm--frame-observer ((option function)) callback-agent-observer)
-(defun rlm--frame-observer (status-callback)
+(-> rlm/frame-observer ((option function)) callback-agent-observer)
+(defun rlm/frame-observer (status-callback)
   "Return a frame observer that delegates authorization to the calling context.
 
 Calls without a tool context use the active application, like RLM environment
@@ -701,21 +701,21 @@ selection. The application applies its full-access, sandbox or automatic policy.
         (lambda (tool arguments)
           (application-authorize-tool application tool arguments)))))))
 
-(-> rlm--run-framed-inference
+(-> rlm/run-framed-inference
     (string &key (:request string) (:contract t) (:budget (option rlm-budget))
      (:provider model-provider) (:configuration configuration)
      (:conversation conversation) (:source-registry tool-registry)
      (:submission-tool list) (:activity-callback (option function)))
     (values t string (integer 0)))
-(defun rlm--run-framed-inference
+(defun rlm/run-framed-inference
     (task &key request contract budget provider configuration conversation
               source-registry submission-tool activity-callback)
   "Run a read-capability frame with the calling permission policy."
   (multiple-value-bind (status-callback flush-tranche tokens-spent)
-      (rlm--frame-budget-callback budget task
+      (rlm/frame-budget-callback budget task
                                   :activity-callback activity-callback)
-    (let* ((registry  (rlm--frame-registry source-registry provider budget))
-           (allowlist (rlm--frame-tool-allowlist))
+    (let* ((registry  (rlm/frame-registry source-registry provider budget))
+           (allowlist (rlm/frame-tool-allowlist))
            (agent     (make-instance 'rlm-frame-agent
                                      :configuration   configuration
                                      :provider        provider
@@ -724,11 +724,11 @@ selection. The application applies its full-access, sandbox or automatic policy.
                                      :submission-tool submission-tool
                                      :budget          budget
                                      :worker          nil))
-           (observer  (rlm--frame-observer status-callback)))
+           (observer  (rlm/frame-observer status-callback)))
       (when submission-tool
-        (push (rlm--register-submission-tool registry submission-tool contract) allowlist))
+        (push (rlm/register-submission-tool registry submission-tool contract) allowlist))
       (unwind-protect
-           (rlm--run-frame-turns agent request :observer      observer
+           (rlm/run-frame-turns agent request :observer       observer
                                                :allowlist     allowlist
                                                :contract      contract
                                                :budget        budget
@@ -736,11 +736,11 @@ selection. The application applies its full-access, sandbox or automatic policy.
                                                :tokens-spent  tokens-spent)
         (context-forget-conversation (conversation-identifier conversation))))))
 
-(-> rlm--run-frame-turns
+(-> rlm/run-frame-turns
     (agent (option string) &key (:observer agent-observer) (:allowlist list) (:contract t)
                                 (:budget (option rlm-budget)) (:flush-tranche function) (:tokens-spent function))
     (values t string (integer 0)))
-(defun rlm--run-frame-turns
+(defun rlm/run-frame-turns
     (agent request &key observer allowlist contract budget flush-tranche tokens-spent)
   "Repeat AGENT's restricted turns until the answer satisfies CONTRACT."
   (let ((conversation    (agent-conversation agent))
@@ -757,12 +757,12 @@ selection. The application applies its full-access, sandbox or automatic policy.
                                               :observer           observer
                                               :tool-allowlist     allowlist
                                               :tool-restriction-p t)
-                         (agent--run-provider-loop agent observer
+                         (agent/run-provider-loop agent observer
                                                    :tool-allowlist     allowlist
                                                    :tool-restriction-p t))
                   (funcall flush-tranche)))))
         (multiple-value-bind (value valid-p)
-            (rlm--response-value conversation result contract
+            (rlm/response-value conversation result contract
                                  :submission-tool submission-tool
                                  :items           (when submission-tool
                                                     (agent-restricted-submission-items agent result)))
@@ -832,13 +832,13 @@ with bounded public outputs and a durable trace, never an unvalidated answer."
   (when (and submission-envelope (not submission-tool))
     (error 'rlm-inference-error :task task :message "A submission envelope requires a submission tool."))
   (multiple-value-bind (provider configuration)
-      (rlm--resolve-environment
+      (rlm/resolve-environment
        :model          model
        :model-provider model-provider
        :effort         effort
        :provider       provider
        :configuration  configuration)
-    (let* ((views        (rlm-views-materialize (rlm--context-designators context)))
+    (let* ((views        (rlm-views-materialize (rlm/context-designators context)))
            (contract     (rlm-contract-normalize contract))
            (instructions
              (if submission-tool
@@ -849,11 +849,11 @@ with bounded public outputs and a durable trace, never an unvalidated answer."
                             :message "A submission tool requires an object contract."))
                    (format nil "Submit the answer as the arguments of one ~A.~A call. Do not answer in text."
                            (first submission-tool) (second submission-tool)))
-                 (rlm--contract-instructions contract)))
-           (conversation (rlm--frame-conversation configuration :task task)))
+                 (rlm/contract-instructions contract)))
+           (conversation (rlm/frame-conversation configuration :task task)))
       (multiple-value-bind (shared request)
-          (rlm--frame-request task views instructions)
-        (let ((*system-prompt-override*     (rlm--frame-prompt capabilities submission-tool))
+          (rlm/frame-request task views instructions)
+        (let ((*system-prompt-override*     (rlm/frame-prompt capabilities submission-tool))
               (*telemetry-request-role*     (if (eq *telemetry-request-role*
                                                     ':permission-classifier)
                                                 ':permission-classifier
@@ -864,7 +864,7 @@ with bounded public outputs and a durable trace, never an unvalidated answer."
             (conversation-append-user-message conversation shared))
           (handler-case
               (if (eq capabilities ':read)
-                  (rlm--run-framed-inference
+                  (rlm/run-framed-inference
                    task
                    :request           request
                    :contract          contract
@@ -872,10 +872,10 @@ with bounded public outputs and a durable trace, never an unvalidated answer."
                    :provider          provider
                    :configuration     configuration
                    :conversation      conversation
-                   :source-registry   (or source-registry (rlm--environment-registry))
+                   :source-registry   (or source-registry (rlm/environment-registry))
                    :submission-tool   submission-tool
                    :activity-callback activity-callback)
-                  (rlm--run-direct-inference
+                  (rlm/run-direct-inference
                    task
                    :request           request
                    :contract          contract
@@ -885,4 +885,4 @@ with bounded public outputs and a durable trace, never an unvalidated answer."
                    :submission-tool   submission-tool
                    :activity-callback activity-callback))
             (rlm-budget-exhausted (condition)
-              (rlm--signal-partial condition conversation budget))))))))
+              (rlm/signal-partial condition conversation budget))))))))

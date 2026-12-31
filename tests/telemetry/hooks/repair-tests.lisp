@@ -5,8 +5,8 @@
 (defvar *test-telemetry-repair-setting* :baseline
   "Dedicated setting for real repair lifecycle calls.")
 
-(-> test-telemetry-hooks--repair-fixture (configuration function) t)
-(defun test-telemetry-hooks--repair-fixture (configuration function)
+(-> test-telemetry-hooks/repair-fixture (configuration function) t)
+(defun test-telemetry-hooks/repair-fixture (configuration function)
   "Call FUNCTION with a real registry and an isolated image-state identity."
   (let ((*test-telemetry-repair-setting*   :baseline)
         (*image-state-initialized-p*       nil)
@@ -20,8 +20,8 @@
              (make-instance 'tool-context :configuration configuration :worker nil
                             :conversation (conversation-create configuration)))))
 
-(-> test-telemetry-hooks--latest-definition (configuration) list)
-(defun test-telemetry-hooks--latest-definition (configuration)
+(-> test-telemetry-hooks/latest-definition (configuration) list)
+(defun test-telemetry-hooks/latest-definition (configuration)
   "Return the last installed definition from the durable journal."
   (find-if (lambda (record)
              (and (eq (getf (rest record) :kind) ':definition)
@@ -31,9 +31,9 @@
 (-> test-telemetry-evaluation-repair-intent () null)
 (defun test-telemetry-evaluation-repair-intent ()
   "Export evaluation repairs only for calls linked to an incident."
-  (test-telemetry--call
+  (test-telemetry/call
    (lambda (configuration)
-     (test-telemetry-hooks--repair-fixture
+     (test-telemetry-hooks/repair-fixture
       configuration
       (lambda (registry context)
         (dolist (case '(("42" nil "applied")
@@ -42,7 +42,7 @@
           (destructuring-bind (source expected-failure outcome) case
             (dolist (linked-p '(nil t))
               (let* ((bodies
-                       (test-telemetry-hooks--capture
+                       (test-telemetry-hooks/capture
                         configuration
                         (lambda ()
                           (telemetry-call-with-run
@@ -68,25 +68,25 @@
                                (when incident
                                  (papercut-mark-closed configuration (papercut-identifier incident)
                                                        :resolution "Evaluation fixture complete."))))))))
-                     (body    (test-telemetry-hooks--merge-bodies bodies))
-                     (repairs (test-telemetry-hooks--kind body "repair")))
+                     (body    (test-telemetry-hooks/merge-bodies bodies))
+                     (repairs (test-telemetry-hooks/kind body "repair")))
                 (test-assert
                  (equal (mapcar (lambda (span)
-                                  (test-telemetry--attribute span "autolith.repair.outcome"))
+                                  (test-telemetry/attribute span "autolith.repair.outcome"))
                                 repairs)
                         (when linked-p (list "proposed" outcome)))
                  "Only incident-linked evaluations emit repair transitions.")
                 (when linked-p
-                  (let* ((report      (first (test-telemetry-hooks--kind body "report")))
-                         (incident-id (test-telemetry--attribute report "autolith.incident.id"))
-                         (attempt-id  (test-telemetry--attribute (first repairs)
-                                                                 "autolith.repair.attempt.id")))
-                    (test-assert (telemetry--report-id-p attempt-id)
+                  (let* ((report      (first (test-telemetry-hooks/kind body "report")))
+                         (incident-id (test-telemetry/attribute report "autolith.incident.id"))
+                         (attempt-id  (test-telemetry/attribute (first repairs)
+                                                                "autolith.repair.attempt.id")))
+                    (test-assert (telemetry/report-id-p attempt-id)
                                  "The linked evaluation has a public attempt identity.")
                     (dolist (span repairs)
                       (test-assert
-                       (and (equal incident-id (test-telemetry--attribute span "autolith.incident.id"))
-                            (equal attempt-id (test-telemetry--attribute span "autolith.repair.attempt.id")))
+                       (and (equal incident-id (test-telemetry/attribute span "autolith.incident.id"))
+                            (equal attempt-id (test-telemetry/attribute span "autolith.repair.attempt.id")))
                        "Proposal and result retain their incident and attempt identities."))))))))
         (test-assert
          (= 12 (count ':eval (test-mutation-journal-records configuration)
@@ -97,15 +97,15 @@
 (-> test-telemetry-incident-repair-lifecycle () null)
 (defun test-telemetry-incident-repair-lifecycle ()
   "Exercise repair attempts, durable linkage, check verdicts and closure."
-  (test-telemetry--call
+  (test-telemetry/call
    (lambda (configuration)
-     (test-telemetry-hooks--repair-fixture
+     (test-telemetry-hooks/repair-fixture
       configuration
       (lambda (registry context)
         (let ((incident nil) (mutation nil) (bodies nil))
           (labels ((run (function)
                      (setf bodies
-                           (append bodies (test-telemetry-hooks--capture
+                           (append bodies (test-telemetry-hooks/capture
                                            configuration
                                            (lambda () (telemetry-call-with-run configuration function))))))
 
@@ -119,7 +119,7 @@
                    (call "define" (json-object "definition" "(defparameter *test-telemetry-repair-setting* :private-repair-value)"
                                                "incident" incident
                                                "repair-kind" "change_tool_strategy"))
-                   (setf mutation (getf (rest (test-telemetry-hooks--latest-definition configuration)) :id))
+                   (setf mutation (getf (rest (test-telemetry-hooks/latest-definition configuration)) :id))
                    (call "exercise" (json-object "form" "(assert (eq *test-telemetry-repair-setting* :private-repair-value))"))
                    (test-assert
                     (handler-case
@@ -157,60 +157,60 @@
                    (papercut-mark-closed configuration incident :resolution "Private closure note")))
             (let* ((first-body    (first bodies))
                    (later-body    (second bodies))
-                   (repairs       (test-telemetry-hooks--kind first-body "repair"))
-                   (checks        (test-telemetry-hooks--kind first-body "check"))
-                   (export-id     (test-telemetry--attribute (first (test-telemetry-hooks--kind first-body "report")) "autolith.incident.id"))
-                   (attempt       (test-telemetry--attribute (first repairs) "autolith.repair.attempt.id"))
-                   (later-check   (first (test-telemetry-hooks--kind later-body "check")))
-                   (later-repair  (first (test-telemetry-hooks--kind later-body "repair")))
-                   (checker-spans (rest (test-telemetry-hooks--kind later-body "check"))))
-              (test-assert (equal (mapcar (lambda (span) (test-telemetry--attribute span "autolith.repair.outcome"))
+                   (repairs       (test-telemetry-hooks/kind first-body "repair"))
+                   (checks        (test-telemetry-hooks/kind first-body "check"))
+                   (export-id     (test-telemetry/attribute (first (test-telemetry-hooks/kind first-body "report")) "autolith.incident.id"))
+                   (attempt       (test-telemetry/attribute (first repairs) "autolith.repair.attempt.id"))
+                   (later-check   (first (test-telemetry-hooks/kind later-body "check")))
+                   (later-repair  (first (test-telemetry-hooks/kind later-body "repair")))
+                   (checker-spans (rest (test-telemetry-hooks/kind later-body "check"))))
+              (test-assert (equal (mapcar (lambda (span) (test-telemetry/attribute span "autolith.repair.outcome"))
                                           checker-spans) '("verified" "failed"))
                            "Mutation checks emit one completed check per verdict.")
               (dolist (span checker-spans)
-                (test-assert (equal (test-telemetry--attribute span "autolith.verification.scope") "focused")
+                (test-assert (equal (test-telemetry/attribute span "autolith.verification.scope") "focused")
                              "Mutation checks use the focused verification scope.")
-                (test-assert (equal (test-telemetry--attribute span "autolith.repair.operation") "self.commit")
+                (test-assert (equal (test-telemetry/attribute span "autolith.repair.operation") "self.commit")
                              "Checker context retains its executing operation.")
-                (test-assert (equal (test-telemetry--attribute span "autolith.repair.attempt.id") attempt)
+                (test-assert (equal (test-telemetry/attribute span "autolith.repair.attempt.id") attempt)
                              "Aggregate checker results retain mutation attempt context."))
-              (let ((reverted (find "reverted" (test-telemetry-hooks--kind later-body "repair")
-                                    :key  (lambda (span) (test-telemetry--attribute span "autolith.repair.outcome"))
+              (let ((reverted (find "reverted" (test-telemetry-hooks/kind later-body "repair")
+                                    :key  (lambda (span) (test-telemetry/attribute span "autolith.repair.outcome"))
                                     :test #'equal)))
-                (test-assert (equal (test-telemetry--attribute reverted "autolith.repair.attempt.id")
-                                    (test-telemetry--attribute later-repair "autolith.repair.attempt.id"))
+                (test-assert (equal (test-telemetry/attribute reverted "autolith.repair.attempt.id")
+                                    (test-telemetry/attribute later-repair "autolith.repair.attempt.id"))
                              "Discard retains the reverted attempt identity."))
-              (test-assert (and (telemetry--report-id-p export-id) (telemetry--report-id-p attempt)
+              (test-assert (and (telemetry/report-id-p export-id) (telemetry/report-id-p attempt)
                                 (not (equal export-id attempt))) "Incident and attempt IDs are distinct random IDs.")
-              (test-assert (equal (mapcar (lambda (span) (test-telemetry--attribute span "autolith.repair.outcome")) repairs)
+              (test-assert (equal (mapcar (lambda (span) (test-telemetry/attribute span "autolith.repair.outcome")) repairs)
                                   '("proposed" "applied")) "One attempt emits proposal and application.")
-              (test-assert (equal (mapcar (lambda (span) (test-telemetry--attribute span "autolith.repair.outcome")) checks)
+              (test-assert (equal (mapcar (lambda (span) (test-telemetry/attribute span "autolith.repair.outcome")) checks)
                                   '("verified" "failed")) "Only completed checks emit check events.")
-              (test-assert (eq (test-telemetry--attribute (first checks) "autolith.repair.verified") t)
+              (test-assert (eq (test-telemetry/attribute (first checks) "autolith.repair.verified") t)
                            "Only the passing check asserts verification.")
-              (test-assert (not (test-telemetry--attribute (second checks) "autolith.repair.verified"))
+              (test-assert (not (test-telemetry/attribute (second checks) "autolith.repair.verified"))
                            "The failed check does not assert verification.")
               (dolist (span (append repairs checks (list later-check)))
-                (test-assert (equal (test-telemetry--attribute span "autolith.report.id") export-id)
+                (test-assert (equal (test-telemetry/attribute span "autolith.report.id") export-id)
                              "Repair report IDs use the incident identity, not the attempt identity.")
-                (test-assert (equal (test-telemetry--attribute span "autolith.repair.attempt.id") attempt)
+                (test-assert (equal (test-telemetry/attribute span "autolith.repair.attempt.id") attempt)
                              "Explicit and default checks inherit durable attempt context.")
-                (test-assert (equal (test-telemetry--attribute span "autolith.incident.id") export-id)
+                (test-assert (equal (test-telemetry/attribute span "autolith.incident.id") export-id)
                              "Fresh runs retain incident linkage.")
-                (test-assert (equal (test-telemetry--attribute span "autolith.repair.kind") "change_tool_strategy")
+                (test-assert (equal (test-telemetry/attribute span "autolith.repair.kind") "change_tool_strategy")
                              "Checks retain the explicit repair category.")
-                (test-assert (equal (test-telemetry--attribute span "gen_ai.tool.name") "shell.run")
+                (test-assert (equal (test-telemetry/attribute span "gen_ai.tool.name") "shell.run")
                              "The affected tool is distinct from the executing self operation."))
-              (test-assert (equal (test-telemetry--attribute later-check "autolith.verification.scope") "full")
+              (test-assert (equal (test-telemetry/attribute later-check "autolith.verification.scope") "full")
                            "The explicit check scope reaches the wire.")
-              (test-assert (not (equal (test-telemetry--attribute later-repair "autolith.repair.attempt.id") attempt))
+              (test-assert (not (equal (test-telemetry/attribute later-repair "autolith.repair.attempt.id") attempt))
                            "Another mutation creates another attempt.")
               (loop for kind in '("assessment" "closure")
                     for outcome in '("improved" "closed")
-                    for span = (first (test-telemetry-hooks--kind later-body kind))
-                    do (test-assert (equal (test-telemetry--attribute span "autolith.repair.outcome") outcome)
+                    for span = (first (test-telemetry-hooks/kind later-body kind))
+                    do (test-assert (equal (test-telemetry/attribute span "autolith.repair.outcome") outcome)
                                     "Assessment and closure keep distinct outcomes.")
-                       (test-assert (equal (test-telemetry--attribute span "autolith.incident.id") export-id)
+                       (test-assert (equal (test-telemetry/attribute span "autolith.incident.id") export-id)
                                     "Incident phases retain correlation."))
               (dolist (body bodies)
                 (dolist (private (list incident mutation "private-repair-value" "private-check-failure"
@@ -222,9 +222,9 @@
 (-> test-telemetry-invalid-incident-link () null)
 (defun test-telemetry-invalid-incident-link ()
   "Reject unknown and conflicting incidents before mutation; allocate nothing without consent."
-  (test-telemetry--call
+  (test-telemetry/call
    (lambda (configuration)
-     (test-telemetry-hooks--repair-fixture
+     (test-telemetry-hooks/repair-fixture
       configuration
       (lambda (registry context)
         (labels ((call (name arguments)
@@ -233,7 +233,7 @@
           (test-assert (every (lambda (record) (null (getf (rest record) :repair-context)))
                               (test-mutation-journal-records configuration))
                        "Default-off mutation allocates no export context.")
-          (test-telemetry-hooks--capture
+          (test-telemetry-hooks/capture
            configuration
            (lambda ()
              (telemetry-call-with-run
@@ -253,7 +253,7 @@
                                "Unknown links fail before changing the setting or journal.")
                   (call "define" (json-object "definition" "(defparameter *test-telemetry-repair-setting* :linked)"
                                                "incident" (papercut-identifier first)))
-                  (let ((mutation (getf (rest (test-telemetry-hooks--latest-definition configuration)) :id))
+                  (let ((mutation (getf (rest (test-telemetry-hooks/latest-definition configuration)) :id))
                         (count    (length (test-mutation-journal-records configuration))))
                     (test-assert
                      (handler-case
@@ -269,10 +269,10 @@
 (-> test-telemetry-repair-hook-projections () null)
 (defun test-telemetry-repair-hook-projections ()
   "Journal transitions expose scalar verification; duplicate papercuts do not add reports."
-  (test-telemetry--call
+  (test-telemetry/call
    (lambda (configuration)
      (let ((bodies
-             (test-telemetry-hooks--capture
+             (test-telemetry-hooks/capture
               configuration
               (lambda ()
                 (telemetry-call-with-run
@@ -298,33 +298,33 @@
                                            :resolution "Fixture manually closed.")
                      (test-assert (null (papercut-list configuration)) "Closure updates persistent report state."))))))))
         (let* ((body    (first bodies))
-               (repairs (test-telemetry-hooks--kind body "repair"))
-               (checks  (test-telemetry-hooks--kind body "check"))
-               (closure (first (test-telemetry-hooks--kind body "closure")))
-               (reports (test-telemetry-hooks--kind body "report")))
+               (repairs (test-telemetry-hooks/kind body "repair"))
+               (checks  (test-telemetry-hooks/kind body "check"))
+               (closure (first (test-telemetry-hooks/kind body "closure")))
+               (reports (test-telemetry-hooks/kind body "report")))
           (test-assert (= (length reports) 1) "Only a new papercut emits a report.")
-          (test-assert (equal (mapcar (lambda (span) (test-telemetry--attribute span "autolith.repair.outcome")) repairs)
+          (test-assert (equal (mapcar (lambda (span) (test-telemetry/attribute span "autolith.repair.outcome")) repairs)
                               '("proposed" "applied" "reverted" "committed"))
                        "Repair transitions have exact public outcomes.")
-          (test-assert (equal (mapcar (lambda (span) (test-telemetry--attribute span "autolith.repair.outcome")) checks)
+          (test-assert (equal (mapcar (lambda (span) (test-telemetry/attribute span "autolith.repair.outcome")) checks)
                               '("verified" "failed")) "Check outcomes are separate from repair transitions.")
-          (test-assert (json-true-p (test-telemetry--attribute (first checks) "autolith.repair.verified"))
+          (test-assert (json-true-p (test-telemetry/attribute (first checks) "autolith.repair.verified"))
                        "Only a passed check asserts verification.")
-          (test-assert (not (json-true-p (test-telemetry--attribute (second checks) "autolith.repair.verified")))
+          (test-assert (not (json-true-p (test-telemetry/attribute (second checks) "autolith.repair.verified")))
                        "A failed check does not assert verification.")
-          (test-assert (not (json-true-p (test-telemetry--attribute closure "autolith.repair.verified")))
+          (test-assert (not (json-true-p (test-telemetry/attribute closure "autolith.repair.verified")))
                        "Manual closure does not imply successful testing.")
-          (test-assert (equal (test-telemetry--attribute closure "autolith.report.id")
-                              (test-telemetry--attribute (first reports) "autolith.report.id"))
+          (test-assert (equal (test-telemetry/attribute closure "autolith.report.id")
+                              (test-telemetry/attribute (first reports) "autolith.report.id"))
                        "Closure references its own report.")
-          (test-assert (equal (test-telemetry--attribute closure "autolith.repair.outcome") "closed")
+          (test-assert (equal (test-telemetry/attribute closure "autolith.repair.outcome") "closed")
                        "Closure keeps its explicit closed outcome.")
           (dolist (span (append repairs checks))
-            (test-assert (equal (test-telemetry--attribute span "autolith.report.id")
-                                (test-telemetry--attribute (first repairs) "autolith.report.id"))
+            (test-assert (equal (test-telemetry/attribute span "autolith.report.id")
+                                (test-telemetry/attribute (first repairs) "autolith.report.id"))
                          "Transitions of the same mutation retain their own correlation.")
-            (test-assert (not (equal (test-telemetry--attribute span "autolith.report.id")
-                                     (test-telemetry--attribute (first reports) "autolith.report.id")))
+            (test-assert (not (equal (test-telemetry/attribute span "autolith.report.id")
+                                     (test-telemetry/attribute (first reports) "autolith.report.id")))
                          "An unrelated mutation must not claim to repair a reported issue."))
          (dolist (private '("private-source-fixture" "private-output-fixture" "Fixture manually closed."))
            (test-assert (not (search private body)) "Metadata hooks omit private journal and summary text."))))))

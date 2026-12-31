@@ -23,8 +23,8 @@
 (defvar *mutation-journal-cursor-cache* (make-hash-table :test #'eq :synchronized t)
   "This cache contains one immutable validated journal cursor.")
 
-(-> mutation-journal--start-position (pathname (option platform-file-status)) (integer 0))
-(defun mutation-journal--start-position (pathname status)
+(-> mutation-journal/start-position (pathname (option platform-file-status)) (integer 0))
+(defun mutation-journal/start-position (pathname status)
   "Return the validated journal prefix position for PATHNAME and STATUS."
   (let ((cursor (gethash ':current *mutation-journal-cursor-cache*)))
     (if (and cursor status
@@ -39,8 +39,8 @@
         (mutation-journal-cursor-position cursor)
         0)))
 
-(-> mutation-journal--append (pathname list) pathname)
-(defun mutation-journal--append (pathname entry)
+(-> mutation-journal/append (pathname list) pathname)
+(defun mutation-journal/append (pathname entry)
   "Append ENTRY after validating the new journal suffix.
 
 Replaced or shortened journals are scanned from the beginning. Torn tails
@@ -49,7 +49,7 @@ are repaired by atomic publication of the complete forms and ENTRY."
    (readable-state-lock-pathname pathname "mutation-journal.lock")
    (lambda ()
      (let* ((status     (platform-path-status *platform* pathname :follow-links-p t))
-            (start      (mutation-journal--start-position pathname status))
+            (start      (mutation-journal/start-position pathname status))
             (complete-p nil))
        (unwind-protect
             (progn

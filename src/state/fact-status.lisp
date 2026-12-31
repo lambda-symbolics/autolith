@@ -73,8 +73,8 @@
                 collect fact)
         #'> :key #'fact-updated-at))
 
-(-> fact-assessor--evidence-outcome (fact-assessor list) list)
-(defun fact-assessor--evidence-outcome (assessor evidence)
+(-> fact-assessor/evidence-outcome (fact-assessor list) list)
+(defun fact-assessor/evidence-outcome (assessor evidence)
   "Return the shared check result and presentation data for EVIDENCE."
   (let ((source (getf evidence :source)))
     (multiple-value-bind (state why)
@@ -103,7 +103,7 @@
                                     append (knowledge-support-evidence-identifiers support))
                             :test #'string=)
                  for evidence = (knowledge-base-evidence-record base id)
-                 when evidence collect (fact-assessor--evidence-outcome assessor evidence)))
+                 when evidence collect (fact-assessor/evidence-outcome assessor evidence)))
          (current-p     (eq applicability ':current))
          (status        (cond (current-p
                                ':current)

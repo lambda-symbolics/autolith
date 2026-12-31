@@ -61,7 +61,7 @@ configured window. Read existing metadata only, without discovery or preparation
         (clinker-transcript:projection-transform
          (conversation-projection source)
          :lineage           (compaction-recovery-replacements state)
-         :repaired-output-p #'conversation-compaction--repaired-output-p)
+         :repaired-output-p #'conversation-compaction/repaired-output-p)
       (maphash (lambda (item copy)
                  (when (gethash item protected)
                    (setf (gethash copy protected) t)))
@@ -120,8 +120,8 @@ messages."
                ((and (not (and previous (native-compaction-item-p previous)))
                      (not (and next (native-compaction-item-p next))))
                 (multiple-value-bind (replacement count changed-p unknown-count)
-                    (compaction-recovery--strip-assistant-parts
-                     item #'compaction-recovery--encrypted-part-p)
+                    (compaction-recovery/strip-assistant-parts
+                     item #'compaction-recovery/encrypted-part-p)
                   (incf unknown unknown-count)
                   (cond
                     ((not changed-p)
@@ -164,7 +164,7 @@ messages."
     (let ((plan (clinker-transcript:make-compaction-plan
                  (conversation-projection view)
                  :cutoff            start
-                 :repaired-output-p #'conversation-compaction--repaired-output-p)))
+                 :repaired-output-p #'conversation-compaction/repaired-output-p)))
       (min start (clinker-transcript:compaction-plan-retained-start plan)))))
 
 (-> compaction-recovery-output-notice (json-object) (option string))
@@ -260,8 +260,8 @@ retained."
               (json-string= (json-get item "type") "reasoning"))
           (incf anchors)
           (multiple-value-bind (stripped removed-parts changed-p unknown-count)
-              (compaction-recovery--strip-assistant-parts
-               item #'compaction-recovery--reasoning-part-p)
+              (compaction-recovery/strip-assistant-parts
+               item #'compaction-recovery/reasoning-part-p)
             (declare (ignore changed-p))
             (incf anchors removed-parts)
             (incf unknown unknown-count)
@@ -368,23 +368,23 @@ conversation and signals the final refusal."
   (if (zerop (compaction-recovery-tier state))
       capture
       (let* ((source    (conversation-compaction-view capture))
-             (plan      (conversation-compaction--plan capture))
+             (plan      (conversation-compaction/plan capture))
              (tail      (clinker-transcript:compaction-plan-items plan))
              (tail-view (conversation-compaction-summary-view source tail)))
         ;; The portable summary view excludes tail metadata; use the captured plan.
         (clinker-transcript:projection-copy-metadata
          (clinker-transcript:compaction-plan-projection
-          plan :repair-output #'conversation-compaction--repair-output)
+          plan :repair-output #'conversation-compaction/repair-output)
          (conversation-projection tail-view))
         (let ((view (compaction-recovery-view state tail-view)))
           (make-instance
            'conversation-compaction
-           :conversation    (conversation-compaction--conversation capture)
-           :view source :source-items (conversation-compaction--source-items capture)
+           :conversation    (conversation-compaction/conversation capture)
+           :view source :source-items (conversation-compaction/source-items capture)
            :cutoff-sequence (conversation-compaction-cutoff-sequence capture)
            :plan            (clinker-transcript:make-compaction-plan
                              (conversation-projection view) :cutoff 0
-                             :repaired-output-p                     #'conversation-compaction--repaired-output-p))))))
+                             :repaired-output-p                     #'conversation-compaction/repaired-output-p))))))
 
 (-> compaction-recovery-notice (list) (option string))
 (defun compaction-recovery-notice (audit)
@@ -408,9 +408,9 @@ conversation and signals the final refusal."
 
 ;;; Private helpers
 
-(-> compaction-recovery--assistant-part-format (t)
+(-> compaction-recovery/assistant-part-format (t)
     (member :text :media :anthropic-thinking :anthropic-redacted-thinking :unknown))
-(defun compaction-recovery--assistant-part-format (part)
+(defun compaction-recovery/assistant-part-format (part)
   "Classify an assistant message content PART into a recovery format keyword.
 
 Return one of ':TEXT, ':MEDIA, ':ANTHROPIC-THINKING,
@@ -430,10 +430,10 @@ Return one of ':TEXT, ':MEDIA, ':ANTHROPIC-THINKING,
       (t
        ':unknown))))
 
-(-> compaction-recovery--encrypted-part-p (t) boolean)
-(defun compaction-recovery--encrypted-part-p (part)
+(-> compaction-recovery/encrypted-part-p (t) boolean)
+(defun compaction-recovery/encrypted-part-p (part)
   "Return true if PART carries opaque encrypted reasoning for a supported format."
-  (ecase (compaction-recovery--assistant-part-format part)
+  (ecase (compaction-recovery/assistant-part-format part)
     (:anthropic-thinking
      (not (null (non-empty-string-p (json-get part "signature")))))
     (:anthropic-redacted-thinking
@@ -441,17 +441,17 @@ Return one of ':TEXT, ':MEDIA, ':ANTHROPIC-THINKING,
     ((:text :media :unknown)
      nil)))
 
-(-> compaction-recovery--reasoning-part-p (t) boolean)
-(defun compaction-recovery--reasoning-part-p (part)
+(-> compaction-recovery/reasoning-part-p (t) boolean)
+(defun compaction-recovery/reasoning-part-p (part)
   "Return true if PART is a reasoning content block in a supported format."
-  (ecase (compaction-recovery--assistant-part-format part)
+  (ecase (compaction-recovery/assistant-part-format part)
     ((:anthropic-thinking :anthropic-redacted-thinking)
      t)
     ((:text :media :unknown)
      nil)))
 
-(-> compaction-recovery--strip-assistant-parts (json-object function) (values t (integer 0) boolean (integer 0)))
-(defun compaction-recovery--strip-assistant-parts (item predicate)
+(-> compaction-recovery/strip-assistant-parts (json-object function) (values t (integer 0) boolean (integer 0)))
+(defun compaction-recovery/strip-assistant-parts (item predicate)
   "Remove content parts matching PREDICATE from an assistant message ITEM.
 
 Return four values: the replacement item or ':REMOVED if no parts remain,
@@ -464,7 +464,7 @@ unrecognized assistant content parts observed."
                   (not (stringp content))))
         (values item 0 nil 0)
         (let ((unknown (count ':unknown content
-                              :key #'compaction-recovery--assistant-part-format)))
+                              :key #'compaction-recovery/assistant-part-format)))
           (cond
             ((not (some predicate content))
              (values item 0 nil unknown))

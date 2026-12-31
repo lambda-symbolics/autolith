@@ -115,8 +115,8 @@ so its repeats share fewer words than reports from different sessions do.")
 
 ;;;; -- Validation and Records --
 
-(-> papercut--validate-text (t string integer) string)
-(defun papercut--validate-text (value field limit)
+(-> papercut/validate-text (t string integer) string)
+(defun papercut/validate-text (value field limit)
   "Return non-empty string VALUE after validating FIELD and LIMIT."
   (unless (non-empty-string-p value)
     (error 'papercut-error
@@ -132,8 +132,8 @@ so its repeats share fewer words than reports from different sessions do.")
            :identifier nil))
   value)
 
-(-> papercut--record (papercut) list)
-(defun papercut--record (papercut)
+(-> papercut/record (papercut) list)
+(defun papercut/record (papercut)
   "Return the complete portable record for PAPERCUT."
   (list :papercut
         :version *papercut-format-version*
@@ -148,17 +148,17 @@ so its repeats share fewer words than reports from different sessions do.")
         :telemetry-id        (papercut-telemetry-id papercut)
         :source-conversation (papercut-source-conversation papercut)))
 
-(-> papercut--issue-kind (t) papercut-issue-kind)
-(defun papercut--issue-kind (value)
+(-> papercut/issue-kind (t) papercut-issue-kind)
+(defun papercut/issue-kind (value)
   "Parse VALUE as a public issue category without inferring it from private prose."
-  (or (telemetry--enum value *telemetry-issue-kinds*)
+  (or (telemetry/enum value *telemetry-issue-kinds*)
       (error 'papercut-error :message "Unknown papercut issue category."
                             :pathname #P"papercuts.sexp" :identifier nil)))
 
-(-> papercut--note-report (papercut boolean) null)
-(defun papercut--note-report (papercut duplicate-p)
+(-> papercut/note-report (papercut boolean) null)
+(defun papercut/note-report (papercut duplicate-p)
   "Export a newly committed report through the consent-gated projection."
-  (telemetry--call-safely
+  (telemetry/call-safely
    (lambda ()
      (telemetry-note-report :report-id       (papercut-telemetry-id papercut)
                            :tool             (papercut-tool papercut)
@@ -168,10 +168,10 @@ so its repeats share fewer words than reports from different sessions do.")
                                                             (papercut-title papercut))))))
   nil)
 
-(-> papercut--note-repair (papercut keyword (option string)) null)
-(defun papercut--note-repair (papercut outcome summary)
+(-> papercut/note-repair (papercut keyword (option string)) null)
+(defun papercut/note-repair (papercut outcome summary)
   "Export an assessment verdict or the :CLOSED closure as OUTCOME, without claiming passed checks."
-  (telemetry--call-safely
+  (telemetry/call-safely
    (lambda ()
      (telemetry-note-repair :report-id       (papercut-telemetry-id papercut)
                            :incident-id      (papercut-telemetry-id papercut)
@@ -183,8 +183,8 @@ so its repeats share fewer words than reports from different sessions do.")
                            :summary-function (lambda () summary))))
   nil)
 
-(-> papercut--telemetry-record (papercut) list)
-(defun papercut--telemetry-record (papercut)
+(-> papercut/telemetry-record (papercut) list)
+(defun papercut/telemetry-record (papercut)
   "Return a durable identity annotation when a previously unexported issue gains consent."
   (unless (papercut-telemetry-id papercut)
     (when-let ((identifier (telemetry-new-report-id)))
@@ -192,8 +192,8 @@ so its repeats share fewer words than reports from different sessions do.")
       (list (list :papercut-telemetry :version *papercut-format-version*
                   :id (papercut-identifier papercut) :telemetry-id identifier)))))
 
-(-> papercut--closed-record (string string timestamp &key (:diagnostic (option string))) list)
-(defun papercut--closed-record (identifier resolution closed-at &key diagnostic)
+(-> papercut/closed-record (string string timestamp &key (:diagnostic (option string))) list)
+(defun papercut/closed-record (identifier resolution closed-at &key diagnostic)
   "Return one portable closure record for IDENTIFIER and RESOLUTION."
   (list :papercut-closed
         :version *papercut-format-version*
@@ -202,11 +202,11 @@ so its repeats share fewer words than reports from different sessions do.")
         :resolution resolution
         :diagnostic diagnostic))
 
-(-> papercut--assessed-record
+(-> papercut/assessed-record
     (string &key (:verdict (member :improved :worse :unchanged :too-early)) (:note string)
                  (:assessed-at timestamp) (:diagnostic (option string)))
     list)
-(defun papercut--assessed-record (identifier &key verdict note assessed-at diagnostic)
+(defun papercut/assessed-record (identifier &key verdict note assessed-at diagnostic)
   "Return one portable effectiveness assessment record for IDENTIFIER."
   (list :papercut-assessed
         :version *papercut-format-version*
@@ -216,8 +216,8 @@ so its repeats share fewer words than reports from different sessions do.")
         :note        note
         :diagnostic  diagnostic))
 
-(-> papercut--validate-assessed-record (pathname list) list)
-(defun papercut--validate-assessed-record (pathname record)
+(-> papercut/validate-assessed-record (pathname list) list)
+(defun papercut/validate-assessed-record (pathname record)
   "Validate assessment RECORD from PATHNAME and return its replay values."
   (let ((version     (getf (rest record) :version))
         (identifier  (getf (rest record) :id))
@@ -233,7 +233,7 @@ so its repeats share fewer words than reports from different sessions do.")
              :pathname   pathname
              :identifier (and (stringp identifier) identifier)))
     (handler-case
-        (papercut--validate-text
+        (papercut/validate-text
          note "assessment note" *papercut-assessment-note-limit*)
       (papercut-error (condition)
         (error 'papercut-error
@@ -242,8 +242,8 @@ so its repeats share fewer words than reports from different sessions do.")
                :identifier identifier)))
     (list identifier verdict note assessed-at)))
 
-(-> papercut--validate-closed-record (pathname list) string)
-(defun papercut--validate-closed-record (pathname record)
+(-> papercut/validate-closed-record (pathname list) string)
+(defun papercut/validate-closed-record (pathname record)
   "Validate closure RECORD from PATHNAME and return its identifier."
   (let ((version    (getf (rest record) :version))
         (identifier (getf (rest record) :id))
@@ -257,7 +257,7 @@ so its repeats share fewer words than reports from different sessions do.")
              :pathname   pathname
              :identifier (and (stringp identifier) identifier)))
     (handler-case
-        (papercut--validate-text
+        (papercut/validate-text
          resolution "closure resolution" *papercut-resolution-limit*)
       (papercut-error (condition)
         (error 'papercut-error
@@ -266,8 +266,8 @@ so its repeats share fewer words than reports from different sessions do.")
                :identifier identifier)))
     identifier))
 
-(-> papercut--record->papercut (pathname list) papercut)
-(defun papercut--record->papercut (pathname record)
+(-> papercut/record->papercut (pathname list) papercut)
+(defun papercut/record->papercut (pathname record)
   "Validate and convert one portable papercut RECORD from PATHNAME."
   (let ((version             (getf (rest record) :version))
         (identifier          (getf (rest record) :id))
@@ -282,7 +282,7 @@ so its repeats share fewer words than reports from different sessions do.")
                  (non-empty-string-p workspace)
                  (typep (getf (rest record) :issue-kind) 'papercut-issue-kind)
                  (or (null (getf (rest record) :telemetry-id))
-                     (telemetry--report-id-p (getf (rest record) :telemetry-id)))
+                     (telemetry/report-id-p (getf (rest record) :telemetry-id)))
                  (or (null source-conversation)
                      (non-empty-string-p source-conversation)))
       (error 'papercut-error
@@ -294,13 +294,13 @@ so its repeats share fewer words than reports from different sessions do.")
                        :identifier          identifier
                        :reported-at         reported-at
                        :workspace           workspace
-                       :title               (papercut--validate-text
+                       :title               (papercut/validate-text
                                              title "title" *papercut-title-limit*)
-                       :content             (papercut--validate-text
+                       :content             (papercut/validate-text
                                              content "content" *papercut-content-limit*)
                        :diagnostic          (telemetry-diagnostic-text (getf (rest record) :diagnostic))
                        :issue-kind          (getf (rest record) :issue-kind)
-                       :tool                (telemetry--tool (getf (rest record) :tool))
+                       :tool                (telemetry/tool (getf (rest record) :tool))
                        :telemetry-id        (getf (rest record) :telemetry-id)
                        :source-conversation source-conversation)
       (papercut-error (condition)
@@ -312,8 +312,8 @@ so its repeats share fewer words than reports from different sessions do.")
 
 ;;;; -- Readable Log --
 
-(-> papercut--store (configuration) sexp-store:log-store)
-(defun papercut--store (configuration)
+(-> papercut/store (configuration) sexp-store:log-store)
+(defun papercut/store (configuration)
   "Describe papercut paths and lifecycle validation for the transaction store."
   (let ((pathname (configuration-papercut-path configuration)))
     (make-instance
@@ -329,11 +329,11 @@ so its repeats share fewer words than reports from different sessions do.")
      :initial-state (lambda () (cons (make-hash-table :test #'equal)
                                      (make-hash-table :test #'equal)))
      :reducer       (lambda (state record)
-                      (papercut--reduce-record pathname state record))
+                      (papercut/reduce-record pathname state record))
      :finalizer     #'identity)))
 
-(-> papercut--reduce-record (pathname cons list) cons)
-(defun papercut--reduce-record (pathname state record)
+(-> papercut/reduce-record (pathname cons list) cons)
+(defun papercut/reduce-record (pathname state record)
   "Apply one report, assessment, or closure to private lifecycle STATE."
   (let ((seen   (first state))
         (active (rest state)))
@@ -343,13 +343,13 @@ so its repeats share fewer words than reports from different sessions do.")
               (papercut   (gethash (getf properties :id) active))
               (identifier (getf properties :telemetry-id)))
          (unless (and papercut (eql (getf properties :version) *papercut-format-version*)
-                      (telemetry--report-id-p identifier)
+                      (telemetry/report-id-p identifier)
                       (null (papercut-telemetry-id papercut)))
            (error 'papercut-error :message "Invalid papercut telemetry identity annotation."
                                  :pathname pathname :identifier nil))
          (setf (papercut-telemetry-id papercut) identifier)))
       (:papercut
-       (let* ((papercut   (papercut--record->papercut pathname record))
+       (let* ((papercut   (papercut/record->papercut pathname record))
               (identifier (papercut-identifier papercut)))
          (when (gethash identifier seen)
            (error 'papercut-error
@@ -362,7 +362,7 @@ so its repeats share fewer words than reports from different sessions do.")
                (gethash identifier active) papercut)))
       (:papercut-assessed
        (destructuring-bind (identifier verdict note assessed-at)
-           (papercut--validate-assessed-record pathname record)
+           (papercut/validate-assessed-record pathname record)
          (let ((papercut (gethash identifier active)))
            (unless papercut
              (error 'papercut-error
@@ -375,7 +375,7 @@ so its repeats share fewer words than reports from different sessions do.")
                  (papercut-assessment-note papercut) note
                  (papercut-assessed-at papercut) assessed-at))))
       (:papercut-closed
-       (let ((identifier (papercut--validate-closed-record pathname record)))
+       (let ((identifier (papercut/validate-closed-record pathname record)))
          (unless (gethash identifier seen)
            (error 'papercut-error
                   :message    (format nil "Papercut closure references unknown identifier ~A."
@@ -406,8 +406,8 @@ so its repeats share fewer words than reports from different sessions do.")
               :identifier nil)))
     state))
 
-(-> papercut--sort-active (cons) list)
-(defun papercut--sort-active (state)
+(-> papercut/sort-active (cons) list)
+(defun papercut/sort-active (state)
   "Return active reports in deterministic newest-first presentation order."
   (let* ((reports     (loop for report being the hash-values of (rest state) collect report))
          (identifiers (mapcar #'papercut-identifier reports)))
@@ -422,15 +422,15 @@ so its repeats share fewer words than reports from different sessions do.")
                      (string< (papercut-identifier left)
                               (papercut-identifier right))))))))
 
-(-> papercut--transact (configuration function) t)
-(defun papercut--transact (configuration update)
+(-> papercut/transact (configuration function) t)
+(defun papercut/transact (configuration update)
   "Apply UPDATE through the store, translating storage failures for callers."
   (handler-case
       (sexp-store:store-transact
-       (papercut--store configuration)
+       (papercut/store configuration)
        (lambda (state)
          (let ((*papercut-seen-identifiers* (first state)))
-           (funcall update (papercut--sort-active state)))))
+           (funcall update (papercut/sort-active state)))))
     (sexp-store:store-error (cause)
       (error 'papercut-error
              :message    (sexp-store:store-error-message cause)
@@ -440,15 +440,15 @@ so its repeats share fewer words than reports from different sessions do.")
 
 ;;;; -- Selection and Mutation --
 
-(-> papercut--workspace (configuration) non-empty-string)
-(defun papercut--workspace (configuration)
+(-> papercut/workspace (configuration) non-empty-string)
+(defun papercut/workspace (configuration)
   "Return CONFIGURATION's current workspace identity used by papercut records."
   (namestring (config :working-directory configuration)))
 
-(-> papercut--workspace-reports (configuration list) list)
-(defun papercut--workspace-reports (configuration active)
+(-> papercut/workspace-reports (configuration list) list)
+(defun papercut/workspace-reports (configuration active)
   "Select current-workspace reports from ACTIVE transaction state."
-  (let ((workspace (papercut--workspace configuration)))
+  (let ((workspace (papercut/workspace configuration)))
     (remove-if-not
      (lambda (papercut)
        (string= workspace (papercut-workspace papercut)))
@@ -458,10 +458,10 @@ so its repeats share fewer words than reports from different sessions do.")
 (defun papercut-list (configuration)
   "Return papercuts reported in CONFIGURATION's current workspace, newest first."
   (with-lock-held (*papercut-lock*)
-    (papercut--transact
+    (papercut/transact
      configuration
      (lambda (active)
-       (values nil (papercut--workspace-reports configuration active) nil)))))
+       (values nil (papercut/workspace-reports configuration active) nil)))))
 
 (-> papercut-find (configuration string) (option papercut))
 (defun papercut-find (configuration identifier)
@@ -473,16 +473,16 @@ so its repeats share fewer words than reports from different sessions do.")
 (defun papercut-repair-context (configuration identifier)
   "Validate an exact active incident and persist its consented telemetry identity."
   (with-lock-held (*papercut-lock*)
-    (papercut--transact
+    (papercut/transact
      configuration
      (lambda (active)
-       (let ((papercut (find identifier (papercut--workspace-reports configuration active)
+       (let ((papercut (find identifier (papercut/workspace-reports configuration active)
                             :key #'papercut-identifier :test #'equal)))
          (unless papercut
            (error 'papercut-error :message   "No active incident has the supplied exact identifier."
                                  :pathname   (configuration-papercut-path configuration)
                                  :identifier identifier))
-         (values (papercut--telemetry-record papercut)
+         (values (papercut/telemetry-record papercut)
                  (list :incident-id (papercut-telemetry-id papercut)
                        :tool        (papercut-tool papercut)
                        :issue-kind  (papercut-issue-kind papercut))))))))
@@ -505,8 +505,8 @@ matching reports for :AMBIGUOUS."
                  (uiop:string-prefix-p identifier (papercut-identifier papercut)))
                (papercut-list configuration))))))
 
-(-> papercut--tokens (string) list)
-(defun papercut--tokens (text)
+(-> papercut/tokens (string) list)
+(defun papercut/tokens (text)
   "Return TEXT's distinct lowercase words of three or more characters.
 
 Words keep inner dots, slashes, colons, hyphens, and underscores, so tool and
@@ -530,8 +530,8 @@ symbol names such as lisp.source survive, while surrounding punctuation drops."
             finally (flush (length text))))
     tokens))
 
-(-> papercut--similarity (list list) rational)
-(defun papercut--similarity (left right)
+(-> papercut/similarity (list list) rational)
+(defun papercut/similarity (left right)
   "Return the Jaccard similarity of word lists LEFT and RIGHT, from 0 to 1."
   (let ((union (union left right :test #'string=)))
     (if (null union)
@@ -539,18 +539,18 @@ symbol names such as lisp.source survive, while surrounding punctuation drops."
         (/ (length (intersection left right :test #'string=))
            (length union)))))
 
-(-> papercut--same-words-p (list list) boolean)
-(defun papercut--same-words-p (left right)
+(-> papercut/same-words-p (list list) boolean)
+(defun papercut/same-words-p (left right)
   "Return true when word lists LEFT and RIGHT hold the same words."
   (and (subsetp left right :test #'string=)
        (subsetp right left :test #'string=)))
 
-(-> papercut--duplicate
+(-> papercut/duplicate
     (configuration list
      &key (:title non-empty-string) (:content non-empty-string)
           (:source-conversation (option string)) (:now integer))
     (option papercut))
-(defun papercut--duplicate (configuration active &key title content source-conversation now)
+(defun papercut/duplicate (configuration active &key title content source-conversation now)
   "Return the recent active report of this workspace that TITLE and CONTENT repeat.
 
 A report repeats another filed within *PAPERCUT-DUPLICATE-WINDOW-SECONDS* when
@@ -558,21 +558,21 @@ their titles hold the same words, or when the words of title and body together
 overlap at *PAPERCUT-DUPLICATE-SIMILARITY* or more. A report from
 SOURCE-CONVERSATION filed within *PAPERCUT-DUPLICATE-SESSION-WINDOW-SECONDS*
 only needs *PAPERCUT-DUPLICATE-SESSION-SIMILARITY*. The closest match wins."
-  (let ((title-words (papercut--tokens title))
-        (words       (union (papercut--tokens title) (papercut--tokens content)
+  (let ((title-words (papercut/tokens title))
+        (words       (union (papercut/tokens title) (papercut/tokens content)
                             :test #'string=))
         (best        nil)
         (best-score  0))
-    (dolist (papercut (papercut--workspace-reports configuration active) best)
+    (dolist (papercut (papercut/workspace-reports configuration active) best)
       (let ((age (abs (- now (papercut-reported-at papercut)))))
         (when (<= age *papercut-duplicate-window-seconds*)
-          (let* ((other-title-words (papercut--tokens (papercut-title papercut)))
+          (let* ((other-title-words (papercut/tokens (papercut-title papercut)))
                  (other-words       (union other-title-words
-                                           (papercut--tokens (papercut-content papercut))
+                                           (papercut/tokens (papercut-content papercut))
                                            :test #'string=))
-                 (score             (if (papercut--same-words-p title-words other-title-words)
+                 (score             (if (papercut/same-words-p title-words other-title-words)
                                         1
-                                        (papercut--similarity words other-words)))
+                                        (papercut/similarity words other-words)))
                  (threshold
                    (if (and source-conversation
                             (equal source-conversation
@@ -585,32 +585,32 @@ only needs *PAPERCUT-DUPLICATE-SESSION-SIMILARITY*. The closest match wins."
               (setf best papercut
                     best-score score))))))))
 
-(-> papercut--report-unlocked
+(-> papercut/report-unlocked
     (configuration &key (:title non-empty-string) (:content non-empty-string)
                         (:diagnostic (option string))
                         (:source-conversation (option string))
                         (:issue-kind papercut-issue-kind) (:tool (option string))
                         (:active list))
     (values list list boolean))
-(defun papercut--report-unlocked
+(defun papercut/report-unlocked
     (configuration &key title content diagnostic source-conversation (issue-kind ':other) tool active)
   "Return the records to append and (PAPERCUT DUPLICATE-P) for a report.
 
 When the report repeats an ACTIVE papercut, persist any newly consented telemetry
 identity and return that existing papercut with DUPLICATE-P true."
   (let* ((now       (funcall *papercut-clock*))
-         (duplicate (papercut--duplicate configuration
+         (duplicate (papercut/duplicate configuration
                                          (remove-if-not
                                           (lambda (item)
                                             (and (eq (papercut-issue-kind item) issue-kind)
-                                                 (equal (papercut-tool item) (telemetry--tool tool))))
+                                                 (equal (papercut-tool item) (telemetry/tool tool))))
                                           active)
                                          :title               title
                                          :content             content
                                          :source-conversation source-conversation
                                          :now                 now)))
     (if duplicate
-        (let ((records (papercut--telemetry-record duplicate)))
+        (let ((records (papercut/telemetry-record duplicate)))
           (values records (list duplicate t) (not (null records))))
         (let ((papercut
                 (make-instance
@@ -620,15 +620,15 @@ identity and return that existing papercut with DUPLICATE-P true."
                                                      (and *papercut-seen-identifiers*
                                                           (gethash identifier *papercut-seen-identifiers*))))
                  :reported-at         now
-                 :workspace           (papercut--workspace configuration)
+                 :workspace           (papercut/workspace configuration)
                  :title               title
                  :content             content
                  :diagnostic          diagnostic
-                 :issue-kind          (papercut--issue-kind issue-kind)
-                 :tool                (telemetry--tool tool)
+                 :issue-kind          (papercut/issue-kind issue-kind)
+                 :tool                (telemetry/tool tool)
                  :telemetry-id        (telemetry-new-report-id)
                  :source-conversation source-conversation)))
-          (values (list (papercut--record papercut)) (list papercut nil) t)))))
+          (values (list (papercut/record papercut)) (list papercut nil) t)))))
 
 (-> papercut-report
     (configuration &key (:title string) (:content string)
@@ -643,9 +643,9 @@ Return the recorded papercut and NIL, or, when the report repeats an active
 papercut of the workspace, that existing papercut and T. A duplicate may append
 its first consented telemetry identity without recording another report."
   (let ((validated-title
-          (papercut--validate-text title "title" *papercut-title-limit*))
+          (papercut/validate-text title "title" *papercut-title-limit*))
         (validated-content
-          (papercut--validate-text content "content" *papercut-content-limit*)))
+          (papercut/validate-text content "content" *papercut-content-limit*)))
     (setf diagnostic (telemetry-diagnostic-text diagnostic))
     (unless (or (null source-conversation)
                 (non-empty-string-p source-conversation))
@@ -655,28 +655,28 @@ its first consented telemetry identity without recording another report."
              :identifier nil))
     (destructuring-bind (papercut duplicate-p)
         (with-lock-held (*papercut-lock*)
-          (papercut--transact
+          (papercut/transact
            configuration
            (lambda (active)
-             (papercut--report-unlocked
+             (papercut/report-unlocked
               configuration :title validated-title :content validated-content
                             :diagnostic          diagnostic
                             :issue-kind issue-kind :tool tool
                             :source-conversation source-conversation
                             :active              active))))
-      (papercut--note-report papercut duplicate-p)
+      (papercut/note-report papercut duplicate-p)
       (values papercut duplicate-p))))
 
-(-> papercut--assess-unlocked
+(-> papercut/assess-unlocked
     (configuration non-empty-string
      &key (:active list) (:verdict (member :improved :worse :unchanged :too-early))
           (:note non-empty-string) (:diagnostic (option string)))
     (values list papercut boolean))
-(defun papercut--assess-unlocked (configuration identifier &key active verdict note diagnostic)
+(defun papercut/assess-unlocked (configuration identifier &key active verdict note diagnostic)
   "Return the assessment event and its updated report from private state."
   (let ((papercut
           (identifier-select identifier
-                             (papercut--workspace-reports configuration active)
+                             (papercut/workspace-reports configuration active)
                              :key #'papercut-identifier))
         (assessed-at (get-universal-time)))
     (unless papercut
@@ -690,23 +690,23 @@ its first consented telemetry identity without recording another report."
           (papercut-assessment-note papercut) note
           (papercut-assessed-at papercut) assessed-at)
     (values
-     (append (papercut--telemetry-record papercut)
-            (list (papercut--assessed-record (papercut-identifier papercut)
-                                             :verdict     verdict
-                                             :note        note
-                                             :assessed-at assessed-at
-                                             :diagnostic  diagnostic)))
+     (append (papercut/telemetry-record papercut)
+            (list (papercut/assessed-record (papercut-identifier papercut)
+                                            :verdict     verdict
+                                            :note        note
+                                            :assessed-at assessed-at
+                                            :diagnostic  diagnostic)))
      papercut t)))
 
-(-> papercut--mark-closed-unlocked
+(-> papercut/mark-closed-unlocked
     (configuration non-empty-string non-empty-string &key (:active list) (:diagnostic (option string)))
     (values list papercut boolean))
-(defun papercut--mark-closed-unlocked
+(defun papercut/mark-closed-unlocked
     (configuration identifier resolution &key active diagnostic)
   "Return a closure event after checking the workspace and assessment policy."
   (let ((papercut
           (identifier-select identifier
-                             (papercut--workspace-reports configuration active)
+                             (papercut/workspace-reports configuration active)
                              :key #'papercut-identifier)))
     (unless papercut
       (error 'papercut-error
@@ -725,8 +725,8 @@ its first consented telemetry identity without recording another report."
              :pathname   (configuration-papercut-path configuration)
              :identifier identifier))
     (values
-     (append (papercut--telemetry-record papercut)
-            (list (papercut--closed-record (papercut-identifier papercut) resolution (get-universal-time) :diagnostic diagnostic)))
+     (append (papercut/telemetry-record papercut)
+            (list (papercut/closed-record (papercut-identifier papercut) resolution (get-universal-time) :diagnostic diagnostic)))
      papercut t)))
 
 (-> papercut-mark-closed (configuration string &key (:resolution string) (:diagnostic (option string))) papercut)
@@ -739,16 +739,16 @@ its first consented telemetry identity without recording another report."
            :pathname   (configuration-papercut-path configuration)
            :identifier nil))
   (let ((validated-resolution
-          (papercut--validate-text
+          (papercut/validate-text
            resolution "closure resolution" *papercut-resolution-limit*)))
     (let ((papercut
             (with-lock-held (*papercut-lock*)
-              (papercut--transact
+              (papercut/transact
                configuration
                (lambda (active)
-                 (papercut--mark-closed-unlocked
+                 (papercut/mark-closed-unlocked
                   configuration identifier validated-resolution :active active :diagnostic diagnostic))))))
-      (papercut--note-repair papercut ':closed diagnostic)
+      (papercut/note-repair papercut ':closed diagnostic)
       papercut)))
 
 

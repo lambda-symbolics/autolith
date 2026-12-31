@@ -1,7 +1,7 @@
 (in-package #:autolith)
 
-(-> main--acp-endpoint (clingon:command) (or null acp-endpoint))
-(defun main--acp-endpoint (command)
+(-> main/acp-endpoint (clingon:command) (or null acp-endpoint))
+(defun main/acp-endpoint (command)
   "Return the remote endpoint the acp COMMAND selects, or NIL for standard I/O."
   (let ((http-p      (getopt* command ':http))
         (websocket-p (getopt* command ':websocket))
@@ -21,8 +21,8 @@
       (t
        nil))))
 
-(-> main--acp-command () clingon:command)
-(defun main--acp-command ()
+(-> main/acp-command () clingon:command)
+(defun main/acp-command ()
   "Return the Agent Client Protocol server sub-command definition."
   (make-command
    :name        "acp"
@@ -52,12 +52,12 @@ secure: traffic is unencrypted, so put a TLS proxy in front."
                       :description "the bearer token remote clients must present"))
    :handler
    (lambda (command)
-     (let* ((remote-endpoint (main--acp-endpoint command))
-            (configuration   (main--world-configuration))
+     (let* ((remote-endpoint (main/acp-endpoint command))
+            (configuration   (main/world-configuration))
             (permission-mode (or (getopt* command ':permissions) ':ask)))
        (acp-run (world-startup-ensure-locator configuration :permission-mode permission-mode)
                 :permission-mode permission-mode
                 :remote-endpoint remote-endpoint)))))
 
 (pushnew "client/acp/" *runtime-source-directories* :test #'equal)
-(pushnew 'main--acp-command *main-client-command-functions*)
+(pushnew 'main/acp-command *main-client-command-functions*)

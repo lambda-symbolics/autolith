@@ -43,8 +43,8 @@ A status entry states what was declared and what ASDF already knows. It does
 not resolve a source, compare versions, approve activation, or count
 contributions."))
 
-(-> lode--registered-load-state (string) (member :unregistered :registered :loaded))
-(defun lode--registered-load-state (system-name)
+(-> lode/registered-load-state (string) (member :unregistered :registered :loaded))
+(defun lode/registered-load-state (system-name)
   "Return the registered ASDF load state of SYSTEM-NAME.
 
 Only systems already registered in the current ASDF session are inspected.
@@ -75,7 +75,7 @@ Duplicate declarations remain separate entries in declaration order."
                            (lode-declaration-pathname declaration)
                            :configuration-p
                            (not (null (lode-declaration-config declaration)))
-                           :load-state (lode--registered-load-state name)
+                           :load-state (lode/registered-load-state name)
                            :version    (and registered
                                             (asdf:component-version registered))))))
 

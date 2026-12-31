@@ -61,18 +61,18 @@
   (declare (ignore resolver))
   "Read channel:current or channel:id/<id> for status and history. Use channel:list for recent channels. Use query to search.")
 
-(-> channel-resource--uri (channel-resolver string) string)
-(defun channel-resource--uri (resolver identifier)
+(-> channel-resource/uri (channel-resolver string) string)
+(defun channel-resource/uri (resolver identifier)
   "Return the canonical URI of IDENTIFIER under RESOLVER's scheme."
   (format nil "~A:~A" (resource-resolver-scheme resolver) identifier))
 
-(-> channel-resource--world (tool-context) world)
-(defun channel-resource--world (context)
+(-> channel-resource/world (tool-context) world)
+(defun channel-resource/world (context)
   "Return CONTEXT's channel catalogue, including newly hosted channels."
   (world-channel-catalogue (tool-context-configuration context)))
 
-(-> channel-resource--history (tool-context channel) (option conversation))
-(defun channel-resource--history (context channel)
+(-> channel-resource/history (tool-context channel) (option conversation))
+(defun channel-resource/history (context channel)
   "Return CHANNEL's history through the shared stable storage locator."
   (handler-case
       (let ((identity (conversation-pathname-for-id (tool-context-configuration context)
@@ -84,11 +84,11 @@
     (autolith-error ()
       nil)))
 
-(-> channel-resource--make
+(-> channel-resource/make
     (channel-resolver &key (:uri-identifier string) (:context tool-context) (:world world)
                            (:identifier string))
     channel-resource)
-(defun channel-resource--make (resolver &key uri-identifier context world identifier)
+(defun channel-resource/make (resolver &key uri-identifier context world identifier)
   "Return the resource of channel IDENTIFIER in WORLD, named URI-IDENTIFIER under CONTEXT."
   (let ((channel (world-channel-find world identifier)))
     (unless channel
@@ -97,10 +97,10 @@
                               (conversation-identifier-display identifier))
              :code    ':not-found))
     (make-instance 'channel-resource
-                   :uri          (channel-resource--uri resolver uri-identifier)
+                   :uri          (channel-resource/uri resolver uri-identifier)
                    :world        world
                    :channel      channel
-                   :conversation (channel-resource--history context channel))))
+                   :conversation (channel-resource/history context channel))))
 
 (defmethod resource-resolver-resolve
     ((resolver channel-resolver) identifier (context tool-context))
@@ -109,18 +109,18 @@
     (cond
       ((string= identifier *channel-resource-list-identifier*)
        (make-instance 'channel-list-resource
-                      :uri   (channel-resource--uri resolver identifier)
-                      :world (channel-resource--world context)))
+                      :uri   (channel-resource/uri resolver identifier)
+                      :world (channel-resource/world context)))
       ((string= identifier *channel-resource-current-identifier*)
-       (channel-resource--make resolver
+       (channel-resource/make resolver
                                :uri-identifier identifier
                                :context        context
-                               :world          (channel-resource--world context)
+                               :world          (channel-resource/world context)
                                :identifier     (conversation-identifier
                                                 (tool-context-conversation context))))
       ((and (> (length identifier) (length prefix))
             (string= prefix identifier :end2 (length prefix)))
-       (let* ((world (channel-resource--world context))
+       (let* ((world (channel-resource/world context))
               (named (channel-identifier
                       (handler-case
                           (world-channel-designated world
@@ -129,22 +129,22 @@
                           (error 'tool-error
                                  :message (autolith-error-message condition)
                                  :code    ':not-found))))))
-         (channel-resource--make resolver
+         (channel-resource/make resolver
                                  :uri-identifier (concatenate 'string prefix named)
                                  :context        context
                                  :world          world
                                  :identifier     named)))
       (t
        (error 'resource-operation-unsupported
-              :uri       (channel-resource--uri resolver identifier)
+              :uri       (channel-resource/uri resolver identifier)
               :operation ':resolve)))))
 
 
 ;;;; -- Rendering --
 
 
-(-> channel-resource--availability (participant list) (option string))
-(defun channel-resource--availability (participant served)
+(-> channel-resource/availability (participant list) (option string))
+(defun channel-resource/availability (participant served)
   "Return whether PARTICIPANT's channel is served, or NIL for the person."
   (let ((residence (participant-residence participant)))
     (cond
@@ -155,35 +155,35 @@
       (t
        "offline"))))
 
-(-> channel-resource--participant-text (participant list) string)
-(defun channel-resource--participant-text (participant served)
+(-> channel-resource/participant-text (participant list) string)
+(defun channel-resource/participant-text (participant served)
   "Return PARTICIPANT's name, kind, identifier and availability on one line, given the SERVED channels."
   (format nil "~A (~(~A~) ~A~@[, ~A~])"
           (participant-name participant)
           (participant-kind participant)
           (conversation-identifier-display (participant-identifier participant))
-          (channel-resource--availability participant served)))
+          (channel-resource/availability participant served)))
 
-(-> channel-resource--participants-text (list list) string)
-(defun channel-resource--participants-text (participants served)
+(-> channel-resource/participants-text (list list) string)
+(defun channel-resource/participants-text (participants served)
   "Return PARTICIPANTS as one comma-separated line, or \"none\", given the SERVED channels."
   (if participants
       (format nil "~{~A~^, ~}"
               (mapcar (lambda (participant)
-                        (channel-resource--participant-text participant served))
+                        (channel-resource/participant-text participant served))
                       participants))
       "none"))
 
-(-> channel-resource--owner-text (world channel) string)
-(defun channel-resource--owner-text (world channel)
+(-> channel-resource/owner-text (world channel) string)
+(defun channel-resource/owner-text (world channel)
   "Return CHANNEL's owner as a name and identifier, falling back to its identifier alone."
   (if-let ((owner (world-participant-find world (channel-owner channel))))
       (format nil "~A (~A)" (participant-name owner)
               (conversation-identifier-display (participant-identifier owner)))
       (conversation-identifier-display (channel-owner channel))))
 
-(-> channel-resource--state-text (world channel &key (:served list) (:configuration configuration)) string)
-(defun channel-resource--state-text (world channel &key served configuration)
+(-> channel-resource/state-text (world channel &key (:served list) (:configuration configuration)) string)
+(defun channel-resource/state-text (world channel &key served configuration)
   "Return CHANNEL's identity, relationships, participants and children, given the SERVED channels of CONFIGURATION."
   (let ((identifier (channel-identifier channel)))
     (with-output-to-string (stream)
@@ -191,26 +191,26 @@
               (conversation-identifier-display identifier)
               (channel-title channel)
               (channel-workspace channel)
-              (channel-resource--owner-text world channel)
+              (channel-resource/owner-text world channel)
               (let ((parent (channel-parent channel)))
                 (and parent (conversation-identifier-display parent)))
               (conversation-replay-timestamp-string (channel-created-at channel))
               (conversation-replay-timestamp-string (channel-updated-at channel)))
       (format stream "Path: ~A.~%" (world-channel-path world channel))
       (format stream "Residents: ~A.~%"
-              (channel-resource--participants-text (world-channel-residents world identifier)
-                                                   served))
+              (channel-resource/participants-text (world-channel-residents world identifier)
+                                                  served))
       (format stream "Subscribers: ~A.~%"
-              (channel-resource--participants-text (world-channel-subscribers world identifier)
-                                                   served))
+              (channel-resource/participants-text (world-channel-subscribers world identifier)
+                                                  served))
       (when-let ((children (world-channel-children world identifier)))
         (format stream "Children, ~D of the ~D an agent may have; send work with channel.send to @child-name. A busy child runs or is open, and child.* tools wait until it is idle.~%"
                 (length children) *task-children-maximum*)
         (dolist (child children)
-          (write-string (channel-resource--child-text world child configuration) stream))))))
+          (write-string (channel-resource/child-text world child configuration) stream))))))
 
-(-> channel-resource--child-text (world channel configuration) string)
-(defun channel-resource--child-text (world channel configuration)
+(-> channel-resource/child-text (world channel configuration) string)
+(defun channel-resource/child-text (world channel configuration)
   "Return a line of text for the child in CHANNEL. Include the agent name, the
 channel path, and whether the child is busy."
   (let* ((identifier (channel-identifier channel))
@@ -227,10 +227,10 @@ channel path, and whether the child is busy."
             (world-channel-path world channel)
             (conversation-lease-busy-p configuration identifier))))
 
-(-> channel-resource--list-text
+(-> channel-resource/list-text
     (world list &key (:query (option string)) (:maximum (integer 1)))
     string)
-(defun channel-resource--list-text (world served &key query (maximum *channel-resource-list-default-results*))
+(defun channel-resource/list-text (world served &key query (maximum *channel-resource-list-default-results*))
   "Return up to MAXIMUM channels of WORLD with their residents, most recently changed first, given the SERVED channels.
 
 QUERY keeps the channels whose identifier, title, workspace or participants'
@@ -238,7 +238,7 @@ names contain it, ignoring case."
   (let* ((all      (world-channels world))
          (matching (if query
                        (remove-if-not (lambda (channel)
-                                        (channel-resource--matches-p world channel query))
+                                        (channel-resource/matches-p world channel query))
                                       all)
                        all))
          (channels (subseq matching 0 (min maximum (length matching)))))
@@ -257,9 +257,9 @@ names contain it, ignoring case."
                         (channel-title channel)
                         (world-channel-path world channel)
                         (channel-workspace channel)
-                        (channel-resource--participants-text
+                        (channel-resource/participants-text
                          (world-channel-residents world identifier) served)
-                        (channel-resource--participants-text
+                        (channel-resource/participants-text
                          (world-channel-subscribers world identifier) served)))))))))
 
 
@@ -276,14 +276,14 @@ names contain it, ignoring case."
                   :fallback *channel-resource-list-default-results*
                   :minimum  1
                   :maximum  *channel-resource-list-maximum-results*)))
-    (tool-success (channel-resource--list-text
+    (tool-success (channel-resource/list-text
                    (channel-list-resource-world resource)
                    (world-channel-served-identifiers (tool-context-configuration context))
                    :query   query
                    :maximum maximum))))
 
-(-> channel-resource--matches-p (world channel string) boolean)
-(defun channel-resource--matches-p (world channel query)
+(-> channel-resource/matches-p (world channel string) boolean)
+(defun channel-resource/matches-p (world channel query)
   "Return true when CHANNEL's identifier, title, workspace or participants' names contain QUERY, ignoring case."
   (let ((identifier (channel-identifier channel)))
     (and (some (lambda (text)
@@ -305,7 +305,7 @@ names contain it, ignoring case."
   (let* ((world        (channel-resource-world resource))
          (channel      (channel-resource-channel resource))
          (conversation (channel-resource-conversation resource))
-         (state        (channel-resource--state-text
+         (state        (channel-resource/state-text
                         world channel
                         :served        (world-channel-served-identifiers
                                         (tool-context-configuration context))

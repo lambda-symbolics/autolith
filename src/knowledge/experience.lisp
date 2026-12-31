@@ -55,8 +55,8 @@
     :documentation "The origin range and the individually cited references."))
   (:documentation "An independent, workspace-scoped account of work and the sources that describe it."))
 
-(-> experience-trace--range-source-p (t) boolean)
-(defun experience-trace--range-source-p (source)
+(-> experience-trace/range-source-p (t) boolean)
+(defun experience-trace/range-source-p (source)
   "Return true if SOURCE describes an exclusive lower and inclusive upper sequence bound."
   (and (plist-schema-p source :required-keys '(:kind :conversation :after :through)
                               :allowed-keys  '(:kind :conversation :after :through))
@@ -66,8 +66,8 @@
        (typep (getf source :through) '(integer 0))
        (<= (getf source :after) (getf source :through))))
 
-(-> experience-trace--reference-source-p (t) boolean)
-(defun experience-trace--reference-source-p (source)
+(-> experience-trace/reference-source-p (t) boolean)
+(defun experience-trace/reference-source-p (source)
   "Return true if SOURCE carries a portable reference from a continuation catalog."
   (and (plist-schema-p source :required-keys '(:kind :reference)
                               :allowed-keys  '(:kind :reference))
@@ -102,17 +102,17 @@
               (let ((sources (getf properties :sources)))
                 (and (consp sources)
                      (proper-list-p sources)
-                     (experience-trace--range-source-p (first sources))
-                     (every #'experience-trace--reference-source-p (rest sources))))))
+                     (experience-trace/range-source-p (first sources))
+                     (every #'experience-trace/reference-source-p (rest sources))))))
        t))
 
-(-> experience-trace--copy-record (t) t)
-(defun experience-trace--copy-record (value)
+(-> experience-trace/copy-record (t) t)
+(defun experience-trace/copy-record (value)
   "Copy the lists and strings in a validated trace record VALUE."
   (cond
     ((consp value)
-     (cons (experience-trace--copy-record (first value))
-           (experience-trace--copy-record (rest value))))
+     (cons (experience-trace/copy-record (first value))
+           (experience-trace/copy-record (rest value))))
     ((stringp value)
      (copy-seq value))
     (t
@@ -122,13 +122,13 @@
 (defun record->experience-trace (record)
   "Decode the portable trace RECORD or signal a knowledge error if it is invalid."
   (unless (experience-trace-record-valid-p record)
-    (knowledge--fail ':invalid-experience-trace nil "The experience trace record is malformed."))
-  (apply #'make-instance 'experience-trace (experience-trace--copy-record (rest record))))
+    (knowledge/fail ':invalid-experience-trace nil "The experience trace record is malformed."))
+  (apply #'make-instance 'experience-trace (experience-trace/copy-record (rest record))))
 
 (-> experience-trace->record (experience-trace) list)
 (defun experience-trace->record (trace)
   "Return a detached portable record of TRACE."
-  (experience-trace--copy-record
+  (experience-trace/copy-record
    (list :experience-trace-recorded
          :id            (experience-trace-id trace)
          :workspace     (experience-trace-workspace trace)
@@ -180,20 +180,20 @@
          (table (knowledge-base-experience-traces-table base)))
     (if-let ((prior (gethash key table)))
       (unless (equal (experience-trace->record prior) (experience-trace->record trace))
-        (knowledge--fail ':conflicting-experience-trace (second key) "A trace ID names two different records."))
+        (knowledge/fail ':conflicting-experience-trace (second key) "A trace ID names two different records."))
       (setf (gethash key table) trace)))
   nil)
 
-(-> experience--record (configuration list) (integer 0))
-(defun experience--record (configuration records)
+(-> experience/record (configuration list) (integer 0))
+(defun experience/record (configuration records)
   "Index the workspace's trace RECORDS atomically, returning the number added."
   (unless (proper-list-p records)
-    (knowledge--fail ':invalid-experience-trace nil "The checkpoint trace list is malformed."))
+    (knowledge/fail ':invalid-experience-trace nil "The checkpoint trace list is malformed."))
   (knowledge-transact
    configuration
    (lambda (base)
      (let ((fresh     nil)
-           (workspace (knowledge--workspace configuration))
+           (workspace (knowledge/workspace configuration))
            (seen      (make-hash-table :test #'equal))
            (table     (knowledge-base-experience-traces-table base)))
        (when (annealing-enabled-p configuration base)
@@ -205,7 +205,7 @@
                  (cond
                    (prior
                     (unless (equal (experience-trace->record trace) (experience-trace->record prior))
-                      (knowledge--fail ':conflicting-experience-trace (second key)
+                      (knowledge/fail ':conflicting-experience-trace (second key)
                                        "A trace ID names two different records.")))
                    (t
                     (setf (gethash key seen) trace)
@@ -213,10 +213,10 @@
        (setf fresh (nreverse fresh))
        (values fresh (length fresh) (not (null fresh)))))))
 
-(-> experience--recovery-segments
+(-> experience/recovery-segments
     (list &key (:recovered-p function) (:credited (option integer)) (:enabled-at (option timestamp)))
     list)
-(defun experience--recovery-segments (segments &key recovered-p credited enabled-at)
+(defun experience/recovery-segments (segments &key recovered-p credited enabled-at)
   "Return the conversation chunks in SEGMENTS that can contain new review inputs.
 
 SEGMENTS and the returned chunks are ordered from the oldest to the newest.
@@ -246,7 +246,7 @@ from that position. Replaced or shortened files restart from zero."
     (return-from experience-recover-compactions 0))
   (let* ((pathname      (conversation-pathname conversation))
          (name          (namestring pathname))
-         (workspace     (knowledge--workspace configuration))
+         (workspace     (knowledge/workspace configuration))
          (ledger        (namestring (configuration-fact-path configuration)))
          (identifier    (conversation-identifier conversation))
          (recovery-lock (with-recursive-lock-held (*knowledge-lock*)
@@ -258,7 +258,7 @@ from that position. Replaced or shortened files restart from zero."
             (count 0))
         (unless (annealing-enabled-p configuration base)
           (return-from experience-recover-compactions 0))
-        (let* ((state        (annealing--state base workspace))
+        (let* ((state        (annealing/state base workspace))
                (toggle-count (getf state :toggle-count 0)))
           (labels ((position-key (segment)
                      (list ledger workspace (namestring segment)))
@@ -271,7 +271,7 @@ from that position. Replaced or shortened files restart from zero."
                      (let ((current (knowledge-base-read configuration)))
                        (unless (and (knowledge-capture-p configuration)
                                     (annealing-enabled-p configuration current)
-                                    (= toggle-count (getf (annealing--state current workspace) :toggle-count 0)))
+                                    (= toggle-count (getf (annealing/state current workspace) :toggle-count 0)))
                          (return-from experience-recover-compactions count))))
 
                    (recover-record (record)
@@ -289,8 +289,8 @@ from that position. Replaced or shortened files restart from zero."
                                                                   :sequence     (getf properties :seq)
                                                                   :now          (getf properties :time)))
                              (when traces
-                               (incf count (experience--record configuration traces)))))))))
-            (dolist (segment (experience--recovery-segments
+                               (incf count (experience/record configuration traces)))))))))
+            (dolist (segment (experience/recovery-segments
                               (conversation-storage-pathnames pathname)
                               :recovered-p #'recovered-p
                               :credited    (rest (assoc identifier (getf state :completed-turns) :test #'equal))

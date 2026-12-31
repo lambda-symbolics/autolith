@@ -15,10 +15,10 @@ All leases precede publication. A durable cleanup intent precedes the atomic
 world deletion. Call ON-COMMIT after publication and before cleanup."
   (channel-remove-recover configuration)
   (call-with-file-lock
-   (channel--removal-lock-pathname configuration)
+   (channel/removal-lock-pathname configuration)
    (lambda ()
      (let* ((world        (world-load configuration))
-            (all          (channel--removal-scope world channels))
+            (all          (channel/removal-scope world channels))
             (identities   (conversation-pathnames-for-ids configuration all))
             (participants (remove-duplicates
                            (loop for identifier in all
@@ -29,13 +29,13 @@ world deletion. Call ON-COMMIT after publication and before cleanup."
                                                                     world (participant-identifier resident))))))
                            :test #'string=))
             (intent       (merge-pathnames (format nil "~A.sexp" (first all))
-                                           (channel--removal-root configuration))))
+                                           (channel/removal-root configuration))))
        (when (and expected-scope (not (equal all expected-scope)))
-         (channel--scope-changed))
+         (channel/scope-changed))
        (if quiesce-function
            (funcall quiesce-function all)
-           (channel--quiesce configuration all))
-       (channel--call-with-removal-leases
+           (channel/quiesce configuration all))
+       (channel/call-with-removal-leases
         configuration all
         :identities identities
         :function   (lambda ()
@@ -43,8 +43,8 @@ world deletion. Call ON-COMMIT after publication and before cleanup."
                        configuration (reverse all) :participants participants
                         :validate-function
                         (lambda (fresh)
-                          (unless (equal all (channel--removal-scope fresh channels))
-                            (channel--scope-changed))
+                          (unless (equal all (channel/removal-scope fresh channels))
+                            (channel/scope-changed))
                           (let ((current (conversation-pathnames-for-ids configuration all)))
                             (unless (every (lambda (id) (equal (gethash id current) (gethash id identities))) all)
                              (error 'channel-removal-refusal
@@ -58,21 +58,21 @@ world deletion. Call ON-COMMIT after publication and before cleanup."
                                 :identities (loop for identifier in all
                                                   collect (list identifier
                                                                 (namestring (gethash identifier identities))))))))
-                      (channel--finish-removal configuration intent)))
+                      (channel/finish-removal configuration intent)))
        (length all)))))
 
-(-> channel--removal-scope (world list) list)
-(defun channel--removal-scope (world roots)
+(-> channel/removal-scope (world list) list)
+(defun channel/removal-scope (world roots)
   "Return the ordered deletion scope of ROOTS in WORLD, or refuse a protected root."
   (remove-duplicates
    (loop for channel in roots
-         do (when (channel-inbox-p (world--require-channel world channel ':delete-channel))
+         do (when (channel-inbox-p (world/require-channel world channel ':delete-channel))
                (error 'channel-removal-refusal :message "The inbox cannot be deleted."))
-         append (channel--subtree world channel))
+         append (channel/subtree world channel))
    :test #'string= :from-end t))
 
-(-> channel--scope-changed () nil)
-(defun channel--scope-changed ()
+(-> channel/scope-changed () nil)
+(defun channel/scope-changed ()
   "Signal that the deletion scope is stale."
   (error 'channel-removal-scope-changed
          :operation ':delete-channel
@@ -86,13 +86,13 @@ An intent whose world transaction never published is simply retired. A
 published deletion is resumed idempotently under all its conversation leases.
 An exception leaves the intent on disk and exposes RETRY-CLEANUP."
   (call-with-file-lock
-   (channel--removal-lock-pathname configuration)
+   (channel/removal-lock-pathname configuration)
    (lambda ()
-     (dolist (intent (uiop:directory-files (channel--removal-root configuration) "*.sexp"))
-       (let* ((plan       (channel--read-removal intent))
+     (dolist (intent (uiop:directory-files (channel/removal-root configuration) "*.sexp"))
+       (let* ((plan       (channel/read-removal intent))
               (channels   (getf plan :channels))
               (world      (world-load configuration))
-              (identities (channel--removal-identities plan)))
+              (identities (channel/removal-identities plan)))
          (cond
            ((every (lambda (identifier) (world-channel-find world identifier)) channels)
             ;; No destructive work preceded publication, so an uncommitted
@@ -102,32 +102,32 @@ An exception leaves the intent on disk and exposes RETRY-CLEANUP."
             (error 'task-error
                    :message (format nil "Cleanup intent ~A conflicts with live channel identities; storage is untouched." intent)))
            (t
-            (channel--call-with-removal-leases
+            (channel/call-with-removal-leases
              configuration channels
              :identities identities
-             :function   (lambda () (channel--finish-removal configuration intent)))))))))
+             :function   (lambda () (channel/finish-removal configuration intent)))))))))
   nil)
 
-(-> channel--removal-root (configuration) pathname)
-(defun channel--removal-root (configuration)
+(-> channel/removal-root (configuration) pathname)
+(defun channel/removal-root (configuration)
   "Return the private directory of outstanding channel cleanup intents."
   (let ((root (merge-pathnames "channel-removals/" (config :data-root configuration))))
     (ensure-directories-exist root)
     root))
 
-(-> channel--removal-lock-pathname (configuration) pathname)
-(defun channel--removal-lock-pathname (configuration)
+(-> channel/removal-lock-pathname (configuration) pathname)
+(defun channel/removal-lock-pathname (configuration)
   "Return the guard serializing deletion and recovery, including other processes."
-  (merge-pathnames "cleanup.lock" (channel--removal-root configuration)))
+  (merge-pathnames "cleanup.lock" (channel/removal-root configuration)))
 
-(-> channel--read-removal (pathname) list)
-(defun channel--read-removal (intent)
+(-> channel/read-removal (pathname) list)
+(defun channel/read-removal (intent)
   "Read and validate INTENT before interpreting its identities or retiring it."
   (let ((plan (snapshot-read intent)))
     (unless (and (eql (getf plan :version) 1)
                  (getf plan :channels)
-                 (world--identifier-list-p (getf plan :channels))
-                 (world--identifier-list-p (getf plan :participants))
+                 (world/identifier-list-p (getf plan :channels))
+                 (world/identifier-list-p (getf plan :participants))
                  (every (lambda (entry)
                           (and (listp entry) (= (length entry) 2)
                                (non-empty-string-p (first entry))
@@ -138,17 +138,17 @@ An exception leaves the intent on disk and exposes RETRY-CLEANUP."
              :message (format nil "Invalid channel cleanup intent ~A; preserve it for recovery." intent)))
     plan))
 
-(-> channel--removal-identities (list) hash-table)
-(defun channel--removal-identities (plan)
+(-> channel/removal-identities (list) hash-table)
+(defun channel/removal-identities (plan)
   "Restore the conversation identity paths retained in cleanup PLAN."
   (let ((identities (make-hash-table :test #'equal)))
     (dolist (entry (getf plan :identities))
       (setf (gethash (first entry) identities) (pathname (second entry))))
     identities))
 
-(-> channel--call-with-removal-leases
+(-> channel/call-with-removal-leases
     (configuration list &key (:identities hash-table) (:function function)) t)
-(defun channel--call-with-removal-leases (configuration channels
+(defun channel/call-with-removal-leases (configuration channels
                                              &key identities function)
   "Call FUNCTION holding every channel lease, releasing all on any exception."
   (let ((leases nil))
@@ -159,7 +159,7 @@ An exception leaves the intent on disk and exposes RETRY-CLEANUP."
                        (conversation-lease-acquire configuration identifier
                                                    :pathname (gethash identifier identities))
                      (conversation-in-use ()
-                       (channel--busy identifier)))
+                       (channel/busy identifier)))
                    leases))
            (funcall function))
       (mapc #'conversation-lease-release leases))))
@@ -175,15 +175,15 @@ An exception leaves the intent on disk and exposes RETRY-CLEANUP."
     :documentation "The cleanup exception; the deletion itself has already published."))
   (:documentation "A channel deletion published, but its durable cleanup is incomplete."))
 
-(-> channel--finish-removal (configuration pathname) null)
-(defun channel--finish-removal (configuration intent)
+(-> channel/finish-removal (configuration pathname) null)
+(defun channel/finish-removal (configuration intent)
   "Finish committed INTENT idempotently, retaining it on failure for automatic retry."
   (loop
     (restart-case
         (handler-case
-            (let* ((plan       (channel--read-removal intent))
+            (let* ((plan       (channel/read-removal intent))
                    (channels   (getf plan :channels))
-                   (identities (channel--removal-identities plan)))
+                   (identities (channel/removal-identities plan)))
               (dolist (identifier channels)
                 (task-worktree-discard configuration identifier))
               (task-child-delete-storage configuration channels identities)
@@ -207,8 +207,8 @@ An exception leaves the intent on disk and exposes RETRY-CLEANUP."
       (retry-cleanup ()
         :report "Retry this channel deletion's durable cleanup intent."))))
 
-(-> channel--quiesce (configuration list) null)
-(defun channel--quiesce (configuration channels)
+(-> channel/quiesce (configuration list) null)
+(defun channel/quiesce (configuration channels)
   "Release the idle hosts of CHANNELS that have no clients. Signal an error if a channel is busy."
   (let* ((server (world-server-local configuration))
          (reply  (if server
@@ -216,11 +216,11 @@ An exception leaves the intent on disk and exposes RETRY-CLEANUP."
                      (world-startup-call configuration ':quiesce :fields (list :channels channels)))))
     (dolist (state (getf reply :states))
       (unless (member (second state) '(:closed :idle))
-        (channel--busy (first state) :state (second state)))))
+        (channel/busy (first state) :state (second state)))))
   nil)
 
-(-> channel--busy (string &key (:state keyword)) nil)
-(defun channel--busy (channel &key (state ':leased))
+(-> channel/busy (string &key (:state keyword)) nil)
+(defun channel/busy (channel &key (state ':leased))
   "Signal that CHANNEL cannot be leased. The message contains the reason that belongs to STATE."
   (error 'channel-removal-refusal
          :message (format nil "Channel ~A ~A"
@@ -236,12 +236,12 @@ An exception leaves the intent on disk and exposes RETRY-CLEANUP."
                              "has a conversation lease held by another operation; retry after that operation finishes.")))
          :task-id channel))
 
-(-> channel--subtree (world string) list)
-(defun channel--subtree (world channel)
+(-> channel/subtree (world string) list)
+(defun channel/subtree (world channel)
   "Return CHANNEL and every channel nested below it, each before those nested in it."
   (cons channel
         (loop for child in (world-channel-children world channel)
-              append (channel--subtree world (channel-identifier child)))))
+              append (channel/subtree world (channel-identifier child)))))
 
 (define-condition channel-removal-refusal (task-error) ()
   (:documentation "A refusal whose message is safe to send to a channel deletion client."))

@@ -14,8 +14,8 @@
     :documentation "Channels in their supplied presentation order."))
   (:documentation "An ephemeral presentation group, independent of execution directories."))
 
-(-> world-repository--git-output (string list) (option string))
-(defun world-repository--git-output (directory arguments)
+(-> world-repository/git-output (string list) (option string))
+(defun world-repository/git-output (directory arguments)
   "Read output-bounded Git metadata in DIRECTORY, returning NIL on unavailable metadata.
 
 Only fixed metadata queries call this helper. No shell, permission picker, or
@@ -37,8 +37,8 @@ process-global environment change participates in presentation discovery."
     (error ()
       nil)))
 
-(-> world-repository--canonical-directory (string) (option string))
-(defun world-repository--canonical-directory (directory)
+(-> world-repository/canonical-directory (string) (option string))
+(defun world-repository/canonical-directory (directory)
   "Return the platform's canonical name for an existing absolute directory."
   (handler-case
       (let ((path (platform-pathname directory)))
@@ -46,17 +46,17 @@ process-global environment change participates in presentation discovery."
           (workspace-directory-name path)))
     (error () nil)))
 
-(-> world-repository--describe (string) list)
-(defun world-repository--describe (directory)
+(-> world-repository/describe (string) list)
+(defun world-repository/describe (directory)
   "Describe DIRECTORY using the output-bounded runner and platform path adapter."
-  (cl-worktree:describe-repository directory #'world-repository--git-output
-                                   :canonicalize #'world-repository--canonical-directory))
+  (cl-worktree:describe-repository directory #'world-repository/git-output
+                                   :canonicalize #'world-repository/canonical-directory))
 
-(-> world-repository--origin (string list &key (:describe function)) (option string))
-(defun world-repository--origin (directory metadata &key (describe #'world-repository--describe))
+(-> world-repository/origin (string list &key (:describe function)) (option string))
+(defun world-repository/origin (directory metadata &key (describe #'world-repository/describe))
   "Resolve a verified origin, allowing the gather to reuse cached descriptions."
-  (cl-worktree:repository-origin directory metadata #'world-repository--git-output
-                                 :canonicalize #'world-repository--canonical-directory
+  (cl-worktree:repository-origin directory metadata #'world-repository/git-output
+                                 :canonicalize #'world-repository/canonical-directory
                                  :describe     describe))
 
 (-> world-repository-make-memo () list)
@@ -102,7 +102,7 @@ function never writes the world store or changes the supplied channel objects."
                  (if present-p
                      value
                      (setf (gethash directory descriptions)
-                           (handler-case (world-repository--describe directory)
+                           (handler-case (world-repository/describe directory)
                              (error () nil))))))
 
              (origin (directory metadata)
@@ -113,7 +113,7 @@ function never writes the world store or changes the supplied channel objects."
                        value
                        (setf (gethash common origins)
                              (handler-case
-                                 (world-repository--origin directory metadata :describe #'description)
+                                 (world-repository/origin directory metadata :describe #'description)
                                (error () nil))))))))
       ;; An observed main checkout is authoritative even when --separate-git-dir
       ;; makes worktree-list name the administrative directory instead.
@@ -160,8 +160,8 @@ function never writes the world store or changes the supplied channel objects."
   "Resolve DIRECTORY to a verified Git key and originating folder, or NIL."
   (handler-case
       (let* ((directory (world-workspace-name directory))
-             (metadata  (world-repository--describe directory))
-             (origin    (world-repository--origin directory metadata)))
+             (metadata  (world-repository/describe directory))
+             (origin    (world-repository/origin directory metadata)))
         (when origin
           (list :key (concatenate 'string "git:" (getf metadata :common)) :directory origin)))
     (error () nil)))

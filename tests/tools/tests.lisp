@@ -196,10 +196,10 @@
                          (arguments hash-table))
   "Return a deterministic result far above the bounded result limit."
   (declare (ignore tool context))
-  (tool-success (tool-tests--overflow-text)))
+  (tool-success (tool-tests/overflow-text)))
 
-(-> tool-tests--overflow-text () string)
-(defun tool-tests--overflow-text ()
+(-> tool-tests/overflow-text () string)
+(defun tool-tests/overflow-text ()
   "Return deterministic content larger than the bounded result limit."
   (with-output-to-string (stream)
     (loop for line from 1 to 700
@@ -218,7 +218,7 @@
                                              :configuration configuration
                                              :worker        nil
                                              :conversation  conversation))
-                (full-text    (tool-tests--overflow-text)))
+                (full-text    (tool-tests/overflow-text)))
            (tool-registry-register
             registry
             (make-instance 'tool-test-overflow-tool
@@ -282,8 +282,8 @@
       (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore)))
   nil)
 
-(-> tool-tests--web-gist-call (tool-registry tool-context json-object) tool-result)
-(defun tool-tests--web-gist-call (registry context arguments)
+(-> tool-tests/web-gist-call (tool-registry tool-context json-object) tool-result)
+(defun tool-tests/web-gist-call (registry context arguments)
   "Dispatch one web_extra.gist call with JSON ARGUMENTS."
   (tool-registry-execute-call
    registry
@@ -312,7 +312,7 @@
                      (format nil "# Example Page~%~%Content."))))
        (lambda ()
          (let* ((url    "https://example.com/docs")
-                (result (tool-tests--web-gist-call registry context (json-object "url" url))))
+                (result (tool-tests/web-gist-call registry context (json-object "url" url))))
            (test-assert
             (and (tool-result-success-p result)
                  (equal fetched (list url))
@@ -326,7 +326,7 @@
                           (json-object "url" nil)))
              (test-assert
               (not (tool-result-success-p
-                    (tool-tests--web-gist-call registry context arguments)))
+                    (tool-tests/web-gist-call registry context arguments)))
               "invalid or missing JSON arguments produce a failed tool call"))
            (test-assert (= fetch-count (length fetched))
                         "invalid JSON arguments are rejected before retrieval"))))))
@@ -350,7 +350,7 @@
                             :body "missing page" :status 404 :headers (json-object)
                             :uri (quri:uri requested) :method ':get))))
        (lambda ()
-         (let ((result (tool-tests--web-gist-call
+         (let ((result (tool-tests/web-gist-call
                         registry context (json-object "url" url))))
            (test-assert
             (and (not (tool-result-success-p result))
@@ -365,7 +365,7 @@
                              (json-object "content-type" "text/markdown")
                              (quri:uri requested)))))
        (lambda ()
-         (let* ((result  (tool-tests--web-gist-call
+         (let* ((result  (tool-tests/web-gist-call
                           registry context (json-object "url" url)))
                 (content (tool-result-content result)))
            (test-assert
@@ -375,8 +375,8 @@
             "large page results include a bounded excerpt and context URI"))))))
   nil)
 
-(-> tool-tests--web-search-call (tool-registry tool-context json-object) tool-result)
-(defun tool-tests--web-search-call (registry context arguments)
+(-> tool-tests/web-search-call (tool-registry tool-context json-object) tool-result)
+(defun tool-tests/web-search-call (registry context arguments)
   "Dispatch one web_extra.search call with JSON ARGUMENTS."
   (tool-registry-execute-call
    registry
@@ -384,8 +384,8 @@
                 "arguments" (json-encode arguments))
    context))
 
-(-> tool-tests--web-search-load-configuration (configuration) configuration)
-(defun tool-tests--web-search-load-configuration (configuration)
+(-> tool-tests/web-search-load-configuration (configuration) configuration)
+(defun tool-tests/web-search-load-configuration (configuration)
   "Load preferences and environment values using the isolated roots of CONFIGURATION."
   (configuration-create :source-root       (config :source-root configuration)
                         :working-directory (config :working-directory configuration)
@@ -410,7 +410,7 @@
         (test-assert (null (tool-registry-find (make-default-tool-registry) "web_extra" "search"))
                      "a registry without configuration omits search")
         (dolist (endpoint '("http://localhost:8080/" "https://search.example/proxy/search"))
-          (application--builtin-settings-command application :searxng-endpoint endpoint)
+          (application/builtin-settings-command application :searxng-endpoint endpoint)
           (test-assert (and (tool-registry-find registry "web_extra" "search")
                             (tool-registry-resolve registry "web_extra.search")
                             (tool-registry-find (make-default-tool-registry :configuration configuration)
@@ -418,12 +418,12 @@
                        "configured search is registered for current and new registries")
           (test-assert (equal (config :searxng-endpoint configuration) endpoint)
                        "the settings command stores the endpoint"))
-        (let ((fresh (tool-tests--web-search-load-configuration configuration)))
+        (let ((fresh (tool-tests/web-search-load-configuration configuration)))
           (test-assert (equal (config :searxng-endpoint fresh) "https://search.example/proxy/search")
                        "a fresh configuration reads the saved endpoint"))
         (dolist (endpoint '(nil "" "   "))
-          (application--builtin-settings-command application :searxng-endpoint "http://localhost:8080/search")
-          (application--builtin-settings-command application :searxng-endpoint endpoint)
+          (application/builtin-settings-command application :searxng-endpoint "http://localhost:8080/search")
+          (application/builtin-settings-command application :searxng-endpoint endpoint)
           (test-assert (and (null (config :searxng-endpoint configuration))
                             (null (tool-registry-find registry "web_extra" "search")))
                        "clearing the setting removes the current search registration"))
@@ -432,11 +432,11 @@
                             "https://search.example/#fragment" "http://bad host/search"))
           (test-assert
            (handler-case
-               (progn (application--builtin-settings-command application :searxng-endpoint endpoint) nil)
+               (progn (application/builtin-settings-command application :searxng-endpoint endpoint) nil)
              (setting-invalid () t))
            "invalid endpoints are rejected through settings"))
         (with-test-environment (("AUTOLITH_SEARXNG_ENDPOINT" "http://localhost:8080/search"))
-          (let ((from-environment (tool-tests--web-search-load-configuration configuration)))
+          (let ((from-environment (tool-tests/web-search-load-configuration configuration)))
             (test-assert
              (tool-registry-find (make-default-tool-registry :configuration from-environment)
                                  "web_extra" "search")
@@ -462,7 +462,7 @@
                      (push (list url options) requests)
                      (values (json-encode document) 200))))
        (lambda ()
-         (let* ((result     (tool-tests--web-search-call
+         (let* ((result     (tool-tests/web-search-call
                              registry context (json-object "query" "čaj & lisp +" "page" 2
                                                            "language" "cs" "time-range" "month")))
                 (url        (quri:uri (first (first requests))))
@@ -477,7 +477,7 @@
                         "query text and optional filters reach SearXNG as encoded parameters")
            (test-assert (equalp (json-decode (tool-result-content result)) document)
                         "results and search metadata reach the caller"))
-         (tool-tests--web-search-call registry context (json-object "query" "default page"))
+         (tool-tests/web-search-call registry context (json-object "query" "default page"))
          (test-assert (equal (cdr (assoc "pageno" (quri:url-decode-params
                                                    (quri:uri-query (quri:uri (first (first requests)))))
                                         :test #'equal))
@@ -491,12 +491,12 @@
                                     (json-object "query" "q" "language" 42)
                                     (json-object "query" "q" "time-range" "week")))
              (test-assert (not (tool-result-success-p
-                                (tool-tests--web-search-call registry context arguments)))
+                                (tool-tests/web-search-call registry context arguments)))
                           "invalid search arguments fail before the HTTP request"))
            (test-assert (= count (length requests)) "invalid arguments send no HTTP requests"))
          (setf (config :searxng-endpoint configuration) nil)
          (test-assert (not (tool-result-success-p
-                            (tool-tests--web-search-call registry context (json-object "query" "stale"))))
+                            (tool-tests/web-search-call registry context (json-object "query" "stale"))))
                       "a stale tool invocation fails if the endpoint has been cleared")))))
   nil)
 
@@ -519,7 +519,7 @@
                          (values body status))))
            (lambda ()
              (test-assert (eq (tool-result-success-p
-                               (tool-tests--web-search-call registry context (json-object "query" "q")))
+                               (tool-tests/web-search-call registry context (json-object "query" "q")))
                              success-p)
                           "search validates the response status and JSON shape")))))
       (dolist (failure '(:http :transport))
@@ -533,7 +533,7 @@
                                   :headers (json-object) :uri (quri:uri url) :method ':get)
                            (error 'simple-error :format-control "private transport detail")))))
          (lambda ()
-           (let* ((result  (tool-tests--web-search-call registry context (json-object "query" "q")))
+           (let* ((result  (tool-tests/web-search-call registry context (json-object "query" "q")))
                   (content (tool-result-content result)))
              (test-assert (and (not (tool-result-success-p result))
                                (search "SearXNG" content)
@@ -667,7 +667,7 @@
                      (json-array
                       (json-object "q" "current UTC date"))))
                   (provider (provider-create configuration))
-                  (request  (web--search-request context provider commands)))
+                  (request  (web/search-request context provider commands)))
               (test-assert
                (string=
                 (provider-standalone-web-search-endpoint provider)
@@ -685,7 +685,7 @@
               (json-false-p (gethash "external_web_access" (json-get request "settings")))
               "cached web.run requests forbid direct web access")
              (let ((live-request
-                     (web--search-request
+                     (web/search-request
                       context
                       (provider-create (configuration-copy configuration :web-search-mode ':live))
                       commands)))
@@ -694,7 +694,7 @@
                               "external_web_access") t)
                 "live web.run requests permit direct web access"))
              (let ((indexed-request
-                     (web--search-request
+                     (web/search-request
                       context
                       (provider-create (configuration-copy configuration :web-search-mode ':indexed))
                       commands)))
@@ -1010,7 +1010,7 @@
                                         ':full-access)))))
 
              (let* ((image-path  (merge-pathnames "tool-image.png" root))
-                    (image       (test-conversation--write-tiny-png image-path))
+                    (image       (test-conversation/write-tiny-png image-path))
                     (result      (run "fs" "view-image"
                                       "path" (namestring image)))
                     (attachments (test-tool-result-images result)))
@@ -1072,7 +1072,7 @@
                       (configuration-copy configuration
                                             :working-directory root)))
                (unwind-protect
-                    (if (application--command-sandbox-available-p)
+                    (if (application/command-sandbox-available-p)
                         (let ((result
                                 (tool-registry-execute-call
                                  registry

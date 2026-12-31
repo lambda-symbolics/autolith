@@ -1,7 +1,7 @@
 (in-package #:autolith)
 
-(-> terminal-ui-fullscreen--record-entry (list keyword list) list)
-(defun terminal-ui-fullscreen--record-entry (entry state body)
+(-> terminal-ui-fullscreen/record-entry (list keyword list) list)
+(defun terminal-ui-fullscreen/record-entry (entry state body)
   "Color ENTRY's original call header for STATE, preserving widgets and BODY."
   (let ((header-p t)
         (style    (case state (:success

@@ -105,7 +105,7 @@ A note lists its :KIND, :TEXT and the handles of its :REFS; NEXT lists :TEXT
 and :REFS. UNSUMMARIZED lists the record ranges nobody summarized, each as a
 conversation identifier with its first and last sequence. HISTORICAL-P marks a
 checkpoint whose intent and next step predate newly omitted records."
-  (let ((cited (continuation--cited-handles (append notes experiences) next)))
+  (let ((cited (continuation/cited-handles (append notes experiences) next)))
     (append
      (list :format       *continuation-format*
            :intent       intent
@@ -128,7 +128,7 @@ captured records, each with its :CONVERSATION and :SEQUENCE. The range of
 those that do not stay after the checkpoint, in each conversation, joins the
 unsummarized ranges. Mark the prior intent and next step historical if newly
 omitted records lack a summary, or if PRIOR was already historical."
-  (let ((ranges (continuation--ranges evidence)))
+  (let ((ranges (continuation/ranges evidence)))
     (make-continuation :intent       (getf prior :intent)
                        :notes        (getf prior :notes)
                        :next         (getf prior :next)
@@ -172,7 +172,7 @@ experiences are omitted without rejecting an otherwise valid checkpoint."
                  :intent       (json-get object "intent")
                  :title        (let ((title (gethash "title" object)))
                                  (and (stringp title) (conversation-title-normalize title)))
-                 :notes        (map 'list #'continuation--note (json-get object "notes"))
+                 :notes        (map 'list #'continuation/note (json-get object "notes"))
                  :next         (list :text (json-get object "next")
                                      :refs (coerce (json-get object "next_refs") 'list))
                  :references   references
@@ -181,14 +181,14 @@ experiences are omitted without rejecting an otherwise valid checkpoint."
          (if problem
              (values nil problem nil)
              (multiple-value-bind (checkpoint omissions)
-                 (continuation--with-experiences object continuation references)
+                 (continuation/with-experiences object continuation references)
                (values checkpoint nil omissions))))))))
 
 (-> continuation-problem (list) (option string))
 (defun continuation-problem (continuation)
   "Return the reason why CONTINUATION is invalid, or NIL."
   (destructuring-bind (&key intent notes next references experiences &allow-other-keys) continuation
-    (let* ((cited   (continuation--cited-handles (append notes experiences) next))
+    (let* ((cited   (continuation/cited-handles (append notes experiences) next))
            (unknown (set-difference cited
                                     (mapcar (lambda (reference) (getf reference :handle))
                                             references)
@@ -303,15 +303,15 @@ the same. A completed note that cites nothing is marked unsubstantiated."
 
 ;;;; -- Private Functions --
 
-(-> continuation--cited-handles (list list) list)
-(defun continuation--cited-handles (notes next)
+(-> continuation/cited-handles (list list) list)
+(defun continuation/cited-handles (notes next)
   "Return the distinct handles NOTES and the NEXT step cite, in their order."
   (remove-duplicates (loop for row in (cons next notes)
                            append (getf row :refs))
                      :test #'string= :from-end t))
 
-(-> continuation--ranges (list) list)
-(defun continuation--ranges (evidence)
+(-> continuation/ranges (list) list)
+(defun continuation/ranges (evidence)
   "Return each conversation with the first and last sequence EVIDENCE names there.
 
 An entry that is :RETAINED-P stays after the checkpoint and is left out."
@@ -324,8 +324,8 @@ An entry that is :RETAINED-P stays after the checkpoint and is left out."
                     (third range)  (max sequence (third range)))
               (push (list conversation sequence sequence) ranges)))))))
 
-(-> continuation--note (hash-table) list)
-(defun continuation--note (object)
+(-> continuation/note (hash-table) list)
+(defun continuation/note (object)
   "Return a submitted note OBJECT as a property list."
   (list :kind (first (assoc (json-get object "kind") *continuation-note-headings*
                             :test #'string-equal))
@@ -345,8 +345,8 @@ An entry that is :RETAINED-P stays after the checkpoint and is left out."
        (every #'stringp (getf value :refs))
        t))
 
-(-> continuation--with-experiences (hash-table list list) (values list list))
-(defun continuation--with-experiences (object checkpoint references)
+(-> continuation/with-experiences (hash-table list list) (values list list))
+(defun continuation/with-experiences (object checkpoint references)
   "Add valid experiences from OBJECT to CHECKPOINT, returning it and omission diagnostics."
   (let ((rows      (json-get object "experiences"))
         (accepted  nil)
@@ -363,7 +363,7 @@ An entry that is :RETAINED-P stays after the checkpoint and is left out."
              do (setf (gethash "experiences" candidate) (vector row))
                 (let* ((trace (when (cl-llm-provider-api:output-schema-valid-p
                                      candidate *continuation-submission-schema*)
-                                (continuation--experience row)))
+                                (continuation/experience row)))
                        (next  (when trace
                                 (make-continuation
                                  :intent       (getf checkpoint :intent)
@@ -388,8 +388,8 @@ An entry that is :RETAINED-P stays after the checkpoint and is left out."
                             checkpoint next))))))
     (values checkpoint (nreverse omissions))))
 
-(-> continuation--experience (hash-table) list)
-(defun continuation--experience (object)
+(-> continuation/experience (hash-table) list)
+(defun continuation/experience (object)
   "Return OBJECT as a portable trace."
   (append (loop for field in *continuation-experience-fields*
                 append (list field (json-get object (string-downcase field))))

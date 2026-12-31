@@ -21,10 +21,10 @@
     :documentation "The underlying condition, when one was available."))
   (:documentation "A failure preserving or reading recovered interactive input."))
 
-(-> application-recovery-input-vault--signal
+(-> application-recovery-input-vault/signal
     (pathname keyword &key (:message string) (:cause t))
     nil)
-(defun application-recovery-input-vault--signal
+(defun application-recovery-input-vault/signal
     (pathname operation &key message cause)
   "Signal a structured recovery-input failure for PATHNAME and OPERATION."
   (error 'recovery-input-vault-error
@@ -36,14 +36,14 @@
 
 ;;;; -- Strict Durable Forms --
 
-(-> application-recovery-input-vault--read-form (pathname keyword) t)
-(defun application-recovery-input-vault--read-form (pathname operation)
+(-> application-recovery-input-vault/read-form (pathname keyword) t)
+(defun application-recovery-input-vault/read-form (pathname operation)
   "Read one complete snapshot form from PATHNAME or signal a vault error."
   (handler-case
       (multiple-value-bind (form complete-p)
           (snapshot-read pathname)
         (unless complete-p
-          (application-recovery-input-vault--signal
+          (application-recovery-input-vault/signal
            pathname operation
            :message
            (format nil "Recovered input state at ~A is truncated."
@@ -52,15 +52,15 @@
     (recovery-input-vault-error (condition)
       (error condition))
     (error (condition)
-      (application-recovery-input-vault--signal
+      (application-recovery-input-vault/signal
        pathname operation
        :message
        (format nil "Could not read recovered input state at ~A."
                (namestring pathname))
        :cause condition))))
 
-(-> application-recovery-input-vault--form-shape-p (t) boolean)
-(defun application-recovery-input-vault--form-shape-p (form)
+(-> application-recovery-input-vault/form-shape-p (t) boolean)
+(defun application-recovery-input-vault/form-shape-p (form)
   "Return true when FORM has the supported recovery input vault schema."
   (values
     (record-check
@@ -71,16 +71,16 @@
 
 ;;;; -- Vault Captures --
 
-(-> application-recovery-input-vault--path (application) pathname)
-(defun application-recovery-input-vault--path (application)
+(-> application-recovery-input-vault/path (application) pathname)
+(defun application-recovery-input-vault/path (application)
   "Return APPLICATION's exact conversation-scoped recovery vault pathname."
   (let ((configuration (application-configuration application))
         (conversation  (application-conversation application)))
     (configuration-recovery-input-vault-path
      configuration (conversation-pathname conversation))))
 
-(-> application-recovery-input-vault--capture-from-form (t pathname) (option list))
-(defun application-recovery-input-vault--capture-from-form (form pathname)
+(-> application-recovery-input-vault/capture-from-form (t pathname) (option list))
+(defun application-recovery-input-vault/capture-from-form (form pathname)
   "Return one validated normalized vault capture from FORM."
   (when
       (record-check form :properties-p t :fields
@@ -103,7 +103,7 @@
                    :vault-capture-identifiers nil :steering-promotion-prefix-count
                    (getf state :steering-promotion-prefix-count))))
          (error (condition)
-                (application-recovery-input-vault--signal pathname ':validate-vault
+                (application-recovery-input-vault/signal pathname ':validate-vault
                                                           :message
                                                           (format nil
                                                                   "Recovery vault capture ~A at ~A is invalid."
@@ -111,39 +111,39 @@
                                                                   (namestring pathname))
                                                           :cause condition)))))))
 
-(-> application-recovery-input-vault--capture-form (list) list)
-(defun application-recovery-input-vault--capture-form (capture)
+(-> application-recovery-input-vault/capture-form (list) list)
+(defun application-recovery-input-vault/capture-form (capture)
   "Return the portable durable form for normalized CAPTURE."
   (let ((payload (input-state->payload capture)))
     (remf payload :vault-capture-identifiers)
     (list* :id (copy-seq (getf capture :id)) :captured-at (getf capture :captured-at)
            payload)))
 
-(-> application-recovery-input-vault--sort-captures (list) list)
-(defun application-recovery-input-vault--sort-captures (captures)
+(-> application-recovery-input-vault/sort-captures (list) list)
+(defun application-recovery-input-vault/sort-captures (captures)
   "Return a stable chronological copy of CAPTURES."
   (stable-sort (copy-list captures)
                #'<
                :key (lambda (capture)
                       (getf capture :captured-at))))
 
-(-> application-recovery-input-vault--read-captures (application) list)
-(defun application-recovery-input-vault--read-captures (application)
+(-> application-recovery-input-vault/read-captures (application) list)
+(defun application-recovery-input-vault/read-captures (application)
   "Strictly read and validate APPLICATION's conversation-scoped vault captures."
-  (let ((pathname (application-recovery-input-vault--path application)))
+  (let ((pathname (application-recovery-input-vault/path application)))
     (if (not (probe-file pathname))
         nil
         (let* ((form
-                 (application-recovery-input-vault--read-form pathname ':read-vault))
+                 (application-recovery-input-vault/read-form pathname ':read-vault))
                (properties (and (consp form) (rest form)))
                (conversation-identifier
                  (conversation-identifier
                   (application-conversation application))))
           (unless
-              (and (application-recovery-input-vault--form-shape-p form)
+              (and (application-recovery-input-vault/form-shape-p form)
                    (string= (getf properties :conversation-id)
                             conversation-identifier))
-            (application-recovery-input-vault--signal
+            (application-recovery-input-vault/signal
              pathname ':validate-vault
              :message
              (format nil "Recovery input vault at ~A has an unsupported form."
@@ -153,9 +153,9 @@
                    (mapcar
                     (lambda (capture-form)
                       (or
-                       (application-recovery-input-vault--capture-from-form
+                       (application-recovery-input-vault/capture-from-form
                         capture-form pathname)
-                       (application-recovery-input-vault--signal
+                       (application-recovery-input-vault/signal
                         pathname ':validate-vault
                         :message
                         (format nil "Recovery input vault at ~A contains an invalid capture."
@@ -166,20 +166,20 @@
                                         captures)))
             (unless (= (length identifiers)
                        (length (remove-duplicates identifiers :test #'string=)))
-              (application-recovery-input-vault--signal
+              (application-recovery-input-vault/signal
                pathname ':validate-vault
                :message
                (format nil "Recovery input vault at ~A contains duplicate capture identifiers."
                        (namestring pathname))))
-            (application-recovery-input-vault--sort-captures captures))))))
+            (application-recovery-input-vault/sort-captures captures))))))
 
 (-> application-recovery-input-vault-captures (application) list)
 (defun application-recovery-input-vault-captures (application)
   "Return APPLICATION's validated recovery input captures chronologically."
-  (application-recovery-input-vault--read-captures application))
+  (application-recovery-input-vault/read-captures application))
 
-(-> application-recovery-input-vault--retained-identifiers (application list) list)
-(defun application-recovery-input-vault--retained-identifiers (application identifiers)
+(-> application-recovery-input-vault/retained-identifiers (application list) list)
+(defun application-recovery-input-vault/retained-identifiers (application identifiers)
   "Return IDENTIFIERS whose vaulted copies have not been retired."
   (when identifiers
     (handler-case
@@ -188,8 +188,8 @@
           (intersection identifiers retained :test #'string=))
       (recovery-input-vault-error () identifiers))))
 
-(-> application-recovery-input-vault--form (application list) list)
-(defun application-recovery-input-vault--form (application captures)
+(-> application-recovery-input-vault/form (application list) list)
+(defun application-recovery-input-vault/form (application captures)
   "Return the complete version-one vault form for CAPTURES."
   (let ((conversation-identifier
           (conversation-identifier (application-conversation application))))
@@ -198,26 +198,26 @@
           :conversation-id conversation-identifier
           :captures
           (mapcar (lambda (capture)
-                    (application-recovery-input-vault--capture-form
+                    (application-recovery-input-vault/capture-form
                      capture))
-                  (application-recovery-input-vault--sort-captures captures)))))
+                  (application-recovery-input-vault/sort-captures captures)))))
 
-(-> application-recovery-input-vault--write-captures (application list) null)
-(defun application-recovery-input-vault--write-captures (application captures)
+(-> application-recovery-input-vault/write-captures (application list) null)
+(defun application-recovery-input-vault/write-captures (application captures)
   "Atomically replace APPLICATION's vault with CAPTURES, deleting an empty vault."
-  (let ((pathname (application-recovery-input-vault--path application)))
+  (let ((pathname (application-recovery-input-vault/path application)))
     (handler-case
         (if captures
             (progn
               (ensure-directories-exist pathname)
               (snapshot-write
                pathname
-               (application-recovery-input-vault--form application captures)
+               (application-recovery-input-vault/form application captures)
                :mode #o600))
             (when (probe-file pathname)
               (delete-file pathname)))
       (error (condition)
-        (application-recovery-input-vault--signal
+        (application-recovery-input-vault/signal
          pathname ':write-vault
          :message
          (format nil "Could not publish the recovery input vault at ~A."
@@ -225,10 +225,10 @@
          :cause condition))))
   nil)
 
-(-> application-recovery-input-vault--call-with-publication-lock
+(-> application-recovery-input-vault/call-with-publication-lock
     (application function)
     t)
-(defun application-recovery-input-vault--call-with-publication-lock
+(defun application-recovery-input-vault/call-with-publication-lock
     (application function)
   "Call FUNCTION inside APPLICATION's controller publication boundary.
 
@@ -243,48 +243,48 @@ locking everywhere that needs both locks."
           (funcall function))
         (funcall function))))
 
-(-> application-recovery-input-vault--replace-capture-locked
+(-> application-recovery-input-vault/replace-capture-locked
     (application string list)
     null)
-(defun application-recovery-input-vault--replace-capture-locked
+(defun application-recovery-input-vault/replace-capture-locked
     (application identifier capture)
   "Replace or remove APPLICATION's vault capture IDENTIFIER.
 
 The caller must hold the active controller's publication lock when one exists."
   (let ((remaining
           (remove identifier
-                  (application-recovery-input-vault--read-captures application)
+                  (application-recovery-input-vault/read-captures application)
                   :key  (lambda (existing)
                           (getf existing :id))
                   :test #'string=)))
-    (application-recovery-input-vault--write-captures
+    (application-recovery-input-vault/write-captures
      application
      (if capture
          (append remaining (list capture))
          remaining)))
   nil)
 
-(-> application-recovery-input-vault--sync-pending-locked
+(-> application-recovery-input-vault/sync-pending-locked
     (application list &key (:create-p boolean))
     null)
-(defun application-recovery-input-vault--sync-pending-locked
+(defun application-recovery-input-vault/sync-pending-locked
     (application state &key (create-p t))
   "Mirror pending STATE inside APPLICATION's controller publication boundary."
   (let ((identifier (getf state :snapshot-identifier)))
     (when (non-empty-string-p identifier)
       (let ((existing
               (find identifier
-                    (application-recovery-input-vault--read-captures application)
+                    (application-recovery-input-vault/read-captures application)
                     :key  (lambda (capture)
                             (getf capture :id))
                     :test #'string=)))
         (when (or create-p existing)
-          (application-recovery-input-vault--replace-capture-locked
+          (application-recovery-input-vault/replace-capture-locked
            application
            identifier
            (unless (zerop
                     (input-state-count state))
-             (application-recovery-input-vault--capture-state
+             (application-recovery-input-vault/capture-state
               state
               (or (getf existing :captured-at) (get-universal-time)))))))))
   nil)
@@ -292,8 +292,8 @@ The caller must hold the active controller's publication lock when one exists."
 
 ;;;; -- Capture and Deletion --
 
-(-> application-recovery-input-vault--capture-state (list integer) list)
-(defun application-recovery-input-vault--capture-state (state captured-at)
+(-> application-recovery-input-vault/capture-state (list integer) list)
+(defun application-recovery-input-vault/capture-state (state captured-at)
   "Return a vault capture for normalized pending STATE at CAPTURED-AT."
   (list :id                         (copy-seq (getf state :snapshot-identifier))
         :captured-at                captured-at
@@ -307,14 +307,14 @@ The caller must hold the active controller's publication lock when one exists."
         :steering-promotion-prefix-count
         (getf state :steering-promotion-prefix-count)))
 
-(-> application-recovery-input-vault--delete (pathname keyword) null)
-(defun application-recovery-input-vault--delete (pathname operation)
+(-> application-recovery-input-vault/delete (pathname keyword) null)
+(defun application-recovery-input-vault/delete (pathname operation)
   "Delete PATHNAME for OPERATION or signal a recovery-input error."
   (handler-case
       (when (probe-file pathname)
         (delete-file pathname))
     (error (condition)
-      (application-recovery-input-vault--signal
+      (application-recovery-input-vault/signal
        pathname operation
        :message
        (format nil "Could not delete recovered input state at ~A."
@@ -325,13 +325,13 @@ The caller must hold the active controller's publication lock when one exists."
 
 ;;;; -- Controller Restore Transactions --
 
-(-> application-recovery-input-vault--copy-work (list) list)
-(defun application-recovery-input-vault--copy-work (work)
+(-> application-recovery-input-vault/copy-work (list) list)
+(defun application-recovery-input-vault/copy-work (work)
   "Return a detached copy of one restorable WORK item."
   (list (first work) (user-message-input-copy (second work))))
 
-(-> application-recovery-input-vault--capture-work (list) list)
-(defun application-recovery-input-vault--capture-work (capture)
+(-> application-recovery-input-vault/capture-work (list) list)
+(defun application-recovery-input-vault/capture-work (capture)
   "Return CAPTURE's input as ordered controller work."
   (let* ((work-items (getf capture :work-items))
          (prefix-count
@@ -340,9 +340,9 @@ The caller must hold the active controller's publication lock when one exists."
     (append
      (when (getf capture :active-work)
        (list
-        (application-recovery-input-vault--copy-work
+        (application-recovery-input-vault/copy-work
          (getf capture :active-work))))
-     (mapcar #'application-recovery-input-vault--copy-work
+     (mapcar #'application-recovery-input-vault/copy-work
              (subseq work-items 0 prefix-count))
      (mapcar
       (lambda (entry)
@@ -353,11 +353,11 @@ The caller must hold the active controller's publication lock when one exists."
      (mapcar (lambda (input)
               (list ':message (user-message-input-copy input)))
              (getf capture :steering-items))
-     (mapcar #'application-recovery-input-vault--copy-work
+     (mapcar #'application-recovery-input-vault/copy-work
              (nthcdr prefix-count work-items)))))
 
-(-> application-recovery-input-vault--represented-identifiers (application) list)
-(defun application-recovery-input-vault--represented-identifiers (application)
+(-> application-recovery-input-vault/represented-identifiers (application) list)
+(defun application-recovery-input-vault/represented-identifiers (application)
   "Return capture identities already represented by the live pending queues."
   (let ((controller (and (slot-boundp application 'input-controller)
                          (application-input-controller application))))
@@ -367,8 +367,8 @@ The caller must hold the active controller's publication lock when one exists."
                 (cons (application-input-controller-pending-snapshot-identifier controller)
                       (copy-list (application-input-controller-vault-capture-identifiers controller))))))))
 
-(-> application-recovery-input-vault--restorable-captures (list list conversation) list)
-(defun application-recovery-input-vault--restorable-captures (captures represented conversation)
+(-> application-recovery-input-vault/restorable-captures (list list conversation) list)
+(defun application-recovery-input-vault/restorable-captures (captures represented conversation)
   "Return captures whose inputs are neither pending nor durably received."
   (loop for capture in captures
         for state = (unless (member (getf capture :id) represented :test #'equal)
@@ -376,11 +376,11 @@ The caller must hold the active controller's publication lock when one exists."
         when (and state (plusp (input-state-count state)))
           collect state))
 
-(-> application-recovery-input-vault--restore-state (list list conversation) list)
-(defun application-recovery-input-vault--restore-state (captures represented conversation)
+(-> application-recovery-input-vault/restore-state (list list conversation) list)
+(defun application-recovery-input-vault/restore-state (captures represented conversation)
   "Return the work, steering and capture identities for one restore."
   (loop with promoted-work and ordinary-work and reserved and steering
-        for state in (application-recovery-input-vault--restorable-captures
+        for state in (application-recovery-input-vault/restorable-captures
                       captures represented conversation)
         do (multiple-value-bind (promoted ordinary) (input-state-queued-work state)
              (setf promoted-work (nreconc promoted promoted-work)
@@ -394,13 +394,13 @@ The caller must hold the active controller's publication lock when one exists."
                                 :steering-items                  (nreverse steering)
                                 :vault-capture-identifiers       (mapcar (lambda (capture) (getf capture :id)) captures))))))
 
-(-> application-input-controller--commit-vault-restore-locked (application-input-controller list) null)
-(defun application-input-controller--commit-vault-restore-locked (controller state)
+(-> application-input-controller/commit-vault-restore-locked (application-input-controller list) null)
+(defun application-input-controller/commit-vault-restore-locked (controller state)
   "Install staged STATE into the live controller queues."
   (let* ((work-items     (application-input-controller-work-items controller))
          (steering-items (application-input-controller-steering-items controller))
-         (steering       (application-input-controller--merge-recovered-steering (deque->list steering-items) state)))
-    (multiple-value-bind (work prefix-count) (application-input-controller--pending-work-items controller)
+         (steering       (application-input-controller/merge-recovered-steering (deque->list steering-items) state)))
+    (multiple-value-bind (work prefix-count) (application-input-controller/pending-work-items controller)
       (deque-clear work-items)
       (deque-append work-items work)
       (setf (application-input-controller-steering-promotion-prefix-count controller) prefix-count))
@@ -412,8 +412,8 @@ The caller must hold the active controller's publication lock when one exists."
           (application-input-controller-vault-restore-state controller) nil))
   nil)
 
-(-> application-recovery-input-vault--pending-path (application) pathname)
-(defun application-recovery-input-vault--pending-path (application)
+(-> application-recovery-input-vault/pending-path (application) pathname)
+(defun application-recovery-input-vault/pending-path (application)
   "Return APPLICATION's exact conversation-scoped pending-input pathname."
   (let ((configuration (application-configuration application))
         (conversation  (application-conversation application)))
@@ -428,22 +428,22 @@ The caller must hold the active controller's publication lock when one exists."
   (let* ((application
            (application-input-controller-application controller))
          (pending-pathname
-           (application-recovery-input-vault--pending-path application))
+           (application-recovery-input-vault/pending-path application))
          (restored-count 0))
     (with-lock-held ((application-input-controller-publication-lock controller))
       (let* ((captures
                (application-recovery-input-vault-captures application))
              (represented-identifiers
-               (application-recovery-input-vault--represented-identifiers application))
+               (application-recovery-input-vault/represented-identifiers application))
              (state
-               (application-recovery-input-vault--restore-state
+               (application-recovery-input-vault/restore-state
                 captures represented-identifiers (application-conversation application)))
              (capture-identifiers (getf state :vault-capture-identifiers)))
         (setf restored-count (input-state-count state))
         (when capture-identifiers
           (unless
               (application-input-controller-pending-persistence-enabled-p controller)
-            (application-recovery-input-vault--signal
+            (application-recovery-input-vault/signal
              pending-pathname ':restore
              :message
              "Recovered input storage is unavailable. Inspect (vault) or use (vault-discard) before restoring input."))
@@ -454,17 +454,17 @@ The caller must hold the active controller's publication lock when one exists."
                           (with-lock-held
                               ((application-input-controller-lock controller))
                             (setf (application-input-controller-vault-restore-state controller) state)
-                            (application-input-controller--capture-pending-publication-locked
+                            (application-input-controller/capture-pending-publication-locked
                              controller
-                             (application-input-controller--next-publication-generation-locked
+                             (application-input-controller/next-publication-generation-locked
                               controller)
                              nil))))
-                    (application-input-controller--publish-pending-publication-locked
+                    (application-input-controller/publish-pending-publication-locked
                      controller publication t))
                   (with-lock-held ((application-input-controller-lock controller))
-                    (application-input-controller--commit-vault-restore-locked controller state)
+                    (application-input-controller/commit-vault-restore-locked controller state)
                     (setf committed-p t))
-                  (application-recovery-input-vault--write-captures application nil)
+                  (application-recovery-input-vault/write-captures application nil)
                   (let ((publication
                           (with-lock-held
                               ((application-input-controller-lock controller))
@@ -477,12 +477,12 @@ The caller must hold the active controller's publication lock when one exists."
                               (application-input-controller-vault-capture-identifiers
                                controller)))
                             (setf (application-input-controller-live-vault-sync-p controller) nil)
-                            (application-input-controller--capture-pending-publication-locked
+                            (application-input-controller/capture-pending-publication-locked
                              controller
-                             (application-input-controller--next-publication-generation-locked
+                             (application-input-controller/next-publication-generation-locked
                               controller)
                              nil))))
-                    (application-input-controller--publish-pending-publication-locked
+                    (application-input-controller/publish-pending-publication-locked
                      controller publication t)))
               (error (condition)
                 (unless committed-p
@@ -490,13 +490,13 @@ The caller must hold the active controller's publication lock when one exists."
                           (with-lock-held
                               ((application-input-controller-lock controller))
                             (setf (application-input-controller-vault-restore-state controller) nil)
-                            (application-input-controller--capture-pending-publication-locked
+                            (application-input-controller/capture-pending-publication-locked
                              controller
-                             (application-input-controller--next-publication-generation-locked
+                             (application-input-controller/next-publication-generation-locked
                               controller)
                              nil))))
                     (handler-case
-                        (application-input-controller--publish-pending-publication-locked
+                        (application-input-controller/publish-pending-publication-locked
                          controller rollback-publication t)
                       (error (rollback-condition)
                         (with-lock-held
@@ -518,7 +518,7 @@ The caller must hold the active controller's publication lock when one exists."
                           (error rollback-error))))))
                 (if (typep condition 'recovery-input-vault-error)
                     (error condition)
-                    (application-recovery-input-vault--signal
+                    (application-recovery-input-vault/signal
                      pending-pathname ':restore
                      :message
                      (if committed-p
@@ -527,14 +527,14 @@ The caller must hold the active controller's publication lock when one exists."
                      :cause condition))))))))
     (unless (zerop restored-count)
       (setf (application-recovery-input-vault-failure application) nil)
-      (application-input-controller--publish-counts controller))
+      (application-input-controller/publish-counts controller))
     restored-count))
 
 
 ;;;; -- Vault Inspection and Discard --
 
-(-> application-recovery-input-vault--capture-labeled-inputs (list) list)
-(defun application-recovery-input-vault--capture-labeled-inputs (capture)
+(-> application-recovery-input-vault/capture-labeled-inputs (list) list)
+(defun application-recovery-input-vault/capture-labeled-inputs (capture)
   "Return CAPTURE's ordered inputs paired with concise labels."
   (let* ((work-items (getf capture :work-items))
          (prefix-count
@@ -555,23 +555,23 @@ The caller must hold the active controller's publication lock when one exists."
                (getf capture :steering-items))
        (labeled-work (nthcdr prefix-count work-items))))))
 
-(-> application-recovery-input-vault--input-text ((or string user-message-input)) string)
-(defun application-recovery-input-vault--input-text (input)
+(-> application-recovery-input-vault/input-text ((or string user-message-input)) string)
+(defun application-recovery-input-vault/input-text (input)
   "Return the text of the recovered INPUT, or (empty input) if the text is empty."
   (let ((text (user-message-input-text input)))
     (if (plusp (length text)) text "(empty input)")))
 
-(-> application-recovery-input-vault--input-count (list) (integer 0))
-(defun application-recovery-input-vault--input-count (captures)
+(-> application-recovery-input-vault/input-count (list) (integer 0))
+(defun application-recovery-input-vault/input-count (captures)
   "Count the saved messages across CAPTURES, including follow-ups and steering."
   (reduce #'+ captures
           :key           (lambda (capture)
                            (length
-                            (application-recovery-input-vault--capture-labeled-inputs capture)))
+                            (application-recovery-input-vault/capture-labeled-inputs capture)))
           :initial-value 0))
 
-(-> application-recovery-input-vault--context-p (application) boolean)
-(defun application-recovery-input-vault--context-p (application)
+(-> application-recovery-input-vault/context-p (application) boolean)
+(defun application-recovery-input-vault/context-p (application)
   "Return true when APPLICATION has durable configuration and conversation state."
   (and (slot-boundp application 'configuration)
        (typep (application-configuration application) 'configuration)
@@ -584,16 +584,16 @@ The caller must hold the active controller's publication lock when one exists."
 (defun application-recovery-input-vault-present-startup-warning (application)
   "Warn when APPLICATION has vaulted input or blocked recovery storage."
   (block nil
-    (unless (application-recovery-input-vault--context-p application)
+    (unless (application-recovery-input-vault/context-p application)
       (return nil))
     (let ((failure  (application-recovery-input-vault-failure application))
           (captures nil))
       (unless failure
         (handler-case
             (setf captures
-                  (application-recovery-input-vault--restorable-captures
+                  (application-recovery-input-vault/restorable-captures
                    (application-recovery-input-vault-captures application)
-                   (application-recovery-input-vault--represented-identifiers application)
+                   (application-recovery-input-vault/represented-identifiers application)
                    (application-conversation application)))
           (recovery-input-vault-error (condition)
             (setf failure condition
@@ -613,7 +613,7 @@ The caller must hold the active controller's publication lock when one exists."
         (list (if failure
                   (format nil "vault storage error: ~A; new submissions are blocked. " failure)
                   (format nil "~D follow-up or steering message~:P saved to the vault: "
-                          (application-recovery-input-vault--input-count captures)))
+                          (application-recovery-input-vault/input-count captures)))
               (document-span ':command "(vault)")
               (document-span ':detail " display contents, ")
               (document-span ':command "(vault-restore)")
@@ -624,8 +624,8 @@ The caller must hold the active controller's publication lock when one exists."
         :subject ':recovery-input-vault))
       t)))
 
-(-> application-recovery-input-vault--actions (&key (:restore-p boolean)) list)
-(defun application-recovery-input-vault--actions (&key (restore-p t))
+(-> application-recovery-input-vault/actions (&key (:restore-p boolean)) list)
+(defun application-recovery-input-vault/actions (&key (restore-p t))
   "Return the paragraph of the vault commands. The paragraph offers restore only if RESTORE-P is true."
   (document-paragraph
    (append
@@ -639,9 +639,9 @@ The caller must hold the active controller's publication lock when one exists."
 (defun application-recovery-input-vault-document (application captures)
   "Return the document of the chronological CAPTURES and the storage failure of APPLICATION."
   (let ((failure  (application-recovery-input-vault-failure application))
-        (captures (application-recovery-input-vault--restorable-captures
+        (captures (application-recovery-input-vault/restorable-captures
                    captures
-                   (application-recovery-input-vault--represented-identifiers application)
+                   (application-recovery-input-vault/represented-identifiers application)
                    (application-conversation application))))
     (document
      (append
@@ -650,21 +650,21 @@ The caller must hold the active controller's publication lock when one exists."
              (list (list "conversation"
                          (document-span ':identifier (conversation-identifier (application-conversation application))))
                    (list "captures" (princ-to-string (length captures)))
-                   (list "inputs" (princ-to-string (application-recovery-input-vault--input-count captures))))))
+                   (list "inputs" (princ-to-string (application-recovery-input-vault/input-count captures))))))
       (loop for capture in captures
             for index from 1
             collect (document-heading
                      (list (format nil "~D. " index)
-                           (document-span ':time (application--calendar-description (getf capture :captured-at)))))
+                           (document-span ':time (application/calendar-description (getf capture :captured-at)))))
             collect (document-fields
-                     (loop for entry in (application-recovery-input-vault--capture-labeled-inputs capture)
+                     (loop for entry in (application-recovery-input-vault/capture-labeled-inputs capture)
                            collect (list (first entry)
-                                         (application-recovery-input-vault--input-text (rest entry))))))
+                                         (application-recovery-input-vault/input-text (rest entry))))))
       (when failure
         (list (document-fields
                (list (list "storage warning" (document-span ':failure (princ-to-string failure)))))))
       (list (if (or captures failure)
-                (application-recovery-input-vault--actions :restore-p (not (null captures)))
+                (application-recovery-input-vault/actions :restore-p (not (null captures)))
                 (document-paragraph
                  (document-span ':hint "no recovered input is vaulted for this conversation")))))
      :subject ':recovery-input-vault)))
@@ -682,7 +682,7 @@ The caller must hold the active controller's publication lock when one exists."
       (application-present-document
        application
        (document (list (document-paragraph (format nil "could not read vault: ~A" condition))
-                       (application-recovery-input-vault--actions :restore-p nil))
+                       (application-recovery-input-vault/actions :restore-p nil))
                  :level   ':error
                  :subject ':recovery-input-vault))))
   nil)
@@ -695,20 +695,20 @@ The caller must hold the active controller's publication lock when one exists."
   (let* ((application
            (application-input-controller-application controller))
          (vault-pathname
-           (application-recovery-input-vault--path application))
+           (application-recovery-input-vault/path application))
          (pending-pathname
-           (application-recovery-input-vault--pending-path application))
+           (application-recovery-input-vault/pending-path application))
          (blocked-p
            (with-lock-held ((application-input-controller-lock controller))
              (not
               (application-input-controller-pending-persistence-enabled-p
                controller)))))
-    (application-recovery-input-vault--delete
+    (application-recovery-input-vault/delete
      vault-pathname ':discard-vault)
     (when blocked-p
       (handler-case
           (progn
-            (application-recovery-input-vault--delete
+            (application-recovery-input-vault/delete
              pending-pathname ':discard-pending)
             (with-lock-held ((application-input-controller-lock controller))
               (setf
@@ -724,7 +724,7 @@ The caller must hold the active controller's publication lock when one exists."
                (application-input-controller-pending-persistence-enabled-p
                 controller)
                t))
-            (application-input-controller--persist-pending
+            (application-input-controller/persist-pending
              controller :error-p t :sync-vault-p nil))
         (error (condition)
           (with-lock-held ((application-input-controller-lock controller))
@@ -734,19 +734,19 @@ The caller must hold the active controller's publication lock when one exists."
              nil))
           (if (typep condition 'recovery-input-vault-error)
               (error condition)
-              (application-recovery-input-vault--signal
+              (application-recovery-input-vault/signal
                pending-pathname ':discard
                :message
                "Could not discard all preserved recovery input. New submissions remain blocked."
                :cause condition)))))
     (setf (application-recovery-input-vault-failure application) nil)
-    (application-input-controller--publish-counts controller)
+    (application-input-controller/publish-counts controller)
     t))
 
 
 ;;;; -- Built-in Recovery Vault Commands --
 
-(define-application-command application--builtin-vault-command
+(define-application-command application/builtin-vault-command
     (:name              "vault"
      :help-topic        :runtime
      :help-order        9
@@ -759,7 +759,7 @@ The caller must hold the active controller's publication lock when one exists."
   (application-recovery-input-vault-present application)
   ':continue)
 
-(define-application-command application--builtin-vault-restore-command
+(define-application-command application/builtin-vault-restore-command
     (:name              "vault-restore"
      :help-topic        :runtime
      :help-order        11
@@ -784,7 +784,7 @@ The caller must hold the active controller's publication lock when one exists."
            (document-line (document-span ':hint "no recovered input was available to restore"))))))
   ':continue)
 
-(define-application-command application--builtin-vault-discard-command
+(define-application-command application/builtin-vault-discard-command
     (:name              "vault-discard"
      :help-topic        :runtime
      :help-order        12

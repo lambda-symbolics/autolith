@@ -125,8 +125,8 @@ symbol itself."
 (defvar *self-repair-context* nil
   "Portable metadata for the current explicit repair attempt; never source or values.")
 
-(-> self-repair--journal-context (configuration (option string)) list)
-(defun self-repair--journal-context (configuration identifier)
+(-> self-repair/journal-context (configuration (option string)) list)
+(defun self-repair/journal-context (configuration identifier)
   "Return durable telemetry context for the exact journal IDENTIFIER."
   (let ((context nil))
     (when identifier
@@ -140,13 +140,13 @@ symbol itself."
              (setf context (copy-list (getf properties :repair-context))))))))
     context))
 
-(-> self-repair--choice
+(-> self-repair/choice
     (hash-table string &key (:context tool-context) (:catalog list) (:message string))
     (option keyword))
-(defun self-repair--choice (arguments name &key context catalog message)
+(defun self-repair/choice (arguments name &key context catalog message)
   "Return the CATALOG keyword ARGUMENTS' NAME spells, NIL when absent, refusing an unknown one with MESSAGE."
   (when-let ((value (tool-argument arguments name)))
-    (or (telemetry--enum value catalog)
+    (or (telemetry/enum value catalog)
         (error 'source-mutation-error
                :message  message
                :pathname (configuration-journal-path (tool-context-configuration context))))))
@@ -157,17 +157,17 @@ symbol itself."
   "Validate explicit incident links before any mutable self operation."
   (let* ((configuration (tool-context-configuration context))
          (incident      (tool-argument arguments "incident"))
-         (kind          (self-repair--choice arguments "repair-kind"
+         (kind          (self-repair/choice arguments "repair-kind"
                                              :context context
                                              :catalog *telemetry-repair-kinds*
                                              :message "Unknown public repair kind."))
-         (scope         (self-repair--choice arguments "verification-scope"
+         (scope         (self-repair/choice arguments "verification-scope"
                                              :context context
                                              :catalog (remove ':none *telemetry-verification-scopes*
                                                               :key #'first)
                                              :message "Unknown verification scope."))
          (diagnostic    (telemetry-diagnostic-text (tool-argument arguments "diagnostic")))
-         (inherited     (self-repair--journal-context
+         (inherited     (self-repair/journal-context
                          configuration (tool-argument arguments "mutation")))
          (linked        (when incident (papercut-repair-context configuration incident))))
     (when (and linked inherited
@@ -182,15 +182,15 @@ symbol itself."
           (*telemetry-tool-name* (tool-canonical-name tool)))
       (call-next-method))))
 
-(-> self-repair--record-context (configuration list (option hash-table)) list)
-(defun self-repair--record-context (configuration record contexts)
+(-> self-repair/record-context (configuration list (option hash-table)) list)
+(defun self-repair/record-context (configuration record contexts)
   "Annotate RECORD with attempt and incident metadata from CONTEXTS or the journal of CONFIGURATION."
   (let* ((properties (rest record))
          (kind       (getf properties :kind))
          (identifier (or (getf properties :mutation) (getf properties :id)))
          (inherited  (if contexts
                          (copy-list (gethash identifier contexts))
-                         (self-repair--journal-context configuration identifier)))
+                         (self-repair/journal-context configuration identifier)))
          (metadata   (or inherited (copy-list *self-repair-context*))))
     (when (and inherited (getf *self-repair-context* :incident-id)
                (not (equal (getf inherited :incident-id)
@@ -201,7 +201,7 @@ symbol itself."
     (unless (getf metadata :attempt-id)
       (let ((identifier (telemetry-new-report-id)))
         (unless identifier
-          (return-from self-repair--record-context record))
+          (return-from self-repair/record-context record))
         (setf (getf metadata :attempt-id) identifier)))
     (unless (getf metadata :repair-kind)
       (setf (getf metadata :repair-kind)
@@ -227,7 +227,7 @@ symbol itself."
               (loop for mutation in (getf properties :mutations)
                     for context = (if contexts
                                       (gethash mutation contexts)
-                                      (self-repair--journal-context configuration mutation))
+                                      (self-repair/journal-context configuration mutation))
                     when context
                       collect (list* :diagnostic         (getf *self-repair-context* :diagnostic)
                                      :operation          *telemetry-tool-name*
@@ -239,11 +239,11 @@ symbol itself."
   "Append RECORD to the journal of CONFIGURATION. Use and update the optional index of repair CONTEXTS."
   (let* ((pathname  (configuration-journal-path configuration))
          (annotated (if (eq (first record) ':mutation)
-                        (self-repair--record-context configuration record contexts)
+                        (self-repair/record-context configuration record contexts)
                         record))
          (entry     (list* (first annotated) :time (get-universal-time) (rest annotated))))
     (ensure-directories-exist pathname)
-    (mutation-journal--append pathname entry)
+    (mutation-journal/append pathname entry)
     (when (and contexts (getf (rest entry) :repair-context))
       (setf (gethash (getf (rest entry) :id) contexts) (getf (rest entry) :repair-context)))
     (telemetry-note-mutation-journal entry)
@@ -255,8 +255,8 @@ symbol itself."
 (defparameter *self-evaluation-character-limit* 12000
   "The retained character budget for output, values, and assembled self results.")
 
-(-> self--captured-text (bounded-output-stream) string)
-(defun self--captured-text (stream)
+(-> self/captured-text (bounded-output-stream) string)
+(defun self/captured-text (stream)
   "Return STREAM's prefix with an explicit notice when characters were discarded."
   (let ((text (bounded-output-stream-text stream)))
     (if (bounded-output-stream-truncated-p stream)
@@ -308,7 +308,7 @@ match worker rendering. Conditions and nonlocal exits propagate unchanged."
                                (setf values-truncated-p t))
                              rendered)))))
     (values rendered-values
-            (self--captured-text stream)
+            (self/captured-text stream)
             (list :character-limit    *self-evaluation-character-limit*
                   :output-truncated-p (bounded-output-stream-truncated-p stream)
                   :values-truncated-p values-truncated-p))))
@@ -324,8 +324,8 @@ match worker rendering. Conditions and nonlocal exits propagate unchanged."
 
 ;;;; -- Restart Selection --
 
-(-> self--correctable-message (list) string)
-(defun self--correctable-message (sections)
+(-> self/correctable-message (list) string)
+(defun self/correctable-message (sections)
   "Describe a condition and its restarts using the bounded SECTIONS."
   (with-output-to-string (stream)
     (format stream "~A~2%Available restarts:~%" (getf sections :condition))
@@ -360,7 +360,7 @@ SELF-CORRECTABLE-ERROR with the available choices and retry instructions."
                                                              (bounded-string report :limit 240)))
                               :retry     "Retry the identical call adding \"restart\": \"NAME\" to invoke one, and add \"restart-value\" with a value form when the restart consumes a value.")))
         (error 'self-correctable-error
-               :message       (self--correctable-message sections)
+               :message       (self/correctable-message sections)
                :condition     condition
                :choices       choices
                :sections      sections
@@ -400,10 +400,10 @@ choices, so the caller may retry with RESTART-NAME and RESTART-VALUE-SOURCE."
                 :restart-value-source restart-value-source)))
           (self-evaluation-result result-values output))
       (error (condition)
-        (error (self--positioned-failure condition position (length sources)))))))
+        (error (self/positioned-failure condition position (length sources)))))))
 
-(-> self--evaluation-target (hash-table) (member :server :client))
-(defun self--evaluation-target (arguments)
+(-> self/evaluation-target (hash-table) (member :server :client))
+(defun self/evaluation-target (arguments)
   "Return the image ARGUMENTS' forms run in: the server's unless they name the client."
   (multiple-value-bind (value present-p) (gethash "target" arguments)
     (cond
@@ -414,11 +414,11 @@ choices, so the caller may retry with RESTART-NAME and RESTART-VALUE-SOURCE."
       (t
        (error 'tool-error :message "target must be server or client.")))))
 
-(-> self--evaluate-in-active-image
+(-> self/evaluate-in-active-image
     (configuration list &key (:restart-name (option string))
                    (:restart-value-source (option string)))
     (values string list))
-(defun self--evaluate-in-active-image (configuration sources &key restart-name restart-value-source)
+(defun self/evaluate-in-active-image (configuration sources &key restart-name restart-value-source)
   "Evaluate SOURCES in the active image, journaling the attempt and its outcome."
   (with-live-mutation
     (let ((source (format nil "~{~A~^~%~}" sources)))
@@ -455,11 +455,11 @@ part of the reconstructible state."
         (restart-name         (tool-argument arguments "restart"))
         (restart-value-source (tool-argument arguments "restart-value")))
     (multiple-value-bind (text evaluation)
-        (ecase (self--evaluation-target arguments)
+        (ecase (self/evaluation-target arguments)
           (:server
            (application-operation-install-tool-bindings (tool-context-registry context))
            (let ((*tool-lisp-context* context))
-             (self--evaluate-in-active-image (tool-context-configuration context) sources
+             (self/evaluate-in-active-image (tool-context-configuration context) sources
                                              :restart-name         restart-name
                                              :restart-value-source restart-value-source)))
           (:client
@@ -468,8 +468,8 @@ part of the reconstructible state."
                                               :restart-value-source restart-value-source)))
       (tool-success text :details (and evaluation (list :evaluation evaluation))))))
 
-(-> self--positioned-failure (error integer integer) error)
-(defun self--positioned-failure (condition position count)
+(-> self/positioned-failure (error integer integer) error)
+(defun self/positioned-failure (condition position count)
   "Return CONDITION naming form POSITION of COUNT when several forms ran.
 
 A correctable failure keeps its class and restart choices, so the restart menu
@@ -483,7 +483,7 @@ still applies; any other failure becomes a TOOL-ERROR keeping its failure code."
          (setf (getf sections :condition)
                (concatenate 'string prefix (getf sections :condition)))
          (make-condition 'self-correctable-error
-                         :message       (self--correctable-message sections)
+                         :message       (self/correctable-message sections)
                          :condition     (restart-choice-available-condition condition)
                          :choices       (restart-choice-available-choices condition)
                          :sections      sections
@@ -572,26 +572,26 @@ function and are not skipped merely because its ownership changed."
   "Restore the contributor function and its registration."
   (declare (ignore package previous-source))
   (let* ((name         (second definition))
-         (identifier   (context--definition-identifier name))
-         (registration (context--registration-snapshot identifier))
+         (identifier   (context/definition-identifier name))
+         (registration (context/registration-snapshot identifier))
          (binding      (function-binding-snapshot name)))
     (lambda ()
       (function-binding-restore name binding)
-      (context--registration-restore identifier registration))))
+      (context/registration-restore identifier registration))))
 
 (defmethod definition-undo-capture ((operator (eql 'define-application-command))
                                     definition package &key previous-source)
   "Restore the command function and its runtime registration."
   (declare (ignore package previous-source))
   (let* ((name         (second definition))
-         (registration (application-command--registration-snapshot name ':runtime))
+         (registration (application-command/registration-snapshot name ':runtime))
          (binding      (function-binding-snapshot name)))
     (lambda ()
       (function-binding-restore name binding)
-      (application-command--registration-restore name ':runtime registration))))
+      (application-command/registration-restore name ':runtime registration))))
 
-(-> self--definition-undo-action (list (option string) package) function)
-(defun self--definition-undo-action (definition previous-source package)
+(-> self/definition-undo-action (list (option string) package) function)
+(defun self/definition-undo-action (definition previous-source package)
   "Return an exact undo action for installing DEFINITION in PACKAGE."
   (handler-case
       (definition-undo-capture (first definition) definition package
@@ -601,16 +601,16 @@ function and are not skipped merely because its ownership changed."
              :message  (surgeon-error-message condition)
              :pathname nil))))
 
-(-> self--definition-state-undo-action
+(-> self/definition-state-undo-action
     (list (option string) package)
     function)
-(defun self--definition-state-undo-action
+(defun self/definition-state-undo-action
     (definition previous-source package)
   "Return an undo action for DEFINITION's live binding and source cache."
   (let ((target (let ((*package* package))
                   (definition-key definition)))
         (binding-undo
-          (self--definition-undo-action definition previous-source package)))
+          (self/definition-undo-action definition previous-source package)))
     (multiple-value-bind (cached-source cached-source-p)
         (gethash target *exploratory-definitions*)
       (lambda ()
@@ -620,10 +620,10 @@ function and are not skipped merely because its ownership changed."
             (remhash target *exploratory-definitions*))
         nil))))
 
-(-> self--undo-failed-definition-installation
+(-> self/undo-failed-definition-installation
     (function serious-condition)
     null)
-(defun self--undo-failed-definition-installation
+(defun self/undo-failed-definition-installation
     (undo-action original-condition)
   "Run UNDO-ACTION or signal corruption retaining both failure conditions."
   (handler-case
@@ -636,8 +636,8 @@ function and are not skipped merely because its ownership changed."
              :restoration-condition restoration-condition)))
   nil)
 
-(-> self--install-definition (list string &key (:package package)) t)
-(defun self--install-definition
+(-> self/install-definition (list string &key (:package package)) t)
+(defun self/install-definition
     (definition source &key (package (find-package '#:autolith)))
   "Compile and install parsed DEFINITION in PACKAGE, retaining complete SOURCE."
   (call-with-definition-unlocked
@@ -671,20 +671,20 @@ function and are not skipped merely because its ownership changed."
 (defvar *image-replay-context* nil
   "The IMAGE-REPLAY-CONTEXT of the private replay in progress, or NIL outside one.")
 
-(-> self--definition-sources-equal-p
+(-> self/definition-sources-equal-p
     ((option string) (option string) package)
     boolean)
-(defun self--definition-sources-equal-p (recorded current package)
+(defun self/definition-sources-equal-p (recorded current package)
   "Compare RECORDED and CURRENT with Autolith's inert source reader in PACKAGE."
   (surgeon:source-forms-equal-p
    recorded current
    (lambda (source)
      (self-read-form source :read-eval nil :package package))))
 
-(-> self--replay-stale-reason
+(-> self/replay-stale-reason
     (list package &key (:tracked (option string)) (:tracked-p boolean))
     (values (option keyword) (option string)))
-(defun self--replay-stale-reason (definition package &key tracked tracked-p)
+(defun self/replay-stale-reason (definition package &key tracked tracked-p)
   "Return why replaying DEFINITION would shadow a moved tracked definition.
 
 The values are the reason keyword and its explanation, or NIL twice when the
@@ -705,7 +705,7 @@ source cannot be read, nothing can be checked and the definition replays."
             (values nil nil)))
       (when known-p
         (if tracked-p
-            (unless (self--definition-sources-equal-p tracked current package)
+            (unless (self/definition-sources-equal-p tracked current package)
               (cond
                 ((null current)
                  (values ':tracked-removed
@@ -757,7 +757,7 @@ authoritative; entries without the record are judged by source revision."
                                 (package-name home)))
                 (values ':uninterned-target
                         "an uninterned target has no stable replay identity."))
-            (self--replay-stale-reason definition package
+            (self/replay-stale-reason definition package
                                        :tracked   tracked
                                        :tracked-p tracked-p))
       (if reason
@@ -779,7 +779,7 @@ authoritative; entries without the record are judged by source revision."
                            explanation))
                   *image-replay-skips*)
             nil)
-          (self--install-definition definition source :package package)))))
+          (self/install-definition definition source :package package)))))
 
 (-> self-install-definition
     (configuration string &key (:package package))
@@ -802,7 +802,7 @@ authoritative; entries without the record are judged by source revision."
             (previous     (self-previous-definition configuration definition))
             (undo-action  nil))
         (setf undo-action
-              (self--definition-state-undo-action
+              (self/definition-state-undo-action
                definition
                previous
                package))
@@ -819,7 +819,7 @@ authoritative; entries without the record are judged by source revision."
                :proposed     source
                :result       ':pending))
         (handler-case
-            (let ((result (self--install-definition definition
+            (let ((result (self/install-definition definition
                                                     source
                                                     :package package)))
               (mutation-journal-append
@@ -840,7 +840,7 @@ authoritative; entries without the record are judged by source revision."
           (error (condition)
             (let ((reported-condition condition))
               (handler-case
-                  (self--undo-failed-definition-installation
+                  (self/undo-failed-definition-installation
                    undo-action
                    condition)
                 (active-image-corruption (corruption)
@@ -890,7 +890,7 @@ authoritative; entries without the record are judged by source revision."
     :documentation "The definition file relative to Autolith's source root.")
    (definition
     :initarg       :definition
-    :reader        tracked-definition--definition
+    :reader        tracked-definition/definition
     :type          surgeon:source-definition
     :documentation "The indexed definition and its exact source provenance."))
   (:documentation "One tracked top-level definition exposed for safe self inspection."))
@@ -898,7 +898,7 @@ authoritative; entries without the record are judged by source revision."
 (-> tracked-definition-source (tracked-definition) string)
 (defun tracked-definition-source (tracked)
   "Return TRACKED's exact source text."
-  (surgeon:source-definition-text (tracked-definition--definition tracked)))
+  (surgeon:source-definition-text (tracked-definition/definition tracked)))
 
 (defclass tracked-definition-snapshot ()
   ((source-root
@@ -907,17 +907,17 @@ authoritative; entries without the record are judged by source revision."
     :type          pathname
     :documentation "The source root whose tracked definitions the snapshot holds.")
    (scan-root
-    :accessor      tracked-definition-snapshot--scan-root
+    :accessor      tracked-definition-snapshot/scan-root
     :type          pathname
     :documentation "The root used to display paths relative to the scanned tree.")
    (table
     :initform      nil
-    :accessor      tracked-definition-snapshot--table
+    :accessor      tracked-definition-snapshot/table
     :type          (option hash-table)
     :documentation "Tracked definitions by name, read on first use.")
    (failure
     :initform      nil
-    :accessor      tracked-definition-snapshot--failure
+    :accessor      tracked-definition-snapshot/failure
     :type          (option condition)
     :documentation "The error that prevented reading the tracked source, if any."))
   (:documentation
@@ -948,8 +948,8 @@ see the source as it was when first read."
                                :source-root source-root)))
           (funcall function)))))
 
-(-> self-source--tracked-definitions (list pathname &key (:path-prefix string)) list)
-(defun self-source--tracked-definitions (definitions root &key (path-prefix ""))
+(-> self-source/tracked-definitions (list pathname &key (:path-prefix string)) list)
+(defun self-source/tracked-definitions (definitions root &key (path-prefix ""))
   "Present indexed DEFINITIONS using ROOT and Autolith's PATH-PREFIX."
   (loop for definition in definitions
         collect (make-instance 'tracked-definition
@@ -959,39 +959,39 @@ see the source as it was when first read."
                                         (surgeon:source-definition-pathname definition) root))
                                :definition definition)))
 
-(-> self-source--definitions
+(-> self-source/definitions
     (list &key (:root pathname) (:package package) (:name t) (:path-prefix string))
     list)
-(defun self-source--definitions (pathnames &key root package name (path-prefix ""))
+(defun self-source/definitions (pathnames &key root package name (path-prefix ""))
   "Return NAME's definitions read from PATHNAMES relative to ROOT in PACKAGE."
-  (self-source--tracked-definitions
+  (self-source/tracked-definitions
    (gethash name (surgeon:source-definition-index pathnames :package package :name name))
    root :path-prefix path-prefix))
 
-(-> tracked-definition-snapshot--definitions
+(-> tracked-definition-snapshot/definitions
     (tracked-definition-snapshot configuration t)
     list)
-(defun tracked-definition-snapshot--definitions (snapshot configuration name)
+(defun tracked-definition-snapshot/definitions (snapshot configuration name)
   "Return NAME's tracked definitions from SNAPSHOT, reading the source on first use.
 
 A failed read is remembered and signaled again for every later lookup."
-  (when-let ((failure (tracked-definition-snapshot--failure snapshot)))
+  (when-let ((failure (tracked-definition-snapshot/failure snapshot)))
     (error failure))
-  (unless (tracked-definition-snapshot--table snapshot)
+  (unless (tracked-definition-snapshot/table snapshot)
     (handler-case
         (multiple-value-bind (pathnames scan-root)
-            (self--tracked-source-pathnames configuration)
-          (setf (tracked-definition-snapshot--scan-root snapshot) scan-root
-                (tracked-definition-snapshot--table snapshot)
+            (self/tracked-source-pathnames configuration)
+          (setf (tracked-definition-snapshot/scan-root snapshot) scan-root
+                (tracked-definition-snapshot/table snapshot)
                 (surgeon:source-definition-index pathnames :package (find-package '#:autolith))))
       (error (condition)
-        (setf (tracked-definition-snapshot--failure snapshot) condition)
+        (setf (tracked-definition-snapshot/failure snapshot) condition)
         (error condition))))
-  (self-source--tracked-definitions (gethash name (tracked-definition-snapshot--table snapshot))
-                                    (tracked-definition-snapshot--scan-root snapshot)))
+  (self-source/tracked-definitions (gethash name (tracked-definition-snapshot/table snapshot))
+                                   (tracked-definition-snapshot/scan-root snapshot)))
 
-(-> self-source--dependency-system (package (option string)) (option t))
-(defun self-source--dependency-system (package requested-name)
+(-> self-source/dependency-system (package (option string)) (option t))
+(defun self-source/dependency-system (package requested-name)
   "Return the direct Autolith dependency selected by PACKAGE or REQUESTED-NAME."
   (block nil
     (let* ((name
@@ -1013,10 +1013,10 @@ A failed read is remembered and signaled again for every later lookup."
                  :message  (format nil "ASDF cannot locate dependency ~S." name)
                  :pathname nil)))))
 
-(-> self-source--system-definitions (asdf:system list package &key (:name t)) list)
-(defun self-source--system-definitions (system pathnames package &key name)
+(-> self-source/system-definitions (asdf:system list package &key (:name t)) list)
+(defun self-source/system-definitions (system pathnames package &key name)
   "Return definitions of NAME from PATHNAMES in SYSTEM."
-  (self-source--definitions pathnames
+  (self-source/definitions pathnames
                             :root        (asdf:system-source-directory system)
                             :package     package
                             :name        name
@@ -1027,12 +1027,12 @@ A failed read is remembered and signaled again for every later lookup."
     list)
 (defun self-dependency-definitions (symbol package &key system-name)
   "Return SYMBOL definitions from one direct, loaded Autolith dependency."
-  (when-let ((system (self-source--dependency-system package system-name)))
-    (self-source--system-definitions system (surgeon:asdf-source-pathnames system)
+  (when-let ((system (self-source/dependency-system package system-name)))
+    (self-source/system-definitions system (surgeon:asdf-source-pathnames system)
                                      package :name symbol)))
 
-(-> self-source--dependency-family-definitions (t package) list)
-(defun self-source--dependency-family-definitions (name package)
+(-> self-source/dependency-family-definitions (t package) list)
+(defun self-source/dependency-family-definitions (name package)
   "Return definitions of NAME from the loaded ASDF systems of PACKAGE.
 
 Match the primary system name to PACKAGE. Read every enabled Lisp file in
@@ -1041,11 +1041,11 @@ that family so a missing file signals an error rather than hiding a definition."
     (loop for system-name in (asdf:already-loaded-systems)
           when (string= primary (asdf:primary-system-name system-name))
             append (let ((system (asdf:find-system system-name)))
-                     (self-source--system-definitions
+                     (self-source/system-definitions
                       system (asdf-source-declared-pathnames system) package :name name)))))
 
-(-> self-source--component-relative-pathname ((option pathname) (option pathname)) pathname)
-(defun self-source--component-relative-pathname (pathname system-root)
+(-> self-source/component-relative-pathname ((option pathname) (option pathname)) pathname)
+(defun self-source/component-relative-pathname (pathname system-root)
   "Return PATHNAME relative to SYSTEM-ROOT or signal SOURCE-MUTATION-ERROR."
   (let ((relative (and pathname system-root (uiop:subpathp pathname system-root))))
     (unless (and relative
@@ -1056,8 +1056,8 @@ that family so a missing file signals an error rather than hiding a definition."
              :pathname pathname))
     relative))
 
-(-> self-source--withheld-files () list)
-(defun self-source--withheld-files ()
+(-> self-source/withheld-files () list)
+(defun self-source/withheld-files ()
   "Return the repository-relative paths of source files unavailable in this image.
 
 Paths are relative to the repository of the loaded Autolith system. A file shared
@@ -1086,7 +1086,7 @@ with a loaded system is available if that system loads it."
                     (let ((pathname (asdf:component-pathname component)))
                       (unless (member pathname available :test #'uiop:pathname-equal)
                         (list (merge-pathnames
-                               (self-source--component-relative-pathname pathname system-root)
+                               (self-source/component-relative-pathname pathname system-root)
                                ;; Autolith subsystems can declare a separate source root.
                                (or (uiop:subpathp system-root root) #P""))))))
                    (t
@@ -1109,16 +1109,16 @@ Inside WITH-TRACKED-DEFINITION-SNAPSHOT the source is read once for all lookups.
     (if (and snapshot
              (uiop:pathname-equal (tracked-definition-snapshot-source-root snapshot)
                                   (config :source-root configuration)))
-        (tracked-definition-snapshot--definitions snapshot configuration name)
+        (tracked-definition-snapshot/definitions snapshot configuration name)
         (multiple-value-bind (pathnames scan-root)
-            (self--tracked-source-pathnames configuration)
-          (self-source--definitions pathnames
+            (self/tracked-source-pathnames configuration)
+          (self-source/definitions pathnames
                                     :root    scan-root
                                     :package (find-package '#:autolith)
                                     :name    name)))))
 
-(-> self--tracked-source-pathnames (configuration) (values list pathname))
-(defun self--tracked-source-pathnames (configuration)
+(-> self/tracked-source-pathnames (configuration) (values list pathname))
+(defun self/tracked-source-pathnames (configuration)
   "Return the tracked runtime files and the scan root for CONFIGURATION.
 
 Use the existing directory pathname as the scan root if available. Otherwise
@@ -1126,9 +1126,9 @@ use the configured source root. Exclude files that belong only to unloaded
 optional systems or withheld features."
   (let* ((source-root (config :source-root configuration))
          (scan-root   (or (uiop:directory-exists-p source-root) source-root))
-         (withheld    (self-source--withheld-files)))
+         (withheld    (self-source/withheld-files)))
     (values (remove-if (lambda (pathname)
-                         (member (self-source--component-relative-pathname pathname scan-root)
+                         (member (self-source/component-relative-pathname pathname scan-root)
                                  withheld :test #'uiop:pathname-equal))
                        (runtime-source-pathnames scan-root))
             scan-root)))
@@ -1141,12 +1141,12 @@ optional systems or withheld features."
     (flet ((find-match (definitions)
              "Return the definition whose key is KEY."
              (loop for tracked in definitions
-                   when (string= (surgeon:source-definition-key (tracked-definition--definition tracked)) key)
+                   when (string= (surgeon:source-definition-key (tracked-definition/definition tracked)) key)
                      return tracked)))
       (or (find-match (self-tracked-definitions configuration name))
           (when-let ((home (symbol-package (definition-name-symbol name))))
             (unless (eq home (find-package '#:autolith))
-              (find-match (self-source--dependency-family-definitions name home))))))))
+              (find-match (self-source/dependency-family-definitions name home))))))))
 
 (-> self-tracked-definition-source (configuration list) (option string))
 (defun self-tracked-definition-source (configuration definition)

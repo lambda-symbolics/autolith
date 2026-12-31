@@ -63,8 +63,8 @@
   "Join the retained head and tail of one output stream."
   (concatenate 'string (or (getf section :head) "") (or (getf section :tail) "")))
 
-(-> shell-output--text (list) string)
-(defun shell-output--text (sections)
+(-> shell-output/text (list) string)
+(defun shell-output/text (sections)
   "Join captured streams in stdout, then stderr order."
   (with-output-to-string (output)
     (let ((newline-needed-p nil))
@@ -82,9 +82,9 @@
   (and (proper-list-p details) (evenp (length details))
        (plist-key-present-p details :output-streams)))
 
-(-> shell-output--capture-details
+(-> shell-output/capture-details
     ((option cl-exec-sandbox:sandbox-capture) keyword (integer 0)) list)
-(defun shell-output--capture-details (capture stream budget)
+(defun shell-output/capture-details (capture stream budget)
   "Return the bounded samples of STREAM and the number of omitted bytes.
 If CAPTURE is unavailable, return the stream name and an unavailability flag."
   (if capture
@@ -101,18 +101,18 @@ If CAPTURE is unavailable, return the stream name and an unavailability flag."
           (list :stream stream :unavailable-p t)))
       (list :stream stream :unavailable-p t)))
 
-(-> shell-output--stream-details (cl-exec-sandbox:sandbox-result (integer 0)) list)
-(defun shell-output--stream-details (result budget)
+(-> shell-output/stream-details (cl-exec-sandbox:sandbox-result (integer 0)) list)
+(defun shell-output/stream-details (result budget)
   "Sample the retained streams of RESULT. Reserve most of BUDGET for separate stderr."
   (let* ((output        (cl-exec-sandbox:sandbox-result-output-capture result))
          (error-output  (cl-exec-sandbox:sandbox-result-error-capture result))
          (budget        (min 6000 budget))
          (stdout-budget (if error-output (floor budget 3) budget)))
     (append
-     (list (shell-output--capture-details output (if error-output ':stdout ':combined)
+     (list (shell-output/capture-details output (if error-output ':stdout ':combined)
                                          stdout-budget))
      (when error-output
-       (list (shell-output--capture-details error-output ':stderr (- budget stdout-budget)))))))
+       (list (shell-output/capture-details error-output ':stderr (- budget stdout-budget)))))))
 
 (-> workspace-tool-run-shell-command
     (string pathname
@@ -175,15 +175,15 @@ The complete output is stored in a private capture directory."
                             (return-from workspace-tool-run-shell-command
                                (tool-failure diagnostic :details (list :shell-invocation-diagnostic-p t))))))))
               (when result-function (funcall result-function result))
-              (let ((sections (shell-output--stream-details result output-limit)))
+              (let ((sections (shell-output/stream-details result output-limit)))
                 (shell-command-result
-                 (shell-output--text sections)
+                 (shell-output/text sections)
                  (list :exit-code          (sandbox-result-exit-code result)
                        :execution-status   (cl-exec-sandbox:sandbox-result-status result)
                        :timed-out-p        (sandbox-result-timed-out-p result)
                        :cancelled-p        (cl-exec-sandbox:sandbox-result-cancelled-p result)
                        :output-streams     sections
-                       :shell-logs         (list (shell-log--public-metadata
+                       :shell-logs         (list (shell-log/public-metadata
                                                   (shell-log-artifact-metadata artifact)))
                        :capture-diagnostic diagnostic)
                  (and (null diagnostic)

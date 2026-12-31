@@ -120,8 +120,8 @@ while omitting status, and replays function calls through call_id alone."
 
 ;;;; -- Grok Doom-Loop Recovery --
 
-(-> grok--doom-loop-confident-trigger-p (string) boolean)
-(defun grok--doom-loop-confident-trigger-p (trigger)
+(-> grok/doom-loop-confident-trigger-p (string) boolean)
+(defun grok/doom-loop-confident-trigger-p (trigger)
   "Return true for a tight thinking-channel tail-repetition TRIGGER label.
 
 Trigger labels follow the grammar tail_repetition:{threshold}@{channel} or
@@ -142,8 +142,8 @@ user's to judge."
              (and threshold
                   (<= threshold *grok-doom-loop-maximum-tail-threshold*))))))))
 
-(-> grok--doom-loop-confident-triggers (json-object) list)
-(defun grok--doom-loop-confident-triggers (event)
+(-> grok/doom-loop-confident-triggers (json-object) list)
+(defun grok/doom-loop-confident-triggers (event)
   "Return EVENT's confident trigger labels from its cumulative report."
   (let* ((check    (json-get event "doom_loop_check"))
          (triggers (and (json-object-p check)
@@ -151,14 +151,14 @@ user's to judge."
     (when (vectorp triggers)
       (loop for trigger across triggers
             when (and (stringp trigger)
-                      (grok--doom-loop-confident-trigger-p trigger))
+                      (grok/doom-loop-confident-trigger-p trigger))
               collect trigger))))
 
 (defmethod provider-note-doom-loop-event
     ((provider grok-subscription-provider) (event hash-table))
   "Abandon a confidently looping stream while resample budget remains."
   (declare (ignore provider))
-  (let ((triggers  (grok--doom-loop-confident-triggers event))
+  (let ((triggers  (grok/doom-loop-confident-triggers event))
         (remaining *grok-doom-loop-resamples-remaining*))
     (when (and triggers
                (integerp remaining)
@@ -186,8 +186,8 @@ user's to judge."
             *grok-doom-loop-resample-limit*)))
     (call-next-method)))
 
-(-> grok--empty-response-p (provider-result) boolean)
-(defun grok--empty-response-p (result)
+(-> grok/empty-response-p (provider-result) boolean)
+(defun grok/empty-response-p (result)
   "Return true when RESULT carries no assistant message and no tool call."
   (not
    (null
@@ -209,7 +209,7 @@ bounded retries."
     (when (and (not compaction-p)
                ;; Pass completed empty responses to the submission loop for accounting and repair.
                (not (and (consp *provider-tool-choice*) (not *provider-hosted-tools-enabled-p*)))
-               (grok--empty-response-p result))
+               (grok/empty-response-p result))
       (error 'provider-result-rejected
              :result      result
              :message     "Grok completed a response with no message or tool call."
@@ -222,11 +222,11 @@ bounded retries."
 
 ;;;; -- Grok Transport --
 
-(-> grok--request-headers
+(-> grok/request-headers
     (grok-subscription-provider oauth-credentials conversation
                                 &key (:accept string))
     list)
-(defun grok--request-headers (provider credentials conversation &key accept)
+(defun grok/request-headers (provider credentials conversation &key accept)
   "Return authenticated Grok headers for one request to CONVERSATION."
   (let ((configuration (provider-configuration provider)))
     (list
@@ -261,5 +261,5 @@ bounded retries."
     (provider-post-event-stream
      (config :provider-endpoint configuration)
      (json-encode-utf8 request)
-     :headers (grok--request-headers
+     :headers (grok/request-headers
                provider credentials conversation :accept "text/event-stream"))))

@@ -7,78 +7,78 @@
           :documentation "The proposals and choices of all conversations."))
   (:documentation "Prepare semantic changes, inspect choices and apply approved revisioned proposals."))
 
-(-> lsp-semantic--present (lsp-semantic-state tool-context lsp-semantic-entry) json-object)
-(defun lsp-semantic--present (state context entry)
+(-> lsp-semantic/present (lsp-semantic-state tool-context lsp-semantic-entry) json-object)
+(defun lsp-semantic/present (state context entry)
   "Return a retained proposal identifier and its complete untrusted change description."
-  (json-object "proposal" (lsp-semantic--store state context entry)
+  (json-object "proposal" (lsp-semantic/store state context entry)
                "changes" (lsp-semantic-entry-value entry)
                "approval" "Pass approved annotation IDs explicitly to apply after obtaining approval."))
 
-(-> lsp-semantic--range (lsp-document json-object) json-object)
-(defun lsp-semantic--range (document arguments)
+(-> lsp-semantic/range (lsp-document json-object) json-object)
+(defun lsp-semantic/range (document arguments)
   "Construct a protocol range from one-based UTF-16 input coordinates."
   (let ((end    (tool-argument arguments "end-line" :required t))
         (column (tool-argument arguments "end-character" :required t)))
     (unless (and (integerp end) (plusp end) (integerp column) (plusp column))
-      (lsp-semantic--fail "Code-action range end coordinates must be positive integers."))
-    (json-object "start" (lsp-tool--position document arguments)
+      (lsp-semantic/fail "Code-action range end coordinates must be positive integers."))
+    (json-object "start" (lsp-tool/position document arguments)
                  "end" (lsp-text-position (lsp-document-text document) (1- end) (1- column)))))
 
-(-> lsp-semantic--action-choice
+(-> lsp-semantic/action-choice
     (lsp-semantic-state tool-context &key (:client lsp-client) (:snapshots hash-table)
                                          (:observations hash-table) (:row json-object)) json-object)
-(defun lsp-semantic--action-choice (state context &key client snapshots observations row)
+(defun lsp-semantic/action-choice (state context &key client snapshots observations row)
   "Retain a server action and expose its metadata without executing commands."
   (when (json-get row "edit")
-    (lsp-semantic--capture-plan context client :snapshots    snapshots
+    (lsp-semantic/capture-plan context client :snapshots     snapshots
                                                :observations observations
                                                :plan         (json-get row "edit")))
   (let ((entry (make-instance 'lsp-semantic-entry :client client
                               :transport (cl-lsp:lsp-client-session-snapshot client) :kind ':action
                               :value row :snapshots snapshots)))
-    (json-object "choice" (lsp-semantic--store state context entry)
+    (json-object "choice" (lsp-semantic/store state context entry)
                  "action" (json-get row "action")
                  "changes" (json-get row "edit")
                  "command" (json-get row "command")
                  "resolveSupported" (json-get row "resolveSupported"))))
 
-(-> lsp-semantic--file-request (lsp-semantic-tool tool-context json-object) vector)
-(defun lsp-semantic--file-request (tool context arguments)
+(-> lsp-semantic/file-request (lsp-semantic-tool tool-context json-object) vector)
+(defun lsp-semantic/file-request (tool context arguments)
   "Run one preparation/discovery operation independently for matching configured servers."
-  (let* ((path      (lsp-tool--path context (tool-argument arguments "path" :required t)))
+  (let* ((path      (lsp-tool/path context (tool-argument arguments "path" :required t)))
          (operation (tool-argument arguments "operation" :required t))
          (state     (lsp-semantic-tool-state tool)))
-    (lsp-tool--call-for-file
+    (lsp-tool/call-for-file
      (lsp-tool-manager tool) context path
      :function
      (lambda (client document)
        (let* ((snapshots    (make-hash-table :test #'equal))
               (observations (make-hash-table :test #'equal))
-              (snapshot     (lsp-semantic--snapshot-function
+              (snapshot     (lsp-semantic/snapshot-function
                              context client :snapshots snapshots :observations observations)))
          ;; The synchronized source participates even when a server edits only other files.
          (funcall snapshot (cl-lsp:lsp-path-uri path))
          (cond
            ((equal operation "prepare-rename")
-            (cl-lsp:lsp-client-prepare-rename client document (lsp-tool--position document arguments)))
+            (cl-lsp:lsp-client-prepare-rename client document (lsp-tool/position document arguments)))
            ((equal operation "rename")
-            (lsp-semantic--present
+            (lsp-semantic/present
              state context
-             (lsp-semantic--capture-plan
+             (lsp-semantic/capture-plan
               context client
               :snapshots    snapshots
               :observations observations
               :plan         (cl-lsp:lsp-client-rename
-                             client document :position (lsp-tool--position document arguments)
+                             client document :position (lsp-tool/position document arguments)
                              :new-name (tool-argument arguments "new-name" :required t) :snapshot snapshot))))
            ((equal operation "code-actions")
             (let ((rows (cl-lsp:lsp-client-code-actions
-                         client document :range (lsp-semantic--range document arguments)
+                         client document :range (lsp-semantic/range document arguments)
                          :diagnostics           (or (tool-argument arguments "diagnostics") #())
                          :only                  (or (tool-argument arguments "only") #())
                          :snapshot              snapshot)))
               (map 'vector (lambda (row)
-                             (lsp-semantic--action-choice state context :client       client
+                             (lsp-semantic/action-choice state context :client        client
                                                                         :snapshots    snapshots
                                                                         :observations observations
                                                                         :row          row))
@@ -101,12 +101,12 @@
                                                 "oldUri" (json-get rename "oldUri")
                                                 "newUri" (json-get rename "newUri")))
                       :snapshot snapshot))
-               (lsp-semantic--present state context
-                                      (lsp-semantic--capture-plan context client :snapshots    snapshots
+               (lsp-semantic/present state context
+                                      (lsp-semantic/capture-plan context client :snapshots     snapshots
                                                                                  :observations observations
                                                                                  :plan         plan)))))
            (t
-            (lsp-semantic--fail "Unknown semantic preparation operation."))))))))
+            (lsp-semantic/fail "Unknown semantic preparation operation."))))))))
 
 (defmethod tool-execute ((tool lsp-semantic-tool) (context tool-context) (arguments hash-table))
   "Expose explicit discovery, resolution, proposal and revisioned application stages."
@@ -115,50 +115,50 @@
     (let ((operation (tool-argument arguments "operation" :required t))
           (state     (lsp-semantic-tool-state tool)))
       (tool-success
-       (lsp-tool--render
+       (lsp-tool/render
         (cond
           ((member operation '("prepare-rename" "rename" "code-actions" "move") :test #'equal)
-           (lsp-semantic--file-request tool context arguments))
+           (lsp-semantic/file-request tool context arguments))
           ((member operation '("resolve" "propose") :test #'equal)
-           (let* ((entry        (lsp-semantic--find state context
+           (let* ((entry        (lsp-semantic/find state context
                                                     :identifier (tool-argument arguments "choice" :required t)
                                                     :kind       ':action))
                   (client       (lsp-semantic-entry-client entry))
                   (snapshots    (lsp-semantic-entry-snapshots entry))
                   (row          (lsp-semantic-entry-value entry))
-                  (observations (lsp-semantic--validate context entry)))
+                  (observations (lsp-semantic/validate context entry)))
              (when (json-get (json-get row "action") "disabled")
-               (lsp-semantic--fail "The server disabled this action."))
+               (lsp-semantic/fail "The server disabled this action."))
              (if (equal operation "resolve")
-                 (lsp-semantic--action-choice
+                 (lsp-semantic/action-choice
                   state context
                   :client       client
                   :snapshots    snapshots
                   :observations observations
                   :row          (cl-lsp:lsp-client-resolve-code-action
                                  client (json-get row "action")
-                                 :snapshot (lsp-semantic--snapshot-function
+                                 :snapshot (lsp-semantic/snapshot-function
                                             context client :snapshots snapshots :observations observations)))
                  (let ((plan (json-get row "edit")))
                    (unless plan
-                     (lsp-semantic--fail "This action has no edits. Resolve it if supported; commands require separate explicit execution."))
-                   (lsp-semantic--present state context
-                                          (lsp-semantic--capture-plan context client :snapshots    snapshots
+                     (lsp-semantic/fail "This action has no edits. Resolve it if supported; commands require separate explicit execution."))
+                   (lsp-semantic/present state context
+                                          (lsp-semantic/capture-plan context client :snapshots     snapshots
                                                                                      :observations observations
                                                                                      :plan         plan))))))
           ((equal operation "inspect")
            (lsp-semantic-entry-value
-            (lsp-semantic--find state context :identifier (tool-argument arguments "proposal" :required t) :kind ':proposal)))
+            (lsp-semantic/find state context :identifier (tool-argument arguments "proposal" :required t) :kind ':proposal)))
           ((equal operation "apply")
-           (let* ((entry    (lsp-semantic--find state context
+           (let* ((entry    (lsp-semantic/find state context
                                               :identifier (tool-argument arguments "proposal" :required t) :kind ':proposal))
                   (approved (or (tool-argument arguments "approved-annotations") #())))
              (unless (and (vectorp approved) (not (stringp approved)) (every #'stringp approved))
-               (lsp-semantic--fail "Approved annotation IDs must be an array of strings."))
-             (let ((results (lsp-semantic--apply state context entry :approved approved)))
+               (lsp-semantic/fail "Approved annotation IDs must be an array of strings."))
+             (let ((results (lsp-semantic/apply state context entry :approved approved)))
                (json-object "applied" t "resources" (length results)))))
           (t
-           (lsp-semantic--fail "Unknown semantic operation."))))))))
+           (lsp-semantic/fail "Unknown semantic operation."))))))))
 
 (-> lsp-register-semantic-tools (tool-registry lsp-manager) tool-registry)
 (defun lsp-register-semantic-tools (registry manager)

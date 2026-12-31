@@ -51,13 +51,13 @@ The root context never enters a prompt, but its environment holds it in memory."
   ((provider
     :initarg       :provider
     :initform      nil
-    :reader        rlm-frame-tool--provider
+    :reader        rlm-frame-tool/provider
     :type          (option model-provider)
     :documentation "The frame provider, or NIL for the active application's.")
    (budget
     :initarg       :budget
     :initform      nil
-    :reader        rlm-frame-tool--budget
+    :reader        rlm-frame-tool/budget
     :type          (option rlm-budget)
     :documentation "The enclosing frame budget nested calls descend, when inside a frame."))
   (:documentation "A model-visible operation creating bounded inference frames."))
@@ -82,8 +82,8 @@ The root context never enters a prompt, but its environment holds it in memory."
   "Detach RLM values with the textual decoder's false/null marker policy."
   (task-json-normalize arguments))
 
-(-> rlm--views-parameter (string) json-object)
-(defun rlm--views-parameter (description)
+(-> rlm/views-parameter (string) json-object)
+(defun rlm/views-parameter (description)
   "Return the tool schema for one read-only view array with DESCRIPTION."
   (json-object
    "type" "array"
@@ -100,8 +100,8 @@ The root context never enters a prompt, but its environment holds it in memory."
      "object" (tool-string-property
                 "Use context:<sha256> or the bare digest.")))))
 
-(-> rlm--allowance-parameters () list)
-(defun rlm--allowance-parameters ()
+(-> rlm/allowance-parameters () list)
+(defun rlm/allowance-parameters ()
   "Return the budget allowance tool schema properties."
   (list
    "calls"
@@ -114,8 +114,8 @@ The root context never enters a prompt, but its environment holds it in memory."
    (tool-integer-property
      "The recursion depth allowance. Nested frames share the enclosing budget.")))
 
-(-> rlm--routing-parameters () list)
-(defun rlm--routing-parameters ()
+(-> rlm/routing-parameters () list)
+(defun rlm/routing-parameters ()
   "Return the optional model routing tool schema properties."
   (list
    "model"
@@ -125,16 +125,16 @@ The root context never enters a prompt, but its environment holds it in memory."
    (tool-string-property
       "Use an effort supported by the model.")))
 
-(-> rlm--async-parameters () list)
-(defun rlm--async-parameters ()
+(-> rlm/async-parameters () list)
+(defun rlm/async-parameters ()
   "Return the inspectable background execution tool schema properties."
   (list
    "async"
    (tool-boolean-property
      "Run as a background job. Defaults to false.")))
 
-(-> rlm--shared-frame-parameters (&optional boolean) list)
-(defun rlm--shared-frame-parameters (&optional nested-p)
+(-> rlm/shared-frame-parameters (&optional boolean) list)
+(defun rlm/shared-frame-parameters (&optional nested-p)
   "Return frame parameters, exposing routing only to root callers."
   (append
    (list
@@ -149,9 +149,9 @@ The root context never enters a prompt, but its environment holds it in memory."
      "enum" (json-array "none" "read")
      "description"
       "Use read for targeted searches, reads and nested frames. Defaults to none."))
-   (unless nested-p (rlm--routing-parameters))
-   (rlm--allowance-parameters)
-   (rlm--async-parameters)))
+   (unless nested-p (rlm/routing-parameters))
+   (rlm/allowance-parameters)
+   (rlm/async-parameters)))
 
 (-> rlm-infer-tool-create
     (&key (:provider (option model-provider)) (:budget (option rlm-budget)))
@@ -173,9 +173,9 @@ The root context never enters a prompt, but its environment holds it in memory."
            (tool-string-property
              "The question or instruction for the frame.")
            "views"
-           (rlm--views-parameter
+           (rlm/views-parameter
              "Supply text, uri or object for each view.")
-           (rlm--shared-frame-parameters (not (null budget))))
+           (rlm/shared-frame-parameters (not (null budget))))
     '("task"))))
 
 (-> rlm-map-tool-create
@@ -208,13 +208,13 @@ The root context never enters a prompt, but its environment holds it in memory."
              (json-object
               "task" (tool-string-property
                       "The question or instruction for this frame.")
-              "views" (rlm--views-parameter
+              "views" (rlm/views-parameter
                        "Read-only context views for this frame."))
              "required" (json-array "task")))
            "concurrency"
            (tool-integer-property
             "How many frames run at once.")
-           (rlm--shared-frame-parameters (not (null budget))))
+           (rlm/shared-frame-parameters (not (null budget))))
     '("tasks"))))
 
 (-> rlm-complete-tool-create
@@ -250,13 +250,13 @@ The root context never enters a prompt, but its environment holds it in memory."
              "object" (tool-string-property
                        "Use context:<sha256> or the bare digest.")))
            ;; Root completions choose their own decomposition and result shape.
-           (append (rlm--routing-parameters)
-                   (rlm--allowance-parameters)
-                   (rlm--async-parameters)))
+           (append (rlm/routing-parameters)
+                   (rlm/allowance-parameters)
+                   (rlm/async-parameters)))
     '("task" "context"))))
 
-(-> rlm--frame-tool-allowlist () list)
-(defun rlm--frame-tool-allowlist ()
+(-> rlm/frame-tool-allowlist () list)
+(defun rlm/frame-tool-allowlist ()
   "Return the canonical tool names a read-capability frame may call."
   (list* "rlm.infer" "rlm.map" (copy-list *rlm-frame-read-tool-names*)))
 
@@ -283,8 +283,8 @@ environment evaluating arbitrary Lisp with user privileges."
                                                       :budget   budget)))
   registry)
 
-(-> rlm--frame-registry (tool-registry model-provider (option rlm-budget)) tool-registry)
-(defun rlm--frame-registry (source provider budget)
+(-> rlm/frame-registry (tool-registry model-provider (option rlm-budget)) tool-registry)
+(defun rlm/frame-registry (source provider budget)
   "Build a frame registry of SOURCE's read-only tools plus nested rlm calls."
   (let ((registry (make-instance 'tool-registry)))
     (dolist (tool (tool-registry-tools source))
@@ -295,8 +295,8 @@ environment evaluating arbitrary Lisp with user privileges."
     (rlm-register-tools registry :provider provider :budget budget
                                  :complete-p nil)))
 
-(-> rlm--result-sexp (t) string)
-(defun rlm--result-sexp (value)
+(-> rlm/result-sexp (t) string)
+(defun rlm/result-sexp (value)
   "Render VALUE as one model-visible s-expression.
 
 Tool results are read by the model, not by the Lisp reader, so plain
@@ -305,8 +305,8 @@ strict writer's #A array forms."
   (with-standard-io-syntax
     (write-to-string value :readably nil :escape t :circle t :pretty t)))
 
-(-> rlm--bounded-excerpt (string (integer 2)) string)
-(defun rlm--bounded-excerpt (text limit)
+(-> rlm/bounded-excerpt (string (integer 2)) string)
+(defun rlm/bounded-excerpt (text limit)
   "Return TEXT bounded to LIMIT characters, keeping its head and tail.
 
 Both ends of a long text usually carry the signal, so the excerpt
@@ -320,17 +320,17 @@ keeps them around a marker naming the dropped middle."
                 (- (length text) limit)
                 (subseq text (- (length text) tail))))))
 
-(-> rlm--value-preview (string) string)
-(defun rlm--value-preview (printed)
+(-> rlm/value-preview (string) string)
+(defun rlm/value-preview (printed)
   "Return PRINTED bounded to the preview limit, keeping its head and tail.
 
 A large value's conclusion often sits at its end, so the preview keeps
 both ends and names the dropped middle; the complete value stays
 retrievable through the stored context object referenced beside it."
-  (rlm--bounded-excerpt printed *rlm-tool-value-preview-characters*))
+  (rlm/bounded-excerpt printed *rlm-tool-value-preview-characters*))
 
-(-> rlm--tool-resource-registry (tool-context) resource-registry)
-(defun rlm--tool-resource-registry (context)
+(-> rlm/tool-resource-registry (tool-context) resource-registry)
+(defun rlm/tool-resource-registry (context)
   "Return the resource registry serving CONTEXT's uri designators.
 
 Frame registries are fresh, so the resolvers ride on the copied
@@ -348,10 +348,10 @@ resource.read tool when one exists."
               :designator "uri"
               :message    "no resource registry serves this call")))))
 
-(-> rlm--tool-resource-content
+(-> rlm/tool-resource-content
     (tool-context string &key (:maximum-bytes (integer 0)) (:tool-name non-empty-string))
     string)
-(defun rlm--tool-resource-content
+(defun rlm/tool-resource-content
     (context uri &key (maximum-bytes *rlm-view-maximum-bytes*) (tool-name "rlm"))
   "Read URI whole through the resource protocol under CONTEXT's authority.
 
@@ -359,7 +359,7 @@ Resolution honors the restricted readable scheme set, so frames stay
 confined to the schemes their restriction permits. MAXIMUM-BYTES bounds
 the text, which need not fit what an editing observation retains."
   (let* ((resource (resource-registry-resolve
-                    (rlm--tool-resource-registry context) uri context))
+                    (rlm/tool-resource-registry context) uri context))
          (content  (resource-whole-text resource context
                                         :maximum-bytes maximum-bytes
                                         :tool-name     tool-name)))
@@ -369,16 +369,16 @@ the text, which need not fit what an editing observation retains."
              :message    "the resource observation carries no text"))
     content))
 
-(-> rlm--tool-object-content
+(-> rlm/tool-object-content
     (tool-context string &key (:maximum-bytes (integer 0)) (:tool-name non-empty-string))
     string)
-(defun rlm--tool-object-content
+(defun rlm/tool-object-content
     (context reference &key (maximum-bytes *rlm-view-maximum-bytes*) (tool-name "rlm"))
   "Return the stored context object REFERENCE names, by digest or URI.
 Dereferencing routes through the context resource scheme, so object
 references obey the same authority and scheme restrictions as every
 other uri designator."
-  (rlm--tool-resource-content
+  (rlm/tool-resource-content
    context
    (if (uiop:string-prefix-p "context:" reference)
        reference
@@ -386,8 +386,8 @@ other uri designator."
    :maximum-bytes maximum-bytes
    :tool-name     tool-name))
 
-(-> rlm--tool-views (t tool-context) list)
-(defun rlm--tool-views (views context)
+(-> rlm/tool-views (t tool-context) list)
+(defun rlm/tool-views (views context)
   "Convert the tool VIEWS argument into view designator plists.
 
 Model-visible views carry literal text, a resource URI resolved under
@@ -421,20 +421,20 @@ filesystem paths are only a programmatic Lisp designator."
                      ((stringp text)
                       text)
                      ((stringp uri)
-                      (rlm--tool-resource-content context uri))
+                      (rlm/tool-resource-content context uri))
                      (t
-                      (rlm--tool-object-content context object)))))))))
+                      (rlm/tool-object-content context object)))))))))
 
-(-> rlm--json-schema->contract (t) list)
-(defun rlm--json-schema->contract (schema)
+(-> rlm/json-schema->contract (t) list)
+(defun rlm/json-schema->contract (schema)
   "Convert the JSON Schema object SCHEMA to a native output schema plist."
   (handler-case (cl-llm-provider-api:output-json-schema->schema schema)
     (cl-llm-provider-api:output-contract-error (condition)
       (error 'rlm-inference-error
              :message (cl-llm-provider-api:provider-api-error-message condition)))))
 
-(-> rlm--tool-capabilities (t) (option keyword))
-(defun rlm--tool-capabilities (capabilities)
+(-> rlm/tool-capabilities (t) (option keyword))
+(defun rlm/tool-capabilities (capabilities)
   "Convert the tool CAPABILITIES argument to the infer capabilities keyword."
   (cond
     ((or (null capabilities) (equal capabilities "none"))
@@ -445,16 +445,16 @@ filesystem paths are only a programmatic Lisp designator."
      (error 'rlm-inference-error
             :message "Frame capabilities must be none or read."))))
 
-(-> rlm--tool-budget
+(-> rlm/tool-budget
     (rlm-frame-tool hash-table string
      &key (:calls (integer 1)) (:tokens (integer 1)) (:depth (integer 0)))
     rlm-budget)
-(defun rlm--tool-budget
+(defun rlm/tool-budget
     (tool arguments task &key (calls *rlm-default-call-budget*)
                               (tokens *rlm-default-token-budget*)
                               (depth *rlm-default-depth-budget*))
   "Return the frame budget for one tool call, descending inside frames."
-  (if-let ((parent (rlm-frame-tool--budget tool)))
+  (if-let ((parent (rlm-frame-tool/budget tool)))
       (rlm-budget-descend parent :task task)
       (rlm-budget-create
        :calls  (tool-integer-argument
@@ -473,8 +473,8 @@ filesystem paths are only a programmatic Lisp designator."
                 :minimum  0
                 :maximum  *rlm-tool-maximum-depth-budget*))))
 
-(-> rlm--tool-activity-callback (rlm-frame-tool tool-context) (option function))
-(defun rlm--tool-activity-callback (tool context)
+(-> rlm/tool-activity-callback (rlm-frame-tool tool-context) (option function))
+(defun rlm/tool-activity-callback (tool context)
   "Capture TOOL's job reporter and publish compact real inference progress."
   (let ((observer  (tool-context-observer context))
         (reporter  (tool-execution-activity-callback
@@ -490,8 +490,8 @@ filesystem paths are only a programmatic Lisp designator."
            (list ':tool tool-name
                  ':activity (format nil "~A · ~A" tool-name activity))))))))
 
-(-> rlm--tool-routing-option (hash-table string) (option string))
-(defun rlm--tool-routing-option (arguments name)
+(-> rlm/tool-routing-option (hash-table string) (option string))
+(defun rlm/tool-routing-option (arguments name)
   "Return optional non-empty string routing argument NAME."
   (let ((value (gethash name arguments)))
     (cond ((null value)
@@ -503,29 +503,29 @@ filesystem paths are only a programmatic Lisp designator."
                   :message (format nil "The ~A route must be a non-empty string."
                                    name))))))
 
-(-> rlm--tool-routing
+(-> rlm/tool-routing
     (rlm-frame-tool tool-context hash-table)
     (values model-provider configuration))
-(defun rlm--tool-routing (tool context arguments)
+(defun rlm/tool-routing (tool context arguments)
   "Resolve one tool call's validated route without widening nested authority."
-  (let ((model  (rlm--tool-routing-option arguments "model"))
-        (effort (rlm--tool-routing-option arguments "effort")))
-    (when (and (rlm-frame-tool--budget tool) (or model effort))
+  (let ((model  (rlm/tool-routing-option arguments "model"))
+        (effort (rlm/tool-routing-option arguments "effort")))
+    (when (and (rlm-frame-tool/budget tool) (or model effort))
       (error 'rlm-inference-error
              :message "Nested RLM calls inherit the enclosing run's model and effort."))
-    (rlm--resolve-environment
+    (rlm/resolve-environment
      :model model :effort effort
-     :provider      (or (rlm-frame-tool--provider tool) (rlm--environment))
+     :provider      (or (rlm-frame-tool/provider tool) (rlm/environment))
      :configuration (tool-context-configuration context))))
 
-(-> rlm--guarded-tool-result (function) tool-result)
-(defun rlm--guarded-tool-result (function)
+(-> rlm/guarded-tool-result (function) tool-result)
+(defun rlm/guarded-tool-result (function)
   "Return explicit incomplete observations and convert other expected failures."
   (handler-case
       (funcall function)
     (rlm-partial-result (condition)
       (tool-success
-       (rlm--result-sexp (rlm-partial-result-observation condition))))
+       (rlm/result-sexp (rlm-partial-result-observation condition))))
     (rlm-budget-exhausted (condition)
       (tool-failure
        (format nil "~A Narrow the task or its views, set calls and tokens explicitly (at most ~D and ~D), or hand an open-ended investigation to a child.spawn child agent."
@@ -539,13 +539,13 @@ filesystem paths are only a programmatic Lisp designator."
      (tool-failure (format nil "~A" condition)
                    :denied-p (typep condition 'resource-access-denied)))))
 
-(-> rlm--tool-invoke
+(-> rlm/tool-invoke
     (tool-context hash-table
      &key (:tool-name non-empty-string)
           (:summary string)
           (:operation-function function))
     tool-result)
-(defun rlm--tool-invoke
+(defun rlm/tool-invoke
     (context arguments &key tool-name summary operation-function)
   "Run one RLM operation directly or as an inspectable session job.
 
@@ -565,32 +565,32 @@ at admission."
 (defmethod tool-execute
     ((tool rlm-infer-tool) (context tool-context) (arguments hash-table))
   "Run one inference frame directly or as an inspectable session job."
-  (rlm--guarded-tool-result
+  (rlm/guarded-tool-result
    (lambda ()
      (let* ((task            (tool-argument arguments "task" :required t))
             (task            (if (stringp task)
                                  task
                                  (error 'rlm-inference-error
                                         :message "The frame task must be a string.")))
-            (views           (rlm--tool-views (gethash "views" arguments) context))
+            (views           (rlm/tool-views (gethash "views" arguments) context))
             (contract        (if-let ((schema (gethash "contract" arguments)))
-                                 (rlm--json-schema->contract schema)
+                                 (rlm/json-schema->contract schema)
                                  ':text))
-            (capabilities    (rlm--tool-capabilities
+            (capabilities    (rlm/tool-capabilities
                               (gethash "capabilities" arguments)))
-            (budget          (rlm--tool-budget tool arguments task))
+            (budget          (rlm/tool-budget tool arguments task))
             (routing         (multiple-value-list
-                              (rlm--tool-routing tool context arguments)))
+                              (rlm/tool-routing tool context arguments)))
             (provider        (first routing))
             (configuration   (second routing))
             (source-registry (tool-context-registry context)))
-       (rlm--tool-invoke
+       (rlm/tool-invoke
         context arguments
         :tool-name "rlm.infer"
         :summary   task
         :operation-function
         (lambda ()
-          (rlm--guarded-tool-result
+          (rlm/guarded-tool-result
            (lambda ()
              (multiple-value-bind (value trace-identifier tokens-spent)
                  (infer task
@@ -601,9 +601,9 @@ at admission."
                         :provider          provider
                         :configuration     configuration
                         :source-registry   source-registry
-                        :activity-callback (rlm--tool-activity-callback tool context))
+                        :activity-callback (rlm/tool-activity-callback tool context))
                (tool-success
-                (rlm--result-sexp
+                (rlm/result-sexp
                  (list ':value value
                        ':trace trace-identifier
                        ':tokens tokens-spent
@@ -611,8 +611,8 @@ at admission."
                        ':tokens-remaining (rlm-budget-remaining-tokens
                                            budget)))))))))))))
 
-(-> rlm--tool-complete-object (tool-context t) rlm-context-object)
-(defun rlm--tool-complete-object (context argument)
+(-> rlm/tool-complete-object (tool-context t) rlm-context-object)
+(defun rlm/tool-complete-object (context argument)
   "Intern the tool's root context ARGUMENT as a context object."
   (unless (json-object-p argument)
     (error 'rlm-view-error
@@ -633,13 +633,13 @@ at admission."
        (rlm-context-intern configuration text :label label))
       ((stringp uri)
        (rlm-context-intern configuration
-                           (rlm--tool-resource-content
+                           (rlm/tool-resource-content
                             context uri :maximum-bytes *rlm-context-maximum-bytes*
                                         :tool-name     "rlm.complete")
                            :label (or label uri)))
       (t
        (rlm-context-intern configuration
-                           (rlm--tool-object-content
+                           (rlm/tool-object-content
                             context object :maximum-bytes *rlm-context-maximum-bytes*
                                            :tool-name     "rlm.complete")
                            :label label)))))
@@ -647,31 +647,31 @@ at admission."
 (defmethod tool-execute
     ((tool rlm-complete-tool) (context tool-context) (arguments hash-table))
   "Run one root recursive language model directly or as a session job."
-  (rlm--guarded-tool-result
+  (rlm/guarded-tool-result
    (lambda ()
      (let* ((task               (tool-argument arguments "task" :required t))
             (task               (if (stringp task)
                                     task
                                     (error 'rlm-inference-error
                                            :message "The run task must be a string.")))
-            (object             (rlm--tool-complete-object
+            (object             (rlm/tool-complete-object
                                  context (gethash "context" arguments)))
-            (budget             (rlm--tool-budget tool arguments task
+            (budget             (rlm/tool-budget tool arguments task
                                                   :calls  *rlm-complete-call-budget*
                                                   :tokens *rlm-complete-token-budget*
                                                   :depth  *rlm-complete-depth-budget*))
             (routing            (multiple-value-list
-                                 (rlm--tool-routing tool context arguments)))
+                                 (rlm/tool-routing tool context arguments)))
             (provider           (first routing))
             (configuration      (second routing))
             (tool-configuration (tool-context-configuration context)))
-       (rlm--tool-invoke
+       (rlm/tool-invoke
         context arguments
         :tool-name "rlm.complete"
         :summary   task
         :operation-function
         (lambda ()
-          (rlm--guarded-tool-result
+          (rlm/guarded-tool-result
            (lambda ()
              (multiple-value-bind (value trace-identifier)
                  (rlm-complete task
@@ -680,14 +680,14 @@ at admission."
                                :provider          provider
                                :configuration     configuration
                                :environment-owner tool-configuration
-                               :activity-callback (rlm--tool-activity-callback tool context))
-               (let* ((printed (rlm--result-sexp value))
+                               :activity-callback (rlm/tool-activity-callback tool context))
+               (let* ((printed (rlm/result-sexp value))
                       (value-fields
                         (if (<= (length printed)
                                 *rlm-tool-maximum-value-characters*)
                             (list ':value value)
                             (list ':value-preview
-                                  (rlm--value-preview printed)
+                                  (rlm/value-preview printed)
                                   ':value-context
                                   (format nil "context:~A"
                                           (rlm-context-object-digest
@@ -696,7 +696,7 @@ at admission."
                                             printed
                                             :label "rlm result")))))))
                  (tool-success
-                  (rlm--result-sexp
+                  (rlm/result-sexp
                    (append
                     value-fields
                     (list ':trace trace-identifier
@@ -708,8 +708,8 @@ at admission."
                           ':tokens-remaining (rlm-budget-remaining-tokens
                                               budget)))))))))))))))
 
-(-> rlm--tool-map-tasks (t tool-context) list)
-(defun rlm--tool-map-tasks (tasks context)
+(-> rlm/tool-map-tasks (t tool-context) list)
+(defun rlm/tool-map-tasks (tasks context)
   "Convert the tool TASKS argument into RLM-MAP task plists."
   (unless (and (vectorp tasks) (plusp (length tasks)))
     (error 'rlm-inference-error
@@ -729,7 +729,7 @@ at admission."
                              :message "Each map task requires non-empty task text."))
                     (append
                      (list ':task task)
-                     (when-let ((views (rlm--tool-views
+                     (when-let ((views (rlm/tool-views
                                         (json-get element "views")
                                         context)))
                        (list ':context views)))))))
@@ -737,17 +737,17 @@ at admission."
 (defmethod tool-execute
     ((tool rlm-map-tool) (context tool-context) (arguments hash-table))
   "Fan tool tasks out as inference frames, directly or as a session job."
-  (rlm--guarded-tool-result
+  (rlm/guarded-tool-result
    (lambda ()
-     (let* ((tasks           (rlm--tool-map-tasks (gethash "tasks" arguments) context))
+     (let* ((tasks           (rlm/tool-map-tasks (gethash "tasks" arguments) context))
             (contract        (if-let ((schema (gethash "contract" arguments)))
-                                 (rlm--json-schema->contract schema)
+                                 (rlm/json-schema->contract schema)
                                  ':text))
-            (capabilities    (rlm--tool-capabilities
+            (capabilities    (rlm/tool-capabilities
                               (gethash "capabilities" arguments)))
-            (budget          (rlm--tool-budget tool arguments "rlm.map"))
+            (budget          (rlm/tool-budget tool arguments "rlm.map"))
             (routing         (multiple-value-list
-                              (rlm--tool-routing tool context arguments)))
+                              (rlm/tool-routing tool context arguments)))
             (provider        (first routing))
             (configuration   (second routing))
             (concurrency     (tool-integer-argument
@@ -756,13 +756,13 @@ at admission."
                               :minimum  1
                               :maximum  *rlm-map-maximum-concurrency*))
             (source-registry (tool-context-registry context)))
-       (rlm--tool-invoke
+       (rlm/tool-invoke
         context arguments
         :tool-name "rlm.map"
         :summary   (format nil "~D frame~:P" (length tasks))
         :operation-function
         (lambda ()
-          (rlm--guarded-tool-result
+          (rlm/guarded-tool-result
            (lambda ()
              (let ((results
                      (rlm-map tasks
@@ -773,9 +773,9 @@ at admission."
                               :configuration     configuration
                               :source-registry   source-registry
                               :concurrency       concurrency
-                              :activity-callback (rlm--tool-activity-callback tool context))))
+                              :activity-callback (rlm/tool-activity-callback tool context))))
                (tool-success
-                (rlm--result-sexp
+                (rlm/result-sexp
                  (list ':results results
                        ':calls-remaining (rlm-budget-remaining-calls budget)
                        ':tokens-remaining (rlm-budget-remaining-tokens

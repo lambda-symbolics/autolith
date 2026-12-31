@@ -2,14 +2,14 @@
 
 ;;;; -- Shell Capture Resource Fixtures --
 
-(-> shell-log-tests--context (configuration string) tool-context)
-(defun shell-log-tests--context (configuration identifier)
+(-> shell-log-tests/context (configuration string) tool-context)
+(defun shell-log-tests/context (configuration identifier)
   "Create a standalone requesting conversation without a runtime."
   (make-instance 'tool-context :configuration configuration :worker nil
                  :conversation (conversation-create configuration :identifier identifier)))
 
-(-> shell-log-tests--job (task-orchestrator string string &key (:detached-p boolean)) tool-execution-job)
-(defun shell-log-tests--job (orchestrator identifier owner &key detached-p)
+(-> shell-log-tests/job (task-orchestrator string string &key (:detached-p boolean)) tool-execution-job)
+(defun shell-log-tests/job (orchestrator identifier owner &key detached-p)
   "Create an ordinary shell execution owned by OWNER."
   (make-instance 'tool-execution-job :identifier identifier :index 1 :payload nil :pool nil
                  :owner-identifiers nil :root-identifier owner :orchestrator orchestrator
@@ -17,8 +17,8 @@
                  :summary "Shell capture fixture" :detached-p detached-p
                  :completion-owner-conversation owner))
 
-(-> shell-log-tests--capture (shell-log-artifact vector &optional keyword) t)
-(defun shell-log-tests--capture (artifact bytes &optional (stream ':output))
+(-> shell-log-tests/capture (shell-log-artifact vector &optional keyword) t)
+(defun shell-log-tests/capture (artifact bytes &optional (stream ':output))
   "Write exact fixture octets and return closed generic capture evidence."
   (let* ((path    (merge-pathnames (if (eq stream ':output) "output.bin" "error.bin")
                                    (shell-log-capture-directory artifact)))
@@ -32,24 +32,24 @@
           (cl-exec-sandbox:sandbox-capture-status capture) ':complete)
     capture))
 
-(-> shell-log-tests--finish (shell-log-artifact vector &key (:error-bytes (option vector))) list)
-(defun shell-log-tests--finish (artifact bytes &key error-bytes)
+(-> shell-log-tests/finish (shell-log-artifact vector &key (:error-bytes (option vector))) list)
+(defun shell-log-tests/finish (artifact bytes &key error-bytes)
   "Publish merged or separated fixture captures through the generic result boundary."
   (shell-log-record-capture
    artifact
    (make-instance 'cl-exec-sandbox:sandbox-result
-                  :output-capture (shell-log-tests--capture artifact bytes)
-                  :error-capture  (and error-bytes (shell-log-tests--capture artifact error-bytes ':error))
+                  :output-capture (shell-log-tests/capture artifact bytes)
+                  :error-capture  (and error-bytes (shell-log-tests/capture artifact error-bytes ':error))
                   :exit-code 7 :timed-out-p nil :cancelled-p nil :status ':exited)))
 
-(-> shell-log-tests--resolve (shell-log-artifact tool-context &optional keyword) shell-log-resource)
-(defun shell-log-tests--resolve (artifact context &optional (stream ':output))
+(-> shell-log-tests/resolve (shell-log-artifact tool-context &optional keyword) shell-log-resource)
+(defun shell-log-tests/resolve (artifact context &optional (stream ':output))
   "Reopen a reference through the authorized resolver rather than retained objects."
   (resource-resolver-resolve (make-instance 'shell-log-resolver :scheme "shell-log")
                              (subseq (shell-log-reference artifact stream) 10) context))
 
-(-> shell-log-tests--read (shell-log-resource tool-context hash-table) tool-result)
-(defun shell-log-tests--read (resource context arguments)
+(-> shell-log-tests/read (shell-log-resource tool-context hash-table) tool-result)
+(defun shell-log-tests/read (resource context arguments)
   "Invoke the model-facing bounded resource adapter."
   (resource-tool-read
    resource (make-instance 'resource-read-tool
@@ -58,26 +58,26 @@
                            :resource-registry (make-resource-registry))
    context arguments))
 
-(-> shell-log-tests--public-inventory () null)
-(defun shell-log-tests--public-inventory ()
+(-> shell-log-tests/public-inventory () null)
+(defun shell-log-tests/public-inventory ()
   "Exercise bounded job metadata, public projection and missing-manifest recovery."
   (with-test-configuration (configuration)
     (let* ((*shell-log-active*             (make-hash-table :test #'equal))
            (*shell-log-capture-byte-limit* 32)
-           (context                        (shell-log-tests--context configuration "shell-inventory"))
+           (context                        (shell-log-tests/context configuration "shell-inventory"))
            (orchestrator                   (task-orchestrator-create))
-           (job                            (shell-log-tests--job orchestrator "inventory-job" "shell-inventory"))
+           (job                            (shell-log-tests/job orchestrator "inventory-job" "shell-inventory"))
            (latest                         nil)
            (base-time                      (get-universal-time)))
       (unwind-protect
            (progn
              (loop for index from 1 to 17
                    for artifact = (shell-log-allocate context :job job)
-                   do (shell-log-tests--finish artifact (utf8-string-to-octets "x"))
+                   do (shell-log-tests/finish artifact (utf8-string-to-octets "x"))
                       (setf (getf (shell-log-artifact-metadata artifact) :created-at)
                             (+ base-time index)
                             latest artifact)
-                      (shell-log--write-manifest artifact))
+                      (shell-log/write-manifest artifact))
              (let* ((metadata (shell-log-job-metadata configuration job))
                     (logs     (getf metadata :shell-logs)))
                (test-assert (and (= 16 (length logs)) (= 1 (getf metadata :shell-logs-omitted)))
@@ -92,13 +92,13 @@
                               (every (lambda (capture) (not (getf capture :file)))
                                      (getf log :captures)))) logs)
                 "Public inventory omits private filenames and ancestor ownership")
-               (test-assert (< (length (utf8-string-to-octets (task--write-readable-sexp metadata)))
+               (test-assert (< (length (utf8-string-to-octets (task/write-readable-sexp metadata)))
                                (* 64 1024))
                             "Public shell metadata fits below the tool metadata bound"))
-             (let* ((missing-job (shell-log-tests--job orchestrator "missing-job" "shell-inventory"))
+             (let* ((missing-job (shell-log-tests/job orchestrator "missing-job" "shell-inventory"))
                     (artifact    (shell-log-allocate context :job missing-job)))
-               (shell-log-tests--finish artifact (utf8-string-to-octets "x"))
-               (platform-delete-file *platform* (shell-log--manifest-path
+               (shell-log-tests/finish artifact (utf8-string-to-octets "x"))
+               (platform-delete-file *platform* (shell-log/manifest-path
                                                  (shell-log-capture-directory artifact)))
                (test-assert
                 (eq ':unavailable (getf (first (getf (shell-log-job-metadata configuration missing-job)
@@ -107,8 +107,8 @@
         (task-orchestrator-close orchestrator))))
   nil)
 
-(-> shell-log-tests--reference-handoff () null)
-(defun shell-log-tests--reference-handoff ()
+(-> shell-log-tests/reference-handoff () null)
+(defun shell-log-tests/reference-handoff ()
   "Share one exact retained reference across independent conversations."
   (with-test-configuration (configuration)
     (let* ((*shell-log-active*             (make-hash-table :test #'equal))
@@ -145,12 +145,12 @@
                    (let* ((call (agent-test-direct-call :namespace "resource" :name "read"
                                                         :arguments (json-encode arguments)))
                           (tool (tool-registry-find registry "resource" "read"))
-                          (plan (first (agent--tool-call-plans child (list call) :restricted-tools (list tool)))))
-                     (getf (agent--execute-tool-plan child plan :observer observer :tool-restriction-p restricted-p)
+                          (plan (first (agent/tool-call-plans child (list call) :restricted-tools (list tool)))))
+                     (getf (agent/execute-tool-plan child plan :observer observer :tool-restriction-p restricted-p)
                            :result))))
             (unwind-protect
                 (progn
-                 (shell-log-tests--finish artifact
+                 (shell-log-tests/finish artifact
                                           (utf8-string-to-octets "shared diagnostics"))
                  (let* ((reference (shell-log-reference artifact))
                         (range
@@ -194,14 +194,14 @@
 
 ;;;; -- Durable Storage and Inspection --
 
-(-> shell-log-tests--pre-executor-failure () null)
-(defun shell-log-tests--pre-executor-failure ()
+(-> shell-log-tests/pre-executor-failure () null)
+(defun shell-log-tests/pre-executor-failure ()
   "Check that a command that fails before the start releases the capture."
   (with-test-configuration (configuration)
     (let* ((*shell-log-active*           (make-hash-table :test #'equal))
-           (context                      (shell-log-tests--context configuration "shell-preflight"))
+           (context                      (shell-log-tests/context configuration "shell-preflight"))
            (orchestrator                 (task-orchestrator-create))
-           (job                          (shell-log-tests--job orchestrator "preflight-job" "shell-preflight"))
+           (job                          (shell-log-tests/job orchestrator "preflight-job" "shell-preflight"))
            (*tool-execution-current-job* job))
       (unwind-protect
            (progn
@@ -229,10 +229,10 @@
   "Test that private captures have a manifest and an own execution identity."
   (with-test-configuration (configuration)
     (let* ((*shell-log-active* (make-hash-table :test #'equal))
-           (context            (shell-log-tests--context configuration "shell-owner"))
+           (context            (shell-log-tests/context configuration "shell-owner"))
            (first              (shell-log-allocate context))
            (second             (shell-log-allocate context :merge-output-p nil)))
-      (test-assert (probe-file (shell-log--manifest-path (shell-log-capture-directory first)))
+      (test-assert (probe-file (shell-log/manifest-path (shell-log-capture-directory first)))
                    "The manifest exists before the command starts")
       (test-assert (not (equal (getf (shell-log-artifact-metadata first) :execution-id)
                                (getf (shell-log-artifact-metadata second) :execution-id)))
@@ -240,8 +240,8 @@
       (test-assert (= 0 (logand #o077 (platform-file-permissions
                                        *platform* (shell-log-capture-directory first))))
                    "Private capture directories exclude group and other access")))
-  (shell-log-tests--public-inventory)
-  (shell-log-tests--pre-executor-failure)
+  (shell-log-tests/public-inventory)
+  (shell-log-tests/pre-executor-failure)
   nil)
 
 (-> test-shell-log-byte-windows-and-search () null)
@@ -251,33 +251,33 @@
     (let* ((*shell-log-active*              (make-hash-table :test #'equal))
            (*shell-log-capture-byte-limit*  256)
            (*shell-log-resource-scan-bytes* 16)
-           (context                         (shell-log-tests--context configuration "shell-windows"))
+           (context                         (shell-log-tests/context configuration "shell-windows"))
            (artifact                        (shell-log-allocate context))
            (bytes                           (make-array 96 :element-type '(unsigned-byte 8) :initial-element 120)))
       (replace bytes (utf8-string-to-octets "needle") :start1 14)
       (replace bytes (utf8-string-to-octets "needle") :start1 50)
       (setf (aref bytes 30) 255 (aref bytes 31) 195 (aref bytes 32) 169)
       (replace bytes (utf8-string-to-octets (format nil "~%second~%third~%")) :start1 34)
-      (shell-log-tests--finish artifact bytes)
-      (let* ((resource (shell-log-tests--resolve artifact context))
+      (shell-log-tests/finish artifact bytes)
+      (let* ((resource (shell-log-tests/resolve artifact context))
              (path     (merge-pathnames "output.bin" (shell-log-capture-directory artifact))))
         (multiple-value-bind (range size next)
-            (shell-log-resource--read-bytes configuration path :offset 29 :count 4)
+            (shell-log-resource/read-bytes configuration path :offset 29 :count 4)
           (test-assert (equalp range (subseq bytes 29 33))
                        "Binary ranges preserve invalid bytes and UTF-8 boundaries")
           (test-assert (and (= size 96) (= next 33)) "Byte ranges report truthful positions"))
-        (let ((result (shell-log-tests--read resource context
+        (let ((result (shell-log-tests/read resource context
                                              (json-object "byte-offset" 30 "byte-count" 3))))
           (test-assert (tool-result-success-p result) "Invalid UTF-8 renders without losing retained raw bytes")
           (test-assert (< (length (tool-result-content result)) 7000) "Resource text is bounded inline"))
-        (let ((result (shell-log-tests--read resource context
+        (let ((result (shell-log-tests/read resource context
                                              (json-object "start-line" 2 "end-line" 3 "line-count" 1))))
           (test-assert (and (tool-result-success-p result)
                             (uiop:string-suffix-p (tool-result-content result) (format nil "second~%")))
                        "Shell log line windows count lines after malformed and multibyte output"))
         (let ((offset 0) (found nil))
           (loop
-            for page = (shell-log-resource--search configuration path :query "needle"
+            for page = (shell-log-resource/search configuration path :query "needle"
                                                    :offset offset :maximum 1)
             do (setf found (append found (mapcar (lambda (match) (getf match :byte-offset))
                                                  (getf page :matches))))
@@ -290,10 +290,10 @@
           (dolist (maximum '(20 30 50))
             (test-assert
              (tool-result-success-p
-              (shell-log-tests--read resource context (json-object "query" "x" "max-results" maximum)))
+              (shell-log-tests/read resource context (json-object "query" "x" "max-results" maximum)))
              "Resource reads accept explicit search limits through fifty"))
-          (let* ((page  (shell-log-resource--search configuration path :query "x" :maximum 50))
-                 (next  (shell-log-resource--search configuration path :query "x" :maximum 50
+          (let* ((page  (shell-log-resource/search configuration path :query "x" :maximum 50))
+                 (next  (shell-log-resource/search configuration path :query "x" :maximum 50
                                                    :offset (getf page :next-byte-offset)))
                  (found (mapcar (lambda (match) (getf match :byte-offset))
                                 (append (getf page :matches) (getf next :matches)))))
@@ -305,7 +305,7 @@
         (dolist (case '(("max-results" 51 "query" "x") ("byte-count" 4097)))
           (destructuring-bind (key value &rest more) case
             (let* ((*resource-tool-notes* nil)
-                   (result                (shell-log-tests--read
+                   (result                (shell-log-tests/read
                                            resource context
                                            (apply #'json-object key value more))))
               (test-assert (and (tool-result-success-p result)
@@ -328,13 +328,13 @@
            (tool     (rlm-infer-tool-create :provider provider))
            (view     (json-object "label" "patch" "uri" (shell-log-reference artifact)))
            (request  (json-object "task" "Review the patch." "views" (json-array view) "capabilities" "none")))
-      (shell-log-tests--finish artifact bytes :error-bytes #(255 33))
+      (shell-log-tests/finish artifact bytes :error-bytes #(255 33))
       (let ((*resource-readable-schemes* '("workspace")))
         (fiveam:is (tool-result-denied-p (tool-execute tool context request))))
       (let* ((*rlm-view-maximum-bytes* (length bytes))
              (result                   (tool-execute tool context request)))
         (test-assert (tool-result-success-p result) (tool-result-content result))
-        (fiveam:is (search text (rlm-map-test--trailing-user-text
+        (fiveam:is (search text (rlm-map-test/trailing-user-text
                                  (first (rlm-inference-test-provider-input-snapshots provider))))))
       (let ((*rlm-view-maximum-bytes* (1- (length bytes))))
         (fiveam:signals tool-error (tool-execute tool context request)))
@@ -364,9 +364,9 @@
   (with-test-configuration (configuration root)
     (let* ((*shell-log-active*             (make-hash-table :test #'equal))
            (*shell-log-capture-byte-limit* 256)
-           (owner                          (shell-log-tests--context configuration "shell-authority"))
+           (owner                          (shell-log-tests/context configuration "shell-authority"))
            (artifact                       (shell-log-allocate owner)))
-      (shell-log-tests--finish artifact (utf8-string-to-octets "private diagnostics"))
+      (shell-log-tests/finish artifact (utf8-string-to-octets "private diagnostics"))
       (dolist (identifier '("shell-authority/../x/output" "shell-authority/x/y/../../output"
                             "shell-authority/x/y/%2e%2e"))
         (test-assert
@@ -390,15 +390,15 @@
         (test-fixture-make-symbolic-link *platform* (namestring secret) (namestring path))
         (test-assert
          (handler-case
-             (progn (shell-log-tests--read (shell-log-tests--resolve artifact owner)
-                                           owner (json-object)) nil)
+             (progn (shell-log-tests/read (shell-log-tests/resolve artifact owner)
+                                          owner (json-object)) nil)
            (shell-log-error () t))
          "Capture symlinks are refused before opening foreign bytes"))))
-  (shell-log-tests--reference-handoff)
+  (shell-log-tests/reference-handoff)
   nil)
 
-(-> shell-log-tests--delete-finished (configuration) (integer 0))
-(defun shell-log-tests--delete-finished (configuration)
+(-> shell-log-tests/delete-finished (configuration) (integer 0))
+(defun shell-log-tests/delete-finished (configuration)
   "Run the deletion with an age that makes the output of all finished commands old."
   (let ((*shell-log-retention-age* -60))
     (shell-log-delete-expired configuration)))
@@ -408,10 +408,10 @@
   "Test that old output is deleted and that a read of the output still succeeds."
   (with-test-configuration (configuration)
     (let* ((*shell-log-active* (make-hash-table :test #'equal))
-           (context            (shell-log-tests--context configuration "shell-expiry"))
+           (context            (shell-log-tests/context configuration "shell-expiry"))
            (finished           (shell-log-allocate context :merge-output-p nil))
            (running            (shell-log-allocate context)))
-      (shell-log-tests--finish finished (utf8-string-to-octets "stdout")
+      (shell-log-tests/finish finished (utf8-string-to-octets "stdout")
                                :error-bytes (utf8-string-to-octets "stderr failure"))
       (unwind-protect
            (progn
@@ -419,8 +419,8 @@
              (test-assert
               (search "stderr failure"
                       (tool-result-content
-                       (shell-log-tests--read (shell-log-tests--resolve finished context ':error)
-                                              context (json-object))))
+                       (shell-log-tests/read (shell-log-tests/resolve finished context ':error)
+                                             context (json-object))))
               "Recent output is kept")
              (let ((*shell-log-retention-age* -60))
                (shell-log-maintain configuration)
@@ -435,12 +435,12 @@
              (test-assert (probe-file (shell-log-capture-directory running))
                           "The output of a running command is kept")
              (fiveam:signals shell-log-error
-               (resource-whole-text (shell-log-tests--resolve finished context ':error) context
+               (resource-whole-text (shell-log-tests/resolve finished context ':error) context
                                     :maximum-bytes 256 :tool-name "rlm"))
              (dolist (arguments (list (json-object) (json-object "query" "failure")))
                (test-assert (tool-result-success-p
-                             (shell-log-tests--read (shell-log-tests--resolve finished context ':error)
-                                                    context arguments))
+                             (shell-log-tests/read (shell-log-tests/resolve finished context ':error)
+                                                   context arguments))
                             "A read of deleted output returns an explanation instead of an error")))
         (shell-log-release-artifact running))))
   nil)
@@ -451,10 +451,10 @@
   (with-test-configuration (configuration)
     (let* ((*shell-log-active*             (make-hash-table :test #'equal))
            (*shell-log-capture-byte-limit* 32)
-           (context                        (shell-log-tests--context configuration "shell-failures")))
+           (context                        (shell-log-tests/context configuration "shell-failures")))
       (dolist (status '(:timeout :cancelled :launch-failed :interrupted))
         (let* ((artifact (shell-log-allocate context))
-               (capture  (shell-log-tests--capture artifact (utf8-string-to-octets "partial"))))
+               (capture  (shell-log-tests/capture artifact (utf8-string-to-octets "partial"))))
           (setf (cl-exec-sandbox:sandbox-capture-observed-byte-count capture) 100
                 (cl-exec-sandbox:sandbox-capture-complete-p capture) nil
                 (cl-exec-sandbox:sandbox-capture-truncated-p capture) t
@@ -466,7 +466,7 @@
                                                      :cancelled-p (eq status ':cancelled))))
                  (record   (first (getf metadata :captures))))
             (fiveam:signals shell-log-error
-              (resource-whole-text (shell-log-tests--resolve artifact context) context
+              (resource-whole-text (shell-log-tests/resolve artifact context) context
                                    :maximum-bytes 32 :tool-name "rlm"))
             (test-assert (and (eq status (getf metadata :status))
                              (= 7 (getf record :byte-count))
@@ -479,7 +479,7 @@
 (defun test-shell-log-cross-process-lifecycle ()
   "Test that a capture of another process is active until that process ends."
   (with-test-configuration (configuration root)
-    (let* ((context (shell-log-tests--context configuration "shell-process"))
+    (let* ((context (shell-log-tests/context configuration "shell-process"))
            (ready   (merge-pathnames "capture.sexp" root))
            (worker  nil))
       (unwind-protect
@@ -487,7 +487,7 @@
              (setf worker
                    (nth-value
                     1
-                    (test-conversation--worker-eval
+                    (test-conversation/worker-eval
                      configuration
                      (format nil
                              "(let* ((configuration ~A)
@@ -502,9 +502,9 @@
       (make-instance 'cl-exec-sandbox:sandbox-result :output-capture capture
                      :exit-code nil :timed-out-p nil :cancelled-p nil :status ':running)
       :closed-p nil)
-    (task-continuity--write ~S (list :reference (shell-log-reference artifact))))"
-                             (test-conversation--child-configuration-form configuration) ready))))
-             (let ((reference (getf (task-continuity--read ready) :reference)))
+    (task-continuity/write ~S (list :reference (shell-log-reference artifact))))"
+                             (test-conversation/child-configuration-form configuration) ready))))
+             (let ((reference (getf (task-continuity/read ready) :reference)))
                (flet ((resolve ()
                         "Return the resource of the capture of the other process."
                         (resource-resolver-resolve
@@ -514,7 +514,7 @@
                               "The capture of a running command of another process is active")
                  (test-assert
                   (search "live bytes" (tool-result-content
-                                        (shell-log-tests--read (resolve) context (json-object))))
+                                        (shell-log-tests/read (resolve) context (json-object))))
                   "The output of the running command can be read")
                  (lisp-worker-stop worker)
                  (setf worker nil)

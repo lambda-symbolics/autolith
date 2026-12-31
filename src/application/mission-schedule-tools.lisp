@@ -5,15 +5,15 @@
 (defclass mission-schedule-tool (tool) ()
   (:documentation "Mission scheduling tools restricted to the primary agent."))
 
-(-> mission-schedule--application (tool-context) application)
-(defun mission-schedule--application (context)
+(-> mission-schedule/application (tool-context) application)
+(defun mission-schedule/application (context)
   "Return the owning application only for its agent."
   (let* ((mission     (mission-context-find (tool-context-conversation context)))
          (application (and mission (mission-context-application mission))))
     (unless application
-      (mission--reject ':missing "Mission schedules require a mission."))
+      (mission/reject ':missing "Mission schedules require a mission."))
     (unless (eq (tool-context-agent context) (application-agent application))
-      (mission--reject ':schedule-authority "Mission schedules are owned by the primary agent."))
+      (mission/reject ':schedule-authority "Mission schedules are owned by the primary agent."))
     application))
 
 (defmethod tool-execution-policy ((tool mission-schedule-tool))
@@ -23,12 +23,12 @@
 
 (defmethod tool-execute ((tool mission-schedule-tool) (context tool-context) arguments)
   "Apply a primary schedule operation through ordinary registry authorization."
-  (let* ((application (mission-schedule--application context))
+  (let* ((application (mission-schedule/application context))
          (name        (tool-operation tool))
          (result
            (case name
              (:add
-              (task--validate-tool-arguments arguments '("id" "content" "at" "interval" "event" "missed-policy") "mission-schedule.add")
+              (task/validate-tool-arguments arguments '("id" "content" "at" "interval" "event" "missed-policy") "mission-schedule.add")
               (application-mission-schedule-add
                application :id (tool-argument arguments "id" :required t)
                :content        (tool-argument arguments "content" :required t)
@@ -42,21 +42,21 @@
                                        ((equal policy "skip")
                                         ':skip)
                                        (t
-                                        (mission--reject ':schedule-policy "Expected latest, all or skip."))))))
+                                        (mission/reject ':schedule-policy "Expected latest, all or skip."))))))
              (:cancel
-              (task--validate-tool-arguments arguments '("id") "mission-schedule.cancel")
+              (task/validate-tool-arguments arguments '("id") "mission-schedule.cancel")
               (application-mission-schedule-cancel application (tool-argument arguments "id" :required t)))
              (:inspect
-              (task--validate-tool-arguments arguments nil "mission-schedule.inspect")
+              (task/validate-tool-arguments arguments nil "mission-schedule.inspect")
               (cl-jobpond:scheduler-snapshot (mission-schedule-scheduler (application-mission-schedules application))))
              (:event
-              (task--validate-tool-arguments arguments '("event" "id") "mission-schedule.event")
+              (task/validate-tool-arguments arguments '("event" "id") "mission-schedule.event")
               (application-mission-schedule-event application (tool-argument arguments "event" :required t)
                                                  (tool-argument arguments "id" :required t)))
              (:resolve
-              (task--validate-tool-arguments arguments '("occurrence" "token" "action") "mission-schedule.resolve")
+              (task/validate-tool-arguments arguments '("occurrence" "token" "action") "mission-schedule.resolve")
               (application-mission-schedule-resolve
-               application (mission--read-data (tool-argument arguments "occurrence" :required t))
+               application (mission/read-data (tool-argument arguments "occurrence" :required t))
                :token  (tool-argument arguments "token" :required t)
                :action (let ((action (tool-argument arguments "action" :required t)))
                          (cond ((equal action "retry")
@@ -66,10 +66,10 @@
                                ((equal action "failed")
                                 ':failed)
                                (t
-                                (mission--reject ':schedule-resolution "Expected retry, completed or failed."))))))
+                                (mission/reject ':schedule-resolution "Expected retry, completed or failed."))))))
              (t
-              (mission--reject ':schedule-operation "Unknown schedule operation.")))))
-    (task-tool-result (task--write-readable-sexp result :pretty-p t) result)))
+              (mission/reject ':schedule-operation "Unknown schedule operation.")))))
+    (task-tool-result (task/write-readable-sexp result :pretty-p t) result)))
 
 (-> mission-schedule-register-tools (tool-registry) tool-registry)
 (defun mission-schedule-register-tools (registry)

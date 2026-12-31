@@ -5,11 +5,11 @@
 (-> test-telemetry-mission-authority-hooks () null)
 (defun test-telemetry-mission-authority-hooks ()
   "Mission, review and schedule emitters preserve authority without relabeling validation."
-  (test-telemetry--call
+  (test-telemetry/call
    (lambda (configuration)
-     (let* ((application  (mission-test--application configuration))
+     (let* ((application  (mission-test/application configuration))
             (conversation (conversation-create configuration)))
-       (let ((spans (test-telemetry-hooks--tool-attempts
+       (let ((spans (test-telemetry-hooks/tool-attempts
                      configuration
                      (loop for namespace in '("mission-review" "mission-schedule")
                            collect (agent-test-call :call-id namespace :namespace namespace :name "inspect" :arguments "{}"))
@@ -18,10 +18,10 @@
                      :registry     (application-tool-registry application))))
          (test-assert (= 2 (length spans)) "Both tool families run as the legitimate primary without a mission.")
          (dolist (span spans)
-           (test-telemetry-hooks--assert-failure span "error" "tool-failure")))
-       (application-mission-start application (mission-test--specification))
+           (test-telemetry-hooks/assert-failure span "error" "tool-failure")))
+       (application-mission-start application (mission-test/specification))
        (mission-context-inherit (application-conversation application) conversation)
-       (let ((spans (test-telemetry-hooks--tool-attempts
+       (let ((spans (test-telemetry-hooks/tool-attempts
                      configuration
                      (list (agent-test-call :call-id "mission" :namespace "mission" :name "verify" :arguments "{}")
                            (agent-test-call :call-id "review" :namespace "mission-review" :name "inspect" :arguments "{}")
@@ -29,8 +29,8 @@
                      :conversation conversation)))
          (test-assert (= 3 (length spans)) "All three real mission authority emitters run.")
          (dolist (span spans)
-           (test-telemetry-hooks--assert-failure span "permission_denied" "authority")))
-       (let ((spans (test-telemetry-hooks--tool-attempts
+           (test-telemetry-hooks/assert-failure span "permission_denied" "authority")))
+       (let ((spans (test-telemetry-hooks/tool-attempts
                      configuration
                      (loop for decision in '("invalid" "resolve")
                            for reason in '("evidence" "")
@@ -43,15 +43,15 @@
                      :registry     (application-tool-registry application))))
          (test-assert (= 2 (length spans)) "Both primary review validation branches run.")
          (loop for span in spans for code in '("type-error" "tool-failure")
-                do (test-telemetry-hooks--assert-failure span "error" code))))))
+                do (test-telemetry-hooks/assert-failure span "error" code))))))
   nil)
 
 (-> test-telemetry-continuity-authority-hooks () null)
 (defun test-telemetry-continuity-authority-hooks ()
   "Only explicit continuity refusals are denials; malformed actions remain errors."
-  (test-telemetry--call
+  (test-telemetry/call
    (lambda (configuration)
-     (let* ((orchestrator (task-tests--orchestrator))
+     (let* ((orchestrator (task-tests/orchestrator))
             (registry     (make-instance 'tool-registry)))
        (unwind-protect
             (progn
@@ -59,7 +59,7 @@
                                       (make-instance 'task-continuity-tool :namespace "job" :name "continuity"
                                                      :description "Continuity decisions."
                                                      :parameters (task-continuity-parameters) :orchestrator orchestrator))
-              (let ((spans (test-telemetry-hooks--tool-attempts
+              (let ((spans (test-telemetry-hooks/tool-attempts
                             configuration
                              (loop for action in '("checkpoint" "abandon" "invalid")
                                   collect (agent-test-call :call-id action :namespace "job" :name "continuity"
@@ -67,20 +67,20 @@
                             :registry registry)))
                  (test-assert (= 3 (length spans)) "All continuity refusal and validation branches run.")
                  (dolist (span (subseq spans 0 2))
-                   (test-telemetry-hooks--assert-failure span "permission_denied" "authority"))
-                 (test-telemetry-hooks--assert-failure (third spans) "error" "invalid-arguments")))
+                   (test-telemetry-hooks/assert-failure span "permission_denied" "authority"))
+                 (test-telemetry-hooks/assert-failure (third spans) "error" "invalid-arguments")))
          (task-orchestrator-close orchestrator)))))
   nil)
 
 (-> test-telemetry-worker-host-admission-hooks () null)
 (defun test-telemetry-worker-host-admission-hooks ()
   "Real Lisp host-tool admission distinguishes unavailable names from authority refusals."
-  (test-telemetry--call
+  (test-telemetry/call
    (lambda (configuration)
      (let ((cases '((#("typo.nonexistent") "error" "tool-unavailable")
                     (#("self.status") "permission_denied" "capability-denied")
                     (#(12) "error" "invalid-arguments"))))
-       (let ((spans (test-telemetry-hooks--tool-attempts
+       (let ((spans (test-telemetry-hooks/tool-attempts
                      configuration
                      (loop for (requested) in cases for index from 1
                            collect (agent-test-call
@@ -90,28 +90,28 @@
                                                 (json-object "forms" #("42") "host-tools" requested)))))))
          (test-assert (= (length cases) (length spans)) "Every real host-tools admission failure runs.")
          (loop for span in spans for case in cases
-               do (test-telemetry-hooks--assert-failure span (second case) (third case)))))))
+               do (test-telemetry-hooks/assert-failure span (second case) (third case)))))))
   nil)
 
 (-> test-telemetry-worktree-authority-hook () null)
 (defun test-telemetry-worktree-authority-hook ()
   "Distinguish denied Git execution from malformed worktree arguments."
-  (test-telemetry--call
+  (test-telemetry/call
    (lambda (configuration)
      (let* ((root          (test-configuration-root configuration))
             (configuration (configuration-copy configuration :working-directory root))
             (registry      (make-instance 'tool-registry))
-            (parent        (task-tests--primary-agent configuration "worktree-telemetry" registry))
+            (parent        (task-tests/primary-agent configuration "worktree-telemetry" registry))
             (context       (make-instance 'tool-context :configuration configuration :agent parent
                                           :conversation (agent-conversation parent) :registry registry
                                           :command-authorization-function
                                           (lambda (command directory)
                                             (declare (ignore command directory))
                                             ':deny))))
-       (task-worktree-tests--git configuration root '("init"))
+       (task-worktree-tests/git configuration root '("init"))
        (task-worktree-register-tool registry)
        (let* ((bodies
-                (test-telemetry-hooks--capture
+                (test-telemetry-hooks/capture
                  configuration
                  (lambda ()
                    (telemetry-call-with-run
@@ -125,7 +125,7 @@
                                           context)
                             do (telemetry-note-tool :tool "child.worktree" :outcome "error"
                                                     :error-code (tool-result-error-code result))))))))
-              (spans (test-telemetry-hooks--kind (first bodies) "tool")))
-         (test-telemetry-hooks--assert-failure (first spans) "permission_denied" "authority")
-         (test-telemetry-hooks--assert-failure (second spans) "error" "invalid-arguments")))))
+              (spans (test-telemetry-hooks/kind (first bodies) "tool")))
+         (test-telemetry-hooks/assert-failure (first spans) "permission_denied" "authority")
+         (test-telemetry-hooks/assert-failure (second spans) "error" "invalid-arguments")))))
   nil)

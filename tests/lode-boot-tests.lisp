@@ -9,12 +9,12 @@
         (*lode-runs*           (make-hash-table :test #'equal))
         (*lode-installations*  (make-hash-table :test #'eq))
         (*lode-skill-registry* (make-hash-table :test #'equal)))
-    (lode-activation-tests--register-fixture "lode-basic")
-    (lode-activation-tests--register-fixture "lode-dependent")
+    (lode-activation-tests/register-fixture "lode-basic")
+    (lode-activation-tests/register-fixture "lode-dependent")
     (with-test-configuration (configuration)
-      (lode-declaration-tests--call-with-empty-registry
+      (lode-declaration-tests/call-with-empty-registry
        (lambda ()
-         (lode-declaration-tests--call-with-context
+         (lode-declaration-tests/call-with-context
           #P"/tmp/opencode/init.lisp"
           (lambda ()
             (dolist (name '("lode-basic" "lode-dependent"))
@@ -22,7 +22,7 @@
                :system name
                :source (list :file
                              (namestring
-                              (lode-activation-tests--fixture-directory name)))))
+                              (lode-activation-tests/fixture-directory name)))))
             (setf (lode-state configuration "lode-dependent") :enabled)
             (setf (lode-state configuration "lode-basic") :enabled)
             (multiple-value-bind (runs failures)
@@ -37,7 +37,7 @@
               (test-assert
                (eq (autolith-manager:run-status (lode-run-for "lode-dependent")) ':active)
                "the dependent lode is active"))
-            (dolist (run (lode-activation-tests--active-runs))
+            (dolist (run (lode-activation-tests/active-runs))
               (lode-deactivate run)))))))))
 
 (-> test-lode-startup-installs-and-activates-declared () null)
@@ -48,26 +48,26 @@
         (*lode-installations*  (make-hash-table :test #'eq))
         (*lode-skill-registry* (make-hash-table :test #'equal)))
     (with-test-configuration (configuration)
-      (lode-declaration-tests--call-with-empty-registry
+      (lode-declaration-tests/call-with-empty-registry
        (lambda ()
          (test-write-text
           (configuration-user-init-path configuration)
           (format nil "~{(declare-lode :system ~S :source '(:file ~S))~%~}"
                   (loop for system in '("lode-dependent" "lode-basic")
-                        append (list system (namestring (lode-activation-tests--fixture-directory system))))))
+                        append (list system (namestring (lode-activation-tests/fixture-directory system))))))
          (unwind-protect
               (progn
-                (test-assert (null (application--load-extension-configuration configuration))
+                (test-assert (null (application/load-extension-configuration configuration))
                              "startup resolves and activates the two lodes")
                 (test-assert (every (lambda (name)
                                       (eq (lode-state configuration name) ':enabled))
                                     '("lode-basic" "lode-dependent"))
                              "startup enables both new lodes")
-                (test-assert (lode--active-run-p (lode-run-for "lode-dependent"))
+                (test-assert (lode/active-run-p (lode-run-for "lode-dependent"))
                              "the dependent lode starts with its required lode active"))
            (dolist (system '("lode-dependent" "lode-basic"))
              (let ((run (lode-run-for system)))
-               (when (lode--active-run-p run)
+               (when (lode/active-run-p run)
                  (lode-deactivate run)))
              (asdf:clear-system system))))))))
 
@@ -78,23 +78,23 @@
         (*lode-runs*           (make-hash-table :test #'equal))
         (*lode-installations*  (make-hash-table :test #'eq))
         (*lode-skill-registry* (make-hash-table :test #'equal)))
-    (lode-activation-tests--register-fixture "lode-basic")
+    (lode-activation-tests/register-fixture "lode-basic")
     (with-test-configuration (configuration)
-      (lode-declaration-tests--call-with-empty-registry
+      (lode-declaration-tests/call-with-empty-registry
        (lambda ()
-         (lode-declaration-tests--call-with-context
+         (lode-declaration-tests/call-with-context
           #P"/tmp/opencode/init.lisp"
           (lambda ()
             (declare-lode
              :system "lode-basic"
              :source (list :file
                            (namestring
-                            (lode-activation-tests--fixture-directory "lode-basic"))))
-            (application--load-extension-configuration configuration :pristine-p t)
+                            (lode-activation-tests/fixture-directory "lode-basic"))))
+            (application/load-extension-configuration configuration :pristine-p t)
             (test-assert (null (lode-state-entries configuration))
                          "pristine startup does not install declared lodes")
             (setf (lode-state configuration "lode-basic") :enabled)
-            (application--load-extension-configuration configuration :pristine-p t)
+            (application/load-extension-configuration configuration :pristine-p t)
             (test-assert (null (lode-run-for "lode-basic"))
                          "pristine startup does not activate enabled lodes"))))))))
 
@@ -105,18 +105,18 @@
         (*lode-runs*           (make-hash-table :test #'equal))
         (*lode-installations*  (make-hash-table :test #'eq))
         (*lode-skill-registry* (make-hash-table :test #'equal)))
-    (lode-activation-tests--register-fixture "lode-basic")
+    (lode-activation-tests/register-fixture "lode-basic")
     (with-test-configuration (configuration)
-      (lode-declaration-tests--call-with-empty-registry
+      (lode-declaration-tests/call-with-empty-registry
        (lambda ()
-         (lode-declaration-tests--call-with-context
+         (lode-declaration-tests/call-with-context
           #P"/tmp/opencode/init.lisp"
           (lambda ()
             (declare-lode
              :system "lode-basic"
              :source (list :file
                            (namestring
-                            (lode-activation-tests--fixture-directory "lode-basic"))))
+                            (lode-activation-tests/fixture-directory "lode-basic"))))
             (setf (lode-state configuration "lode-basic") :disabled)
             (multiple-value-bind (runs failures)
                 (lode-startup configuration)
@@ -137,7 +137,7 @@
         (*lode-installations*  (make-hash-table :test #'eq))
         (*lode-skill-registry* (make-hash-table :test #'equal)))
     (with-test-configuration (configuration)
-      (lode-declaration-tests--call-with-empty-registry
+      (lode-declaration-tests/call-with-empty-registry
        (lambda ()
          (let* ((missing   (namestring (merge-pathnames "absent-lode/" (test-configuration-root configuration))))
                 (fetch     (fdefinition 'lode-source-fetch))
@@ -147,7 +147,7 @@
             (format nil "(declare-lode :system \"missing-lode\" :source '(:file ~S))~%~
                          (declare-lode :system \"lode-basic\" :source '(:file ~S))"
                     missing
-                    (namestring (lode-activation-tests--fixture-directory "lode-basic"))))
+                    (namestring (lode-activation-tests/fixture-directory "lode-basic"))))
            (unwind-protect
                 (let ((failures
                         (test-call-with-function-replacements
@@ -156,7 +156,7 @@
                                        (when (equal (second specification) missing)
                                          (signal condition))
                                        (funcall fetch specification :configuration configuration))))
-                         (lambda () (application--load-extension-configuration configuration)))))
+                         (lambda () (application/load-extension-configuration configuration)))))
                   (test-assert (equal failures (list (list "missing-lode" condition)))
                                "startup records the exact serious source condition")
                   (multiple-value-bind (runs failures) (lode-startup configuration)
@@ -168,9 +168,9 @@
                   (test-assert (null (lode-state configuration "missing-lode"))
                                "the failed declaration is not enabled")
                   (test-assert (and (eq (lode-state configuration "lode-basic") ':enabled)
-                                    (lode--active-run-p (lode-run-for "lode-basic")))
+                                    (lode/active-run-p (lode-run-for "lode-basic")))
                                "startup activates and enables the other lode"))
-             (dolist (run (lode-activation-tests--active-runs))
+             (dolist (run (lode-activation-tests/active-runs))
                (lode-deactivate run)))))))))
 
 (-> test-lode-startup-failure-document () null)

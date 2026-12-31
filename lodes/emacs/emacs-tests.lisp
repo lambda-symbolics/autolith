@@ -14,7 +14,7 @@
 (defun emacs-test-context (configuration &key (authorization ':full-access))
   "Return a tool context with the resource and emacs.* tools whose command authorization answers AUTHORIZATION."
   (let ((registry (make-instance 'tool-registry)))
-    (default-tools--register-workspace registry)
+    (default-tools/register-workspace registry)
     (emacs-register-tools registry)
     (make-instance 'tool-context
                    :configuration configuration

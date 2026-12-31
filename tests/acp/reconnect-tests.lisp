@@ -6,7 +6,7 @@
 (defun test-acp-session-setup-disconnection ()
   "Test that loss before ACP registration does not leave a dead session."
   (with-test-configuration (configuration root)
-    (acp-session-test--call-with-client
+    (acp-session-test/call-with-client
      configuration
      (lambda (service client)
         (let ((register   (symbol-function 'agentcomms::agent--register-session))
@@ -14,10 +14,10 @@
          (test-call-with-function-replacements
           (list (list 'agentcomms::agent--register-session
                       (lambda (&rest arguments)
-                        (let ((session (acp-service--session service (second arguments))))
+                        (let ((session (acp-service/session service (second arguments))))
                           (world-mux-close (acp-service-connection service))
                           (setf injected-p t)
-                          (test-assert (task-tests--wait-until
+                          (test-assert (task-tests/wait-until
                                         (lambda () (channel-subscription-closed-p session)) 2)
                                        "the route observes terminal loss before ACP registration"))
                         (apply register arguments))))
@@ -36,7 +36,7 @@
 (defun test-acp-request-interrupted-wire-data ()
   "Preserve unknown execution and request identity through the ACP wire error."
   (with-test-configuration (configuration root)
-    (acp-session-test--call-with-client
+    (acp-session-test/call-with-client
      configuration
      (lambda (service client)
        (declare (ignore service))

@@ -2,10 +2,10 @@
 
 ;;;; -- Task Runtime --
 
-(-> task--environment-integer
+(-> task/environment-integer
     (string integer &key (:minimum (option integer)) (:maximum (option integer)))
     integer)
-(defun task--environment-integer (name fallback &key minimum maximum)
+(defun task/environment-integer (name fallback &key minimum maximum)
   "Return bounded integer environment NAME or FALLBACK."
   (let ((value (uiop/os:getenv name)))
     (if (non-empty-string-p value)
@@ -18,14 +18,14 @@
           (error nil fallback))
         fallback)))
 
-(-> task-orchestrator--apply-execution-limits-locked (task-orchestrator) null)
-(defun task-orchestrator--apply-execution-limits-locked (orchestrator)
+(-> task-orchestrator/apply-execution-limits-locked (task-orchestrator) null)
+(defun task-orchestrator/apply-execution-limits-locked (orchestrator)
   "Apply asynchronous tool execution bounds while ORCHESTRATOR is locked."
   (let ((pool (task-orchestrator-execution-pool orchestrator)))
     (job-pool-update-limits
      pool
      :maximum-concurrency
-     (task--environment-integer
+     (task/environment-integer
       "AUTOLITH_EXECUTION_MAX_CONCURRENCY"
       *tool-execution-default-maximum-concurrency*
       :minimum 1
@@ -66,8 +66,8 @@
           nil))))
   nil)
 
-(-> task-execution--claim-directory (pathname) boolean)
-(defun task-execution--claim-directory (directory)
+(-> task-execution/claim-directory (pathname) boolean)
+(defun task-execution/claim-directory (directory)
   "Exclusively claim a new execution DIRECTORY, returning NIL when already occupied.
 
 Keep the claim after admission failure or a crash: an execution identity with
@@ -97,7 +97,7 @@ any prior execution directory below ROOT-IDENTIFIER, including partial claims.
 Exclusive marker creation arbitrates concurrent allocators across processes."
   (let ((namespace (namestring (uiop:ensure-directory-pathname
                                 (configuration-conversation-root configuration))))
-        (root      (task--artifact-group-root configuration root-identifier)))
+        (root      (task/artifact-group-root configuration root-identifier)))
     (identifier-generate
      :timestamp (get-universal-time)
      :namespace namespace
@@ -105,7 +105,7 @@ Exclusive marker creation arbitrates concurrent allocators across processes."
      (lambda (candidate)
        (or (conversation-storage-occupied-p
             (conversation-pathname-for-id configuration candidate))
-           (not (task-execution--claim-directory
+           (not (task-execution/claim-directory
                  (merge-pathnames (format nil "~A/" candidate) root))))))))
 
 (-> task-orchestrator-reserve-session-orders
@@ -139,8 +139,8 @@ Exclusive marker creation arbitrates concurrent allocators across processes."
 
 ;;;; -- Tool Execution Pool --
 
-(-> task--pool-event-listener (keyword list) null)
-(defun task--pool-event-listener (channel payload)
+(-> task/pool-event-listener (keyword list) null)
+(defun task/pool-event-listener (channel payload)
   "Relay tool execution lifecycle to session listeners."
   (let ((job (getf payload :job)))
     (when (and (eq channel ':job-lifecycle) (typep job 'tool-execution-job))
@@ -157,7 +157,7 @@ Exclusive marker creation arbitrates concurrent allocators across processes."
   "Create the channel's lazy tool worker pool."
   (let ((pool (make-job-pool
                :name "Autolith execution" :job-class 'tool-execution-job
-               :maximum-concurrency          (task--environment-integer
+               :maximum-concurrency          (task/environment-integer
                                               "AUTOLITH_EXECUTION_MAX_CONCURRENCY"
                                               *tool-execution-default-maximum-concurrency*
                                               :minimum 1 :maximum *tool-execution-maximum-concurrency*)
@@ -165,7 +165,7 @@ Exclusive marker creation arbitrates concurrent allocators across processes."
                :maximum-runtime-milliseconds 0
                :terminal-retention-limit     *tool-execution-terminal-retention-limit*
                :start-threads-p              nil)))
-    (job-pool-add-listener pool #'task--pool-event-listener)
+    (job-pool-add-listener pool #'task/pool-event-listener)
     (make-instance 'task-orchestrator :execution-pool pool)))
 
 (-> task-orchestrator-refresh (task-orchestrator &key (:reopen-p boolean)) task-orchestrator)
@@ -175,8 +175,8 @@ Exclusive marker creation arbitrates concurrent allocators across processes."
     (when (and (task-orchestrator-closed-p orchestrator) (not reopen-p))
       (error 'task-error :message "The session job runtime is closed."))
     (let ((pool (task-orchestrator-execution-pool orchestrator)))
-      (task-orchestrator--apply-execution-limits-locked orchestrator)
-      (job-pool-add-listener pool #'task--pool-event-listener)
+      (task-orchestrator/apply-execution-limits-locked orchestrator)
+      (job-pool-add-listener pool #'task/pool-event-listener)
       (handler-case (job-pool-refresh pool)
         (job-pool-closed ()
           (error 'task-error :message "The session job runtime is still shutting down."))))
@@ -221,13 +221,13 @@ Exclusive marker creation arbitrates concurrent allocators across processes."
    (task-orchestrator-tool-orchestrator tool)
    :reopen-p t))
 
-(-> task--milliseconds-between (real real) integer)
-(defun task--milliseconds-between (start end)
+(-> task/milliseconds-between (real real) integer)
+(defun task/milliseconds-between (start end)
   "Return elapsed milliseconds between internal real times START and END."
   (round (* 1000 (- end start)) internal-time-units-per-second))
 
-(-> task-progress--usage-object-p (t) boolean)
-(defun task-progress--usage-object-p (value)
+(-> task-progress/usage-object-p (t) boolean)
+(defun task-progress/usage-object-p (value)
   "Return true for a portable string-keyed provider usage object."
   (and (proper-list-p value)
        (not (null value))
@@ -238,13 +238,13 @@ Exclusive marker creation arbitrates concurrent allocators across processes."
                      (null (nthcdr 2 entry))))
               value)))
 
-(-> task-progress--usage-summary (t) list)
-(defun task-progress--usage-summary (usage)
+(-> task-progress/usage-summary (t) list)
+(defun task-progress/usage-summary (usage)
   "Return a detached bounded provider-counter snapshot of USAGE."
   (cl-llm-provider-api:provider-usage-snapshot usage))
 
-(-> task--terminal-state-p (keyword) boolean)
-(defun task--terminal-state-p (state)
+(-> task/terminal-state-p (keyword) boolean)
+(defun task/terminal-state-p (state)
   "Return true when STATE is a published terminal task state.
 
 Snapshots carry a state rather than a job, so this is still needed alongside the
@@ -292,10 +292,10 @@ pool's own JOB-TERMINAL-P."
   (equal (session-job-completion-owner-conversation job)
          (conversation-identifier (agent-conversation viewer))))
 
-(-> task-orchestrator--find-job
+(-> task-orchestrator/find-job
     (task-orchestrator string)
     (option session-job))
-(defun task-orchestrator--find-job (orchestrator identifier)
+(defun task-orchestrator/find-job (orchestrator identifier)
   "Return IDENTIFIER's retained session job, or NIL when it is absent."
   (find identifier
         (task-orchestrator-list-jobs orchestrator)
@@ -350,12 +350,12 @@ pool's own JOB-TERMINAL-P."
                   :description        (or description (tool-execution-job-summary job))
                   :activity-age-ms
                   (and (or activity-at (job-started-at job))
-                       (task--milliseconds-between
+                       (task/milliseconds-between
                         (or activity-at (job-started-at job)) now))
                   :state              state
                   :duration-ms
                   (and (job-started-at job)
-                       (task--milliseconds-between (job-started-at job) now))
+                       (task/milliseconds-between (job-started-at job) now))
                   :detached           (session-job-detached-p job))))))))
 
 (-> task-orchestrator-live-activities
@@ -393,7 +393,7 @@ child.spawn reports both identifiers, and models pass either one."
 (defun task-orchestrator-find-visible-job
     (orchestrator identifier &key viewer)
   "Return VIEWER's visible IDENTIFIER or signal a non-disclosing task error."
-  (let ((job (task-orchestrator--find-job orchestrator identifier)))
+  (let ((job (task-orchestrator/find-job orchestrator identifier)))
     (if (and job (session-job-visible-to-agent-p job viewer))
         job
         (error 'task-error

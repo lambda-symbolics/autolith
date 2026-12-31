@@ -104,8 +104,8 @@
                             "logout is local and does not change other keys, the environment or the selection"))))))))
   nil)
 
-(-> ollama-provider-tests--model-detail (string) (option json-object))
-(defun ollama-provider-tests--model-detail (model)
+(-> ollama-provider-tests/model-detail (string) (option json-object))
+(defun ollama-provider-tests/model-detail (model)
   "Return the fixture detail for MODEL, or NIL for an unavailable detail."
   (cond
     ((equal model "named:cloud")
@@ -126,7 +126,7 @@
   "Test that the hosted catalog cache preserves picker options and exact thinking values."
   (with-test-environment (("OLLAMA_API_KEY" "fixture-catalog"))
     (with-test-configuration (configuration)
-      (let ((snapshot (provider--registry-snapshot))
+      (let ((snapshot (provider/registry-snapshot))
             (models   '("named:cloud" "boolean:cloud" "unknown:cloud" "missing:cloud" "no-tools:cloud"))
             (requests nil))
         (unwind-protect
@@ -147,7 +147,7 @@
                                                                         models)))
                                          200 nil))
                                 ((and (eq method ':post) (equal url "https://ollama.com/api/show"))
-                                 (let ((detail (ollama-provider-tests--model-detail
+                                 (let ((detail (ollama-provider-tests/model-detail
                                                 (json-get (json-decode content) "model"))))
                                    (if detail
                                        (values (json-encode detail) 200 nil)
@@ -158,10 +158,10 @@
                   (test-assert (null (provider-refresh-models configuration :provider-name "ollama-cloud"))
                                "the real hosted catalog refresh succeeds, including a model deleted during refresh")))
                (test-assert (= (length requests) (1+ (length models))) "one detail request is made per tag")
-               (provider--registry-restore snapshot)
+               (provider/registry-restore snapshot)
                (provider-load-model-cache configuration)
                (let* ((application (make-instance 'application :configuration configuration))
-                      (offered     (application--model-items application :provider "ollama-cloud"))
+                      (offered     (application/model-items application :provider "ollama-cloud"))
                       (names       (mapcar (lambda (item) (getf item :model)) offered)))
                  (test-assert (and (= (length names) 4)
                                    (every (lambda (name) (member name names :test #'equal)) (subseq models 0 4)))
@@ -173,7 +173,7 @@
                                    ("named:cloud" "default (string)" "default") ("named:cloud" "default" nil)
                                    ("unknown:cloud" "default" nil) ("missing:cloud" "default" nil)))
                  (destructuring-bind (model effort wire) scenario
-                   (let* ((selected     (application--model-configuration configuration model :provider "ollama-cloud"))
+                   (let* ((selected     (application/model-configuration configuration model :provider "ollama-cloud"))
                           (configured   (configuration-copy selected :reasoning-effort effort))
                           (provider     (provider-create configured))
                           (conversation (conversation-create configured))
@@ -189,11 +189,11 @@
                                       (t
                                        (and present-p (equal think wire))))
                                     "the wire preserves the advertised type and spelling, or omits server default"))))))
-          (provider--registry-restore snapshot)))))
+          (provider/registry-restore snapshot)))))
   nil)
 
-(-> ollama-provider-tests--namespaces () vector)
-(defun ollama-provider-tests--namespaces ()
+(-> ollama-provider-tests/namespaces () vector)
+(defun ollama-provider-tests/namespaces ()
   "Return two namespaces with distinct direct functions."
   (map 'vector
        (lambda (namespace name)
@@ -203,8 +203,8 @@
                                                   "parameters" (json-object "type" "object")))))
        '("test_first" "test-second") '("read" "inspect")))
 
-(-> ollama-provider-tests--stream (vector) stream)
-(defun ollama-provider-tests--stream (calls)
+(-> ollama-provider-tests/stream (vector) stream)
+(defun ollama-provider-tests/stream (calls)
   "Return a native NDJSON stream with thinking, text and CALLS."
   (make-string-input-stream
    (with-output-to-string (output)
@@ -221,7 +221,7 @@
   (with-test-environment (("OLLAMA_API_KEY" "fixture-chat"))
     (with-test-configuration (configuration)
       (let* ((configuration (configuration-copy configuration :provider-validation-p nil))
-             (namespaces    (ollama-provider-tests--namespaces))
+             (namespaces    (ollama-provider-tests/namespaces))
              (wire-names    nil)
              (transport     (lambda (url &key method headers content want-stream)
                               (test-assert (and (equal url "https://ollama.com/api/chat")
@@ -237,7 +237,7 @@
                                       (map 'list (lambda (tool) (json-get (json-get tool "function") "name")) tools))
                                 (test-assert (equal wire-names '("read" "inspect"))
                                              "Ollama receives the declared function names.")
-                                (values (ollama-provider-tests--stream
+                                (values (ollama-provider-tests/stream
                                          (map 'vector (lambda (name)
                                                         (json-object "function"
                                                                      (json-object "name" name "arguments"
@@ -272,10 +272,10 @@
                             (equal (mapcar (lambda (call) (json-get call "name")) calls) wire-names)
                             (every #'non-empty-string-p ids) (not (equal (first ids) (second ids))))
                        "the normalized response contains the text and two dispatchable, correlated calls")
-          (agent--persist-provider-result (agent-create :configuration configuration
-                                                       :conversation   conversation
-                                                       :provider       provider)
-                                          result :request-number 1)
+          (agent/persist-provider-result (agent-create :configuration configuration
+                                                       :conversation  conversation
+                                                       :provider      provider)
+                                         result :request-number 1)
           (loop for call in calls for index from 1
                 do (conversation-append-tool-result conversation (json-get call "call_id")
                                                     :tool-name (function-call-canonical-name call)

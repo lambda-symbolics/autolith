@@ -26,10 +26,10 @@ Account-specific Copilot routing and providers absent from models.dev retain dis
 (defmethod model-catalog-context-fetch ((context provider-catalog-context) source)
   "Fetch SOURCE without provider credentials."
   (declare (ignore context))
-  (model-catalog--http-fetch source))
+  (model-catalog/http-fetch source))
 
-(-> provider-catalog--source (provider-registration) list)
-(defun provider-catalog--source (registration)
+(-> provider-catalog/source (provider-registration) list)
+(defun provider-catalog/source (registration)
   "Resolve a built-in public source without overriding extensions or custom endpoints."
   (when (and (eq (provider-registration-source registration) ':builtin)
              (let ((resolver (provider-registration-model-discovery-endpoint-resolver registration)))
@@ -38,8 +38,8 @@ Account-specific Copilot routing and providers absent from models.dev retain dis
                           (provider-registration-model-discovery-endpoint registration)))))
     (assoc (provider-registration-name registration) *provider-catalog-sources* :test #'string=)))
 
-(-> provider-catalog--efforts (hash-table &key (:default list)) list)
-(defun provider-catalog--efforts (record &key (default *supported-reasoning-efforts*))
+(-> provider-catalog/efforts (hash-table &key (:default list)) list)
+(defun provider-catalog/efforts (record &key (default *supported-reasoning-efforts*))
   "Return the efforts in RECORD, or DEFAULT for reasoning models without listed efforts."
   (let ((options (json-get record "reasoning_options")))
     (or (when (vectorp options)
@@ -48,15 +48,15 @@ Account-specific Copilot routing and providers absent from models.dev retain dis
                   return (let ((values (json-get option "values")))
                            (unless (and (vectorp values) (plusp (length values))
                                         (every #'non-empty-string-p values))
-                             (model-catalog--reject "invalid reasoning efforts"))
+                             (model-catalog/reject "invalid reasoning efforts"))
                            (coerce values 'list))))
         (if (json-true-p (json-get record "reasoning"))
             (copy-list default)
             (list "none")))))
 
-(-> provider-catalog--models
+(-> provider-catalog/models
     (model-catalog list &key (:allowed-models (option list)) (:subscription-p boolean)) list)
-(defun provider-catalog--models (catalog source &key allowed-models subscription-p)
+(defun provider-catalog/models (catalog source &key allowed-models subscription-p)
   "Project tool-capable text models to registry metadata, keeping exact wire IDs."
   (destructuring-bind (name key prefix &optional (efforts *supported-reasoning-efforts*)) source
     (declare (ignore name))
@@ -64,7 +64,7 @@ Account-specific Copilot routing and providers absent from models.dev retain dis
            (provider  (and providers (gethash key providers)))
            (models    (and provider (json-get provider "models")))
            (result    nil))
-      (unless (hash-table-p models) (model-catalog--reject "provider absent"))
+      (unless (hash-table-p models) (model-catalog/reject "provider absent"))
       (maphash
        (lambda (identifier record)
          (let ((output (json-get (json-get record "modalities") "output"))
@@ -75,25 +75,25 @@ Account-specific Copilot routing and providers absent from models.dev retain dis
                       (vectorp output) (find "text" output :test #'equal)
                       (not (equal (json-get record "status") "deprecated")))
              (unless (typep window '(integer 1))
-               (model-catalog--reject "invalid context window"))
+               (model-catalog/reject "invalid context window"))
              (let ((description (or (json-get record "description") (json-get record "name"))))
                (unless (or (null description) (stringp description))
-                 (model-catalog--reject "invalid model description"))
+                 (model-catalog/reject "invalid model description"))
                (push (list :name              (concatenate 'string prefix identifier)
                            :description       description
                            :context-window    window
                            :output-limit      (when (typep limit '(integer 1)) limit)
                            :reasoning-efforts (unless subscription-p
-                                                (provider-catalog--efforts record :default efforts)))
+                                                (provider-catalog/efforts record :default efforts)))
                      result)))))
        models)
-      (unless (or result subscription-p) (model-catalog--reject "no usable provider models"))
+      (unless (or result subscription-p) (model-catalog/reject "no usable provider models"))
       (sort result #'string< :key (lambda (spec) (getf spec :name))))))
 
-(-> provider-catalog--codex-models (model-catalog list list) list)
-(defun provider-catalog--codex-models (catalog source models)
+(-> provider-catalog/codex-models (model-catalog list list) list)
+(defun provider-catalog/codex-models (catalog source models)
   "Add public descriptions and context windows to matching subscription MODELS."
-  (let ((public (provider-catalog--models
+  (let ((public (provider-catalog/models
                  catalog source :allowed-models (mapcar #'provider-model-name models)
                                 :subscription-p t)))
     (loop for model in models
@@ -104,15 +104,15 @@ Account-specific Copilot routing and providers absent from models.dev retain dis
                         :context-window    (or (getf match :context-window) (provider-model-context-window model))
                         :reasoning-efforts (provider-model-reasoning-efforts model)))))
 
-(-> provider-catalog--install (model-catalog provider-registration) null)
-(defun provider-catalog--install (catalog registration)
+(-> provider-catalog/install (model-catalog provider-registration) null)
+(defun provider-catalog/install (catalog registration)
   "Install public model metadata for the built-in transport in REGISTRATION."
-  (when-let ((source (provider-catalog--source registration)))
+  (when-let ((source (provider-catalog/source registration)))
     (let* ((name    (first source))
            (current (provider-registration-models registration))
            (models  (if (equal name "chatgpt")
-                        (provider-catalog--codex-models catalog source current)
-                        (provider-catalog--models
+                        (provider-catalog/codex-models catalog source current)
+                        (provider-catalog/models
                          catalog source :allowed-models (when (equal name "grok")
                                                           (mapcar #'provider-model-name current))))))
       (register-provider
@@ -135,12 +135,12 @@ Account-specific Copilot routing and providers absent from models.dev retain dis
 (defun provider-catalog-load (configuration)
   "Load shared last-good public metadata locally, without starting network work or timers."
   (let ((catalog (model-catalog-create :cache-root (config :cache-root configuration))))
-    (model-catalog--load catalog)
+    (model-catalog/load catalog)
     catalog))
 
 (-> provider-catalog-refresh (model-catalog) null)
 (defun provider-catalog-refresh (catalog)
   "Refresh once on explicit model discovery; failures preserve the last-good snapshot."
-  (model-catalog--refresh catalog (make-instance 'provider-catalog-context)
+  (model-catalog/refresh catalog (make-instance 'provider-catalog-context)
                           *model-catalog-fetch-function*)
   nil)

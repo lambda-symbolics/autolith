@@ -79,7 +79,7 @@
   "A proper list of styled spans and widgets rendered in order."
   '(satisfies terminal-styled-text-p))
 
-(-> terminal--spans-text (list) string)
-(defun terminal--spans-text (spans)
+(-> terminal/spans-text (list) string)
+(defun terminal/spans-text (spans)
   "Return sanitized visible text for semantic SPANS and widgets."
   (termdown:spans-text spans))

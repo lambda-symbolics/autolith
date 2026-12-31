@@ -1,7 +1,7 @@
 (in-package #:autolith)
 
-(-> channel-view--complete-request (channel-subscription list) list)
-(defun channel-view--complete-request (view descriptor)
+(-> channel-view/complete-request (channel-subscription list) list)
+(defun channel-view/complete-request (view descriptor)
   "Read complete external arguments before taking the UI lock. Skip obsolete revisions."
   (let ((content (getf descriptor :content)))
     (if (and (eq (getf descriptor :kind) ':approval)

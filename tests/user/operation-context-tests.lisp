@@ -2,15 +2,15 @@
 
 ;;;; -- Durable User Operation Context Tests --
 
-(-> user-operation-context-tests--source (list) string)
-(defun user-operation-context-tests--source (record)
+(-> user-operation-context-tests/source (list) string)
+(defun user-operation-context-tests/source (record)
   "Return the source string from user-operation RECORD."
   (getf (rest record) :source))
 
-(-> user-operation-context-tests--invalid-replay-p
+(-> user-operation-context-tests/invalid-replay-p
     (configuration string list)
     boolean)
-(defun user-operation-context-tests--invalid-replay-p
+(defun user-operation-context-tests/invalid-replay-p
     (configuration identifier properties)
   "Persist PROPERTIES as one raw user operation and report replay rejection."
   (let ((conversation
@@ -57,17 +57,17 @@
                   (*context-last-delivery-order* nil))
              (test-assert
               (and (= (length records) 2)
-                   (equal (mapcar #'user-operation-context-tests--source records)
+                   (equal (mapcar #'user-operation-context-tests/source records)
                           '("(setf *example* 1)" "help"))
                    (every (lambda (record)
                             (eq (first record) ':user-operation))
                           records)
                    (null provider-items-before))
               "local operations persist outside ordinary provider input history")
-             (setf (char (user-operation-context-tests--source (first records)) 0)
+             (setf (char (user-operation-context-tests/source (first records)) 0)
                    #\X)
              (test-assert
-              (string= (user-operation-context-tests--source
+              (string= (user-operation-context-tests/source
                         (first
                          (conversation-user-operation-snapshot conversation)))
                        "(setf *example* 1)")
@@ -116,17 +116,17 @@
                             :status ':ok
                             :result (make-string 4000 :initial-element #\r)))))
                (let ((*user-operation-context-evidence-limit* 5000))
-                 (let ((row (json-decode (user-operation-context--evidence records))))
+                 (let ((row (json-decode (user-operation-context/evidence records))))
                    (test-assert
                     (and (string= (json-get row "source")
                                   (concatenate 'string (make-string 97 :initial-element #\s) "..."))
                          (string= (json-get row "result")
                                   (concatenate 'string (make-string 97 :initial-element #\r) "...")))
                     "operation source and result are each delivered as 100-character excerpts")))
-               (let ((expected                                (user-operation-context--evidence records))
+               (let ((expected                                (user-operation-context/evidence records))
                      (*user-operation-context-evidence-limit* -1))
                  (test-assert
-                  (string= (user-operation-context--evidence records) expected)
+                  (string= (user-operation-context/evidence records) expected)
                   "an invalid live evidence limit falls back without suppressing context")))
              (test-assert
               (null
@@ -153,7 +153,7 @@
                     (conversation-user-operation-snapshot loaded)))
              (test-assert
               (and (= (length loaded-records) 2)
-                   (equal (mapcar #'user-operation-context-tests--source
+                   (equal (mapcar #'user-operation-context-tests/source
                                   loaded-records)
                           '("(setf *example* 1)" "help"))
                    (= (length (conversation-input-items loaded)) 1))
@@ -256,7 +256,7 @@
                   :status ':ok
                   :result "x"))
                (test-assert
-                (equal (mapcar #'user-operation-context-tests--source
+                (equal (mapcar #'user-operation-context-tests/source
                                (conversation-user-operation-snapshot conversation))
                        '("two" "three"))
                 "the recent operation projection evicts oldest records by count"))
@@ -278,7 +278,7 @@
                   :result "12345")
                  (test-assert
                   (and
-                   (equal (mapcar #'user-operation-context-tests--source at-limit)
+                   (equal (mapcar #'user-operation-context-tests/source at-limit)
                           '("four"))
                    (null (conversation-user-operation-snapshot conversation)))
                   "the character budget retains exact fits and evicts overweight records"))))
@@ -299,7 +299,7 @@
                       (conversation-pathname conversation))))
                (test-assert
                 (equal
-                 (mapcar #'user-operation-context-tests--source
+                 (mapcar #'user-operation-context-tests/source
                          (conversation-user-operation-snapshot loaded))
                  '("(values :future)"))
                 "replay tolerates bounded unknown user-operation fields")))
@@ -314,11 +314,11 @@
                                                               '#:keyword)
                                                       index)))))
                (test-assert
-                (user-operation-context-tests--invalid-replay-p
+                (user-operation-context-tests/invalid-replay-p
                  configuration (first case) (append properties (second case)))
                 "replay rejects duplicate, nonkeyword, or oversized property records")))
            (test-assert
-            (user-operation-context-tests--invalid-replay-p
+            (user-operation-context-tests/invalid-replay-p
              configuration
              "user-operation-invalid-kind"
              (list :kind   ':tool
@@ -327,7 +327,7 @@
                    :result ""))
             "replay rejects an unsupported durable user-operation kind")
            (test-assert
-            (user-operation-context-tests--invalid-replay-p
+            (user-operation-context-tests/invalid-replay-p
              configuration
              "user-operation-oversized"
              (list :kind   ':lisp
@@ -422,7 +422,7 @@
                        "header peeking and replay reject a circular header without hanging"))
                  (setf (rest tail) nil))))
            (test-assert
-            (user-operation-context-tests--invalid-replay-p
+            (user-operation-context-tests/invalid-replay-p
              configuration
              "user-operation-missing-status"
              (list :kind   ':lisp
@@ -441,7 +441,7 @@
 (defun test-user-operation-capture ()
   "Test local Lisp and interactive commands enter one bounded operation stream."
   (multiple-value-bind (application root)
-      (lisp-machine-tests--application)
+      (lisp-machine-tests/application)
     (let* (
            (conversation (application-conversation application))
            (provider-items-before
@@ -479,11 +479,11 @@
              (test-assert
               (eq (application-run-lisp-input application "(help)") ':continue)
               "idle native commands retain their source and outcome")
-             (let* ((controller (lisp-machine-tests--controller application))
+             (let* ((controller (lisp-machine-tests/controller application))
                     (operation  (application-operation-find application 'help)))
               (test-assert
                (eq
-                 (application-input-controller--run-responsive-lisp controller "(help)")
+                 (application-input-controller/run-responsive-lisp controller "(help)")
                  ':continue)
                "responsive native commands share durable capture")
               (let ((count-before
@@ -549,12 +549,12 @@
 (-> test-user-operation-command-outcomes () null)
 (defun test-user-operation-command-outcomes ()
   "Test terminal command abort, expected failure, and quit capture."
-  (let ((snapshot (application-command--registry-snapshot)))
+  (let ((snapshot (application-command/registry-snapshot)))
     (unwind-protect
          (let ((abort-command
                  (application-command-create
                   :definition-name
-                  'user-operation-context-tests--aborting-command
+                  'user-operation-context-tests/aborting-command
                   :name              "operation-abort"
                   :aliases           nil
                   :argument          "VALUE"
@@ -570,7 +570,7 @@
                (failure-command
                  (application-command-create
                   :definition-name
-                  'user-operation-context-tests--failing-command
+                  'user-operation-context-tests/failing-command
                   :name              "operation-failure"
                   :aliases           nil
                   :argument          nil
@@ -586,13 +586,13 @@
            (register-application-command abort-command)
            (register-application-command failure-command)
            (multiple-value-bind (application root)
-               (lisp-machine-tests--application)
+               (lisp-machine-tests/application)
              (let* (
-                    (controller (lisp-machine-tests--controller application)))
+                    (controller (lisp-machine-tests/controller application)))
                (unwind-protect
                     (progn
                        (test-call-with-function-replacements
-                        (list (list 'application-lisp--select-restart
+                        (list (list 'application-lisp/select-restart
                                     (lambda (application condition restarts)
                                       (declare (ignore application condition restarts))
                                       (values nil nil))))
@@ -601,11 +601,11 @@
                            (eq (application-run-lisp-input application "(operation-abort)") ':aborted)
                            "idle command cancellation returns its debugger outcome")
                           (test-assert
-                           (eq (application-input-controller--run-responsive-lisp
+                           (eq (application-input-controller/run-responsive-lisp
                                 controller "(operation-abort)") ':aborted)
                            "responsive command cancellation returns its debugger outcome")
                           (test-assert
-                           (eq (application-input-controller--run-responsive-lisp
+                           (eq (application-input-controller/run-responsive-lisp
                                 controller "(operation-failure)") ':aborted)
                            "aborting from a responsive command error returns to the prompt")))
                       (let* ((records
@@ -642,14 +642,14 @@
                  (platform-delete-directory-tree
                   *platform*
                   root :validate t :if-does-not-exist ':ignore)))))
-      (application-command--registry-restore snapshot)))
+      (application-command/registry-restore snapshot)))
   nil)
 
 (-> test-user-operation-retention-failure () null)
 (defun test-user-operation-retention-failure ()
   "Test that a retention failure propagates after the side effects of the completed Lisp."
   (multiple-value-bind (application root)
-      (lisp-machine-tests--application)
+      (lisp-machine-tests/application)
     (let* (
            (conversation (application-conversation application))
            (propagated-p nil))

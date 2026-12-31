@@ -72,8 +72,8 @@
 
 ;;;; -- Lookup --
 
-(-> acp-service--session (acp-service string) acp-session)
-(defun acp-service--session (service identifier)
+(-> acp-service/session (acp-service string) acp-session)
+(defun acp-service/session (service identifier)
   "Return the live session IDENTIFIER, or signal Invalid Params."
   (with-lock-held ((acp-service-lock service))
     (when (acp-service-closed-p service)

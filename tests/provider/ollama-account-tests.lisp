@@ -2,8 +2,8 @@
 
 ;;;; -- Ollama Account Tests --
 
-(-> ollama-account-tests--usage () json-object)
-(defun ollama-account-tests--usage ()
+(-> ollama-account-tests/usage () json-object)
+(defun ollama-account-tests/usage ()
   "Return account usage with zero buckets, model groups and legacy missing metrics."
   (json-object
    "range" "24h" "scope" "self" "granularity" "hour"
@@ -20,8 +20,8 @@
               (json-object "from" "2026-10-01T02:00:00Z" "until" "2026-10-01T02:30:00Z"
                            "partial" t "request_count" 17))))
 
-(-> ollama-account-tests--balance (&key (:legacy-p boolean)) json-object)
-(defun ollama-account-tests--balance (&key legacy-p)
+(-> ollama-account-tests/balance (&key (:legacy-p boolean)) json-object)
+(defun ollama-account-tests/balance (&key legacy-p)
   "Return current dollar credits or legacy percentage limits."
   (json-object
    "included" (if legacy-p
@@ -34,8 +34,8 @@
                                          "until" "2026-10-15T09:30:00Z")))
    "purchased" (json-object "balance_usd" 25)))
 
-(-> ollama-account-tests--field-values (list) list)
-(defun ollama-account-tests--field-values (document)
+(-> ollama-account-tests/field-values (list) list)
+(defun ollama-account-tests/field-values (document)
   "Return the field values of DOCUMENT in display order."
   (loop for block in (getf document :blocks)
         when (eq (first block) ':fields)
@@ -46,8 +46,8 @@
   "Test that account reports preserve zeroes, missing metrics and both balance schemas."
   (with-test-configuration (configuration)
     (let* ((provider (make-instance 'ollama-cloud-provider :configuration configuration))
-           (usage    (application-account-usage-document provider (ollama-account-tests--usage)))
-           (values   (ollama-account-tests--field-values usage)))
+           (usage    (application-account-usage-document provider (ollama-account-tests/usage)))
+           (values   (ollama-account-tests/field-values usage)))
       (test-assert (and (member "106000" values :test #'equal)
                         (member "46000" values :test #'equal)
                         (member "13600" values :test #'equal))
@@ -63,16 +63,16 @@
         (test-assert (< (search "2026-09-30T02:00:00Z to" text)
                         (search "2026-10-01T02:00:00Z to" text))
                      "usage buckets retain chronological service order"))
-      (let ((values (ollama-account-tests--field-values
+      (let ((values (ollama-account-tests/field-values
                      (application-account-balance-document
-                      provider (ollama-account-tests--balance)))))
+                      provider (ollama-account-tests/balance)))))
         (dolist (expected '("72.5 USD" "100 USD" "25 USD"
                             "2026-09-15T09:30:00Z" "2026-10-15T09:30:00Z"))
           (test-assert (member expected values :test #'equal)
                        "included allowance, period and purchased credits are reported separately")))
-      (let ((values (ollama-account-tests--field-values
+      (let ((values (ollama-account-tests/field-values
                      (application-account-balance-document
-                      provider (ollama-account-tests--balance :legacy-p t)))))
+                      provider (ollama-account-tests/balance :legacy-p t)))))
         (test-assert (equal values '("75" "2026-10-01T07:00:00Z"
                                      "0" "2026-10-05T00:00:00Z" "25 USD"))
                      "legacy percentages and reset times do not become dollar allowances"))))
@@ -98,12 +98,12 @@
                    (lambda (selected &key range scope group-by)
                      (test-assert (eq selected provider) "usage uses the selected provider")
                      (push (list :usage range scope group-by) calls)
-                     (ollama-account-tests--usage)))
+                     (ollama-account-tests/usage)))
              (list 'provider-account-balance
                    (lambda (selected)
                      (test-assert (eq selected provider) "balance uses the selected provider")
                      (push '(:balance) calls)
-                     (ollama-account-tests--balance)))
+                     (ollama-account-tests/balance)))
              (list 'provider-authentication-provider
                    (lambda (selected name &key reasoning-summaries-p)
                      (declare (ignore reasoning-summaries-p))
@@ -142,8 +142,8 @@
   "Test native account endpoints, bearer authentication, query options and failures."
   (with-test-configuration (configuration)
     (let* ((provider (make-instance 'ollama-cloud-provider :configuration configuration))
-           (usage    (ollama-account-tests--usage))
-           (balance  (ollama-account-tests--balance))
+           (usage    (ollama-account-tests/usage))
+           (balance  (ollama-account-tests/balance))
            (status   200)
            (requests nil)
            (client
@@ -184,7 +184,7 @@
                       "the current balance schema survives the native request")
          (test-assert (equal (first requests) "https://ollama.com/api/balance")
                       "balances use a distinct endpoint without query parameters")
-         (setf balance (ollama-account-tests--balance :legacy-p t))
+         (setf balance (ollama-account-tests/balance :legacy-p t))
          (test-assert (equalp (provider-account-balance provider) balance)
                       "the legacy balance schema survives the native request")
          (let ((before (length requests)))

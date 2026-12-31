@@ -27,10 +27,10 @@ A later run over the same context learns that the state it may expect is gone.")
   (make-lock "Autolith inference environment pool")
   "The lock guarding the environment reuse pool.")
 
-(-> rlm--environment-pool-claim
+(-> rlm/environment-pool-claim
     (rlm-context-object configuration)
     (values t (member nil :ended :retired)))
-(defun rlm--environment-pool-claim (object configuration)
+(defun rlm/environment-pool-claim (object configuration)
   "Claim a pooled live worker for OBJECT under CONFIGURATION.
 
 Returns the claimed worker or NIL, plus why an earlier environment's state is
@@ -48,7 +48,7 @@ each drive their own environment."
                            *rlm-environment-pool*))
       (if entry
           (setf *rlm-environment-pool* (remove entry *rlm-environment-pool*))
-          (when-let ((retired (find key *rlm-environment-retired* :test #'rlm--environment-key=)))
+          (when-let ((retired (find key *rlm-environment-retired* :test #'rlm/environment-key=)))
             (setf retired-p t
                   *rlm-environment-retired* (remove retired *rlm-environment-retired*)))))
     (cond
@@ -63,14 +63,14 @@ each drive their own environment."
        (ignore-errors (lisp-worker-stop (getf entry ':worker)))
        (values nil ':ended)))))
 
-(-> rlm--environment-key= (list list) boolean)
-(defun rlm--environment-key= (left right)
+(-> rlm/environment-key= (list list) boolean)
+(defun rlm/environment-key= (left right)
   "Return true when environment keys LEFT and RIGHT name one context and configuration."
   (and (string= (first left) (first right))
        (eq (second left) (second right))))
 
-(-> rlm--environment-pool-park (rlm-context-object configuration t) null)
-(defun rlm--environment-pool-park (object configuration worker)
+(-> rlm/environment-pool-park (rlm-context-object configuration t) null)
+(defun rlm/environment-pool-park (object configuration worker)
   "Retain WORKER for reuse over OBJECT, evicting the oldest past the bound."
   (let ((evicted nil))
     (with-lock-held (*rlm-environment-pool-lock*)
@@ -122,7 +122,7 @@ each drive their own environment."
          (subseq text (max 0 (min start limit)) (max 0 (min end limit)))))
      (defun context-search (pattern &key (start 0))
        (search pattern (context-text) :start2 start))
-     (defun rlm--write-packet (stream packet)
+     (defun rlm/write-packet (stream packet)
        (let ((payload (with-standard-io-syntax
                         (let ((*print-circle* t)
                               (*print-pretty* nil)
@@ -132,7 +132,7 @@ each drive their own environment."
          (terpri stream)
          (write-string payload stream)
          (finish-output stream)))
-     (defun rlm--read-packet (stream)
+     (defun rlm/read-packet (stream)
        (let* ((header (read-line stream))
               (count (parse-integer header))
               (payload (make-string count)))
@@ -140,7 +140,7 @@ each drive their own environment."
          (with-standard-io-syntax
            (let ((*read-eval* nil))
              (values (read-from-string payload))))))
-     (defun rlm--call (operation arguments)
+     (defun rlm/call (operation arguments)
        (let ((socket (make-instance (quote sb-bsd-sockets:inet-socket)
                                     :type :stream
                                     :protocol :tcp)))
@@ -157,13 +157,13 @@ each drive their own environment."
                                :element-type (quote character)
                                :external-format :utf-8
                                :buffering :full)))
-                  (rlm--write-packet
+                  (rlm/write-packet
                    stream
                    (list :rlm-request
                          :token *rlm-token*
                          :operation operation
                          :arguments arguments))
-                  (let* ((response (rlm--read-packet stream))
+                  (let* ((response (rlm/read-packet stream))
                          (fields (rest response)))
                     (if (eq (getf fields :status) :ok)
                         (values (getf fields :value)
@@ -172,27 +172,27 @@ each drive their own environment."
                         (error \"~A\" (getf fields :message))))))
            (sb-bsd-sockets:socket-close socket))))
      (defun infer (task &key context contract model effort)
-       (rlm--call :infer
+       (rlm/call :infer
                   (list :task task :context context :contract contract
                         :model model :effort effort)))
      (defun rlm-map (tasks &key contract concurrency model effort)
-       (rlm--call :map
+       (rlm/call :map
                   (list :tasks tasks
                         :contract contract
                         :concurrency concurrency
                         :model model
                         :effort effort)))
      (defun rlm-submit (tasks &key contract model effort)
-       (rlm--call :submit (list :tasks tasks :contract contract
+       (rlm/call :submit (list :tasks tasks :contract contract
                                 :model model :effort effort)))
      (defun rlm-status (handles)
-       (rlm--call :status (list :handles handles)))
+       (rlm/call :status (list :handles handles)))
      (defun rlm-collect (handles &key timeout)
-       (rlm--call :collect (list :handles handles :timeout timeout)))
+       (rlm/call :collect (list :handles handles :timeout timeout)))
      (defun rlm-cancel (handles)
-       (rlm--call :cancel (list :handles handles)))
+       (rlm/call :cancel (list :handles handles)))
      (defun rlm-run (task &key policy context contract concurrency model effort)
-       (rlm--call :run
+       (rlm/call :run
                   (list :task task
                         :model model
                         :effort effort
@@ -201,9 +201,9 @@ each drive their own environment."
                         :contract contract
                         :concurrency concurrency)))
      (defun finish (value)
-       (rlm--call :finish (list :value value)))
+       (rlm/call :finish (list :value value)))
      (defvar *rlm-known-symbols* nil)
-     (defun rlm--user-symbols ()
+     (defun rlm/user-symbols ()
        (let ((symbols nil))
          (do-symbols (symbol *package*)
            (when (and (eq (symbol-package symbol) *package*)
@@ -213,16 +213,16 @@ each drive their own environment."
      (defun environment-names ()
        (sort (remove-duplicates
               (mapcar (function symbol-name)
-                      (set-difference (rlm--user-symbols)
+                      (set-difference (rlm/user-symbols)
                                       *rlm-known-symbols*))
               :test (function string=))
              (function string<)))
-     (setf *rlm-known-symbols* (rlm--user-symbols))
+     (setf *rlm-known-symbols* (rlm/user-symbols))
      :ready)"
   "The substitution-free tail of the environment prelude.")
 
-(-> rlm--environment-reprime (rlm-endpoint) string)
-(defun rlm--environment-reprime (endpoint)
+(-> rlm/environment-reprime (rlm-endpoint) string)
+(defun rlm/environment-reprime (endpoint)
   "Compose the form rebinding a reused environment to ENDPOINT.
 
 A reused worker keeps its prelude and user state; only the loopback
@@ -231,8 +231,8 @@ port and capability token change between runs over one context."
           (rlm-endpoint-port endpoint)
           (rlm-endpoint-token endpoint)))
 
-(-> rlm--environment-persisted-names (t) list)
-(defun rlm--environment-persisted-names (worker)
+(-> rlm/environment-persisted-names (t) list)
+(defun rlm/environment-persisted-names (worker)
   "Return the reused WORKER's persisting user-defined names, best effort.
 
 The listing is advisory prompt content, so failures return NIL instead
@@ -252,8 +252,8 @@ of failing the run."
     (error ()
       nil)))
 
-(-> rlm--environment-prelude (rlm-endpoint rlm-context-object) string)
-(defun rlm--environment-prelude (endpoint object)
+(-> rlm/environment-prelude (rlm-endpoint rlm-context-object) string)
+(defun rlm/environment-prelude (endpoint object)
   "Compose the one-form prelude seeding an environment for OBJECT.
 
 The socket contribution loads in a separate earlier evaluation, since
@@ -276,7 +276,7 @@ the worker must be able to read this form's socket symbols."
 (defclass rlm-root-agent (rlm-frame-agent)
   ((endpoint
     :initarg       :endpoint
-    :reader        rlm-root-agent--endpoint
+    :reader        rlm-root-agent/endpoint
     :type          rlm-endpoint
     :documentation "The endpoint whose finished state ends the root turn."))
   (:documentation "The root agent of one recursive language model run."))
@@ -288,13 +288,13 @@ the worker must be able to read this form's socket symbols."
 The post-tool completion check observes a finish evaluated inside
 env.eval, ending the turn immediately instead of spending one more
 provider request on a closing remark."
-  (or (nth-value 1 (rlm-endpoint-final (rlm-root-agent--endpoint agent)))
+  (or (nth-value 1 (rlm-endpoint-final (rlm-root-agent/endpoint agent)))
       (call-next-method)))
 
 (defclass rlm-environment-tool (tool)
   ((worker
     :initarg       :worker
-    :reader        rlm-environment-tool--worker
+    :reader        rlm-environment-tool/worker
     :type          t
     :documentation "The dedicated environment worker evaluating root forms."))
   (:documentation "Evaluate root model Lisp inside the run's environment."))
@@ -332,7 +332,7 @@ provider request on a closing remark."
   (declare (ignore context))
   (handler-case
       (worker-response-tool-result
-       (lisp-worker-request (rlm-environment-tool--worker tool)
+       (lisp-worker-request (rlm-environment-tool/worker tool)
                             ':eval
                             (list :forms (list (tool-argument arguments "form"
                                                               :required t)))))
@@ -356,13 +356,13 @@ These helpers are the complete RLM interface: do not call RLM helpers that are n
 Decompose the task programmatically: slice or partition the context, fan sub-inferences over the pieces, and combine the results in Lisp. The context metadata names a recommended maximum context size per subcall; use structure-aware or overlapping slices when relevant evidence may cross arbitrary boundaries. Keep large data in environment variables; observe only bounded summaries. The call and token budget is shared across the whole run, so prefer few well-aimed evaluations."
   "The system prompt replacing the Autolith persona for root completions.")
 
-(-> rlm--root-request
+(-> rlm/root-request
     (string rlm-context-object
      &key (:reused-p boolean)
           (:persisted-names list)
           (:previous-loss (member nil :ended :retired)))
     string)
-(defun rlm--root-request
+(defun rlm/root-request
     (task object &key reused-p persisted-names previous-loss)
   "Compose the root user message from TASK and OBJECT's metadata.
 
@@ -403,7 +403,7 @@ PREVIOUS-LOSS notes that an earlier environment's state is gone, because it
 (defun rlm-complete
     (task &key context budget model effort provider configuration
                (environment-owner
-                 (or configuration (nth-value 1 (rlm--environment))))
+                 (or configuration (nth-value 1 (rlm/environment))))
                activity-callback)
   "Run TASK as the root of a recursive language model over CONTEXT.
 
@@ -420,7 +420,7 @@ configuration before per-call model routing, so routing copies share its pool."
     (error 'rlm-inference-error
            :message "A root completion requires a non-empty task."))
   (multiple-value-bind (provider configuration)
-      (rlm--resolve-environment :model model :effort effort
+      (rlm/resolve-environment :model model :effort effort
                                 :provider      provider
                                 :configuration configuration)
     (let* ((object        (rlm-context-designator-object configuration context))
@@ -429,7 +429,7 @@ configuration before per-call model routing, so routing copies share its pool."
                                :calls  *rlm-complete-call-budget*
                                :tokens *rlm-complete-token-budget*
                                :depth  *rlm-complete-depth-budget*)))
-           (conversation  (rlm--frame-conversation configuration :task task))
+           (conversation  (rlm/frame-conversation configuration :task task))
            (endpoint      (rlm-endpoint-start
                            :provider          provider
                            :configuration     configuration
@@ -446,9 +446,9 @@ configuration before per-call model routing, so routing copies share its pool."
            (parked-p      nil))
       (unwind-protect
            (progn
-             (rlm--note-activity activity-callback "starting environment")
+             (rlm/note-activity activity-callback "starting environment")
              (multiple-value-bind (pooled loss)
-                 (rlm--environment-pool-claim object environment-owner)
+                 (rlm/environment-pool-claim object environment-owner)
                (setf previous-loss loss)
                (when pooled
                  (setf worker pooled
@@ -473,11 +473,11 @@ configuration before per-call model routing, so routing copies share its pool."
                                       :name "rlm-environment"))
                         (lisp-worker-start worker)
                         (prime (list "(require :sb-bsd-sockets)"
-                                     (rlm--environment-prelude endpoint
+                                     (rlm/environment-prelude endpoint
                                                                object)))))
                (if reused-p
                    (handler-case
-                       (prime (list (rlm--environment-reprime endpoint)))
+                       (prime (list (rlm/environment-reprime endpoint)))
                      (error ()
                        ; mallet:suppress no-ignore-errors -- stopping a discarded worker is best-effort cleanup
                        (ignore-errors (lisp-worker-stop worker))
@@ -487,7 +487,7 @@ configuration before per-call model routing, so routing copies share its pool."
                        (start-fresh)))
                    (start-fresh)))
              (multiple-value-bind (status-callback flush-tranche)
-                 (rlm--frame-budget-callback
+                 (rlm/frame-budget-callback
                   budget task :activity-callback activity-callback)
                (let* ((registry                 (make-instance 'tool-registry))
                       (agent
@@ -502,12 +502,12 @@ configuration before per-call model routing, so routing copies share its pool."
                       (observer
                         (make-instance 'callback-agent-observer
                                        :status-callback status-callback))
-                      (request                  (rlm--root-request
+                      (request                  (rlm/root-request
                                                  task object
                                                  :reused-p      reused-p
                                                  :persisted-names
                                                  (and reused-p
-                                                      (rlm--environment-persisted-names
+                                                      (rlm/environment-persisted-names
                                                        worker))
                                                  :previous-loss previous-loss))
                       (*system-prompt-override* *rlm-root-system-prompt*))
@@ -527,21 +527,21 @@ configuration before per-call model routing, so routing copies share its pool."
                        (multiple-value-bind (value final-p)
                            (rlm-endpoint-final endpoint)
                          (when final-p
-                           (rlm--environment-pool-park object environment-owner worker)
+                           (rlm/environment-pool-park object environment-owner worker)
                            (setf parked-p t)
                            (return (values value
                                            (conversation-identifier conversation)))))
                        (setf request
                              "No final value is recorded yet. Continue from the environment's evidence. When the answer is complete, call (finish value) exactly once."))
                    (rlm-budget-exhausted (condition)
-                     (let ((names (rlm--environment-persisted-names worker)))
-                       (rlm--environment-pool-park object environment-owner worker)
+                     (let ((names (rlm/environment-persisted-names worker)))
+                       (rlm/environment-pool-park object environment-owner worker)
                        (setf parked-p t)
                        (multiple-value-bind (value final-p)
                            (rlm-endpoint-final endpoint)
                          (if final-p
                              (values value (conversation-identifier conversation))
-                             (rlm--signal-partial
+                             (rlm/signal-partial
                               condition conversation budget
                               :context     (format nil "context:~A"
                                                    (rlm-context-object-digest object))

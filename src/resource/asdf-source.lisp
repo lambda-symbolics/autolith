@@ -27,9 +27,9 @@
 (defmethod resource-resolver-resolve ((resolver asdf-source-resolver) identifier context)
   "Match the decoded identifier against declared paths without parsing it as a native path."
   (declare (ignore resolver context))
-  (let* ((name  (workspace-file--decode-identifier "asdf" identifier))
+  (let* ((name  (workspace-file/decode-identifier "asdf" identifier))
          (slash (position #\/ name))
-         (uri   (format nil "asdf:~A" (workspace-file--encode-identifier name))))
+         (uri   (format nil "asdf:~A" (workspace-file/encode-identifier name))))
     (or (and slash (find uri (asdf-source-files (subseq name 0 slash)) :key #'resource-uri :test #'string=))
         (error 'tool-error :message (format nil "No loaded dependency declares ~A." uri) :code ':not-found))))
 
@@ -42,12 +42,12 @@
       (error 'resource-access-denied :uri (resource-uri resource)))
     (let* ((authorized                      (workspace-tool-path context (uiop:native-namestring path) :tool-name "resource.read"))
            (*workspace-tool-readable-roots* (list path)))
-      (unless (and (equal path authorized) (eq (workspace-file--path-kind path) ':file))
+      (unless (and (equal path authorized) (eq (workspace-file/path-kind path) ':file))
         (error 'tool-error :message (format nil "Source file unavailable: ~A." (resource-uri resource))
                            :code    ':not-found))
-      (workspace-file--make-observation
+      (workspace-file/make-observation
        (make-instance 'workspace-file-resource :uri (resource-uri resource) :pathname path)
-       ':file (workspace-file--read-content path :context context)))))
+       ':file (workspace-file/read-content path :context context)))))
 
 (-> asdf-source-files (string) list)
 (defun asdf-source-files (primary)
@@ -67,7 +67,7 @@ Include loaded secondary systems without discovering or loading system definitio
             (when (and relative (not (intersection (pathname-directory relative) '(:up :back))))
               (let ((name (format nil "~A/~A" primary (uiop:unix-namestring relative))))
                 (push (make-instance 'asdf-source-resource
-                                     :uri      (format nil "asdf:~A" (workspace-file--encode-identifier name))
+                                     :uri      (format nil "asdf:~A" (workspace-file/encode-identifier name))
                                      :pathname path
                                      :root     root)
                       files)))))))

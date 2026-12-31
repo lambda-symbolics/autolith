@@ -2,8 +2,8 @@
 
 ;;;; -- Stored Native Compaction Windows --
 
-(-> native-compaction-tests--opaque (string) json-object)
-(defun native-compaction-tests--opaque (content)
+(-> native-compaction-tests/opaque (string) json-object)
+(defun native-compaction-tests/opaque (content)
   "Return a native item containing CONTENT as opaque provider state."
   (json-object "type" "compaction" "encrypted_content" content))
 
@@ -12,10 +12,10 @@
   "Replay stored native windows and project checkpoints across provider families."
   (with-test-configuration (configuration)
     (let* ((conversation (conversation-create configuration))
-           (window       (list (native-compaction-tests--opaque "first")
+           (window       (list (native-compaction-tests/opaque "first")
                                (json-object "type" "reasoning" "summary" (json-array)
                                             "encrypted_content" "retained-reasoning")
-                               (native-compaction-tests--opaque "last"))))
+                               (native-compaction-tests/opaque "last"))))
       (conversation-append-user-message conversation "original")
       (let ((loaded (test-conversation-with-native-window
                      configuration conversation window
@@ -34,7 +34,7 @@
         (conversation-append-record
          legacy (list :native-compaction :family ':responses
                       :through-seq       (1- (conversation-next-sequence legacy))
-                      :wire-json         (json-encode (native-compaction-tests--opaque "legacy"))
+                      :wire-json         (json-encode (native-compaction-tests/opaque "legacy"))
                       :summary           "legacy handoff"))
         (let ((loaded (conversation-load-by-id configuration (conversation-identifier legacy))))
           (test-assert (equal '(1 0)

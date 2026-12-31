@@ -11,8 +11,8 @@
 (defparameter *task-unfinished-work-field-limit* 1024
   "Maximum reference or identity characters; oversized rows are omitted whole.")
 
-(-> task-unfinished-work--keys-p (t list) boolean)
-(defun task-unfinished-work--keys-p (value keys)
+(-> task-unfinished-work/keys-p (t list) boolean)
+(defun task-unfinished-work/keys-p (value keys)
   "Return true if VALUE is a proper plist that contains all KEYS."
   (sexp-store:plist-schema-p value :required-keys keys :keyword-keys-p nil))
 
@@ -22,7 +22,7 @@
 
 Unknown fields are ignored."
   (handler-case
-      (and (task-unfinished-work--keys-p
+      (and (task-unfinished-work/keys-p
             value '(:format :owner-conversation :total :omitted-count :jobs))
            (eql 1 (getf value :format))
            (or (null (getf value :owner-conversation))
@@ -35,7 +35,7 @@ Unknown fields are ignored."
            (= (getf value :total)
               (+ (getf value :omitted-count) (length (getf value :jobs))))
            (every (lambda (row)
-                    (and (task-unfinished-work--keys-p
+                    (and (task-unfinished-work/keys-p
                            row '(:job-id :execution-id :owner-conversation :status
                                  :delivery :artifact-path :continuity-path))
                          (every (lambda (key) (non-empty-string-p (getf row key)))
@@ -56,22 +56,22 @@ Unknown fields are ignored."
               (length (remove-duplicates (getf value :jobs)
                                          :key  (lambda (row) (getf row :execution-id))
                                          :test #'equal)))
-           (<= (utf8-string-length (json-encode (task--write-readable-sexp value)))
+           (<= (utf8-string-length (json-encode (task/write-readable-sexp value)))
                *task-unfinished-work-maximum-octets*)
            t)
     (type-error () nil)))
 
-(-> task-unfinished-work--owner-receipts (agent string) (option hash-table))
-(defun task-unfinished-work--owner-receipts (agent owner)
+(-> task-unfinished-work/owner-receipts (agent string) (option hash-table))
+(defun task-unfinished-work/owner-receipts (agent owner)
   "Index exact OWNER receipts without loading, repairing or writing a conversation."
   (if (equal owner (conversation-identifier (agent-conversation agent)))
       (conversation-pending-input-identifier-index (agent-conversation agent))
-      (task--owner-receipts (agent-configuration agent)
-                            (task-parent-root-conversation-identifier agent) owner)))
+      (task/owner-receipts (agent-configuration agent)
+                           (task-parent-root-conversation-identifier agent) owner)))
 
-(-> task-unfinished-work--row
+(-> task-unfinished-work/row
     (list agent &key (:live (option session-job)) (:receipts (option hash-table))) (option list))
-(defun task-unfinished-work--row (entry agent &key live receipts)
+(defun task-unfinished-work/row (entry agent &key live receipts)
   "Project one ENTRY and the current delivery authority of AGENT into job references."
   (let* ((record        (getf entry :record))
          (path          (getf entry :path))
@@ -85,7 +85,7 @@ Unknown fields are ignored."
          (viewer        (conversation-identifier (agent-conversation agent)))
          (identifier    (getf record :execution-id))
          (terminal      (and (null state) terminal-path (probe-file terminal-path)
-                             (handler-case (task-continuity--read terminal-path)
+                             (handler-case (task-continuity/read terminal-path)
                                (task-continuity-error () nil)
                                (sexp-store:store-error () nil))))
          (status        (or state (getf terminal :state) ':unknown)))
@@ -94,7 +94,7 @@ Unknown fields are ignored."
                      (or (and abandon-path (probe-file abandon-path))
                          (and (not (getf record :detached-p))
                               (member status '(:completed :failed :cancelled)))
-                         (and receipts (gethash (task-completion--receipt identifier) receipts)))))
+                         (and receipts (gethash (task-completion/receipt identifier) receipts)))))
       (list :job-id (getf record :job-id) :execution-id identifier
             :owner-conversation owner
             :status             (if (member status '(:queued :running :completed :failed :cancelled))
@@ -118,8 +118,8 @@ Unknown fields are ignored."
                                    nil))
             :continuity-path    path))))
 
-(-> task-unfinished-work--index-path (pathname) pathname)
-(defun task-unfinished-work--index-path (root)
+(-> task-unfinished-work/index-path (pathname) pathname)
+(defun task-unfinished-work/index-path (root)
   "Return the index of possibly unfinished jobs below task group ROOT."
   (merge-pathnames "unfinished.outstanding.sexp" root))
 
@@ -131,28 +131,28 @@ Callers hold JOB's orchestrator artifact lock and publish the continuity record
 right after this returns, so a complete index names every job that may still
 be unfinished. A note into a missing or unreadable index starts an incomplete
 one, which the next snapshot completes with one full scan."
-  (let* ((root        (task--artifact-group-root
+  (let* ((root        (task/artifact-group-root
                        configuration (session-job-root-conversation-identifier job)))
-         (path        (task-unfinished-work--index-path root))
-         (index       (task-completion--index-read path))
+         (path        (task-unfinished-work/index-path root))
+         (index       (task-completion/index-read path))
          (identifier  (session-job-execution-identifier job))
          (identifiers (getf index :execution-ids)))
     (unless (member identifier identifiers :test #'equal)
-      (task-completion--index-write path
+      (task-completion/index-write path
                                     :complete-p  (getf index :complete-p)
                                     :identifiers (cons identifier identifiers))))
   nil)
 
-(-> task-unfinished-work--index-settle
+(-> task-unfinished-work/index-settle
     (task-orchestrator pathname &key (:examined list) (:kept list))
     null)
-(defun task-unfinished-work--index-settle (runtime path &key examined kept)
+(defun task-unfinished-work/index-settle (runtime path &key examined kept)
   "Drop EXAMINED jobs that are finished from the index at PATH, keeping KEPT.
 
 Jobs noted after the examined index was read stay, so a concurrent admission
 is never lost. The index is complete afterwards."
   (with-lock-held ((task-orchestrator-artifact-lock runtime))
-    (let* ((current     (task-completion--index-read path))
+    (let* ((current     (task-completion/index-read path))
            (identifiers (union kept
                                (set-difference (getf current :execution-ids) examined
                                                :test #'equal)
@@ -160,11 +160,11 @@ is never lost. The index is complete afterwards."
       (unless (and (getf current :complete-p)
                    (null (set-exclusive-or identifiers (getf current :execution-ids)
                                            :test #'equal)))
-        (task-completion--index-write path :complete-p t :identifiers identifiers))))
+        (task-completion/index-write path :complete-p t :identifiers identifiers))))
   nil)
 
-(-> task-unfinished-work--entries (list list pathname) list)
-(defun task-unfinished-work--entries (scanned live root)
+(-> task-unfinished-work/entries (list list pathname) list)
+(defun task-unfinished-work/entries (scanned live root)
   "Join SCANNED continuity with visible LIVE jobs whose admission record is not yet visible."
   (let ((entries scanned))
     (dolist (job live)
@@ -190,18 +190,18 @@ to LIMIT. Agents without a configured conversation return an empty snapshot."
   (check-type limit (integer 0))
   (let* ((conversation (agent-conversation agent))
          (owner        (and conversation (conversation-identifier conversation)))
-         (runtime      (task-completion--runtime agent))
+         (runtime      (task-completion/runtime agent))
          (snapshot     (list :format 1 :owner-conversation owner :total 0 :omitted-count 0 :jobs nil)))
     (when (and conversation (slot-boundp agent 'configuration)
                (typep (agent-configuration agent) 'configuration))
       (let* ((live       (and runtime (task-orchestrator-list-visible-jobs runtime agent)))
-             (root       (task--artifact-group-root
+             (root       (task/artifact-group-root
                           (agent-configuration agent) (task-parent-root-conversation-identifier agent)))
-             (path       (task-unfinished-work--index-path root))
+             (path       (task-unfinished-work/index-path root))
              (index      (if runtime
                              (with-lock-held ((task-orchestrator-artifact-lock runtime))
-                               (task-completion--index-read path))
-                             (task-completion--index-read path)))
+                               (task-completion/index-read path))
+                             (task-completion/index-read path)))
              (complete-p (getf index :complete-p))
              (indexed    (getf index :execution-ids))
              (examined   (when complete-p indexed))
@@ -218,8 +218,8 @@ to LIMIT. Agents without a configured conversation return an empty snapshot."
                                   (multiple-value-bind (cached found-p) (gethash completion-owner receipts)
                                     (if found-p cached
                                         (setf (gethash completion-owner receipts)
-                                              (task-unfinished-work--owner-receipts agent completion-owner))))))
-                              (row (task-unfinished-work--row
+                                              (task-unfinished-work/owner-receipts agent completion-owner))))))
+                              (row (task-unfinished-work/row
                                     entry agent
                                     :live     (find (getf record :execution-id) live
                                                     :key #'session-job-execution-identifier :test #'equal)
@@ -234,11 +234,11 @@ to LIMIT. Agents without a configured conversation return an empty snapshot."
                        (unless complete-p (push identifier examined))))
                    (add-entry entry))
                  (when complete-p (list :execution-ids indexed)))
-          (dolist (entry (task-unfinished-work--entries nil live root))
+          (dolist (entry (task-unfinished-work/entries nil live root))
             (unless (gethash (getf (getf entry :record) :execution-id) seen)
               (add-entry entry))))
         (when runtime
-          (task-unfinished-work--index-settle
+          (task-unfinished-work/index-settle
            runtime path :examined examined
            :kept                  (mapcar (lambda (row) (getf row :execution-id)) rows)))
         (setf rows (sort rows #'string< :key (lambda (row) (getf row :execution-id)))
@@ -253,8 +253,8 @@ to LIMIT. Agents without a configured conversation return an empty snapshot."
                 (setf snapshot candidate)))))))
     snapshot))
 
-(-> task-unfinished-work--instruction (list) string)
-(defun task-unfinished-work--instruction (snapshot)
+(-> task-unfinished-work/instruction (list) string)
+(defun task-unfinished-work/instruction (snapshot)
   "Describe delivery for the jobs in SNAPSHOT without requesting a status check."
   (let* ((jobs    (getf snapshot :jobs))
          (wakeups (count-if (lambda (row) (getf row :wakeup-p)) jobs)))
@@ -277,6 +277,6 @@ to LIMIT. Agents without a configured conversation return an empty snapshot."
       (when (plusp (getf snapshot :total))
         (make-context-contribution
          :identifier   "task-unfinished-work"
-          :instruction (task-unfinished-work--instruction snapshot)
-         :evidence     (task--write-readable-sexp snapshot)
+          :instruction (task-unfinished-work/instruction snapshot)
+         :evidence     (task/write-readable-sexp snapshot)
          :priority 70 :class ':mandatory :lifetime ':while-relevant)))))

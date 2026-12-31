@@ -111,8 +111,8 @@ The process owner retains cancellation, EOF handling and teardown authority."
     (uiop:wait-process process))
   nil)
 
-(-> supervised-process--close-streams (t) null)
-(defun supervised-process--close-streams (process)
+(-> supervised-process/close-streams (t) null)
+(defun supervised-process/close-streams (process)
   "Abort protocol streams after their I/O thread has finished."
   (when process
     (dolist (stream (list (uiop:process-info-error-output process)
@@ -132,8 +132,8 @@ The process owner retains cancellation, EOF handling and teardown authority."
       (setf (supervised-process-stopped-p record) t)))
   nil)
 
-(-> supervised-process--join-io (supervised-process) null)
-(defun supervised-process--join-io (record)
+(-> supervised-process/join-io (supervised-process) null)
+(defun supervised-process/join-io (record)
   "Cancel owned I/O after child retirement, and wait for its unwind."
   (let ((thread      (supervised-process-thread record))
         (cancelled-p nil))
@@ -192,7 +192,7 @@ COMPLETE then releases owner records."
       (unwind-protect
            (funcall stop record)
         (unwind-protect
-             (supervised-process--join-io record)
+             (supervised-process/join-io record)
           (unwind-protect
-               (supervised-process--close-streams (supervised-process-process record))
+               (supervised-process/close-streams (supervised-process-process record))
             (when complete (funcall complete record))))))))

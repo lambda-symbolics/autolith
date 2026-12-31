@@ -127,7 +127,7 @@ does not eliminate duplicates, resolve the source, or load the system."
       (let ((declaration
               (make-instance 'lode-declaration
                              :system               (copy-seq system)
-                             :source               (lode--source-spec-copy checked)
+                             :source               (lode/source-spec-copy checked)
                              :config               config
                              :declaration-pathname pathname
                              :registration-source  (current-registration-source))))
@@ -144,23 +144,23 @@ does not eliminate duplicates, resolve the source, or load the system."
     (with-lock-held (*lode-declaration-lock*)
       (copy-list *lode-declarations*))))
 
-(-> lode--registry-snapshot () list)
-(defun lode--registry-snapshot ()
+(-> lode/registry-snapshot () list)
+(defun lode/registry-snapshot ()
   "Return the exact recorded lode declarations for lifecycle restoration."
   (with-extension-registry-transaction
     (with-lock-held (*lode-declaration-lock*)
       (copy-list *lode-declarations*))))
 
-(-> lode--registry-restore (list) null)
-(defun lode--registry-restore (snapshot)
+(-> lode/registry-restore (list) null)
+(defun lode/registry-restore (snapshot)
   "Restore the exact lode declarations in SNAPSHOT."
   (with-extension-registry-transaction
     (with-lock-held (*lode-declaration-lock*)
       (setf *lode-declarations* (copy-list snapshot))))
   nil)
 
-(-> lode--remove-registration-source (registration-source-designator) list)
-(defun lode--remove-registration-source (source)
+(-> lode/remove-registration-source (registration-source-designator) list)
+(defun lode/remove-registration-source (source)
   "Remove the lode declarations that came from SOURCE and return them."
   (let ((source (registration-source-coerce source)))
     (with-extension-registry-transaction

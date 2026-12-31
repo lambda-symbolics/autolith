@@ -2,13 +2,13 @@
 
 ;;;; -- Model-Visible Catalog Adapter --
 
-(-> skill--catalog-prefix () string)
-(defun skill--catalog-prefix ()
+(-> skill/catalog-prefix () string)
+(defun skill/catalog-prefix ()
   "Return the introduction to the skill catalog."
   (format nil "## Skills~%Read `skill:NAME` for the full description.~2%"))
 
-(-> skill--catalog-guidance () string)
-(defun skill--catalog-guidance ()
+(-> skill/catalog-guidance () string)
+(defun skill/catalog-guidance ()
   "Return guidance for using the skills in the catalog."
   (format nil
           "~%If the user names a skill or the task clearly matches one, use its instructions from the conversation. If you need the instructions, call `skill.load` with the exact catalog name. Resolve relative links from the source directory. Prefer provided scripts and assets."))
@@ -23,8 +23,8 @@
    catalog
    :character-budget            character-budget
    :description-character-limit 100
-   :prefix                      (skill--catalog-prefix)
-   :guidance                    (skill--catalog-guidance)))
+   :prefix                      (skill/catalog-prefix)
+   :guidance                    (skill/catalog-guidance)))
 
 
 ;;;; -- Autolith Skill Roots --
@@ -58,24 +58,24 @@ bundled, then the configured extra skill roots in their given order."
    :test     #'equal
    :from-end t))
 
-(defgeneric skill--lode-catalog (catalog)
+(defgeneric skill/lode-catalog (catalog)
   (:documentation "Return CATALOG extended with the skills that active lodes installed."))
 
-(defmethod skill--lode-catalog ((catalog t))
+(defmethod skill/lode-catalog ((catalog t))
   "Return CATALOG unchanged when no lode contributes skills."
   catalog)
 
-(defgeneric skill--metadata-instructions (metadata)
+(defgeneric skill/metadata-instructions (metadata)
   (:documentation "Return the complete instruction body of METADATA."))
 
-(defmethod skill--metadata-instructions ((metadata skill-metadata))
+(defmethod skill/metadata-instructions ((metadata skill-metadata))
   "Read the instruction body of a discovered skill."
   (cl-skills:skill-metadata-read metadata))
 
 (-> skill-catalog-for-configuration (configuration) skill-catalog)
 (defun skill-catalog-for-configuration (configuration)
   "Discover the current request's skill catalog for CONFIGURATION."
-  (skill--lode-catalog
+  (skill/lode-catalog
    (skill-catalog-discover
     (skill-roots configuration)
     :cache-root (config :cache-root configuration))))
@@ -88,8 +88,8 @@ bundled, then the configured extra skill roots in their given order."
 
 ;;;; -- Skill Catalog Context --
 
-(-> skill--diagnostic-summary (skill-catalog) (option string))
-(defun skill--diagnostic-summary (catalog)
+(-> skill/diagnostic-summary (skill-catalog) (option string))
+(defun skill/diagnostic-summary (catalog)
   "Return a bounded summary of non-routine CATALOG diagnostics."
   (let* ((diagnostics (cl-skills:skill-catalog-select-diagnostics catalog :exclude-kinds '(:missing-root)))
          (counts      (cl-skills:skill-diagnostic-counts diagnostics)))
@@ -100,21 +100,21 @@ bundled, then the configured extra skill roots in their given order."
               (loop for (kind . count) in counts
                     append (list kind count))))))
 
-(-> skill--catalog-instruction (skill-catalog) string)
-(defun skill--catalog-instruction (catalog)
+(-> skill/catalog-instruction (skill-catalog) string)
+(defun skill/catalog-instruction (catalog)
   "Render CATALOG with a bounded summary of discovery diagnostics."
   (multiple-value-bind (rendered included omitted)
       (skill-catalog-render catalog)
     (declare (ignore included omitted))
-    (let ((summary (skill--diagnostic-summary catalog)))
+    (let ((summary (skill/diagnostic-summary catalog)))
       (if (and summary
                (<= (+ (length rendered) 2 (length summary))
                    *skill-catalog-character-budget*))
           (format nil "~A~2%~A" rendered summary)
           rendered))))
 
-(-> skill--load-tool-visible-p (request-context) boolean)
-(defun skill--load-tool-visible-p (request)
+(-> skill/load-tool-visible-p (request-context) boolean)
+(defun skill/load-tool-visible-p (request)
   "Return true if skill.load can be called through use in REQUEST."
   (and (find "use" (request-context-tool-namespaces request)
              :key (lambda (schema) (json-get schema "name")) :test #'equal)
@@ -125,12 +125,12 @@ bundled, then the configured extra skill roots in their given order."
 (defun skill-context-contributor (request)
   "Return the catalog for ordinary requests that offer skill.load."
   (when (and (not (request-context-compaction-p request))
-             (skill--load-tool-visible-p request))
+             (skill/load-tool-visible-p request))
     (let ((catalog (skill-catalog-for-configuration (request-context-configuration request))))
       (when (skill-catalog-skills catalog)
         (list (make-context-contribution
                :identifier        "skill-catalog"
-               :instruction       (skill--catalog-instruction catalog)
+               :instruction       (skill/catalog-instruction catalog)
                :priority          900
                :class             ':mandatory
                :deduplication-key "skill-catalog"))))))

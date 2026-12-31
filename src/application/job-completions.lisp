@@ -2,9 +2,9 @@
 
 ;;;; -- Completion-Driven Primary Turns --
 
-(-> application-job-completions--notice-admissible-p
+(-> application-job-completions/notice-admissible-p
     (application list &key (:ignore-reservations-p boolean)) boolean)
-(defun application-job-completions--notice-admissible-p
+(defun application-job-completions/notice-admissible-p
     (application notice &key ignore-reservations-p)
   "Require the notice's exact conversation and unspent authority, optionally ignoring temporary reservations.
 
@@ -22,18 +22,18 @@ A completion for a different owner is recorded without starting a turn."
               (and (mission-goal-p goal)
                    (equal mission-id (getf goal :completion-id))
                    (eq (getf goal :status) ':active)
-                   (not (mission--unknown-usage-blocks-p goal))
-                   (not (mission--budget-exhausted-p goal :include-reservations-p (not ignore-reservations-p)))
-                   (not (mission--deadline-expired-p goal))))
+                   (not (mission/unknown-usage-blocks-p goal))
+                   (not (mission/budget-exhausted-p goal :include-reservations-p (not ignore-reservations-p)))
+                   (not (mission/deadline-expired-p goal))))
              ((mission-goal-p goal)
               (not (eq (getf goal :status) ':active)))
              (t
               t)))))))
 
-(-> application-job-completions--job-admissible-p (application session-job) boolean)
-(defun application-job-completions--job-admissible-p (application job)
+(-> application-job-completions/job-admissible-p (application session-job) boolean)
+(defun application-job-completions/job-admissible-p (application job)
   "Check the delivery authority of JOB before its notice is available."
-  (application-job-completions--notice-admissible-p
+  (application-job-completions/notice-admissible-p
    application
    (list :owner-conversation (session-job-completion-owner-conversation job)
          :mission-id         (session-job-completion-mission-id job))))
@@ -47,15 +47,15 @@ Without a connected wakeup, no completion turn is expected."
   (let ((agent (and (slot-boundp application 'agent) (application-agent application))))
     (and (typep agent 'agent)
          (task-completion-wakeup-connected-p agent)
-         (or (some (lambda (notice) (application-job-completions--notice-admissible-p application notice))
+         (or (some (lambda (notice) (application-job-completions/notice-admissible-p application notice))
                    (task-completion-pending agent))
-             (some (lambda (job) (application-job-completions--job-admissible-p application job))
+             (some (lambda (job) (application-job-completions/job-admissible-p application job))
                    (task-completion-awaited-jobs agent :include-terminal-p include-terminal-p)))
          t)))
 
-(-> application-job-completions--presentation-admissible-p
+(-> application-job-completions/presentation-admissible-p
     (application-input-controller &key (:session-locked-p boolean)) boolean)
-(defun application-job-completions--presentation-admissible-p (controller &key session-locked-p)
+(defun application-job-completions/presentation-admissible-p (controller &key session-locked-p)
   "Allow terminal notices while this controller owns an unpaused session."
   (let ((application (application-input-controller-application controller)))
     (and (slot-boundp application 'agent)
@@ -68,14 +68,14 @@ Without a connected wakeup, no completion turn is expected."
                     (and session (channel-endpoint-paused-p session)))
                   (application-world-terminal-paused-p application))))))
 
-(-> application-job-completions--controller-admissible-p
+(-> application-job-completions/controller-admissible-p
     (application-input-controller) boolean)
-(defun application-job-completions--controller-admissible-p (controller)
+(defun application-job-completions/controller-admissible-p (controller)
   "Return true if CONTROLLER can start a turn for a completed job."
   (let ((application (application-input-controller-application controller)))
     (and (eq controller (application-input-controller application))
          (application-input-controller-pending-persistence-enabled-p controller)
-         (application-job-completions--presentation-admissible-p controller))))
+         (application-job-completions/presentation-admissible-p controller))))
 
 (-> application-job-completions-awaited-count (application) (integer 0))
 (defun application-job-completions-awaited-count (application)
@@ -88,9 +88,9 @@ completion dispatch. Both tool executions and child tasks use this job registry.
         (controller (application-input-controller application)))
     (if (and (typep agent 'agent)
              controller
-             (application-job-completions--controller-admissible-p controller)
+             (application-job-completions/controller-admissible-p controller)
              (task-completion-wakeup-connected-p agent))
-        (count-if (lambda (job) (application-job-completions--job-admissible-p application job))
+        (count-if (lambda (job) (application-job-completions/job-admissible-p application job))
                   (task-completion-awaited-jobs agent))
         0)))
 
@@ -100,7 +100,7 @@ completion dispatch. Both tool executions and child tasks use this job registry.
   (let ((controller (application-input-controller application))
         (server     (application-world-server application)))
     (if (and controller
-             (application-job-completions--controller-admissible-p controller)
+             (application-job-completions/controller-admissible-p controller)
              (world-server-catalogue server))
         (world-server-awaited-agent-count
          server (conversation-identifier (application-conversation application)))
@@ -118,23 +118,23 @@ completion dispatch. Both tool executions and child tasks use this job registry.
              :author (application-agent-name application) :response-id (getf details :response-id)))))
   nil)
 
-(-> application-job-completions--next-time
+(-> application-job-completions/next-time
     (application-input-controller) (option integer))
-(defun application-job-completions--next-time (controller)
+(defun application-job-completions/next-time (controller)
   "Return the next inference or display batch deadline while the controller is safe."
-  (when (application-job-completions--controller-admissible-p controller)
+  (when (application-job-completions/controller-admissible-p controller)
     (let* ((application (application-input-controller-application controller))
            (agent       (application-agent application))
            (notices     (remove-if-not
                          (lambda (notice)
-                            (or (application-job-completions--notice-admissible-p application notice)
-                                (application-job-completions--terminal-notice-p application notice :ready-p nil)))
+                            (or (application-job-completions/notice-admissible-p application notice)
+                                (application-job-completions/terminal-notice-p application notice :ready-p nil)))
                          (task-completion-pending agent))))
       (when notices
         (reduce #'min notices :key (lambda (notice) (getf notice :ready-at)))))))
 
-(-> application-job-completions--terminal-notice-p (application list &key (:ready-p boolean)) boolean)
-(defun application-job-completions--terminal-notice-p (application notice &key (ready-p t))
+(-> application-job-completions/terminal-notice-p (application list &key (:ready-p boolean)) boolean)
+(defun application-job-completions/terminal-notice-p (application notice &key (ready-p t))
   "Select owned terminal outcomes that cannot authorize automatic inference."
   (not
    (null
@@ -142,12 +142,12 @@ completion dispatch. Both tool executions and child tasks use this job registry.
                 (conversation-identifier (application-conversation application)))
          (member (getf notice :state) '(:completed :failed :aborted))
          (or (not ready-p) (<= (getf notice :ready-at) (get-universal-time)))
-         (not (task-completion--delivered-p (application-conversation application) (getf notice :id)))
-         (not (application-job-completions--notice-admissible-p
+         (not (task-completion/delivered-p (application-conversation application) (getf notice :id)))
+         (not (application-job-completions/notice-admissible-p
                application notice :ignore-reservations-p t))))))
 
-(-> application-job-completions--no-resume-reason (application list) string)
-(defun application-job-completions--no-resume-reason (application notice)
+(-> application-job-completions/no-resume-reason (application list) string)
+(defun application-job-completions/no-resume-reason (application notice)
   "Explain the current restriction and a valid next action without changing authority."
   (let* ((goal       (application-goal application))
          (status     (getf goal :status))
@@ -162,9 +162,9 @@ completion dispatch. Both tool executions and child tasks use this job registry.
            (values "the result belongs to a previous mission" review))
           ((and (mission-goal-p goal) (not mission-id) (eq status ':active))
            (values "the result is not part of the active mission" review))
-          ((and (mission-goal-p goal) (mission--unknown-usage-blocks-p goal))
+          ((and (mission-goal-p goal) (mission/unknown-usage-blocks-p goal))
            (values (format nil "the mission is ~A with unknown token usage" status) new-budget))
-          ((and (mission-goal-p goal) (mission--deadline-expired-p goal))
+          ((and (mission-goal-p goal) (mission/deadline-expired-p goal))
            (values (format nil "the mission is ~A and its deadline has passed" status) new-budget))
           ((and (mission-goal-p goal) (getf goal :turn-limit)
                 (>= (getf goal :turns-used) (getf goal :turn-limit)))
@@ -191,32 +191,32 @@ completion dispatch. Both tool executions and child tasks use this job registry.
            (values "the result is not eligible for automatic continuation" review)))
       (format nil "no automatic continuation: ~A. ~A" reason action))))
 
-(-> application-job-completions--present-terminal (application list) null)
-(defun application-job-completions--present-terminal (application notices)
+(-> application-job-completions/present-terminal (application list) null)
+(defun application-job-completions/present-terminal (application notices)
   "Present only newly delivered records, using their existing replay identities."
   (let* ((conversation (application-conversation application))
          (records      (conversation-records-newest conversation *task-completion-batch-limit*)))
     (dolist (notice notices)
-      (let* ((receipt (task-completion--receipt (getf notice :id)))
+      (let* ((receipt (task-completion/receipt (getf notice :id)))
              (record  (find receipt records :test #'equal
                             :key                  (lambda (entry) (getf (rest entry) :pending-input-identifier))))
-             (reason  (application-job-completions--no-resume-reason application notice)))
+             (reason  (application-job-completions/no-resume-reason application notice)))
         (when record
           (application-transcript-local
            application :kind ':notice
-                       :data (append (application-transcript--completion (rest record))
+                       :data (append (application-transcript/completion (rest record))
                                      (list :reason reason)))))))
   nil)
 
-(-> application-job-completions--deliver-terminal (application-input-controller list) null)
-(defun application-job-completions--deliver-terminal (controller ticket)
+(-> application-job-completions/deliver-terminal (application-input-controller list) null)
+(defun application-job-completions/deliver-terminal (controller ticket)
   "Recheck TICKET under the controller lock and the channel endpoint lock before delivery."
   (let* ((application (application-input-controller-application controller))
          (agent       (application-agent application))
          (session     (application-channel-endpoint application)))
     (flet ((guard (deliver)
              (flet ((consume ()
-                      (when (and (application-job-completions--presentation-admissible-p
+                      (when (and (application-job-completions/presentation-admissible-p
                                   controller :session-locked-p t)
                                  (application-input-controller-pending-persistence-enabled-p controller)
                                  (equal (getf ticket :conversation)
@@ -227,9 +227,9 @@ completion dispatch. Both tool executions and child tasks use this job registry.
                                                               :key  (lambda (entry) (getf entry :id))
                                                               :test #'equal)))
                                             (and notice
-                                                 (application-job-completions--terminal-notice-p application notice))))
+                                                 (application-job-completions/terminal-notice-p application notice))))
                                         (getf ticket :events)))
-                        (application-job-completions--present-terminal application (funcall deliver)))))
+                        (application-job-completions/present-terminal application (funcall deliver)))))
                (with-lock-held ((application-input-controller-lock controller))
                  (if session
                      (with-lock-held ((channel-endpoint-lock session))
@@ -238,27 +238,27 @@ completion dispatch. Both tool executions and child tasks use this job registry.
       (task-completion-deliver agent :identifiers (getf ticket :events) :call-with-delivery #'guard)))
   nil)
 
-(-> application-job-completions--take-maintenance
+(-> application-job-completions/take-maintenance
     (application-input-controller) (option list))
-(defun application-job-completions--take-maintenance (controller)
+(defun application-job-completions/take-maintenance (controller)
   "Drain notification pressure without granting an inference or consuming admitted results."
   (let* ((application (application-input-controller-application controller))
          (agent       (and (slot-boundp application 'agent) (application-agent application)))
          (scan-wait   (and agent (task-cancellation-scan-wait agent))))
-    (when (and (application-job-completions--presentation-admissible-p controller)
+    (when (and (application-job-completions/presentation-admissible-p controller)
                scan-wait (zerop scan-wait))
-      (return-from application-job-completions--take-maintenance
+      (return-from application-job-completions/take-maintenance
         (list ':job-completion-maintenance
               (list :conversation        (conversation-identifier (application-conversation application))
                     :cancellation-scan-p t)))))
-  (when (application-job-completions--controller-admissible-p controller)
+  (when (application-job-completions/controller-admissible-p controller)
     (let* ((application (application-input-controller-application controller))
            (agent       (application-agent application)))
       (let ((notices (remove-if-not
-                      (lambda (notice) (application-job-completions--terminal-notice-p application notice))
+                      (lambda (notice) (application-job-completions/terminal-notice-p application notice))
                       (task-completion-pending agent))))
         (when notices
-          (return-from application-job-completions--take-maintenance
+          (return-from application-job-completions/take-maintenance
             (list ':job-completion-maintenance
                   (list :conversation      (conversation-identifier (application-conversation application))
                         :terminal-notice-p t
@@ -267,7 +267,7 @@ completion dispatch. Both tool executions and child tasks use this job registry.
       (when (task-completion-maintenance-needed-p agent)
         (let ((notices (remove-if
                         (lambda (notice)
-                          (application-job-completions--notice-admissible-p
+                          (application-job-completions/notice-admissible-p
                            application notice :ignore-reservations-p t))
                         (task-completion-pending agent))))
           (when notices
@@ -276,15 +276,15 @@ completion dispatch. Both tool executions and child tasks use this job registry.
                         :events       (mapcar (lambda (notice) (getf notice :id))
                                               (subseq notices 0 (min (length notices) *task-completion-batch-limit*)))))))))))
 
-(-> application-job-completions--present-cancellations
+(-> application-job-completions/present-cancellations
     (application-input-controller list) null)
-(defun application-job-completions--present-cancellations (controller ticket)
+(defun application-job-completions/present-cancellations (controller ticket)
   "Present pending cancellation warnings for TICKET under the admission locks."
   ;; Take the controller lock before the endpoint lock, as in ordinary admission.
   (let* ((application (application-input-controller-application controller))
          (session     (application-channel-endpoint application)))
     (flet ((present ()
-             (when (and (application-job-completions--presentation-admissible-p
+             (when (and (application-job-completions/presentation-admissible-p
                          controller :session-locked-p t)
                         (equal (getf ticket :conversation)
                                (conversation-identifier (application-conversation application))))
@@ -293,7 +293,7 @@ completion dispatch. Both tool executions and child tasks use this job registry.
                 (lambda (notice)
                   (application-transcript-local
                    application :kind ':notice
-                               :data (application-transcript--completion (list :job-completion notice)))
+                               :data (application-transcript/completion (list :job-completion notice)))
                   ;; Durable replay may already have emitted this identity.
                   t)))))
       (with-lock-held ((application-input-controller-lock controller))
@@ -308,42 +308,42 @@ completion dispatch. Both tool executions and child tasks use this job registry.
   "Recheck a bounded maintenance ticket and free receipt-backed capacity without a provider turn."
   (when (getf ticket :terminal-notice-p)
     (return-from application-job-completions-maintain
-      (application-job-completions--deliver-terminal controller ticket)))
+      (application-job-completions/deliver-terminal controller ticket)))
   (let* ((application (application-input-controller-application controller))
          (agent       (application-agent application))
          (admitted-p
            (with-lock-held ((application-input-controller-lock controller))
              (and (if (getf ticket :cancellation-scan-p)
-                      (application-job-completions--presentation-admissible-p controller)
-                      (application-job-completions--controller-admissible-p controller))
+                      (application-job-completions/presentation-admissible-p controller)
+                      (application-job-completions/controller-admissible-p controller))
                   (equal (getf ticket :conversation)
                          (conversation-identifier (application-conversation application)))))))
     (when admitted-p
       (task-cancellation-maintain agent)
-      (application-job-completions--present-cancellations controller ticket)
+      (application-job-completions/present-cancellations controller ticket)
       (let ((identifiers
               (loop for notice in (task-completion-pending agent)
                     when (and (not (eq (getf notice :kind) ':cancellation-warning))
                               (member (getf notice :id) (getf ticket :events) :test #'equal)
-                              (not (application-job-completions--notice-admissible-p
+                              (not (application-job-completions/notice-admissible-p
                                     application notice :ignore-reservations-p t)))
                       collect (getf notice :id))))
         (when identifiers
           (task-completion-deliver agent :identifiers identifiers)))
       ;; Selected delivery can itself publish a newly due warning.
-      (application-job-completions--present-cancellations controller ticket)))
+      (application-job-completions/present-cancellations controller ticket)))
   nil)
 
-(-> application-job-completions--take-work
+(-> application-job-completions/take-work
     (application-input-controller) (option list))
-(defun application-job-completions--take-work (controller)
+(defun application-job-completions/take-work (controller)
   "Return one coalesced primary work ticket when the oldest batch is ready."
-  (let ((deadline (application-job-completions--next-time controller)))
+  (let ((deadline (application-job-completions/next-time controller)))
     (when (and deadline (<= deadline (get-universal-time)))
       (let* ((application (application-input-controller-application controller))
              (notices     (remove-if-not
                            (lambda (notice)
-                             (application-job-completions--notice-admissible-p application notice))
+                             (application-job-completions/notice-admissible-p application notice))
                            (task-completion-pending (application-agent application)))))
         (when notices
           (list ':job-completion
@@ -357,7 +357,7 @@ completion dispatch. Both tool executions and child tasks use this job registry.
          (agent                (application-agent application))
          (admitted-p
            (with-lock-held ((application-input-controller-lock controller))
-             (and (application-job-completions--controller-admissible-p controller)
+             (and (application-job-completions/controller-admissible-p controller)
                   (equal (getf ticket :conversation)
                          (conversation-identifier (application-conversation application))))))
          (notices
@@ -365,33 +365,33 @@ completion dispatch. Both tool executions and child tasks use this job registry.
              (remove-if-not
               (lambda (notice)
                 (and (member (getf notice :id) (getf ticket :events) :test #'equal)
-                     (application-job-completions--notice-admissible-p application notice)))
+                     (application-job-completions/notice-admissible-p application notice)))
               (task-completion-pending agent))))
          (mission-authorized-p (some (lambda (notice) (getf notice :mission-id)) notices)))
     (when notices
       (when mission-authorized-p
         (let ((context (mission-context-find (application-conversation application))))
           (unless context
-            (mission--reject ':completion-mission "The completion's mission authority is unavailable."))
-          (mission--admit context)))
+            (mission/reject ':completion-mission "The completion's mission authority is unavailable."))
+          (mission/admit context)))
       ;; Delivery may have won a busy request boundary after ticket construction.
       (when (some (lambda (notice)
-                    (application-job-completions--notice-admissible-p application notice))
+                    (application-job-completions/notice-admissible-p application notice))
                   (setf notices
                       (task-completion-deliver
                        agent :identifiers (mapcar (lambda (notice) (getf notice :id)) notices))))
         (let ((goal (application-goal application)))
           (when mission-authorized-p
             (incf (getf goal :continuations 0))
-            (application--record-goal application)))
+            (application/record-goal application)))
         (application-input-controller-call-with-primary-steering
          controller
          (lambda (take acknowledge)
            (flet ((pending-operations (owner)
-                    (application-input-controller--apply-pending-commands controller :agent owner)))
+                    (application-input-controller/apply-pending-commands controller :agent owner)))
              (unless (eq ':failed
                          (nth-value 1
-                                    (application--run-turn
+                                    (application/run-turn
                                      application
                                      (if (some (lambda (notice) (eq (getf notice :kind) ':cancellation-warning)) notices)
                                          *application-job-cancellation-continuation-prompt*
@@ -400,7 +400,7 @@ completion dispatch. Both tool executions and child tasks use this job registry.
                                      :steering-function           take
                                      :steering-persisted-function acknowledge
                                      :pending-operations-function #'pending-operations)))
-               (application--run-goal-continuations
+               (application/run-goal-continuations
                 application
                 :steering-function           take
                 :steering-persisted-function acknowledge
@@ -422,9 +422,9 @@ completion dispatch. Both tool executions and child tasks use this job registry.
             (application-input-controller-condition-variable controller))))
        :admission
        (lambda (job)
-         (and (application-job-completions--controller-admissible-p controller)
+         (and (application-job-completions/controller-admissible-p controller)
               (if job
-                  (application-job-completions--job-admissible-p application job)
+                  (application-job-completions/job-admissible-p application job)
                   (or (application-job-completions-awaited-p application :include-terminal-p t)
                       (plusp (application-job-completions-awaited-agent-count application)))))))))
   nil)

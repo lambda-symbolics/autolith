@@ -2,8 +2,8 @@
 
 ;;;; -- clifff Worker Adapter --
 
-(-> search-worker--source-root ((option configuration)) pathname)
-(defun search-worker--source-root (configuration)
+(-> search-worker/source-root ((option configuration)) pathname)
+(defun search-worker/source-root (configuration)
   "Return the tracked source root that holds the helper script.
 
 Use the launcher-supplied root in CONFIGURATION when available. Otherwise, use
@@ -16,21 +16,21 @@ which may no longer exist."
 (-> search-worker-create (&key (:configuration (option configuration))) worker)
 (defun search-worker-create (&key configuration)
   "Create a lazy supervised clifff helper for CONFIGURATION without starting it."
-  (let* ((source-root  (search-worker--source-root configuration))
+  (let* ((source-root  (search-worker/source-root configuration))
          (script       (merge-pathnames "bin/autolith-search-worker" source-root))
          (sbcl-command (sbcl-command)))
     (make-worker
      :command (list sbcl-command "--noinform" "--script" (namestring script)))))
 
-(-> search-worker--cache-directory (configuration) pathname)
-(defun search-worker--cache-directory (configuration)
+(-> search-worker/cache-directory (configuration) pathname)
+(defun search-worker/cache-directory (configuration)
   "Return CONFIGURATION's private fff database directory."
   (merge-pathnames "fff/" (config :cache-root configuration)))
 
-(-> search-worker--log-path (configuration) pathname)
-(defun search-worker--log-path (configuration)
+(-> search-worker/log-path (configuration) pathname)
+(defun search-worker/log-path (configuration)
   "Return CONFIGURATION's private diagnostic log for the fff helper."
-  (merge-pathnames "worker.log" (search-worker--cache-directory configuration)))
+  (merge-pathnames "worker.log" (search-worker/cache-directory configuration)))
 
 (-> search-worker-request
     (worker configuration &key (:operation keyword) (:arguments list))
@@ -45,7 +45,7 @@ which may no longer exist."
   ;; can also serve requests after the script has been removed.
   (unless (worker-process worker)
     (let ((script (merge-pathnames "bin/autolith-search-worker"
-                                   (search-worker--source-root configuration))))
+                                   (search-worker/source-root configuration))))
       (unless (probe-file script)
         (error 'search-error
                :message   (format nil "The private fff helper is missing at ~A." script)
@@ -55,10 +55,10 @@ which may no longer exist."
   (handler-case
       (worker-request
        worker
-       :library-path    (search--validated-library-path configuration)
+       :library-path    (search/validated-library-path configuration)
        :base-path       (config :working-directory configuration)
-       :cache-directory (search-worker--cache-directory configuration)
-       :log-pathname    (search-worker--log-path configuration)
+       :cache-directory (search-worker/cache-directory configuration)
+       :log-pathname    (search-worker/log-path configuration)
        :operation       operation
        :arguments       arguments)
     (clifff-error (condition)
@@ -81,10 +81,10 @@ which may no longer exist."
 
 ;;;; -- Tool Execution --
 
-(-> search-tool--execute-files (search-tool tool-context hash-table
+(-> search-tool/execute-files (search-tool tool-context hash-table
                                  &key (:argument-name string) (:glob-p boolean))
     tool-result)
-(defun search-tool--execute-files (tool context arguments &key argument-name glob-p)
+(defun search-tool/execute-files (tool context arguments &key argument-name glob-p)
   "Search workspace paths with the required ARGUMENT-NAME and matching mode."
   (let ((query (tool-string-argument arguments argument-name :required t))
         (page  (tool-integer-argument arguments "page" :fallback 0 :maximum #xffffffff))
@@ -112,13 +112,13 @@ which may no longer exist."
                          (context tool-context)
                          (arguments hash-table))
   "Find workspace paths by fuzzy match."
-  (search-tool--execute-files tool context arguments :argument-name "query" :glob-p nil))
+  (search-tool/execute-files tool context arguments :argument-name "query" :glob-p nil))
 
 (defmethod tool-execute ((tool search-glob-tool)
                          (context tool-context)
                          (arguments hash-table))
   "Find workspace paths that match a glob."
-  (search-tool--execute-files tool context arguments :argument-name "pattern" :glob-p t))
+  (search-tool/execute-files tool context arguments :argument-name "pattern" :glob-p t))
 
 (defmethod tool-execute ((tool search-content-tool)
                          (context tool-context)
@@ -129,7 +129,7 @@ which may no longer exist."
          (root        (tool-string-argument arguments "root" :empty-p nil))
          (constraints (tool-string-argument arguments "constraints" :fallback ""))
          (mode-name   (tool-string-argument arguments "mode" :fallback "plain"))
-         (options     (search-tool--common-content-options arguments)))
+         (options     (search-tool/common-content-options arguments)))
     (when (eq (null query) (null patterns))
       (error 'tool-error :message "search.content requires exactly one of query or patterns."))
     (when (and patterns (nth-value 1 (gethash "mode" arguments)))
@@ -144,7 +144,7 @@ which may no longer exist."
        (root
         (unless (and (string= mode-name "plain") (zerop (length constraints)))
           (error 'tool-error :message "Use literal ASDF searches without path filters."))
-        (apply #'search-tool--asdf-content context root patterns options))
+        (apply #'search-tool/asdf-content context root patterns options))
        (patterns
         (search-worker-request
          (search-tool-engine tool) (tool-context-configuration context)

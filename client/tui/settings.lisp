@@ -29,7 +29,7 @@
   :default                (lambda (configuration)
                             (declare (ignore configuration))
                             (alexandria:copy-hash-table *terminal-keybinds-default*))
-  :validator              'terminal-keybinds--configuration-problem)
+  :validator              'terminal-keybinds/configuration-problem)
 
 (define-setting :boot-screen-linger-p (terminal-boolean-setting)
   :label                              "Boot screen waits for Space"

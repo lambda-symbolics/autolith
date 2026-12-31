@@ -34,7 +34,7 @@
   (let* ((uri           (format nil "~A:~A" (resource-resolver-scheme resolver) identifier))
          (parts         (uiop:split-string identifier :separator "/"))
          (configuration (tool-context-configuration context)))
-    (unless (and (= (length parts) 4) (every #'shell-log--component-p parts)
+    (unless (and (= (length parts) 4) (every #'shell-log/component-p parts)
                  (member (fourth parts) '("output" "error") :test #'string=))
       (error 'tool-error
              :message (format nil "Malformed shell-log URI ~A; use shell-log:ROOT/EXECUTION/ARTIFACT/output or .../error exactly as shell.run reported it."
@@ -42,13 +42,13 @@
     (destructuring-bind (root execution artifact stream) parts
       (let* ((directory     (merge-pathnames
                              (format nil "~A/shell-log/~A/" execution artifact)
-                             (task--artifact-group-root configuration root)))
-             (manifest-path (shell-log--manifest-path directory))
+                             (task/artifact-group-root configuration root)))
+             (manifest-path (shell-log/manifest-path directory))
              (metadata
                (progn
-                 (shell-log--safe-path configuration directory)
+                 (shell-log/safe-path configuration directory)
                  (if (probe-file manifest-path)
-                     (shell-log--read-manifest configuration directory :measure-p nil)
+                     (shell-log/read-manifest configuration directory :measure-p nil)
                      (list :root-conversation root :execution-id execution
                            :artifact-id artifact :state ':missing)))))
         (unless (and (equal root (getf metadata :root-conversation))
@@ -56,41 +56,41 @@
                      (equal artifact (getf metadata :artifact-id)))
           (error 'resource-access-denied :uri uri :operation ':read))
         (unless (eq (getf metadata :state) ':missing)
-          (setf metadata (shell-log--read-manifest configuration directory)))
+          (setf metadata (shell-log/read-manifest configuration directory)))
         (make-instance 'shell-log-resource :uri uri :directory directory
                        :metadata metadata
                        :stream   (if (string= stream "output") ':output ':error))))))
 
-(-> shell-log-resource--capture (shell-log-resource) list)
-(defun shell-log-resource--capture (resource)
+(-> shell-log-resource/capture (shell-log-resource) list)
+(defun shell-log-resource/capture (resource)
   "Return the selected stream's portable evidence."
   (find (shell-log-resource-stream resource)
         (getf (shell-log-resource-metadata resource) :captures)
         :key (lambda (capture) (getf capture :stream))))
 
-(-> shell-log-resource--path (shell-log-resource t) pathname)
-(defun shell-log-resource--path (resource file)
+(-> shell-log-resource/path (shell-log-resource t) pathname)
+(defun shell-log-resource/path (resource file)
   "Return the path of FILE in the capture directory of RESOURCE."
   ;; A persisted filename is data, not a native path designator.
-  (unless (shell-log--capture-file-p file)
-    (shell-log--fail "Invalid shell capture filename in manifest."))
+  (unless (shell-log/capture-file-p file)
+    (shell-log/fail "Invalid shell capture filename in manifest."))
   (merge-pathnames file (shell-log-resource-directory resource)))
 
-(-> shell-log-resource--deleted-result (shell-log-resource) tool-result)
-(defun shell-log-resource--deleted-result (resource)
+(-> shell-log-resource/deleted-result (shell-log-resource) tool-result)
+(defun shell-log-resource/deleted-result (resource)
   "Return a result that explains why the output of RESOURCE cannot be read."
   (tool-success
    (format nil "URI: ~A~%This shell output is no longer stored. Shell output is deleted after ~D days. Run the command again if you need the output."
            (resource-uri resource) (floor *shell-log-retention-age* (* 24 60 60)))))
 
-(-> shell-log-resource--read-bytes
+(-> shell-log-resource/read-bytes
     (configuration pathname &key (:offset integer) (:count integer)
                                 (:start-line (integer 1)) (:line-count (option (integer 1))))
     (values vector integer integer))
-(defun shell-log-resource--read-bytes (configuration path &key (offset 0) (count 4096) (start-line 1) line-count)
+(defun shell-log-resource/read-bytes (configuration path &key (offset 0) (count 4096) (start-line 1) line-count)
   "Read up to COUNT bytes and LINE-COUNT lines. Count lines from OFFSET.
 Return the unchanged octets, current file size and next byte position."
-  (shell-log--safe-path configuration path)
+  (shell-log/safe-path configuration path)
   (multiple-value-bind (stream status)
       (platform-open-regular-file *platform* path :follow-links-p nil)
     (declare (ignore status))
@@ -114,9 +114,9 @@ Return the unchanged octets, current file size and next byte position."
                      size (+ start read))))
       (close stream))))
 
-(-> shell-log-resource--search
+(-> shell-log-resource/search
     (configuration pathname &key (:query string) (:offset integer) (:maximum integer)) list)
-(defun shell-log-resource--search (configuration path &key query (offset 0) (maximum 20))
+(defun shell-log-resource/search (configuration path &key query (offset 0) (maximum 20))
   "Search raw UTF-8 query bytes within a finite scan budget, independent of lines.
 The next offset resumes without skipping matches spanning the scan boundary."
   (let* ((needle (utf8-string-to-octets query))
@@ -125,7 +125,7 @@ The next offset resumes without skipping matches spanning the scan boundary."
       (error 'tool-error
              :message "Shell log search query must contain 1 to 256 UTF-8 bytes."))
     (multiple-value-bind (bytes size end)
-        (shell-log-resource--read-bytes
+        (shell-log-resource/read-bytes
          configuration path :offset offset
          :count                     (+ *shell-log-resource-scan-bytes* (1- length)))
       (let* ((start    (min offset size))
@@ -150,28 +150,28 @@ The next offset resumes without skipping matches spanning the scan boundary."
 (defmethod resource-whole-text
     ((resource shell-log-resource) (context tool-context) &key maximum-bytes tool-name)
   "Return the complete text of the selected stream within the UTF-8 limit for TOOL-NAME."
-  (let* ((capture (shell-log-resource--capture resource))
+  (let* ((capture (shell-log-resource/capture resource))
          (size    (getf capture :byte-count)))
     (unless (and (eq (getf (shell-log-resource-metadata resource) :state) ':closed)
                  (getf capture :complete-p) (not (getf capture :truncated-p)))
-      (shell-log--fail
+      (shell-log/fail
        (format nil "No complete capture is available for ~A. Use resource.read to check the status."
                (resource-uri resource))))
     (flet ((check-limit (count)
              (when (> count maximum-bytes)
-               (shell-log--fail
+               (shell-log/fail
                 (format nil "Shell log ~A exceeds the ~:D-byte limit for ~A. Use resource.read for excerpts."
                         (resource-uri resource) maximum-bytes tool-name)))))
       (check-limit size)
       (multiple-value-bind (bytes actual-size)
           (handler-case
-              (shell-log-resource--read-bytes (tool-context-configuration context)
-                                              (shell-log-resource--path resource (getf capture :file))
-                                              :count size)
+              (shell-log-resource/read-bytes (tool-context-configuration context)
+                                             (shell-log-resource/path resource (getf capture :file))
+                                             :count size)
             ((or platform-error file-error stream-error) ()
-              (shell-log--fail (format nil "Cannot read shell log ~A." (resource-uri resource)))))
+              (shell-log/fail (format nil "Cannot read shell log ~A." (resource-uri resource)))))
         (unless (= size actual-size (length bytes))
-          (shell-log--fail (format nil "The size of shell log ~A changed during the read." (resource-uri resource))))
+          (shell-log/fail (format nil "The size of shell log ~A changed during the read." (resource-uri resource))))
         (let ((text (cl-exec-sandbox:decode-capture-bytes bytes)))
           ;; Replacement characters can take more bytes than the malformed input.
           (check-limit (utf8-string-length text))
@@ -187,7 +187,7 @@ The next offset resumes without skipping matches spanning the scan boundary."
       (error 'tool-error
              :message "Use line or byte windows for shell logs instead of channel records.")))
   (let* ((metadata      (shell-log-resource-metadata resource))
-         (capture       (shell-log-resource--capture resource))
+         (capture       (shell-log-resource/capture resource))
          (configuration (tool-context-configuration context))
          (offset        (tool-integer-argument arguments "byte-offset" :fallback 0))
          (start         (tool-integer-argument arguments "start-line" :fallback 1 :minimum 1))
@@ -210,16 +210,16 @@ The next offset resumes without skipping matches spanning the scan boundary."
     (when (and lines query)
       (error 'tool-error :message "Use byte-offset to resume a shell log search, or omit query to read lines."))
     (when (eq (getf metadata :state) ':missing)
-      (return-from resource-tool-read (shell-log-resource--deleted-result resource)))
+      (return-from resource-tool-read (shell-log-resource/deleted-result resource)))
     (unless file
       (return-from resource-tool-read
         (tool-success (format nil "URI: ~A~%The command has not stored this output stream." (resource-uri resource)))))
-    (let ((path (shell-log-resource--path resource file)))
-      (shell-log--safe-path configuration path)
+    (let ((path (shell-log-resource/path resource file)))
+      (shell-log/safe-path configuration path)
       (unless (probe-file path)
-        (return-from resource-tool-read (shell-log-resource--deleted-result resource)))
+        (return-from resource-tool-read (shell-log-resource/deleted-result resource)))
       (if query
-          (let ((result (shell-log-resource--search configuration path :query query
+          (let ((result (shell-log-resource/search configuration path :query query
                                                    :offset offset :maximum maximum)))
             (tool-success
              (with-output-to-string (output)
@@ -230,7 +230,7 @@ The next offset resumes without skipping matches spanning the scan boundary."
                (dolist (match (getf result :matches))
                  (format output "~D: ~A~%" (getf match :byte-offset) (getf match :text))))))
           (multiple-value-bind (bytes size next)
-              (shell-log-resource--read-bytes configuration path :offset offset :count count
+              (shell-log-resource/read-bytes configuration path :offset offset :count count
                                                                  :start-line start :line-count lines)
             (tool-success
              (format nil "URI: ~A~%Capture status: ~A; complete: ~A; truncated: ~A~%Total retained bytes: ~D; observed bytes: ~A~%Byte offset: ~D; returned bytes: ~D~%Next byte offset: ~A~%Content:~%~A"

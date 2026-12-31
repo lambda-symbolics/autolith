@@ -9,15 +9,15 @@
   (load (merge-pathnames "roots.lisp" directory)))
 (require :sb-md5)
 
-(defun release-dependencies--hex (bytes)
+(defun release-dependencies/hex (bytes)
   "Encode a cache fingerprint as lowercase hexadecimal."
   (string-downcase (format nil "~{~2,'0X~}" (coerce bytes 'list))))
 
-(defun release-dependencies--preference (file)
+(defun release-dependencies/preference (file)
   "Read the numeric Quicklisp distribution priority in FILE."
   (parse-integer (uiop:read-file-line file)))
 
-(defun release-dependencies--entries (bundle)
+(defun release-dependencies/entries (bundle)
   "Return the sorted relative paths and content fingerprints of BUNDLE.
 
 Normalize dist priority timestamps to ranks when there are no release or
@@ -31,7 +31,7 @@ when compiling the installed dependency sources."
                               (cons 0 (loop for dist in dists
                                             for file = (merge-pathnames "preference.txt" dist)
                                             when (probe-file file)
-                                              collect (release-dependencies--preference file))))
+                                              collect (release-dependencies/preference file))))
                              #'<)))
          (default    (position 0 priorities))
          (entries    nil))
@@ -43,10 +43,10 @@ when compiling the installed dependency sources."
                                        (= (length parts) 3)
                                        (equal (second parts) "dists")
                                        (string= (file-namestring file) "preference.txt")
-                                       (- (position (release-dependencies--preference file) priorities)
+                                       (- (position (release-dependencies/preference file) priorities)
                                           default))))
                    (push (list (namestring relative)
-                               (or rank (release-dependencies--hex (sb-md5:md5sum-file file))))
+                               (or rank (release-dependencies/hex (sb-md5:md5sum-file file))))
                          entries)))
                (dolist (child (uiop:subdirectories directory))
                  (let ((parts (pathname-directory (uiop:enough-pathname child bundle))))
@@ -59,11 +59,11 @@ when compiling the installed dependency sources."
       (visit bundle))
     (sort entries #'string< :key #'first)))
 
-(defun release-dependencies--cache-key (entries)
+(defun release-dependencies/cache-key (entries)
   "Fingerprint the sources and the bundled SBCL's compiler configuration."
   ;; Rebuilding the same SBCL changes the core bytes, not the FASL format.
   (with-standard-io-syntax
-    (release-dependencies--hex
+    (release-dependencies/hex
      (sb-md5:md5sum-string
       (prin1-to-string
        (list 1 (lisp-implementation-version) (machine-type) (software-type)
@@ -73,7 +73,7 @@ when compiling the installed dependency sources."
              entries))
       :external-format ':utf-8))))
 
-(defun release-dependencies--publish (bundle entries target)
+(defun release-dependencies/publish (bundle entries target)
   "Copy ENTRIES into a staging directory and publish TARGET in one rename."
   (let ((root (uiop:pathname-parent-directory-pathname target)))
     (ensure-directories-exist root)
@@ -103,19 +103,19 @@ when compiling the installed dependency sources."
           (when (uiop:directory-exists-p stage)
             (uiop:delete-directory-tree stage :validate t)))))))
 
-(defun release-dependencies--prepare (source-root)
+(defun release-dependencies/prepare (source-root)
   "Return a stable Quicklisp setup pathname for this packaged SOURCE-ROOT."
   (let* ((bundle  (merge-pathnames ".qlot/" source-root))
          (root    (merge-pathnames "release-dependencies/" (autolith-application-root ':cache)))
-         (entries (release-dependencies--entries bundle))
-         (target  (merge-pathnames (format nil "~A/" (release-dependencies--cache-key entries)) root))
+         (entries (release-dependencies/entries bundle))
+         (target  (merge-pathnames (format nil "~A/" (release-dependencies/cache-key entries)) root))
          (setup   (merge-pathnames ".qlot/setup.lisp" target)))
     (unless (probe-file setup)
-      (release-dependencies--publish bundle entries target))
+      (release-dependencies/publish bundle entries target))
     ;; An interrupted copy cannot publish TARGET. If the cache was modified
     ;; or partially deleted later, build directly from the packaged sources.
     (if (and (probe-file setup)
-             (equal entries (release-dependencies--entries (merge-pathnames ".qlot/" target))))
+             (equal entries (release-dependencies/entries (merge-pathnames ".qlot/" target))))
         setup
         (error "Incomplete or modified release dependency snapshot at ~A." target))))
 
@@ -126,7 +126,7 @@ when compiling the installed dependency sources."
       (error "The release is missing its locked dependencies."))
     (format t "~A~%"
             (uiop:native-namestring
-             (handler-case (release-dependencies--prepare source)
+             (handler-case (release-dependencies/prepare source)
                (error (condition)
                  (format *error-output* "Cannot reuse release dependencies: ~A~%" condition)
                  setup))))))

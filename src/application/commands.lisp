@@ -25,8 +25,8 @@
                                                (format nil "~@[ · facts ~{~A~^, ~}~]"
                                                        (agenda-item-fact-identifiers item))))))))))))
 
-(-> application--papercut-item (papercut) list)
-(defun application--papercut-item (papercut)
+(-> application/papercut-item (papercut) list)
+(defun application/papercut-item (papercut)
   "Return the list item that contains the short identifier, the title, the reporting time and the call source of PAPERCUT."
   (document-item
    (list (document-span ':identifier (papercut-short-identifier papercut))
@@ -36,14 +36,14 @@
                  (document-span ':time (format-utc-timestamp (papercut-reported-at papercut)))
                  (format nil " · ~A" (papercut-call-source papercut)))))
 
-(-> application--papercut-ambiguous-document (string list) list)
-(defun application--papercut-ambiguous-document (identifier matches)
+(-> application/papercut-ambiguous-document (string list) list)
+(defun application/papercut-ambiguous-document (identifier matches)
   "Return the failure document saying that IDENTIFIER matches each of the MATCHES."
   (document
    (list (document-paragraph
           (format nil "papercut ID ~A is ambiguous; enter more characters" identifier))
          (document-paragraph (document-span ':detail "matching reports:"))
-         (document-list (mapcar #'application--papercut-item matches)))
+         (document-list (mapcar #'application/papercut-item matches)))
    :level ':error))
 
 (-> application-papercuts-document (application) list)
@@ -58,7 +58,7 @@
                 (list "papercuts " (document-span ':detail (princ-to-string (length papercuts)))))
                (document-paragraph
                 (document-span ':detail "newest first · use (papercut \"ID\") for the full report"))
-               (document-list (mapcar #'application--papercut-item papercuts)))))))
+               (document-list (mapcar #'application/papercut-item papercuts)))))))
 
 (-> application-papercut-document (application string) list)
 (defun application-papercut-document (application identifier)
@@ -77,7 +77,7 @@
                 (document-paragraph (document-span ':title (papercut-title papercut)))
                 (document-paragraph (papercut-content papercut)))))
         (:ambiguous
-         (application--papercut-ambiguous-document identifier matches))
+         (application/papercut-ambiguous-document identifier matches))
         (otherwise
          (document-line
           (format nil "no papercut matches ~S; (papercuts) lists current reports" identifier)
@@ -100,7 +100,7 @@
          (document-line (format nil "closed papercut ~A" (papercut-title papercut))
                         :level ':success))
         (:ambiguous
-         (application--papercut-ambiguous-document identifier matches))
+         (application/papercut-ambiguous-document identifier matches))
         (otherwise
          (document-line
           (format nil "no active papercut matches ~S; (papercuts) lists reports" identifier)
@@ -109,8 +109,8 @@
 
 ;;;; -- Usage Status --
 
-(-> application--conversation-usage (application) (option list))
-(defun application--conversation-usage (application)
+(-> application/conversation-usage (application) (option list))
+(defun application/conversation-usage (application)
   "Return summed token and prompt-cache usage for the active conversation.
 
 Return NIL if the usage of the conversation is unknown."
@@ -123,8 +123,8 @@ Return NIL if the usage of the conversation is unknown."
             :cache-created cache-created
             :cache-seen-p  cache-seen-p))))
 
-(-> application--token-count-description (integer) string)
-(defun application--token-count-description (count)
+(-> application/token-count-description (integer) string)
+(defun application/token-count-description (count)
   "Return COUNT as a compact human-readable token quantity."
   (cond
     ((< count 1000)
@@ -134,8 +134,8 @@ Return NIL if the usage of the conversation is unknown."
     (t
      (format nil "~,2FM" (/ count 1000000)))))
 
-(-> application--cost-description (configuration) string)
-(defun application--cost-description (configuration)
+(-> application/cost-description (configuration) string)
+(defun application/cost-description (configuration)
   "Describe this process's recorded request cost, its limit and unpriced requests."
   (let* ((summary  (cost-ledger-summary *provider-cost-ledger*))
          (counts   (getf summary :counts))
@@ -147,8 +147,8 @@ Return NIL if the usage of the conversation is unknown."
             (and (plusp limit) (float limit 1d0))
             unpriced)))
 
-(-> application--prompt-cache-description (list) string)
-(defun application--prompt-cache-description (usage)
+(-> application/prompt-cache-description (list) string)
+(defun application/prompt-cache-description (usage)
   "Return a compact prompt-cache summary for aggregate USAGE."
   (let* ((input   (getf usage :input))
          (cached  (getf usage :cached))
@@ -156,15 +156,15 @@ Return NIL if the usage of the conversation is unknown."
          (rate    (and (plusp input)
                        (min 100 (round (* 100 cached) input)))))
     (format nil "~A read~A, ~A written"
-            (application--token-count-description cached)
+            (application/token-count-description cached)
             (if rate (format nil " (~D% of input)" rate) "")
-            (application--token-count-description created))))
+            (application/token-count-description created))))
 
 
 ;;;; -- Prompt-Cache Miss Notices --
 
-(-> application--prompt-cache-miss-notice (list) list)
-(defun application--prompt-cache-miss-notice (miss)
+(-> application/prompt-cache-miss-notice (list) list)
+(defun application/prompt-cache-miss-notice (miss)
   "Return the notice of measured lost reads or stalled shared-history growth, with current usage."
   (let ((cause (case (getf miss :cause)
                  (:model-changed
@@ -179,26 +179,26 @@ Return NIL if the usage of the conversation is unknown."
      (append
       (list (document-span ':warning (if (eq (getf miss :kind) ':stalled) "cache stalled · " "cache miss ")))
       (when (getf miss :lost-tokens)
-        (list (document-span ':code (application--token-count-description (getf miss :lost-tokens)))
+        (list (document-span ':code (application/token-count-description (getf miss :lost-tokens)))
               (document-span ':detail " cached tokens lost · ")))
-      (list (document-span ':code (application--token-count-description (getf miss :cached-tokens)))
+      (list (document-span ':code (application/token-count-description (getf miss :cached-tokens)))
             (document-span ':detail " / ")
-            (document-span ':code (application--token-count-description (getf miss :prompt-tokens)))
+            (document-span ':code (application/token-count-description (getf miss :prompt-tokens)))
             (document-span ':detail " input tokens cached"))
       (when (eq (getf miss :kind) ':stalled)
         (list (document-span ':detail
                              (format nil " · shared history grew ~A characters"
-                                     (application--token-count-description
+                                     (application/token-count-description
                                       (getf miss :history-growth-characters))))))
       (when cause
         (list (document-span ':detail (format nil " · ~A" cause))))
-      (when-let ((description (application--wire-change-description (getf miss :wire-change))))
+      (when-let ((description (application/wire-change-description (getf miss :wire-change))))
         (list (document-span ':detail (format nil " · request ~A" description)))))
      :level   ':error
      :subject ':prompt-cache)))
 
-(-> application--wire-change-description (list) (option string))
-(defun application--wire-change-description (change)
+(-> application/wire-change-description (list) (option string))
+(defun application/wire-change-description (change)
   "Describe the final-request CHANGE behind a cache notice, or NIL without a comparison.
 
 A request that repeats the previous reusable prefix with the same fields and
@@ -265,13 +265,13 @@ if notices are disabled."
            (when (and miss (application-cache-miss-notices-p application))
              (with-recursive-lock-held ((application-render-lock application))
                (application-side-status-present
-                application "prompt-cache" (application--prompt-cache-miss-notice miss)))))
+                application "prompt-cache" (application/prompt-cache-miss-notice miss)))))
       ;; Include any cache-miss notice in the journal sequence at completion.
       (application-idle-compaction-note-completed application usage)))
   nil)
 
-(-> application--window-label ((option integer) string) string)
-(defun application--window-label (minutes fallback)
+(-> application/window-label ((option integer) string) string)
+(defun application/window-label (minutes fallback)
   "Return the human name of a MINUTES-long rate limit window."
   (labels ((approximately-p (expected)
              "Return true when MINUTES is within five percent of EXPECTED."
@@ -293,8 +293,8 @@ if notices are disabled."
       (t
        (format nil "~Dm" minutes)))))
 
-(-> application--reset-description ((option integer)) (option string))
-(defun application--reset-description (resets-at)
+(-> application/reset-description ((option integer)) (option string))
+(defun application/reset-description (resets-at)
   "Return when RESETS-AT universal time occurs, as a compact local time."
   (when resets-at
     (multiple-value-bind (second minute hour date month year)
@@ -305,23 +305,23 @@ if notices are disabled."
           (format nil "~4,'0D-~2,'0D-~2,'0D ~2,'0D:~2,'0D"
                   year month date hour minute)))))
 
-(-> application--limit-label (string list) string)
-(defun application--limit-label (fallback-label window)
+(-> application/limit-label (string list) string)
+(defun application/limit-label (fallback-label window)
   "Return the row label naming rate limit WINDOW, using FALLBACK-LABEL if unsized."
   (format nil "~A limit"
-          (application--window-label (getf window :window-minutes)
-                                     fallback-label)))
+          (application/window-label (getf window :window-minutes)
+                                    fallback-label)))
 
-(-> application--limit-meter (string list) list)
-(defun application--limit-meter (label window)
+(-> application/limit-meter (string list) list)
+(defun application/limit-meter (label window)
   "Return the meter block of the percentage left in the rate limit WINDOW under LABEL."
   (let ((used (min 100 (max 0 (getf window :used-percent)))))
     (document-meter label (- 100 used) 100
                     :note (format nil "left~@[ (resets ~A)~]"
-                                  (application--reset-description (getf window :resets-at))))))
+                                  (application/reset-description (getf window :resets-at))))))
 
-(-> application--toggle-state (boolean) string)
-(defun application--toggle-state (enabled-p)
+(-> application/toggle-state (boolean) string)
+(defun application/toggle-state (enabled-p)
   "Return the compact user-facing state for ENABLED-P."
   (if enabled-p "on" "off"))
 
@@ -348,19 +348,19 @@ if notices are disabled."
                  "off")))
         (list "web search" (string-downcase (config :web-search-mode configuration)))
         (list "trace"
-              (application--toggle-state
+              (application/toggle-state
                (application-reasoning-traces-p application)))
         (list "timestamps"
-              (application--toggle-state
+              (application/toggle-state
                (application-turn-timestamps-p application)))
         (list "cache misses"
-              (application--toggle-state
+              (application/toggle-state
                (application-cache-miss-notices-p application)))
         (list "session titles"
-              (application--toggle-state
+              (application/toggle-state
                (config :session-title-generation-p configuration)))
         (list "permissions"
-              (application--permission-mode-name
+              (application/permission-mode-name
                (application-permission-mode application)))))))))
 
 (-> application-status-document (application) list)
@@ -369,7 +369,7 @@ if notices are disabled."
   (let* ((configuration (application-configuration application))
          (provider      (application-provider application))
          (snapshot      (and provider (provider-rate-limits provider)))
-         (usage         (application--conversation-usage application))
+         (usage         (application/conversation-usage application))
          (primary       (getf snapshot :primary))
          (secondary     (getf snapshot :secondary))
          (fields
@@ -389,7 +389,7 @@ if notices are disabled."
                     (conversation-identifier
                      (application-conversation application))))
              (list "workspace"
-                   (or (application--abbreviated-directory
+                   (or (application/abbreviated-directory
                         (namestring (config :working-directory configuration)))
                        ""))
              (list "path"
@@ -406,25 +406,25 @@ if notices are disabled."
              (and usage
                   (list "token usage"
                         (format nil "~A total (~A input + ~A output)"
-                                (application--token-count-description
+                                (application/token-count-description
                                  (getf usage :total))
-                                (application--token-count-description
+                                (application/token-count-description
                                  (getf usage :input))
-                                (application--token-count-description
+                                (application/token-count-description
                                  (getf usage :output)))))
              (and (getf usage :cache-seen-p)
                   (list "prompt cache"
-                        (application--prompt-cache-description usage)))
-             (list "cost" (application--cost-description configuration))
-             (list "memory" (application--retention-description application))
+                        (application/prompt-cache-description usage)))
+             (list "cost" (application/cost-description configuration))
+             (list "memory" (application/retention-description application))
              (list "context"
                    (multiple-value-bind (used estimated-p)
                        (application-context-usage application)
                       (declare (ignore estimated-p))
                       (let ((window (config :context-window configuration)))
                         (format nil "~A of ~A used (~D%), compacts at ~D%"
-                               (application--token-count-description used)
-                               (application--token-count-description window)
+                               (application/token-count-description used)
+                               (application/token-count-description window)
                                (round (* 100 used) (max 1 window))
                                (config :compaction-threshold-percent
                                        configuration)))))))))
@@ -437,16 +437,16 @@ if notices are disabled."
           (list (document-paragraph
                  (document-span ':detail "no rate limit data yet; send a message first")))
           (list (when primary
-                  (application--limit-meter (application--limit-label "primary" primary) primary))
+                  (application/limit-meter (application/limit-label "primary" primary) primary))
                 (when secondary
-                  (application--limit-meter (application--limit-label "weekly" secondary)
-                                            secondary))))))))
+                  (application/limit-meter (application/limit-label "weekly" secondary)
+                                           secondary))))))))
 
 
 ;;;; -- Interactive Pickers --
 
-(-> application--calendar-parts (integer) (values string string))
-(defun application--calendar-parts (universal-time)
+(-> application/calendar-parts (integer) (values string string))
+(defun application/calendar-parts (universal-time)
   "Return UNIVERSAL-TIME as separate local calendar date and time strings."
   (multiple-value-bind (second minute hour date month year)
       (decode-universal-time universal-time)
@@ -454,15 +454,15 @@ if notices are disabled."
     (values (format nil "~4,'0D-~2,'0D-~2,'0D" year month date)
             (format nil "~2,'0D:~2,'0D" hour minute))))
 
-(-> application--calendar-description (integer) string)
-(defun application--calendar-description (universal-time)
+(-> application/calendar-description (integer) string)
+(defun application/calendar-description (universal-time)
   "Return UNIVERSAL-TIME as a compact local calendar description."
   (multiple-value-bind (date time)
-      (application--calendar-parts universal-time)
+      (application/calendar-parts universal-time)
     (format nil "~A ~A" date time)))
 
-(-> application--persist-model-selection (application configuration) null)
-(defun application--persist-model-selection (application configuration)
+(-> application/persist-model-selection (application configuration) null)
+(defun application/persist-model-selection (application configuration)
   "Record the selected provider, model and effort on the active conversation and its resident agent."
   (let ((provider (config :model-provider configuration)))
     (conversation-set-model-selection
@@ -483,11 +483,11 @@ if notices are disabled."
   "Set EFFORT for APPLICATION and save the default reasoning effort."
   (let ((configuration (application-configuration application)))
     (setf (config :reasoning-effort configuration) effort)
-    (application--persist-model-selection application configuration)
-    (application--install-configuration application configuration)))
+    (application/persist-model-selection application configuration)
+    (application/install-configuration application configuration)))
 
-(-> application--codex-fast-mode-environment-p () boolean)
-(defun application--codex-fast-mode-environment-p ()
+(-> application/codex-fast-mode-environment-p () boolean)
+(defun application/codex-fast-mode-environment-p ()
   "Return true when the process environment controls Codex Fast mode."
   (not (null (non-empty-string-p
               (uiop:getenv "AUTOLITH_CODEX_FAST_MODE")))))
@@ -495,20 +495,20 @@ if notices are disabled."
 (-> application-set-codex-fast-mode (application boolean) null)
 (defun application-set-codex-fast-mode (application enabled-p)
   "Persist and apply Codex Fast mode for future provider requests."
-  (when (application--codex-fast-mode-environment-p)
+  (when (application/codex-fast-mode-environment-p)
     (error 'configuration-error
            :message "Unset AUTOLITH_CODEX_FAST_MODE before changing the Fast mode setting."))
   (let ((configuration (application-configuration application)))
     (setf (config :codex-fast-mode-p configuration) enabled-p)
-    (application--install-configuration application configuration))
+    (application/install-configuration application configuration))
   nil)
 
 (define-condition application-command-invalid-choice (configuration-error)
   ()
   (:documentation "A command argument did not name one of the allowed choices."))
 
-(-> application--control-choice (t list) keyword)
-(defun application--control-choice (value choices)
+(-> application/control-choice (t list) keyword)
+(defun application/control-choice (value choices)
   "Require VALUE to name one of the keyword CHOICES before changing state."
   (unless (member value choices)
     (error 'application-command-invalid-choice
@@ -535,8 +535,8 @@ if notices are disabled."
   (setf (application-cache-miss-notices-p application) enabled-p)
   nil)
 
-(-> application--credentialed-provider-names (application) list)
-(defun application--credentialed-provider-names (application)
+(-> application/credentialed-provider-names (application) list)
+(defun application/credentialed-provider-names (application)
   "Return effective provider names whose local credentials are available."
   (let ((configuration (application-configuration application)))
     (loop for registration in (provider-registrations)
@@ -547,26 +547,26 @@ if notices are disabled."
                  (error () nil))
             collect (provider-registration-name registration))))
 
-(-> application--offered-provider-p (string (option string) list) boolean)
-(defun application--offered-provider-p (provider-name current-provider credentialed)
+(-> application/offered-provider-p (string (option string) list) boolean)
+(defun application/offered-provider-p (provider-name current-provider credentialed)
   "Return true when PROVIDER-NAME is credentialed or serves the current model."
   (or (and current-provider (string= provider-name current-provider))
       (and (member provider-name credentialed :test #'string=) t)))
 
-(-> application--model-items (application &key (:provider (option string))) list)
-(defun application--model-items (application &key provider)
+(-> application/model-items (application &key (:provider (option string))) list)
+(defun application/model-items (application &key provider)
   "Return distinct model/provider picker items, optionally filtered by PROVIDER."
   (when provider (provider-model-selections :provider provider))
   (let* ((configuration    (application-configuration application))
          (current          (configuration-model-registration configuration))
          (current-provider (and current (provider-registration-name current)))
          (credentialed     (unless provider
-                             (application--credentialed-provider-names application))))
+                             (application/credentialed-provider-names application))))
     (loop for registration in (provider-registrations)
           for name = (provider-registration-name registration)
           when (if provider
-                   (string= name (provider--canonical-name provider))
-                   (application--offered-provider-p name current-provider credentialed))
+                   (string= name (provider/canonical-name provider))
+                   (application/offered-provider-p name current-provider credentialed))
             append
             (loop for metadata in (provider-registration-models registration)
                   for model = (provider-model-name metadata)
@@ -586,7 +586,7 @@ if notices are disabled."
 (-> application-models-document (application list &key (:provider (option string))) list)
 (defun application-models-document (application failures &key provider)
   "Return the document of the offered provider and model selections and the discovery FAILURES."
-  (let ((items (application--model-items application :provider provider)))
+  (let ((items (application/model-items application :provider provider)))
     (document
      (list
       (document-heading "models")
@@ -611,19 +611,19 @@ if notices are disabled."
   "Refresh and show registered models, optionally restricted to PROVIDER."
   (when provider (provider-model-selections :provider provider))
   (let ((failures (provider-refresh-models (application-configuration application)
-                                         :provider-name (and provider (provider--canonical-name provider)))))
+                                         :provider-name (and provider (provider/canonical-name provider)))))
     (application-present-document application
                                   (application-models-document application failures :provider provider)))
   nil)
 
-(-> application--model-configuration
+(-> application/model-configuration
     (configuration string &key (:provider (option string))) configuration)
-(defun application--model-configuration (configuration model &key provider)
+(defun application/model-configuration (configuration model &key provider)
   "Resolve MODEL and PROVIDER and prepare their configuration without installing it."
   (multiple-value-bind (identifier registration)
       (provider-resolve-model model :provider provider)
     (unless registration
-      (provider--selection-error
+      (provider/selection-error
        model provider :reason ':unsupported-model
        :message               (format nil "Unknown model ~S. Use (models) to list available models." model)))
     (configuration-copy configuration :model          identifier
@@ -632,10 +632,10 @@ if notices are disabled."
 (-> application-set-model (application string &key (:provider (option string))) null)
 (defun application-set-model (application model &key provider)
   "Select MODEL from PROVIDER for the current channel of APPLICATION."
-  (let ((configuration (application--model-configuration (application-configuration application)
-                                                         model :provider provider)))
-    (application--install-configuration application configuration)
-    (application--persist-model-selection application configuration)))
+  (let ((configuration (application/model-configuration (application-configuration application)
+                                                        model :provider provider)))
+    (application/install-configuration application configuration)
+    (application/persist-model-selection application configuration)))
 
 
 ;;;; -- Private Replay Skips --
@@ -655,8 +655,8 @@ if notices are disabled."
      "uninterned target without a replay identity"))
   "Presentation order and titles of private replay skip reasons.")
 
-(-> application--replay-skip-name (image-replay-skip) string)
-(defun application--replay-skip-name (skip)
+(-> application/replay-skip-name (image-replay-skip) string)
+(defun application/replay-skip-name (skip)
   "Return SKIP's definition name with method qualifiers and specializers."
   (let ((*package* (find-package '#:autolith))
         (signature (definition-signature (image-replay-skip-definition skip))))
@@ -665,28 +665,28 @@ if notices are disabled."
             (third signature)
             (fourth signature))))
 
-(-> application--replay-skip-item (image-replay-skip) list)
-(defun application--replay-skip-item (skip)
+(-> application/replay-skip-item (image-replay-skip) list)
+(defun application/replay-skip-item (skip)
   "Return the list item of the kind and the name of the definition of SKIP."
   (document-item
    (list (document-span ':detail
                         (format nil "~(~A~)" (first (image-replay-skip-definition skip))))
          " "
-         (document-span ':code (application--replay-skip-name skip)))))
+         (document-span ':code (application/replay-skip-name skip)))))
 
-(-> application--short-revision ((option string)) string)
-(defun application--short-revision (revision)
+(-> application/short-revision ((option string)) string)
+(defun application/short-revision (revision)
   "Return REVISION abbreviated for display, or a marker for an unknown one."
   (if (non-empty-string-p revision)
       (subseq revision 0 (min 8 (length revision)))
       "unknown"))
 
-(-> application--replay-skips-document
+(-> application/replay-skips-document
     (list &key (:commit-identifier (option string))
                (:lineage-source-commit (option string))
                (:image-source-commit (option string)))
     (option list))
-(defun application--replay-skips-document
+(defun application/replay-skips-document
     (skips &key commit-identifier lineage-source-commit image-source-commit)
   "Return the startup failure document for private replay SKIPS, or NIL if there are none.
 
@@ -701,29 +701,29 @@ contains all skipped definitions grouped by reason."
              (format nil "private replay skipped ~D definition~:P" (length skips)))
             (document-fields
              (list (list "commit"
-                         (document-span ':identifier (application--short-revision commit-identifier)))
+                         (document-span ':identifier (application/short-revision commit-identifier)))
                    (list "published against"
-                         (document-span ':identifier (application--short-revision lineage-source-commit)))
+                         (document-span ':identifier (application/short-revision lineage-source-commit)))
                    (list "this image runs"
-                         (document-span ':identifier (application--short-revision image-source-commit))))))
+                         (document-span ':identifier (application/short-revision image-source-commit))))))
       (loop for (reason title) in *application-replay-skip-groups*
             for group = (sort (remove-if-not
                                (lambda (skip)
                                  (eq (image-replay-skip-reason skip) reason))
                                skips)
                               #'string<
-                              :key #'application--replay-skip-name)
+                              :key #'application/replay-skip-name)
             when group
               append (list (document-heading title)
-                           (document-list (mapcar #'application--replay-skip-item group))))
+                           (document-list (mapcar #'application/replay-skip-item group))))
       (list (document-paragraph
              (list (document-span ':hint "use ")
                    (document-span ':command "(fix-skipped-definitions)")
                    (document-span ':hint " to rebuild or drop stale mutations")))))
      :level ':error)))
 
-(-> application--replay-lineage-source-commit (application) (option string))
-(defun application--replay-lineage-source-commit (application)
+(-> application/replay-lineage-source-commit (application) (option string))
+(defun application/replay-lineage-source-commit (application)
   "Return the revision the selected private commit lineage was published against."
   (let ((commit (handler-case
                     (image-commit-current
@@ -736,17 +736,17 @@ contains all skipped definitions grouped by reason."
 (defun application-replay-skips-document (application)
   "Return the startup document for the private replay skips of the running image, or NIL."
   (when *image-replay-skips*
-    (application--replay-skips-document
+    (application/replay-skips-document
      *image-replay-skips*
      :commit-identifier   *active-image-commit-identifier*
      :lineage-source-commit
-     (application--replay-lineage-source-commit application)
-     :image-source-commit (image-commit--base-source-commit nil))))
+     (application/replay-lineage-source-commit application)
+     :image-source-commit (image-commit/base-source-commit nil))))
 
-(-> application--skipped-definition-section
+(-> application/skipped-definition-section
     (stream image-replay-skip &key (:index integer) (:configuration (option configuration)))
     null)
-(defun application--skipped-definition-section (stream skip &key index configuration)
+(defun application/skipped-definition-section (stream skip &key index configuration)
   "Write the numbered repair section for SKIP to STREAM.
 
 The section carries the persisted override, the tracked source recorded when
@@ -774,7 +774,7 @@ it was published, and the tracked definition CONFIGURATION's source holds now."
              Current tracked definition~@[ in ~A~]:~%~A~%"
             index
             (first definition)
-            (application--replay-skip-name skip)
+            (application/replay-skip-name skip)
             (image-replay-skip-message skip)
             (image-replay-skip-source skip)
             recorded
@@ -784,14 +784,14 @@ it was published, and the tracked definition CONFIGURATION's source holds now."
                 "none: the current source has no definition with this name and signature."))
     nil))
 
-(-> application--skipped-definitions-prompt
+(-> application/skipped-definitions-prompt
     (list &key (:configuration (option configuration))
                (:commit-identifier (option string))
                (:lineage-source-commit (option string))
                (:image-source-commit (option string))
                (:comment string))
     string)
-(defun application--skipped-definitions-prompt
+(defun application/skipped-definitions-prompt
     (skips &key configuration commit-identifier lineage-source-commit
                 image-source-commit (comment ""))
   "Return the model request that resolves SKIPS according to the user's COMMENT."
@@ -804,9 +804,9 @@ it was published, and the tracked definition CONFIGURATION's source holds now."
              tracked source.~2%"
             (length skips)
             (= (length skips) 1)
-            (application--short-revision commit-identifier)
-            (application--short-revision lineage-source-commit)
-            (application--short-revision image-source-commit))
+            (application/short-revision commit-identifier)
+            (application/short-revision lineage-source-commit)
+            (application/short-revision image-source-commit))
     (when (plusp (length comment))
       (format stream
               "User direction (takes precedence over the default repair policy):~%~A~2%"
@@ -828,7 +828,7 @@ it was published, and the tracked definition CONFIGURATION's source holds now."
     (flet ((write-sections ()
              (loop for skip in skips
                    for index from 1
-                   do (application--skipped-definition-section
+                   do (application/skipped-definition-section
                        stream skip :index index :configuration configuration))))
       (if configuration
           (with-tracked-definition-snapshot (configuration)
@@ -852,14 +852,14 @@ it was published, and the tracked definition CONFIGURATION's source holds now."
                   :message "Only an interactive session can queue the repair turn."))
          (unless (application-input-controller-enqueue-operation-request
                   controller
-                  (application--skipped-definitions-prompt
+                  (application/skipped-definitions-prompt
                    skips
                    :configuration     (application-configuration application)
                    :commit-identifier *active-image-commit-identifier*
                    :lineage-source-commit
-                   (application--replay-lineage-source-commit application)
+                   (application/replay-lineage-source-commit application)
                    :image-source-commit
-                   (image-commit--base-source-commit nil)
+                   (image-commit/base-source-commit nil)
                    :comment           comment)
                   (list :operation "fix-skipped-definitions"
                         :summary
@@ -902,8 +902,8 @@ it was published, and the tracked definition CONFIGURATION's source holds now."
 
 ;;;; -- Session Goal Command --
 
-(-> application--start-goal-work (application) null)
-(defun application--start-goal-work (application)
+(-> application/start-goal-work (application) null)
+(defun application/start-goal-work (application)
   "Begin working toward APPLICATION's active session goal."
   (let ((goal       (application-goal application))
         (controller (application-input-controller application)))
@@ -916,13 +916,13 @@ it was published, and the tracked definition CONFIGURATION's source holds now."
                  (let ((pending-operations
                          (when controller
                            (lambda (agent)
-                             (application-input-controller--apply-pending-commands controller :agent agent)))))
-                   (application--run-turn application *application-goal-continuation-prompt*
+                             (application-input-controller/apply-pending-commands controller :agent agent)))))
+                   (application/run-turn application *application-goal-continuation-prompt*
                                           :continuation-p              t
                                           :steering-function           steering-function
                                           :steering-persisted-function steering-persisted-function
                                           :pending-operations-function pending-operations)
-                   (application--run-goal-continuations
+                   (application/run-goal-continuations
                     application
                     :steering-function           steering-function
                     :steering-persisted-function steering-persisted-function
@@ -980,7 +980,7 @@ NIL and :STATUS show the goal. :UPDATE takes one string objective; :PAUSE,
        (application-mission-command application ':run))
       (:update
        (unless (eq (getf mission :acceptance-policy) ':final-marker)
-         (mission--reject ':invalid "Only a mission started with (goal) supports (goal :update)."))
+         (mission/reject ':invalid "Only a mission started with (goal) supports (goal :update)."))
        (let ((paused-p (eq (getf mission :status) ':paused)))
          (application-mission-start application (list :objective (first arguments)) :final-marker-p t)
          (application-mission-command application (if paused-p ':pause ':run))))
@@ -989,8 +989,8 @@ NIL and :STATUS show the goal. :UPDATE takes one string objective; :PAUSE,
        (application-mission-command application ':run))))
   nil)
 
-(-> application--project-adaptation-offer-items () list)
-(defun application--project-adaptation-offer-items ()
+(-> application/project-adaptation-offer-items () list)
+(defun application/project-adaptation-offer-items ()
   "Return the AUTOLITH.org creation choices for an eligible resumed project."
   (list
    (list :name        "create"
@@ -1006,10 +1006,10 @@ NIL and :STATUS show the goal. :UPDATE takes one string objective; :PAUSE,
          :argument    nil
          :description "never ask again for this repository or path")))
 
-(-> application--project-adaptation-offer-idle-locked-p
+(-> application/project-adaptation-offer-idle-locked-p
     (application application-input-controller)
     boolean)
-(defun application--project-adaptation-offer-idle-locked-p (application controller)
+(defun application/project-adaptation-offer-idle-locked-p (application controller)
   "Check for attached idle while CONTROLLER's lock is held."
   (and (deque-empty-p (application-input-controller-initial-work-items controller))
        (deque-empty-p (application-input-controller-work-items controller))
@@ -1023,16 +1023,16 @@ NIL and :STATUS show the goal. :UPDATE takes one string objective; :PAUSE,
        (not (application-job-completions-awaited-p application))
        (application-clients-attached-p application)))
 
-(-> application--project-adaptation-offer-idle-p
+(-> application/project-adaptation-offer-idle-p
     (application application-input-controller)
     boolean)
-(defun application--project-adaptation-offer-idle-p (application controller)
+(defun application/project-adaptation-offer-idle-p (application controller)
   "Return whether CONTROLLER is attached and has no blocking work."
   (with-lock-held ((application-input-controller-lock controller))
-    (application--project-adaptation-offer-idle-locked-p application controller)))
+    (application/project-adaptation-offer-idle-locked-p application controller)))
 
-(-> application--project-adaptation-offer-route (application) (option world-mux-route))
-(defun application--project-adaptation-offer-route (application)
+(-> application/project-adaptation-offer-route (application) (option world-mux-route))
+(defun application/project-adaptation-offer-route (application)
   "Return the initiating route or the newest eligible route for an unowned offer."
   (if (or *application-client-route* *application-interaction-owner*)
       *application-client-route*
@@ -1048,7 +1048,7 @@ NIL and :STATUS show the goal. :UPDATE takes one string objective; :PAUSE,
          (controller    (application-input-controller application))
          (project-root  (workspace-project-root (config :working-directory configuration)))
          (*application-client-route*
-           (application--project-adaptation-offer-route application))
+           (application/project-adaptation-offer-route application))
          (*application-interaction-owner*
            (or *application-interaction-owner*
                (when *application-client-route*
@@ -1056,7 +1056,7 @@ NIL and :STATUS show the goal. :UPDATE takes one string objective; :PAUSE,
          (available-p   (application-interaction-available-p application ':approval)))
     (when (and controller
                (or (not available-p)
-                   (not (application--project-adaptation-offer-idle-p application controller))))
+                   (not (application/project-adaptation-offer-idle-p application controller))))
       (with-lock-held ((application-input-controller-lock controller))
         (setf (application-input-controller-project-adaptation-offer-p controller) t))
       (return-from application-maybe-offer-project-adaptation nil))
@@ -1069,7 +1069,7 @@ NIL and :STATUS show the goal. :UPDATE takes one string objective; :PAUSE,
                       (application-conversation application)))
             (if (and (application-interaction-available-p application ':approval)
                      (or (null controller)
-                         (application--project-adaptation-offer-idle-p application controller)))
+                         (application/project-adaptation-offer-idle-p application controller)))
                 (progn
                   (project-adaptation-offer-defer configuration project-root)
                   (application-present-document
@@ -1079,7 +1079,7 @@ NIL and :STATUS show the goal. :UPDATE takes one string objective; :PAUSE,
                   (let ((choice
                           (application-select-approval
                            application :kind ':project-adaptation :title "create AUTOLITH.org?"
-                           :items (application--project-adaptation-offer-items))))
+                           :items (application/project-adaptation-offer-items))))
                     (case choice
                       (:create
                        (handler-case
@@ -1089,7 +1089,7 @@ NIL and :STATUS show the goal. :UPDATE takes one string objective; :PAUSE,
                               application
                               (document-line (format nil "Created ~A" (namestring pathname)))))
                          (project-adaptation-error (condition)
-                           (project-adaptation--offer-retry
+                           (project-adaptation/offer-retry
                             configuration project-root)
                            (error condition))))
                       (:never
@@ -1128,8 +1128,8 @@ NIL and :STATUS show the goal. :UPDATE takes one string objective; :PAUSE,
 
 ;;;; -- Command Permissions --
 
-(-> application--permission-mode-name (keyword) string)
-(defun application--permission-mode-name (mode)
+(-> application/permission-mode-name (keyword) string)
+(defun application/permission-mode-name (mode)
   "Return a user-facing description of command permission MODE."
   (ecase mode
     (:ask
@@ -1141,12 +1141,12 @@ NIL and :STATUS show the goal. :UPDATE takes one string objective; :PAUSE,
     (:full-access
      "let commands run with full user privileges")))
 
-(-> application--permission-mode-catalogue () list)
-(defun application--permission-mode-catalogue ()
+(-> application/permission-mode-catalogue () list)
+(defun application/permission-mode-catalogue ()
   "Return available (MODE COMMAND-CHOICE TERMINAL-DESCRIPTION) rows in picker order."
   (remove-if (lambda (row)
                (and (eq (first row) ':sandboxed)
-                    (not (application--command-sandbox-available-p))))
+                    (not (application/command-sandbox-available-p))))
              '((:ask :ask "prompt unless this exact command was saved")
                (:auto :auto "classify commands automatically without prompting")
                (:sandboxed :sandbox "allow commands inside the workspace sandbox")
@@ -1167,13 +1167,13 @@ The document contains the request, the kind and the directory of all approvals."
                                         (document-span ':code (command-permission-command rule)))
                                   (list "kind" (document-span ':detail (string-downcase (symbol-name kind))))
                                   (list "in" (document-span ':path
-                                                            (or (application--abbreviated-directory
+                                                            (or (application/abbreviated-directory
                                                                  (command-permission-directory rule))
                                                                 ""))))))))
       (document-line (document-span ':hint "no exact approvals are saved"))))
 
-(-> application--permission-mode-document (keyword string) list)
-(defun application--permission-mode-document (mode description)
+(-> application/permission-mode-document (keyword string) list)
+(defun application/permission-mode-document (mode description)
   "Return the receipt document of the permission MODE and the DESCRIPTION of the mode.
 
 The heading of the :FULL-ACCESS mode is a warning. Other modes are successes."
@@ -1194,11 +1194,11 @@ The heading of the :FULL-ACCESS mode is a warning. Other modes are successes."
 (defun application-permissions-command (application argument)
   "Apply ARGUMENT to APPLICATION's channel command permissions."
   (let* ((choice    (and argument
-                        (application--control-choice argument '(:ask :auto :sandbox :full :list :clear))))
-         (catalogue (and choice (application--permission-mode-catalogue)))
+                        (application/control-choice argument '(:ask :auto :sandbox :full :list :clear))))
+         (catalogue (and choice (application/permission-mode-catalogue)))
          (mode      (first (find choice catalogue :key #'second))))
     (when (and (eq choice ':sandbox) (not mode))
-      (error 'configuration-error :message (application--command-sandbox-unavailable-message)))
+      (error 'configuration-error :message (application/command-sandbox-unavailable-message)))
     (cond
       ((null choice)
        nil)
@@ -1206,7 +1206,7 @@ The heading of the :FULL-ACCESS mode is a warning. Other modes are successes."
        (application-set-channel-permission-mode application mode)
        (application-present-document
         application
-        (application--permission-mode-document
+        (application/permission-mode-document
          mode
          (ecase mode
            (:ask
@@ -1237,28 +1237,28 @@ The heading of the :FULL-ACCESS mode is a warning. Other modes are successes."
 
 ;;;; -- Settings Page --
 
-(-> application--setting-name (t) keyword)
-(defun application--setting-name (designator)
+(-> application/setting-name (t) keyword)
+(defun application/setting-name (designator)
   "Return the setting keyword named by a string or symbol DESIGNATOR."
   (unless (typep designator '(or string symbol))
     (error 'configuration-error
            :message (format nil "A setting name must be a string or symbol, not ~S." designator)))
   (intern (string-upcase (string designator)) '#:keyword))
 
-(-> application--setting-do-not-track-p (setting) boolean)
-(defun application--setting-do-not-track-p (setting)
+(-> application/setting-do-not-track-p (setting) boolean)
+(defun application/setting-do-not-track-p (setting)
   "Return true if DO_NOT_TRACK=1 overrides SETTING."
   (and (member (setting-name setting) '(:telemetry-enabled-p :telemetry-diagnostics-p))
-       (telemetry--do-not-track-p)))
+       (telemetry/do-not-track-p)))
 
-(-> application--setting-adjustable-p (setting) boolean)
-(defun application--setting-adjustable-p (setting)
+(-> application/setting-adjustable-p (setting) boolean)
+(defun application/setting-adjustable-p (setting)
   "Return true when SETTING may change while the process runs."
-  (and (not (application--setting-do-not-track-p setting))
+  (and (not (application/setting-do-not-track-p setting))
        (member (setting-scope setting) '(:durable :session)) t))
 
-(-> application--setting-configuration (application keyword) configuration)
-(defun application--setting-configuration (application name)
+(-> application/setting-configuration (application keyword) configuration)
+(defun application/setting-configuration (application name)
   "Return the configuration that owns the effective value of NAME."
   (let ((configuration (application-configuration application)))
     (case name
@@ -1271,29 +1271,29 @@ The heading of the :FULL-ACCESS mode is a warning. Other modes are successes."
       (t
        configuration))))
 
-(-> application--setting-state (application setting) (values t (option keyword) list boolean))
-(defun application--setting-state (application setting)
+(-> application/setting-state (application setting) (values t (option keyword) list boolean))
+(defun application/setting-state (application setting)
   "Return the value, source, options and adjustability of SETTING for APPLICATION."
   (let* ((name          (setting-name setting))
-         (configuration (application--setting-configuration application name))
+         (configuration (application/setting-configuration application name))
          (model-p       (eq name ':model)))
-    (if (application--setting-do-not-track-p setting)
+    (if (application/setting-do-not-track-p setting)
         (values nil ':environment (setting-options setting configuration) nil)
         (values (if model-p
                     (configuration-model-selection-id configuration)
                     (configuration-setting-value configuration setting))
                 (configuration-setting-source configuration name)
                 (if model-p (provider-model-selections) (setting-options setting configuration))
-                (application--setting-adjustable-p setting)))))
+                (application/setting-adjustable-p setting)))))
 
-(-> application--setting-source-text ((option keyword) setting) string)
-(defun application--setting-source-text (source setting)
+(-> application/setting-source-text ((option keyword) setting) string)
+(defun application/setting-source-text (source setting)
   "Render the effective SOURCE of SETTING for the terminal."
   (if (eq (setting-scope setting) ':derived)
       "derived"
       (case source
         (:environment
-         (if (application--setting-do-not-track-p setting) "DO_NOT_TRACK=1" "environment"))
+         (if (application/setting-do-not-track-p setting) "DO_NOT_TRACK=1" "environment"))
         (:pending
          "pending")
         (:override
@@ -1311,12 +1311,12 @@ The heading of the :FULL-ACCESS mode is a warning. Other modes are successes."
 
 Settings with runtime consequences, such as provider reasoning summaries,
 use the same setters in the settings page and commands."
-  (let* ((configuration (application--setting-configuration application name))
+  (let* ((configuration (application/setting-configuration application name))
          (setting       (configuration-setting configuration name)))
     ;; Validate a model against the selected provider rather than the previous one.
     (unless (eq name ':model)
       (setting-validate setting value configuration))
-    (unless (application--setting-adjustable-p setting)
+    (unless (application/setting-adjustable-p setting)
       (error 'configuration-error
              :message (format nil "~A is set at startup by the command line, the environment, or a default and cannot change in a running session."
                               (setting-label setting))))
@@ -1344,7 +1344,7 @@ use the same setters in the settings page and commands."
        (unless value (annealing-stop configuration)))
       (:searxng-endpoint
        (setf (config name configuration) value)
-       (default-tools--register-web-search (application-tool-registry application) configuration))
+       (default-tools/register-web-search (application-tool-registry application) configuration))
       ((:knowledge-mode :diagnosis-p)
        (setf (config name configuration) value)
        ;; The model's resource operations and documentation depend on the
@@ -1356,15 +1356,15 @@ use the same setters in the settings page and commands."
       (:permission-mode
        (setf (config :permission-mode configuration) value)
        (unless (and (slot-boundp application 'conversation)
-                    (application--saved-permission-mode configuration
+                    (application/saved-permission-mode configuration
                                                         (application-conversation application)))
          (setf (application-permission-mode application) (or value ':ask))))
       (t
        (setf (config name configuration) value))))
   nil)
 
-(-> application--grouped-settings (configuration) list)
-(defun application--grouped-settings (configuration)
+(-> application/grouped-settings (configuration) list)
+(defun application/grouped-settings (configuration)
   "Return CONFIGURATION's visible settings with each group's settings together.
 
 Groups keep the order of their first definition and settings their definition
@@ -1392,26 +1392,26 @@ The item of a setting contains the name, the value, the source and the documenta
              (when items
                (push (document-list (nreverse items)) blocks)
                (setf items nil))))
-      (dolist (setting (application--grouped-settings configuration))
+      (dolist (setting (application/grouped-settings configuration))
         (unless (eq group (setting-group setting))
           (finish-group)
           (setf group (setting-group setting))
           (push (document-heading (format nil "~(~A~)" group)) blocks))
         (multiple-value-bind (value source)
-            (application--setting-state application setting)
+            (application/setting-state application setting)
           (push (document-item
                  (list (document-span ':code (format nil "~(~A~)" (setting-name setting)))
                        (document-span ':detail " = ")
                        (setting-render-value setting value)
                        (document-span ':detail
-                                      (format nil " (~A)" (application--setting-source-text source setting))))
+                                      (format nil " (~A)" (application/setting-source-text source setting))))
                  :detail (setting-documentation setting))
                 items)))
       (finish-group))
     (document (cons (document-heading "settings") (nreverse blocks)))))
 
-(-> application--setting-value-document (application keyword) list)
-(defun application--setting-value-document (application name)
+(-> application/setting-value-document (application keyword) list)
+(defun application/setting-value-document (application name)
   "Return a document of Lisp code that contains the getter of the setting NAME and the effective value of the setting."
   (let ((setting (configuration-setting (application-configuration application) name)))
     (document
@@ -1419,14 +1419,14 @@ The item of a setting contains the name, the value, the source and the documenta
                                   (if (member name '(:model :model-provider)) "settings" "config")
                                   name
                                   (application-lisp-render-value
-                                   (application--setting-state application setting)
+                                   (application/setting-state application setting)
                                    :columns 16000))
                           :language ':lisp)))))
 
-(-> application--present-setting-value (application keyword) null)
-(defun application--present-setting-value (application name)
+(-> application/present-setting-value (application keyword) null)
+(defun application/present-setting-value (application name)
   "Present the getter of the setting NAME and the value of the setting without the heading of the command."
-  (let ((document (application--setting-value-document application name)))
+  (let ((document (application/setting-value-document application name)))
     (setf *application-command-presentation-pending-p* nil)
     (application-present-document application document))
   nil)
@@ -1442,27 +1442,27 @@ Return the value for a query about NAME and NIL otherwise."
      (application-present-document application (application-settings-document application))
      nil)
     ((not value-supplied-p)
-     (let* ((key     (application--setting-name name))
+     (let* ((key     (application/setting-name name))
             (setting (configuration-setting (application-configuration application) key)))
        (multiple-value-bind (value source)
-           (application--setting-state application setting)
+           (application/setting-state application setting)
          (application-present-document
           application
           (document-line
            (format nil "~A is ~A (~A). ~A"
                    (setting-label setting)
                    (setting-render-value setting value)
-                   (application--setting-source-text source setting)
+                   (application/setting-source-text source setting)
                    (setting-documentation setting))))
          value)))
     (t
-     (let ((key (application--setting-name name)))
+     (let ((key (application/setting-name name)))
        (application-apply-setting application key value)
        (when (eq key ':turn-timestamps-p)
          (application-clients-publish-state application))
-       (application--present-setting-value application key)))))
+       (application/present-setting-value application key)))))
 
-(define-application-command application--builtin-settings-command
+(define-application-command application/builtin-settings-command
     (:name              "settings"
      :help-topic        :display
      :help-order        2
@@ -1486,7 +1486,7 @@ Return the value for a query about NAME and NIL otherwise."
 
 ;;;; -- Built-in Interactive Commands --
 
-(define-application-command application--builtin-help-command
+(define-application-command application/builtin-help-command
     (:name              "help"
      :argument          "[TOPIC]"
      :description       "browse help or look up a command"
@@ -1499,7 +1499,7 @@ Return the value for a query about NAME and NIL otherwise."
    (document (list (document-markdown (application-operation-help application topic)))))
   ':continue)
 
-(define-application-command application--builtin-new-command
+(define-application-command application/builtin-new-command
     (:name              "new"
      :help-topic        :channels
      :help-order        2
@@ -1512,7 +1512,7 @@ Return the value for a query about NAME and NIL otherwise."
   (declare (ignore application))
   (error 'configuration-error :message "Open a new channel in the terminal client."))
 
-(define-application-command application--builtin-open-command
+(define-application-command application/builtin-open-command
     (:name              "open"
      :help-topic        :channels
      :help-order        1
@@ -1525,7 +1525,7 @@ Return the value for a query about NAME and NIL otherwise."
   (declare (ignore application designator))
   (error 'configuration-error :message "Switch channels in the terminal client."))
 
-(define-application-command application--builtin-rename-command
+(define-application-command application/builtin-rename-command
     (:name              "rename"
      :help-topic        :channels
      :help-order        7
@@ -1573,7 +1573,7 @@ Return the value for a query about NAME and NIL otherwise."
       (error 'application-command-invalid-choice :message (autolith-error-message condition))))
   ':continue)
 
-(define-application-command application--builtin-channel-id-command
+(define-application-command application/builtin-channel-id-command
     (:name              "channel-id"
      :help-topic        :channels
      :help-order        8
@@ -1590,7 +1590,7 @@ Return the value for a query about NAME and NIL otherwise."
       (format nil "channel ~A" (conversation-identifier-display identifier))))
     (values ':continue identifier)))
 
-(define-application-command application--builtin-working-directory-command
+(define-application-command application/builtin-working-directory-command
     (:name              "cwd"
      :help-topic        :workspace
      :help-order        1
@@ -1603,7 +1603,7 @@ Return the value for a query about NAME and NIL otherwise."
   (application-working-directory-command application pathname)
   ':continue)
 
-(define-application-command application--builtin-authentication-command
+(define-application-command application/builtin-authentication-command
     (:name              "auth"
      :help-topic        :models
      :help-order        1
@@ -1618,8 +1618,8 @@ Return the value for a query about NAME and NIL otherwise."
    application (document-line "Sign in from a client that supports private sign-in prompts." :level ':error))
   ':continue)
 
-(-> application--selection-document (string &key (:model (option string))) list)
-(defun application--selection-document (effort &key model)
+(-> application/selection-document (string &key (:model (option string))) list)
+(defun application/selection-document (effort &key model)
   "Return the document saying that the reasoning EFFORT and the optional MODEL are now in use."
   (document-line
    (if model
@@ -1627,7 +1627,7 @@ Return the value for a query about NAME and NIL otherwise."
              " with reasoning effort " (document-span ':effort effort))
        (list "reasoning effort is now " (document-span ':effort effort)))))
 
-(define-application-command application--builtin-model-command
+(define-application-command application/builtin-model-command
     (:name              "model"
      :help-topic        :models
      :help-order        2
@@ -1640,12 +1640,12 @@ Return the value for a query about NAME and NIL otherwise."
   (application-set-model application model :provider provider)
   (application-present-document
    application
-   (application--selection-document
+   (application/selection-document
     (config :reasoning-effort (application-configuration application))
     :model (configuration-model-selection-id (application-configuration application))))
   ':continue)
 
-(define-application-command application--builtin-models-command
+(define-application-command application/builtin-models-command
     (:name              "models"
      :help-topic        :models
      :help-order        3
@@ -1658,7 +1658,7 @@ Return the value for a query about NAME and NIL otherwise."
   (application-models-command application :provider provider)
   ':continue)
 
-(define-application-command application--builtin-effort-command
+(define-application-command application/builtin-effort-command
     (:name              "effort"
      :help-topic        :models
      :help-order        4
@@ -1672,11 +1672,11 @@ Return the value for a query about NAME and NIL otherwise."
     (application-set-reasoning-effort application effort)
     (application-present-document
      application
-     (application--selection-document
+     (application/selection-document
       (config :reasoning-effort (application-configuration application)))))
   ':continue)
 
-(define-application-command application--builtin-permissions-command
+(define-application-command application/builtin-permissions-command
     (:name              "permissions"
      :help-topic        :workspace
      :help-order        2
@@ -1687,11 +1687,11 @@ Return the value for a query about NAME and NIL otherwise."
      :static-options    (:ask :auto :sandbox :full :list :clear))
     (application &optional (choice nil choice-supplied-p))
   (when choice-supplied-p
-    (application--control-choice choice '(:ask :auto :sandbox :full :list :clear)))
+    (application/control-choice choice '(:ask :auto :sandbox :full :list :clear)))
   (application-permissions-command application choice)
   ':continue)
 
-(define-application-command application--builtin-goal-command
+(define-application-command application/builtin-goal-command
     (:name              "goal"
      :help-topic        :conversations
      :help-order        2
@@ -1704,7 +1704,7 @@ Return the value for a query about NAME and NIL otherwise."
   (application-goal-request application request arguments)
   ':continue)
 
-(define-application-command application--builtin-agenda-command
+(define-application-command application/builtin-agenda-command
     (:name              "agenda"
      :help-topic        :workspace
      :help-order        3
@@ -1717,7 +1717,7 @@ Return the value for a query about NAME and NIL otherwise."
   (application-present-document application (application-agenda-document application))
   ':continue)
 
-(define-application-command application--builtin-papercuts-command
+(define-application-command application/builtin-papercuts-command
     (:name              "papercuts"
      :help-topic        :workspace
      :help-order        6
@@ -1730,7 +1730,7 @@ Return the value for a query about NAME and NIL otherwise."
   (application-present-document application (application-papercuts-document application))
   ':continue)
 
-(define-application-command application--builtin-papercut-command
+(define-application-command application/builtin-papercut-command
     (:name              "papercut"
      :help-topic        :workspace
      :help-order        7
@@ -1749,7 +1749,7 @@ Return the value for a query about NAME and NIL otherwise."
        (document-line "usage: (papercut \"ID\"). Run (papercuts) to list reports." :level ':error)))
   ':continue)
 
-(define-application-command application--builtin-papercut-close-command
+(define-application-command application/builtin-papercut-close-command
     (:name              "papercut-close"
      :help-topic        :workspace
      :help-order        8
@@ -1768,7 +1768,7 @@ Return the value for a query about NAME and NIL otherwise."
        (document-line "usage: (papercut-close \"ID\"). Run (papercuts) to list reports." :level ':error)))
   ':continue)
 
-(define-application-command application--builtin-skills-command
+(define-application-command application/builtin-skills-command
     (:name              "skills"
      :help-topic        :workspace
      :help-order        4
@@ -1783,8 +1783,8 @@ Return the value for a query about NAME and NIL otherwise."
    (skill-status-document (application-configuration application)))
   ':continue)
 
-(-> application--tool-capability-change-document (list list) (option list))
-(defun application--tool-capability-change-document (added-tools removed-tools)
+(-> application/tool-capability-change-document (list list) (option list))
+(defun application/tool-capability-change-document (added-tools removed-tools)
   "Return the document of the ADDED-TOOLS and REMOVED-TOOLS names, or NIL if both are empty."
   (when (or added-tools removed-tools)
     (document-line
@@ -1840,7 +1840,7 @@ The document contains a heading and a block of fields for every server."
                      (when failure
                        (list "failure" (document-span ':failure (princ-to-string failure)))))))))))
 
-(define-application-command application--builtin-mcp-command
+(define-application-command application/builtin-mcp-command
     (:name              "mcp"
      :help-topic        :workspace
      :help-order        5
@@ -1850,7 +1850,7 @@ The document contains a heading and a block of fields for every server."
      :terminal-behavior :shared
      :static-options    (:refresh :reload))
     (application &optional (mode ':status))
-  (let ((mode          (application--control-choice mode '(:status :refresh :reload)))
+  (let ((mode          (application/control-choice mode '(:status :refresh :reload)))
         (added-tools   nil)
         (removed-tools nil))
     (cond
@@ -1866,7 +1866,7 @@ The document contains a heading and a block of fields for every server."
        (error 'configuration-error
               :message "Usage: (mcp), (mcp :refresh), or (mcp :reload).")))
     (when-let ((change-document
-                 (application--tool-capability-change-document
+                 (application/tool-capability-change-document
                   added-tools removed-tools)))
       (application-present-document application change-document))
     (let ((manager
@@ -1877,7 +1877,7 @@ The document contains a heading and a block of fields for every server."
        (application-mcp-status-document (and manager (mcp-manager-status-records manager))))))
   ':continue)
 
-(define-application-command application--builtin-info-command
+(define-application-command application/builtin-info-command
     (:name              "info"
      :help-topic        :runtime
      :help-order        1
@@ -1890,7 +1890,7 @@ The document contains a heading and a block of fields for every server."
   (application-present-document application (application-info-document application))
   ':continue)
 
-(define-application-command application--builtin-status-command
+(define-application-command application/builtin-status-command
     (:name              "status"
      :help-topic        :runtime
      :help-order        2
@@ -1904,7 +1904,7 @@ The document contains a heading and a block of fields for every server."
   (application-present-document application (application-status-document application))
   ':continue)
 
-(define-application-command application--builtin-context-command
+(define-application-command application/builtin-context-command
     (:name              "context"
      :help-topic        :conversations
      :help-order        3
@@ -1917,7 +1917,7 @@ The document contains a heading and a block of fields for every server."
   (application-present-document application (application-context-document application))
   ':continue)
 
-(define-application-command application--builtin-compact-command
+(define-application-command application/builtin-compact-command
     (:name              "compact"
      :help-topic        :conversations
      :help-order        4
@@ -1930,7 +1930,7 @@ The document contains a heading and a block of fields for every server."
   (application-compact application)
   ':continue)
 
-(define-application-command application--builtin-fix-skipped-definitions-command
+(define-application-command application/builtin-fix-skipped-definitions-command
     (:name              "fix-skipped-definitions"
      :help-topic        :runtime
      :help-order        8
@@ -1943,7 +1943,7 @@ The document contains a heading and a block of fields for every server."
   (application-fix-skipped-definitions application comment)
   ':continue)
 
-(define-application-command application--builtin-exit-command
+(define-application-command application/builtin-exit-command
     (:name              "exit"
      :help-topic        :runtime
      :help-order        15
@@ -1956,7 +1956,7 @@ The document contains a heading and a block of fields for every server."
   (declare (ignore application))
   (error 'configuration-error :message "Disconnect in the terminal client."))
 
-(define-application-command application--builtin-stop-server-command
+(define-application-command application/builtin-stop-server-command
     (:name              "stop-server"
      :argument          nil
      :description       "stop the current world server and its channels"

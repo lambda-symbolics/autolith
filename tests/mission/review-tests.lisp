@@ -16,8 +16,8 @@
   (declare (ignore provider))
   t)
 
-(-> mission-review-test--result (string) provider-result)
-(defun mission-review-test--result (text)
+(-> mission-review-test/result (string) provider-result)
+(defun mission-review-test/result (text)
   "Return ordinary reviewer text with exact reported usage."
   (agent-test-result
    (make-identifier)
@@ -25,32 +25,32 @@
    :turn-completion ':end
    :usage           (json-object "input_tokens" 2 "output_tokens" 3)))
 
-(-> mission-review-test--policy (&key (:turns integer) (:tokens integer) (:runs integer) (:phase keyword)) list)
-(defun mission-review-test--policy (&key (turns 4) (tokens 100) (runs 4) (phase ':final-acceptance))
+(-> mission-review-test/policy (&key (:turns integer) (:tokens integer) (:runs integer) (:phase keyword)) list)
+(defun mission-review-test/policy (&key (turns 4) (tokens 100) (runs 4) (phase ':final-acceptance))
   "Return explicitly configured independent review policy."
   (list :id "checkpoint" :phase phase :inputs '("artifact.lisp")
         :context "Inspect the supplied artifact independently."
         :turn-limit turns :token-limit tokens :run-limit runs))
 
-(-> mission-review-test--prepare (configuration list) application)
-(defun mission-review-test--prepare (configuration results)
+(-> mission-review-test/prepare (configuration list) application)
+(defun mission-review-test/prepare (configuration results)
   "Create a real task-capable primary application with a scripted reviewer."
   (setf configuration (configuration-copy configuration
                                           :working-directory (merge-pathnames "review-workspace/" (config :data-root configuration))))
   (ensure-directories-exist (merge-pathnames "artifact.lisp" (config :working-directory configuration)))
-  (let* ((application (mission-test--application configuration))
+  (let* ((application (mission-test/application configuration))
          (provider    (make-instance 'mission-review-test-provider :results results)))
     (setf (gated-provider-released-p provider) t)
     (setf (application-provider application) provider
           (agent-provider (application-agent application)) provider)
     (task-augment-tool-registry (application-tool-registry application))
-    (mission-test--write-file (merge-pathnames "artifact.lisp" (config :working-directory configuration)) "(print 1)")
+    (mission-test/write-file (merge-pathnames "artifact.lisp" (config :working-directory configuration)) "(print 1)")
     (conversation-append-user-message (application-conversation application) "primary-hidden-reference")
-    (application-mission-start application (mission-test--specification))
+    (application-mission-start application (mission-test/specification))
     application))
 
-(-> mission-review-test--close (application) null)
-(defun mission-review-test--close (application)
+(-> mission-review-test/close (application) null)
+(defun mission-review-test/close (application)
   "Close the fixture's actual existing task runtime."
   (task-orchestrator-close
    (tool-registry-runtime-binding (application-tool-registry application) 'task-orchestrator))
@@ -60,12 +60,12 @@
 (defun test-mission-review-checkpoint-lifecycle ()
   "Invoke an independent real task, retain decisions and suppress unchanged work."
   (with-test-configuration (configuration)
-    (let* ((application (mission-review-test--prepare
-                         configuration (list (mission-review-test--result "Missing validation in artifact.lisp."))))
+    (let* ((application (mission-review-test/prepare
+                         configuration (list (mission-review-test/result "Missing validation in artifact.lisp."))))
            (provider    (application-provider application)))
       (unwind-protect
            (progn
-             (application-mission-review-configure application (mission-review-test--policy))
+             (application-mission-review-configure application (mission-review-test/policy))
              (application-mission-verify application)
              (let* ((policy (first (getf (application-goal application) :reviews)))
                     (run    (first (getf policy :runs))))
@@ -101,7 +101,7 @@
                       (identifier   (conversation-identifier conversation)))
                  (conversation-append-summary conversation (make-continuation :intent "Compacted unrelated discussion"))
                  (setf (application-conversation application) (conversation-load-by-id configuration identifier))
-                 (application--load-goal application)
+                 (application/load-goal application)
                  (let* ((restored (first (getf (application-goal application) :reviews)))
                         (decision (first (getf (first (getf restored :runs)) :findings))))
                    (test-assert (and (eq ':reject (getf decision :decision))
@@ -112,26 +112,26 @@
                             "restarted unchanged checkpoint reuses durable successful result")
                (test-assert (= 1 (length (scripted-provider-input-counts provider)))
                             "restart does not reset the review budget or cause duplicate inference")))
-        (mission-review-test--close application))))
+        (mission-review-test/close application))))
   nil)
 
-(-> mission-review-test--acceptance-race () null)
-(defun mission-review-test--acceptance-race ()
+(-> mission-review-test/acceptance-race () null)
+(defun mission-review-test/acceptance-race ()
   "Exercise complete-current-run validation and refused admission at final acceptance."
   (with-test-configuration (configuration)
-    (let* ((application         (mission-review-test--prepare
+    (let* ((application         (mission-review-test/prepare
                                  configuration
-                                 (list (mission-review-test--result "No additional risks observed."))))
+                                 (list (mission-review-test/result "No additional risks observed."))))
            (original-checkpoint (symbol-function 'application-mission-review-checkpoint)))
       (unwind-protect
            (progn
-             (application-mission-review-configure application (mission-review-test--policy :runs 1))
+             (application-mission-review-configure application (mission-review-test/policy :runs 1))
              (application-mission-review-trigger application "checkpoint")
              (application-mission-review-decide application "checkpoint" "review-summary"
                                                 :decision ':resolve :reason "Primary verified the review")
              (test-assert (application-mission-review-checkpoint application ':final-acceptance)
                           "the original completed independent review permits acceptance")
-             (let* ((policy               (mission-review--policy (mission-review--context application) "checkpoint"))
+             (let* ((policy               (mission-review/policy (mission-review/context application) "checkpoint"))
                     (run                  (first (getf policy :runs)))
                     (original-fingerprint (copy-tree (getf policy :current-fingerprint))))
                (dolist (status '(:running :failed :interrupted :cancelled))
@@ -150,7 +150,7 @@
                      (lambda (target phase)
                        (let ((accepted-p (funcall original-checkpoint target phase)))
                          (when accepted-p
-                           (mission-test--write-file
+                           (mission-test/write-file
                             (merge-pathnames "artifact.lisp"
                                              (config :working-directory (application-configuration application)))
                             "(print 2)")
@@ -169,25 +169,25 @@
                (test-assert (not (application-mission-review-current-p application ':final-acceptance))
                             "the changed snapshot has no completed adjudicated run")))
         (setf (symbol-function 'application-mission-review-checkpoint) original-checkpoint)
-        (mission-review-test--close application))))
+        (mission-review-test/close application))))
   nil)
 
 (-> test-mission-review-budget-and-failure () null)
 (defun test-mission-review-budget-and-failure ()
   "Keep checkpoint budgets separate and reuse failed/changed durable outcomes."
   (with-test-configuration (configuration)
-    (let* ((application (mission-review-test--prepare
+    (let* ((application (mission-review-test/prepare
                          configuration
                          (list (agent-test-result
                                 (make-identifier)
                                 (list (agent-test-message "Review is still in progress."))
                                 :turn-completion ':continue
                                 :usage           (json-object "input_tokens" 2 "output_tokens" 3))
-                               (mission-review-test--result "Review completed."))))
+                               (mission-review-test/result "Review completed."))))
            (provider    (application-provider application)))
       (unwind-protect
            (progn
-             (application-mission-review-configure application (mission-review-test--policy :turns 1))
+             (application-mission-review-configure application (mission-review-test/policy :turns 1))
              (test-assert (eq ':failed (getf (application-mission-review-trigger application "checkpoint") :status))
                           "reviewer call budget failure is explicit")
              (test-assert (= 1 (length (scripted-provider-input-counts provider)))
@@ -195,51 +195,51 @@
              (application-mission-review-trigger application "checkpoint")
              (test-assert (= 1 (length (scripted-provider-input-counts provider)))
                           "unchanged reviewer failure is not retried")
-             (mission-test--write-file (merge-pathnames "artifact.lisp" (config :working-directory (application-configuration application))) "(print 2)")
+             (mission-test/write-file (merge-pathnames "artifact.lisp" (config :working-directory (application-configuration application))) "(print 2)")
              (test-assert (not (application-mission-review-current-p application ':final-acceptance))
                           "changed relevant inputs invalidate completed checkpoint applicability")
              (test-assert (eq ':failed (getf (application-mission-review-trigger application "checkpoint") :status))
                           "changed checkpoint cannot reset cumulative reviewer allowance")
              (test-assert (= 1 (length (scripted-provider-input-counts provider)))
                           "changed snapshot cannot bypass the separate call allowance"))
-        (mission-review-test--close application))))
+        (mission-review-test/close application))))
   (with-test-configuration (configuration)
-    (let ((application (mission-review-test--prepare configuration nil)))
+    (let ((application (mission-review-test/prepare configuration nil)))
       (unwind-protect
            (progn
              (test-assert (application-mission-review-checkpoint application ':final-acceptance)
                           "unconfigured missions never invoke another model")
-             (application-mission-review-configure application (mission-review-test--policy))
-             (let* ((context     (mission-review--context application))
-                    (policy      (mission-review--policy context "checkpoint"))
+             (application-mission-review-configure application (mission-review-test/policy))
+             (let* ((context     (mission-review/context application))
+                    (policy      (mission-review/policy context "checkpoint"))
                     (fingerprint (first (multiple-value-list
-                                         (mission-review--snapshot policy (mission-test--context application))))))
+                                         (mission-review/snapshot policy (mission-test/context application))))))
                (setf (getf policy :runs) (list (list :fingerprint fingerprint :status ':running)))
-               (mission--record context)
+               (mission/record context)
                (test-assert (eq ':interrupted (getf (application-mission-review-trigger application "checkpoint") :status))
                             "lost in-flight review is durably interrupted rather than silently relaunched")))
-        (mission-review-test--close application))))
-  (mission-review-test--acceptance-race)
+        (mission-review-test/close application))))
+  (mission-review-test/acceptance-race)
   nil)
 
 (-> test-mission-review-cancellation-and-authority () null)
 (defun test-mission-review-cancellation-and-authority ()
   "Cancel a real reviewer task and enforce the primary tool/decision boundary."
   (with-test-configuration (configuration)
-    (let* ((application (mission-review-test--prepare configuration nil))
+    (let* ((application (mission-review-test/prepare configuration nil))
            (provider    (application-provider application))
-           (context     (mission-review--context application))
+           (context     (mission-review/context application))
            (cancelled-p nil)
            (producer    nil))
       (unwind-protect
            (progn
-             (application-mission-review-configure application (mission-review-test--policy))
+             (application-mission-review-configure application (mission-review-test/policy))
              (setf (gated-provider-released-p provider) nil
                    producer
                    (make-thread
                     (lambda ()
                       (unwind-protect
-                           (when (task-tests--wait-until
+                           (when (task-tests/wait-until
                                   (lambda ()
                                     (with-lock-held ((gated-provider-lock provider))
                                       (gated-provider-entered-p provider)))
@@ -260,7 +260,7 @@
                (test-assert (not (application-mission-review-checkpoint application ':final-acceptance))
                             "cancelled reviewer cannot prove final acceptance"))
              (mission-review-augment-tool-registry (application-tool-registry application))
-             (let* ((context (mission-test--context application))
+             (let* ((context (mission-test/context application))
                     (tool    (tool-registry-find (application-tool-registry application) "mission-review" "inspect")))
                (test-assert (tool-result-success-p (tool-execute tool context (json-object)))
                             "primary can inspect durable review state")
@@ -270,5 +270,5 @@
                             "unrelated agent cannot use mission reviewer tools")))
         (gated-provider-release provider)
         (when producer (join-thread producer))
-        (mission-review-test--close application))))
+        (mission-review-test/close application))))
   nil)

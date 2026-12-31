@@ -14,8 +14,8 @@
                  (error 'world-server-test-interruption)
                  (write-string "Synthetic world interruption." stream)))))
 
-(-> world-server-tests--stubs () list)
-(defun world-server-tests--stubs ()
+(-> world-server-tests/stubs () list)
+(defun world-server-tests/stubs ()
   "Return the loader replacements keeping a test world server off private state."
   (flet ((none (&rest arguments)
            "Load nothing."
@@ -25,22 +25,22 @@
           (list 'mcp-configuration-load #'none)
           (list 'user-init-load #'none))))
 
-(-> world-server-tests--call (function) null)
-(defun world-server-tests--call (function)
+(-> world-server-tests/call (function) null)
+(defun world-server-tests/call (function)
   "Call FUNCTION with a served test world server, its configuration and root, then stop it."
   (with-test-configuration (configuration root)
-    (world-server-tests--call-with-server
+    (world-server-tests/call-with-server
      configuration
      (lambda (server)
        (funcall function server configuration root))))
   nil)
 
-(-> world-server-tests--call-with-server (configuration function &key (:permission-mode keyword)) null)
-(defun world-server-tests--call-with-server (configuration function &key (permission-mode ':auto))
+(-> world-server-tests/call-with-server (configuration function &key (:permission-mode keyword)) null)
+(defun world-server-tests/call-with-server (configuration function &key (permission-mode ':auto))
   "Call FUNCTION with a world server served for CONFIGURATION in this process, then stop it."
   (configuration-ensure-directories configuration)
   (test-call-with-function-replacements
-   (world-server-tests--stubs)
+   (world-server-tests/stubs)
    (lambda ()
       (let* ((server        (world-server-create configuration :permission-mode permission-mode))
              (sweep-seconds *world-server-sweep-seconds*)
@@ -48,7 +48,7 @@
                               (lambda ()
                                 (let ((*world-server-sweep-seconds* sweep-seconds))
                                   (unwind-protect (world-server-serve server)
-                                    (world-server--shutdown server))))
+                                    (world-server/shutdown server))))
                               :name "Autolith world server test main")))
        (unwind-protect
             (funcall function server)
@@ -59,8 +59,8 @@
            (test-assert (not (eq result ':unfinished)) "the world server finishes shutdown"))))))
   nil)
 
-(-> world-server-tests--call-with-mux (world-server function &key (:capabilities list)) t)
-(defun world-server-tests--call-with-mux (server function &key capabilities)
+(-> world-server-tests/call-with-mux (world-server function &key (:capabilities list)) t)
+(defun world-server-tests/call-with-mux (server function &key capabilities)
   "Call FUNCTION with a connection to SERVER, and close it on exit."
   (let ((connection (world-mux-connect (world-server-locator server) :capabilities capabilities)))
     (unwind-protect (funcall function connection)
@@ -69,14 +69,14 @@
 (-> test-world-server-ledger-errors () null)
 (defun test-world-server-ledger-errors ()
   "Test that an unsafe ledger failure reaches an opening client with its path but no record contents."
-  (world-server-tests--call
+  (world-server-tests/call
    (lambda (server configuration root)
-     (knowledge-define-schema configuration (knowledge-tests--event-schema))
+     (knowledge-define-schema configuration (knowledge-tests/event-schema))
      (let ((pathname (configuration-fact-path configuration)))
        (with-open-file (stream pathname :direction ':output :if-exists ':append)
          (write-string "(:claim-asserted :private \"secret tail\") (:future-kind :version 9)" stream))
        (let ((before (read-file-into-byte-vector pathname)))
-         (world-server-tests--call-with-mux
+         (world-server-tests/call-with-mux
           server
           (lambda (connection)
             (let ((condition (handler-case (world-client-open connection :directory root)
@@ -131,7 +131,7 @@
                "Run the client CLI for CONFIGURATION and return the exit code."
                (catch 'client-exit
                  (test-call-with-function-replacements
-                  (list (list 'main--world-configuration (lambda () configuration))
+                  (list (list 'main/world-configuration (lambda () configuration))
                         (list 'uiop:quit (lambda (status &key urgent)
                                            (declare (ignore urgent))
                                            (throw 'client-exit status))))
@@ -149,7 +149,7 @@
                                 (throw 'cold-start immutable-p))))
                   (lambda () (run-client configuration "--immutable")))))
          "An explicit immutable request starts a new world in immutable mode.")
-        (world-server-tests--call-with-server
+        (world-server-tests/call-with-server
          configuration
          (lambda (server)
            (test-assert (= 75 (run-client configuration))
@@ -160,14 +160,14 @@
            (test-assert (world-server-running-p (world-server-configuration server))
                         "The independently launched client leaves the world running.")))
         (let ((immutable (configuration-copy configuration :immutable-p t)))
-          (world-server-tests--call-with-server
+          (world-server-tests/call-with-server
            immutable
            (lambda (server)
              (test-assert (= 75 (run-client configuration "--immutable"))
                           "A client can join a world that was started in immutable mode.")
              (let ((locator (world-server-locator server)))
                (remf locator :immutable-p)
-               (image-daemon:handoff-ticket-write (world-startup--locator-pathname immutable) locator))
+               (image-daemon:handoff-ticket-write (world-startup/locator-pathname immutable) locator))
              (test-assert (handler-case (progn (run-client configuration "--immutable") nil)
                             (configuration-error () t))
                           "An explicit immutable request rejects a locator without a mode.")))))))
@@ -176,7 +176,7 @@
 (-> test-world-server-endpoint-recovery () null)
 (defun test-world-server-endpoint-recovery ()
   "Test that a listener failure preserves the world address and accepted connections."
-  (world-server-tests--call
+  (world-server-tests/call
    (lambda (server configuration root)
      (declare (ignore root))
      (let* ((locator    (world-startup-locator configuration))
@@ -203,7 +203,7 @@
                          (getf locator :port))
                      (sb-bsd-sockets:socket-close socket)))
                  (test-assert
-                  (task-tests--wait-until
+                  (task-tests/wait-until
                    (lambda ()
                      (let ((replacement (world-endpoint-thread endpoint)))
                        (and replacement
@@ -228,22 +228,22 @@
 (-> test-world-server-cold-channels () null)
 (defun test-world-server-cold-channels ()
   "Test a channel nobody uses unloads after the idle minutes, and stays while it is in use."
-  (world-server-tests--call
+  (world-server-tests/call
    (lambda (server configuration root)
      (declare (ignore configuration))
-     (let* ((opened     (world-server-open server (list :directory (world-tests--workspace root "cold"))))
+     (let* ((opened     (world-server-open server (list :directory (world-tests/workspace root "cold"))))
             (identifier (getf opened :channel-id))
-            (host       (world-server--find-host server identifier))
+            (host       (world-server/find-host server identifier))
             (minute     (* 60 internal-time-units-per-second)))
-       (test-assert (task-tests--wait-until (lambda () (world-server--host-idle-p host)) 30)
+       (test-assert (task-tests/wait-until (lambda () (world-server/host-idle-p host)) 30)
                     "a served channel nobody watches is idle")
-       (world-server--unload-cold-hosts server :now 0)
-       (world-server--unload-cold-hosts server :now (* 29 minute))
-       (test-assert (eq (world-server--find-host server identifier) host)
+       (world-server/unload-cold-hosts server :now 0)
+       (world-server/unload-cold-hosts server :now (* 29 minute))
+       (test-assert (eq (world-server/find-host server identifier) host)
                     "a channel idle for less than the idle minutes stays loaded")
-       (world-server--unload-cold-hosts server :now (* 31 minute))
-       (test-assert (task-tests--wait-until
-                     (lambda () (null (world-server--find-host server identifier))) 30)
+       (world-server/unload-cold-hosts server :now (* 31 minute))
+       (test-assert (task-tests/wait-until
+                     (lambda () (null (world-server/find-host server identifier))) 30)
                     "a channel idle past the idle minutes is unloaded"))))
   nil)
 
@@ -258,7 +258,7 @@
 
                (application-for (server identifier)
                  "Find the owner of a channel after its open completed."
-                 (world-host-application (world-server--find-host server identifier)))
+                 (world-host-application (world-server/find-host server identifier)))
 
                (check-modes (server)
                  "Open and verify every mode from a newly constructed application."
@@ -267,14 +267,14 @@
                    (test-assert (eq (application-permission-mode (application-for server (first entry)))
                                     (rest entry))
                                 "cold channel restores its own mode over the caller default"))))
-        (world-server-tests--call-with-server
+        (world-server-tests/call-with-server
          configuration
          (lambda (server)
            (test-call-with-function-replacements
-            (list (list 'application--command-sandbox-available-p (constantly t)))
+            (list (list 'application/command-sandbox-available-p (constantly t)))
             (lambda ()
               (dolist (entry '((:ask . :ask) (:auto . :auto) (:sandbox . :sandboxed) (:full . :full-access)))
-                (let* ((workspace (world-tests--workspace root (string-downcase (symbol-name (first entry)))))
+                (let* ((workspace (world-tests/workspace root (string-downcase (symbol-name (first entry)))))
                        (response  (world-server-open server (list :directory workspace :new-p t)))
                        (id        (getf response :channel-id))
                        (owner     (application-for server id)))
@@ -285,9 +285,9 @@
                   (world-channel-register configuration id :workspace workspace)
                   (push (cons id (rest entry)) channels)))))
            (let ((minute (* 60 internal-time-units-per-second)))
-             (world-server--unload-cold-hosts server :now 0)
-             (world-server--unload-cold-hosts server :now (* 31 minute)))
-           (test-assert (task-tests--wait-until (lambda () (null (world-server--hosts server))) 30)
+             (world-server/unload-cold-hosts server :now 0)
+             (world-server/unload-cold-hosts server :now (* 31 minute)))
+           (test-assert (task-tests/wait-until (lambda () (null (world-server/hosts server))) 30)
                         "selected permissions alone do not keep hosts loaded")
            (check-modes server)
            (let* ((entry (first channels))
@@ -296,42 +296,42 @@
              (setf (rest entry) ':ask)
              (test-assert (eq (application-permission-mode (application-for server id)) ':ask)
                           "an explicit open replaces the saved full mode"))))
-        (world-server-tests--call-with-server configuration #'check-modes))))
+        (world-server-tests/call-with-server configuration #'check-modes))))
   nil)
 
 (-> test-world-server-child-maintenance () null)
 (defun test-world-server-child-maintenance ()
   "Test maintenance releases visited idle children and refuses attached or running hosts."
-  (world-server-tests--call
+  (world-server-tests/call
    (lambda (server configuration root)
      (declare (ignore root))
-     (let* ((parent (world-tests--persisted-conversation configuration "bmaint11" 1000))
+     (let* ((parent (world-tests/persisted-conversation configuration "bmaint11" 1000))
             (context
              (make-instance 'tool-context :configuration configuration :conversation
                             parent :worker nil :agent nil :registry
                              (make-instance 'tool-registry))))
-       (world-tests--child-conversation configuration "bmaintkid" :root "bmaint11"
+       (world-tests/child-conversation configuration "bmaintkid" :root "bmaint11"
                                         :parent "bmaint11" :name "helper" :created-at
                                         1500)
        (flet ((visit ()
                 "Open the child and wait until its host is idle."
                 (world-server-open server (list :channel "bmaintkid" :switch-p t))
-                (let ((host (world-server--find-host server "bmaintkid")))
+                (let ((host (world-server/find-host server "bmaintkid")))
                   (test-assert
-                   (task-tests--wait-until (lambda () (world-server--host-idle-p host))
-                                           30)
+                   (task-tests/wait-until (lambda () (world-server/host-idle-p host))
+                                          30)
                    "the visited finished child has an idle host")
                   host)))
          (visit)
          (test-assert (conversation-lease-busy-p configuration "bmaintkid")
                       "visiting holds the child's conversation lease")
          (let ((called nil))
-           (task-child--call-with-lease context "bmaintkid"
+           (task-child/call-with-lease context "bmaintkid"
                                         (lambda ()
                                           (setf called t)
                                           (test-assert
                                            (null
-                                            (world-server--find-host server "bmaintkid"))
+                                            (world-server/find-host server "bmaintkid"))
                                            "maintenance waits until the idle host has ended")
                                           (test-assert
                                            (conversation-lease-busy-p configuration
@@ -341,7 +341,7 @@
          (let* ((host        (visit))
                 (application (world-host-application host))
                 (controller  (application-input-controller application)))
-            (world-server-tests--call-with-mux
+            (world-server-tests/call-with-mux
              server
              (lambda (connection)
                (world-mux-subscribe connection :channel-id "bmaintkid" :topics '(:state))
@@ -351,7 +351,7 @@
                     (search "terminal" (autolith-error-message condition))))
                 "removing an attached child refuses with an attachment-specific reason")))
            (test-assert
-            (task-tests--wait-until (lambda () (not (world-host-attached-p host))) 10)
+            (task-tests/wait-until (lambda () (not (world-host-attached-p host))) 10)
             "the terminal that left no longer shows the child")
            (with-lock-held ((application-input-controller-lock controller))
              (setf (application-input-controller-active-p controller) t))
@@ -374,7 +374,7 @@
 (-> test-world-server-hosted-child-update () null)
 (defun test-world-server-hosted-child-update ()
   "Test that a hosted child applies valid settings after its current turn and before queued input."
-  (world-server-tests--call
+  (world-server-tests/call
    (lambda (server configuration root)
      (declare (ignore root))
      (let* ((parent-id "bupdateparent")
@@ -383,16 +383,16 @@
             (release   (sb-thread:make-semaphore))
             (finished  (sb-thread:make-semaphore))
             (seen      nil)
-            (run       (symbol-function 'application--run-turn))
+            (run       (symbol-function 'application/run-turn))
             (fatal     (symbol-function 'application-raise-fatal))
             (failure   nil))
-       (world-tests--persisted-conversation configuration parent-id 1000)
-       (world-tests--child-conversation configuration child-id :root parent-id :parent parent-id
+       (world-tests/persisted-conversation configuration parent-id 1000)
+       (world-tests/child-conversation configuration child-id :root parent-id :parent parent-id
                                         :name "helper" :created-at 1500)
        (world-server-open server (list :channel parent-id :switch-p t))
        (world-server-open server (list :channel child-id :switch-p t))
-       (let* ((parent       (world-host-application (world-server--find-host server parent-id)))
-              (host         (world-server--find-host server child-id))
+       (let* ((parent       (world-host-application (world-server/find-host server parent-id)))
+              (host         (world-server/find-host server child-id))
               (child        (world-host-application host))
               (agent        (application-agent parent))
               (registry     (make-instance 'tool-registry))
@@ -403,7 +403,7 @@
               (tool         (make-instance 'child-update-tool :orchestrator runtime
                                            :namespace "child" :name "update"))
               (sender       (participant-identifier (world-human-participant (world-load configuration))))
-              (parent-model (task-child--model-selection (application-configuration parent))))
+              (parent-model (task-child/model-selection (application-configuration parent))))
           (application-set-channel-permission-mode parent ':auto :publish-p nil)
          (unwind-protect
               (test-call-with-function-replacements
@@ -413,12 +413,12 @@
                                 (setf failure condition)
                                 (sb-thread:signal-semaphore entered))
                               (funcall fatal application condition backtrace)))
-                      (list 'application--run-turn
+                      (list 'application/run-turn
                             (lambda (application input &rest arguments)
-                              (if (equal child-id (application-world--served-channel application))
+                              (if (equal child-id (application-world/served-channel application))
                                   (let ((text (user-message-input-text input)))
                                      (push (list text (application-permission-mode application)
-                                                 (task-child--model-selection (application-configuration application))) seen)
+                                                 (task-child/model-selection (application-configuration application))) seen)
                                     (cond
                                       ((string= text "hold")
                                        (sb-thread:signal-semaphore entered)
@@ -435,7 +435,7 @@
                         (send (text)
                           "Send one input through normal world delivery."
                           (world-message-send configuration :sender sender :channel child-id :text text)))
-                   (test-assert (task-tests--wait-until (lambda () (world-server--host-idle-p host)) 10)
+                   (test-assert (task-tests/wait-until (lambda () (world-server/host-idle-p host)) 10)
                                 "The child is idle before the synchronous update.")
                    (let ((result (submit "permissions" "ask")))
                      (test-assert (and (tool-result-success-p result)
@@ -462,7 +462,7 @@
                                        (search "pending" (tool-result-content result)))
                                   "The result reports one inspectable pending update.")
                      (test-assert (and (equal before (list (application-permission-mode child)
-                                                           (task-child--model-selection (application-configuration child))))
+                                                           (task-child/model-selection (application-configuration child))))
                                        (null (sb-thread:try-semaphore finished)))
                                   "The invalid and pending updates do not change or interrupt the held turn.")
                     (sb-thread:signal-semaphore release)
@@ -475,7 +475,7 @@
                     (test-assert (and (nth-value 1 (session-job-await job 10))
                                       (tool-result-success-p (tool-execution-job-result->tool-result job)))
                                  "The parent job reports completion.")
-                    (test-assert (equal (task-child--model-selection (application-configuration parent)) parent-model)
+                    (test-assert (equal (task-child/model-selection (application-configuration parent)) parent-model)
                                  "The parent model selection is unchanged.")
                     (let ((saved (conversation-load-by-id configuration child-id)))
                       (test-assert (and (equal model (conversation-model saved))
@@ -504,18 +504,18 @@
 
                             (set-parent (identifier)
                               "Record the fixture's current channel membership."
-                              (world--transact
+                              (world/transact
                                configuration
                                (lambda (world)
-                                 (list (world--channel-record
-                                        (world--copy-channel (world-channel-find world child-id) :parent identifier)))))))
+                                 (list (world/channel-record
+                                        (world/copy-channel (world-channel-find world child-id) :parent identifier)))))))
                       (hold-turn)
                       (let ((job (update-job "auto")))
                        (application-set-channel-permission-mode parent ':ask :publish-p nil)
                        (sb-thread:signal-semaphore release)
                        (test-assert (eq (result-state job) ':failed) "A parent downgrade fails the admitted update.")
                        (test-assert (equal baseline (list (application-permission-mode child)
-                                                          (task-child--model-selection (application-configuration child))))
+                                                          (task-child/model-selection (application-configuration child))))
                                     "An authority failure changes no live option."))
                       (hold-turn)
                       (let ((job (update-job "ask")))
@@ -534,7 +534,7 @@
                                     "The next turn sees no settings from the failed or cancelled updates."))
                       (hold-turn)
                       (let ((job (update-job "ask")))
-                       (world-server--close-host host)
+                       (world-server/close-host host)
                        (sb-thread:signal-semaphore release)
                        (test-assert (eq (result-state job) ':failed) "Host close resolves the queued update as cancelled.")
                        (let ((saved (conversation-load-by-id configuration child-id)))
@@ -547,22 +547,22 @@
            (task-orchestrator-close runtime))))))
   nil)
 
-(-> world-server-tests--child-update-idle-stop (boolean) null)
-(defun world-server-tests--child-update-idle-stop (stop-world-p)
+(-> world-server-tests/child-update-idle-stop (boolean) null)
+(defun world-server-tests/child-update-idle-stop (stop-world-p)
   "Check the fate of a dequeued update when its host closes or its world stops."
-  (world-server-tests--call
+  (world-server-tests/call
    (lambda (server configuration root)
      (declare (ignore root))
      (let* ((parent-id "bidlecloseparent")
             (child-id  "bidleclosechild")
-            (parent    (world-tests--persisted-conversation configuration parent-id 1000))
+            (parent    (world-tests/persisted-conversation configuration parent-id 1000))
             (taken     (sb-thread:make-semaphore))
             (release   (sb-thread:make-semaphore))
-            (run       (symbol-function 'application-input-controller--run-work)))
-       (world-tests--child-conversation configuration child-id :root parent-id :parent parent-id
+            (run       (symbol-function 'application-input-controller/run-work)))
+       (world-tests/child-conversation configuration child-id :root parent-id :parent parent-id
                                         :name "helper" :created-at 1500)
        (world-server-open server (list :channel child-id :switch-p t))
-       (let* ((host    (world-server--find-host server child-id))
+       (let* ((host    (world-server/find-host server child-id))
               (child   (world-host-application host))
               (before  (application-permission-mode child))
               (context (make-instance 'tool-context :configuration configuration :conversation parent
@@ -570,7 +570,7 @@
               (runtime (task-orchestrator-create)))
          (unwind-protect
               (test-call-with-function-replacements
-               (list (list 'application-input-controller--run-work
+               (list (list 'application-input-controller/run-work
                            (lambda (controller work)
                              (when (and (eq controller (application-input-controller child))
                                         (eq (first work) ':boundary-work))
@@ -593,18 +593,18 @@
                                        "The idle caller admits work and the host reaches application.")
                           (if stop-world-p
                               (world-server-stop server)
-                              (world-server--close-host host)))
+                              (world-server/close-host host)))
                       (sb-thread:signal-semaphore release))
                    (let ((result (sb-thread:join-thread caller :default ':unfinished :timeout 10)))
                      (test-assert (or (eq result ':cancelled) (and stop-world-p (eq result ':unavailable)))
                                   "The idle caller receives cancellation or loses the stopping listener."))
                    (when stop-world-p
-                     (test-assert (task-tests--wait-until
+                     (test-assert (task-tests/wait-until
                                    (lambda () (and (not (world-server-runtime server))
                                                    (not (world-server-child-update-digest server))))
                                    10)
                                   "World drain retires the listener and clears its capability digest.")
-                     (test-assert (task-tests--wait-until
+                     (test-assert (task-tests/wait-until
                                    (lambda () (not (conversation-lease-busy-p configuration child-id))) 10)
                                   "World drain releases the stopped child's lease."))
                    (test-assert (eq before (application-permission-mode child))
@@ -615,12 +615,12 @@
 (-> test-world-server-child-update-idle-close () null)
 (defun test-world-server-child-update-idle-close ()
   "Test that closing a host resolves an idle caller before any setting is applied."
-  (world-server-tests--child-update-idle-stop nil))
+  (world-server-tests/child-update-idle-stop nil))
 
 (-> test-world-server-child-update-world-stop () null)
 (defun test-world-server-child-update-world-stop ()
   "Test that whole-world drain fences a dequeued update and retires its credential."
-  (world-server-tests--child-update-idle-stop t))
+  (world-server-tests/child-update-idle-stop t))
 
 (-> test-child-update-lease-authority () null)
 (defun test-child-update-lease-authority ()
@@ -628,13 +628,13 @@
   (with-test-configuration (configuration)
     (let* ((parent-id "bleaseparent")
            (child-id  "bleasechild")
-           (parent    (world-tests--persisted-conversation configuration parent-id 1000))
+           (parent    (world-tests/persisted-conversation configuration parent-id 1000))
            (runtime   (task-orchestrator-create))
            (context   (make-instance 'tool-context :configuration configuration :conversation parent
                                      :agent nil :registry (make-instance 'tool-registry) :worker nil))
            (tool      (make-instance 'child-update-tool :orchestrator runtime :namespace "child" :name "update"))
            (acquire   (symbol-function 'conversation-lease-acquire)))
-      (world-tests--child-conversation configuration child-id :root parent-id :parent parent-id
+      (world-tests/child-conversation configuration child-id :root parent-id :parent parent-id
                                        :name "helper" :created-at 1500)
       (unwind-protect
            (dolist (compact-p '(t nil))
@@ -654,11 +654,11 @@
                                   (if compact-p
                                       (permissions-save-channel-mode configuration (conversation-pathname parent)
                                                                      (conversation-created-at parent) :mode ':ask)
-                                      (world--transact
+                                      (world/transact
                                        configuration
                                        (lambda (world)
-                                         (list (world--channel-record
-                                                (world--copy-channel (world-channel-find world child-id) :parent nil)))))))
+                                         (list (world/channel-record
+                                                (world/copy-channel (world-channel-find world child-id) :parent nil)))))))
                                 lease))))
                 (lambda ()
                   (test-assert (eq ':authority
@@ -674,30 +674,30 @@
 (-> test-world-server-child-update-remote () null)
 (defun test-world-server-child-update-remote ()
   "Test that only the private locator capability authorizes updates from a separate process."
-  (world-server-tests--call
+  (world-server-tests/call
    (lambda (server configuration root)
      (declare (ignore root))
      (let* ((parent-id "bremoteparent")
             (child-id  "bremotechild")
-            (parent    (world-tests--persisted-conversation configuration parent-id 1000))
+            (parent    (world-tests/persisted-conversation configuration parent-id 1000))
             (path      (conversation-pathname parent))
             (worker    nil))
-       (world-tests--child-conversation configuration child-id :root parent-id :parent parent-id
+       (world-tests/child-conversation configuration child-id :root parent-id :parent parent-id
                                         :name "helper" :created-at 1500)
        (permissions-save-channel-mode configuration (conversation-pathname parent)
                                       (conversation-created-at parent) :mode ':auto)
        (world-server-open server (list :channel child-id :switch-p t))
-       (test-assert (null (world-server--find-host server parent-id))
+       (test-assert (null (world-server/find-host server parent-id))
                     "The parent is unhosted, so the server reads its saved authority.")
        (conversation-append-provider-item
         parent (json-object "type" "function_call" "status" "completed" "arguments" "{}"
                             "call_id" "pending-parent-tool" "name" "job" "namespace" "child"))
-       (let ((path (world-startup--locator-pathname configuration)))
+       (let ((path (world-startup/locator-pathname configuration)))
          (test-assert (and (= #o600 (logand #o777 (platform-file-permissions *platform* path)))
                            (= #o700 (logand #o777 (platform-file-permissions
                                                     *platform* (uiop:pathname-directory-pathname path)))))
                       "Only the owner can access the locator and its containing directory."))
-       (let ((child (world-host-application (world-server--find-host server child-id))))
+       (let ((child (world-host-application (world-server/find-host server child-id))))
          (let ((before         (application-permission-mode child))
                (parent-records (test-conversation-records path)))
             (unwind-protect
@@ -710,11 +710,11 @@
                                         (assert (equal (asdf:system-source-file :autolith-protocol) #P~S))
                                         (assert (null (getf locator :child-update-credential)))
                                         ~A)"
-                                     (test-conversation--child-configuration-form configuration)
+                                     (test-conversation/child-configuration-form configuration)
                                      child-id parent-id child-id
                                      (namestring (asdf:system-source-file :autolith-protocol)) "~A")))
                    (multiple-value-bind (values process)
-                       (test-conversation--worker-eval
+                       (test-conversation/worker-eval
                         configuration
                         (format nil form
                                  "(let ((client (world-mux-connect locator))
@@ -759,31 +759,31 @@
 (-> test-world-server-child-message-activity () null)
 (defun test-world-server-child-message-activity ()
   "Show a reactivated child to its parent during messages from any sender."
-  (world-server-tests--call
+  (world-server-tests/call
    (lambda (server configuration root)
      (declare (ignore root))
-     (world-tests--persisted-conversation configuration "bactivityparent" 1000)
-     (world-tests--persisted-conversation configuration "bactivitypeer" 2000)
-     (world-tests--child-conversation configuration "bactivitykid" :root
+     (world-tests/persisted-conversation configuration "bactivityparent" 1000)
+     (world-tests/persisted-conversation configuration "bactivitypeer" 2000)
+     (world-tests/child-conversation configuration "bactivitykid" :root
                                       "bactivityparent" :parent "bactivityparent" :name
                                       "helper" :created-at 1500)
      (world-server-open server (list :channel "bactivityparent" :switch-p t))
      (let* ((parent
-              (world-host-application (world-server--find-host server "bactivityparent")))
+              (world-host-application (world-server/find-host server "bactivityparent")))
             (human   (world-human-participant (world-load configuration)))
             (entered (sb-thread:make-semaphore))
             (release (sb-thread:make-semaphore))
-            (run     (symbol-function 'application--run-turn)))
+            (run     (symbol-function 'application/run-turn)))
        (flet ((activities ()
                 "Read the parent's projected child activities."
                 (with-lock-held ((application-task-presentation-lock parent))
                   (application-world-child-activities parent))))
          (test-call-with-function-replacements
           (list
-           (list 'application--run-turn
+           (list 'application/run-turn
                  (lambda (application text &rest arguments)
                    (if (equal "bactivitykid"
-                              (application-world--served-channel application))
+                              (application-world/served-channel application))
                        (progn
                         (application-world-note-child-progress application
                                                                ':provider-request-started
@@ -816,7 +816,7 @@
                    (test-assert (sb-thread:wait-on-semaphore entered :timeout 20)
                                 "The existing child starts the delivered turn.")
                    (test-assert
-                    (task-tests--wait-until
+                    (task-tests/wait-until
                      (lambda ()
                        (let ((rows (activities)))
                          (let ((row (first rows)))
@@ -831,32 +831,32 @@
                      10)
                     "The parent receives one running child row without a spawn job."))
                 (sb-thread:signal-semaphore release))
-              (test-assert (task-tests--wait-until (lambda () (null (activities))) 10)
+              (test-assert (task-tests/wait-until (lambda () (null (activities))) 10)
                            "The row clears when the child finishes its turn."))))))))
   nil)
 
 (-> test-world-server-idle-wakeup () null)
 (defun test-world-server-idle-wakeup ()
   "Wake a subscriber only after detached execution and its completion turn finish."
-  (world-server-tests--call
+  (world-server-tests/call
    (lambda (server configuration root)
      (declare (ignore root))
-     (world-tests--persisted-conversation configuration "bwatched" 1000)
-     (world-tests--persisted-conversation configuration "bwatcher" 2000)
+     (world-tests/persisted-conversation configuration "bwatched" 1000)
+     (world-tests/persisted-conversation configuration "bwatcher" 2000)
      (world-participant-subscribe configuration "bwatcher" "bwatched")
      (world-server-open server (list :channel "bwatched"))
-     (let* ((application     (world-host-application (world-server--find-host server "bwatched")))
+     (let* ((application     (world-host-application (world-server/find-host server "bwatched")))
             (endpoint        (application-channel-endpoint application))
             (controller      (application-input-controller application))
             (agent           (application-agent application))
             (release-job     (sb-thread:make-semaphore))
             (publishing      (sb-thread:make-semaphore))
             (release-publish (sb-thread:make-semaphore))
-            (snapshot        (symbol-function 'task-completion--snapshot))
+            (snapshot        (symbol-function 'task-completion/snapshot))
             (resumed         (sb-thread:make-semaphore))
             (release-turn    (sb-thread:make-semaphore))
             (human           (world-human-participant (world-load configuration)))
-            (run             (symbol-function 'application--run-turn)))
+            (run             (symbol-function 'application/run-turn)))
        (flet ((status ()
                 "Read the same activity snapshot as the sidebar."
                 (world-terminal-status-snapshot endpoint))
@@ -866,13 +866,13 @@
          (test-assert (and (getf (status) :idle-p) (null (deliveries)))
                       "starting an idle channel does not wake its subscriber")
          (test-call-with-function-replacements
-          (list (list 'task-completion--snapshot
+          (list (list 'task-completion/snapshot
                       (lambda (job state &rest arguments)
                         (when (equal (session-job-completion-owner-conversation job) "bwatched")
                           (sb-thread:signal-semaphore publishing)
                           (sb-thread:wait-on-semaphore release-publish :timeout 20))
                         (apply snapshot job state arguments)))
-                (list 'application--run-turn
+                (list 'application/run-turn
                       (lambda (owner text &rest arguments)
                         (cond
                           ((not (eq owner application))
@@ -883,7 +883,7 @@
                            (values nil ':continue))
                           (t
                            (let ((job (task-orchestrator-start-execution-job
-                                       (application--task-orchestrator owner) agent :tool-name "shell.run"
+                                       (application/task-orchestrator owner) agent :tool-name "shell.run"
                                        :summary "idle wakeup test" :detached-p t
                                        :operation-function
                                        (lambda ()
@@ -897,7 +897,7 @@
                    (world-message-send configuration :sender (participant-identifier human)
                                        :channel "bwatched" :text "Start a detached job.")
                    (test-assert
-                    (task-tests--wait-until
+                    (task-tests/wait-until
                      (lambda ()
                        (let ((activity (status)))
                          (and (getf activity :waiting-for-input-p)
@@ -914,7 +914,7 @@
                        (with-lock-held ((application-input-controller-lock controller))
                          (multiple-value-bind (state token)
                              (application-input-controller-turn-observation controller)
-                           (values (world-terminal--activity-locked application controller) state token)))
+                           (values (world-terminal/activity-locked application controller) state token)))
                      (test-assert (and (zerop (getf activity :job-live-count))
                                        (getf activity :waiting-for-jobs-p)
                                        (eq (getf activity :state) ':working)
@@ -930,10 +930,10 @@
                                 "settling the job wakes the watched channel")
                    (test-assert (null (deliveries)) "the completion turn still has work to do")
                    (sb-thread:signal-semaphore release-turn)
-                   (test-assert (task-tests--wait-until (lambda () (and (getf (status) :idle-p) (deliveries))) 10)
+                   (test-assert (task-tests/wait-until (lambda () (and (getf (status) :idle-p) (deliveries))) 10)
                                 "the subscriber is woken once the channel is genuinely idle")
                    (dotimes (index 3)
-                     (application--wake-input-controller application)
+                     (application/wake-input-controller application)
                      (test-assert (and (getf (status) :idle-p) (= (length (deliveries)) 1))
                                   "rechecking an idle channel does not send another wakeup")))
               (sb-thread:signal-semaphore release-job)
@@ -944,14 +944,14 @@
 (-> test-world-server-wake-channel () null)
 (defun test-world-server-wake-channel ()
   "Test a message serves the unserved channel its agent resides in, and nothing else."
-  (world-server-tests--call
+  (world-server-tests/call
    (lambda (server configuration root)
      (declare (ignore root))
-     (world-tests--persisted-conversation configuration "bwake11" 1000)
-     (world-server--reconcile configuration)
+     (world-tests/persisted-conversation configuration "bwake11" 1000)
+     (world-server/reconcile configuration)
      (let ((started nil))
        (test-call-with-function-replacements
-        (list (list 'world-server--start-host
+        (list (list 'world-server/start-host
                     (lambda (candidate &key conversation-id directory arguments)
                       (declare (ignore candidate directory))
                       (push (list conversation-id (getf arguments :switch-p))
@@ -966,12 +966,12 @@ run once the wake has."
                    (let ((done-p nil))
                      (setf started nil)
                      (world-server-wake-channel server identifier)
-                     (world-server--enqueue server (lambda () (setf done-p t)))
-                     (task-tests--wait-until (lambda () done-p) 10))))
+                     (world-server/enqueue server (lambda () (setf done-p t)))
+                     (task-tests/wait-until (lambda () done-p) 10))))
             (wake "bwake11")
             (test-assert (equal started '(("bwake11" t)))
                          "a message to an agent's unserved channel serves it without a boot screen")
-            (wake (world-tests--inbox configuration))
+            (wake (world-tests/inbox configuration))
             (test-assert (null started) "a message for the person in the inbox serves nothing")
             (wake "bnone11")
             (test-assert (null started) "an unknown channel serves nothing")
@@ -987,12 +987,12 @@ run once the wake has."
 (-> test-world-server-stop-reason () null)
 (defun test-world-server-stop-reason ()
   "Report shutdown to an attached terminal when a channel invokes (stop-server)."
-  (world-server-tests--call
+  (world-server-tests/call
    (lambda (server configuration root)
-     (let* ((opened      (world-server-open server (list :directory (world-tests--workspace root "stop"))))
+     (let* ((opened      (world-server-open server (list :directory (world-tests/workspace root "stop"))))
             (identifier  (getf opened :channel-id))
-            (application (world-host-application (world-server--find-host server identifier))))
-       (world-server-tests--call-with-terminal-client
+            (application (world-host-application (world-server/find-host server identifier))))
+       (world-server-tests/call-with-terminal-client
         configuration identifier
         (lambda (type-event await view)
           (declare (ignore type-event view))
@@ -1008,11 +1008,11 @@ run once the wake has."
                          "the terminal receives the world shutdown reason")))))))
   nil)
 
-(-> world-server-tests--call-with-terminal-client
+(-> world-server-tests/call-with-terminal-client
     (configuration string function &key (:read-only-p boolean) (:client-version (option string))
                                        (:update-notice (option string)))
     null)
-(defun world-server-tests--call-with-terminal-client
+(defun world-server-tests/call-with-terminal-client
     (configuration identifier function &key read-only-p client-version update-notice)
   "Run a terminal client's view of channel IDENTIFIER on a thread while FUNCTION drives it.
 
@@ -1035,7 +1035,7 @@ the version the client says it is, when it says one."
          (ended-p    nil)
          (thread     nil))
     (test-call-with-function-replacements
-     (list (list 'terminal--terminal-mode-or-nil
+     (list (list 'terminal/terminal-mode-or-nil
                  (lambda (candidate)
                    (declare (ignore candidate))
                    t))
@@ -1085,17 +1085,17 @@ the version the client says it is, when it says one."
 (-> test-world-server-client-exit () null)
 (defun test-world-server-client-exit ()
   "Leave a channel through (exit), Ctrl-C or Ctrl-Z while its work completes."
-  (world-server-tests--call
+  (world-server-tests/call
    (lambda (server configuration root)
-     (let* ((opened      (world-server-open server (list :directory (world-tests--workspace root "detach"))))
+     (let* ((opened      (world-server-open server (list :directory (world-tests/workspace root "detach"))))
             (identifier  (getf opened :channel-id))
-            (host        (world-server--find-host server identifier))
+            (host        (world-server/find-host server identifier))
             (application (world-host-application host))
             (controller  (application-input-controller application)))
        (dolist (events (list '((:insert "(exit)") :submit)
-                             (list (terminal--decode-editing-event (make-string-input-stream (string (code-char 3)))))
-                            (list (terminal--decode-editing-event (make-string-input-stream (string (code-char 26)))))
-                            (list (terminal--decode-editing-event (make-string-input-stream (format nil "~C[122;5u" #\Escape))))))
+                             (list (terminal/decode-editing-event (make-string-input-stream (string (code-char 3)))))
+                            (list (terminal/decode-editing-event (make-string-input-stream (string (code-char 26)))))
+                            (list (terminal/decode-editing-event (make-string-input-stream (format nil "~C[122;5u" #\Escape))))))
          (let ((gate      (sb-thread:make-semaphore :count 0))
                (started   (sb-thread:make-semaphore :count 0))
                (completed (sb-thread:make-semaphore :count 0))
@@ -1118,12 +1118,12 @@ the version the client says it is, when it says one."
                                 :continue)
                               (apply run-input candidate input arguments)))))
                  (lambda ()
-                   (world-server-tests--call-with-terminal-client
+                   (world-server-tests/call-with-terminal-client
                     configuration identifier
                     (lambda (type await-exit view)
                        (let ((terminal (world-terminal-screen-terminal (channel-view-screen view))))
                          (test-assert
-                          (task-tests--wait-until
+                          (task-tests/wait-until
                            (lambda ()
                              (let ((output (recording-terminal-output terminal)))
                                (and (search "99.0.0" output) (search "autolith update" output))))
@@ -1133,7 +1133,7 @@ the version the client says it is, when it says one."
                                    "the terminal client shows the channel")
                       ;; Compile cold native highlighting before timing the detach event.
                       (test-input-controller-submit controller "(values)" :steer-p nil)
-                      (test-assert (task-tests--wait-until
+                      (test-assert (task-tests/wait-until
                                     (lambda () (not (application-input-controller-busy-p controller))) 60)
                                    "the host completes its initial Lisp presentation before timed input")
                       (test-input-controller-submit controller source :steer-p nil)
@@ -1144,18 +1144,18 @@ the version the client says it is, when it says one."
                         (test-assert (and ended-p (null exit))
                                      (format nil "Exit returns the terminal client to the shell (exit ~S, ended-p ~S)."
                                              exit ended-p)))
-                      (test-assert (task-tests--wait-until
+                      (test-assert (task-tests/wait-until
                                     (lambda () (not (world-host-attached-p host))) 5)
                                    "Exit releases its client.")
                       (test-assert (and runner (thread-alive-p runner)
                                         (application-input-controller-busy-p controller)
                                         (not (world-server-stopping-p server))
-                                        (eq host (world-server--find-host server identifier)))
+                                        (eq host (world-server/find-host server identifier)))
                                    "detachment does not cancel ongoing work or close its channel")
                       (sb-thread:signal-semaphore gate)
                       (test-assert (sb-thread:wait-on-semaphore completed :timeout 5)
                                    "the same work completes after its client detached")
-                      (test-assert (task-tests--wait-until
+                      (test-assert (task-tests/wait-until
                                     (lambda () (not (application-input-controller-busy-p controller))) 5)
                                    "the host runner returns to idle after completing its work"))
                     :update-notice (update-availability-notice
@@ -1175,17 +1175,17 @@ the version the client says it is, when it says one."
                    :factory (lambda (configuration &key reasoning-summaries-p)
                               (declare (ignore configuration reasoning-summaries-p))
                               (error "A context query must not construct a model provider."))))
-         (world-server-tests--call
+         (world-server-tests/call
           (lambda (server configuration root)
             (declare (ignore root))
-            (world-server-tests--call-with-mux
+            (world-server-tests/call-with-mux
              server
              (lambda (connection)
                (let ((original-model (config :model (world-server-configuration server))))
                  (loop for (provider window) in '(("welcome-context-a" 500000) ("welcome-context-b" 1200000))
                        for selected = (configuration-copy
                                        configuration :model "welcome-model" :model-provider provider)
-                       for usage = (main--welcome-context-usage connection selected)
+                       for usage = (main/welcome-context-usage connection selected)
                        do (test-assert (and (= 0 (getf usage :used)) (= window (getf usage :window))
                                             (= (configuration-compaction-token-limit selected)
                                                (getf usage :compaction-limit)))
@@ -1200,7 +1200,7 @@ the version the client says it is, when it says one."
                         (eq (world-mux-request-error-code condition) ':invalid-arguments)))
                     "The server rejects an invalid or unavailable selection."))
                  (test-assert
-                  (null (main--welcome-context-usage
+                  (null (main/welcome-context-usage
                          connection
                          (configuration-copy
                           configuration
@@ -1209,12 +1209,12 @@ the version the client says it is, when it says one."
                           :provider-validation-p nil)))
                   "Unavailable model metadata is omitted from the welcome context.")
                  (test-assert
-                  (null (main--welcome-context-usage
+                  (null (main/welcome-context-usage
                          nil (configuration-copy configuration :model "" :model-provider ""
                                                  :provider-validation-p nil)))
                   "An empty selection does not require a connection.")
                  (test-assert (and (equal original-model (config :model (world-server-configuration server)))
-                                   (null (world-server--hosts server)))
+                                   (null (world-server/hosts server)))
                               "A startup query does not change the server model or open a channel.")))))))
     (unregister-provider "welcome-context-a")
     (unregister-provider "welcome-context-b"))
@@ -1223,10 +1223,10 @@ the version the client says it is, when it says one."
 (-> test-world-server-status-line () null)
 (defun test-world-server-status-line ()
   "Test that status renders hosted channels and start renders the server identity."
-  (world-server-tests--call
+  (world-server-tests/call
    (lambda (server configuration root)
      (let* ((identifier (getf (world-server-open server (list :directory (namestring root))) :channel-id))
-            (host       (world-server--find-host server identifier))
+            (host       (world-server/find-host server identifier))
             (session    (application-channel-endpoint (world-host-application host)))
             (connection (make-world-mux-connection :client-pid 123))
             (second     (make-world-mux-connection :client-pid 456))
@@ -1242,16 +1242,16 @@ the version the client says it is, when it says one."
        (client-hub-note-change hub)
        (unwind-protect
             (test-call-with-function-replacements
-             (list (list 'main--world-configuration (lambda () configuration))
-                   (list 'world-terminal--status-output-columns (lambda (stream) (declare (ignore stream)) 160)))
+             (list (list 'main/world-configuration (lambda () configuration))
+                   (list 'world-terminal/status-output-columns (lambda (stream) (declare (ignore stream)) 160)))
              (lambda ()
-               (test-assert (equal (world-terminal--client-pids (world-host-application host)) '(123 456))
+               (test-assert (equal (world-terminal/client-pids (world-host-application host)) '(123 456))
                             "Interactive PIDs are distinct and sorted.")
                (let ((output (with-output-to-string (*standard-output*) (main-dispatch '("status")))))
                  (test-assert
                   (and (search (conversation-identifier-display identifier) output)
                        (search "123,456" output)
-                       (search (world-terminal--status-activity-text (world-terminal-status-snapshot session)) output))
+                       (search (world-terminal/status-activity-text (world-terminal-status-snapshot session)) output))
                   "Status renders the hosted channel, interactive PIDs and observed activity."))
                (let ((output (with-output-to-string (*standard-output*) (main-dispatch '("start")))))
                  (test-assert (and (search (princ-to-string (current-process-id)) output)
@@ -1267,14 +1267,14 @@ the version the client says it is, when it says one."
   "Test that stop succeeds for both an absent world and a running world."
   (with-test-configuration (configuration)
     (test-call-with-function-replacements
-     (list (list 'main--world-configuration (lambda () configuration)))
+     (list (list 'main/world-configuration (lambda () configuration)))
      (lambda ()
         (flet ((invoke ()
                  "Run the stop command with its report directed to a private stream."
                  (with-open-stream (*standard-output* (make-broadcast-stream))
                    (main-dispatch '("stop")))))
           (test-assert (null (invoke)) "Stop completes successfully when no world is running.")
-          (world-server-tests--call-with-server
+          (world-server-tests/call-with-server
            configuration
            (lambda (server)
              (invoke)
@@ -1284,15 +1284,15 @@ the version the client says it is, when it says one."
 (-> test-world-server-new-channel () null)
 (defun test-world-server-new-channel ()
   "Test that a fresh channel opens in the same workspace with the default model."
-  (world-server-tests--call
+  (world-server-tests/call
    (lambda (server configuration root)
-     (let* ((workspace (world-tests--workspace root "new"))
+     (let* ((workspace (world-tests/workspace root "new"))
             (first-id  (getf (world-server-open server (list :directory workspace)) :channel-id))
-            (first     (world-server--find-host server first-id))
+            (first     (world-server/find-host server first-id))
             (current   (world-host-application first)))
        (application-operation-call current "settings" :model "gpt-5.6-terra")
        (application-operation-call current "model" "gpt-5.6-luna")
-       (world-server-tests--call-with-terminal-client
+       (world-server-tests/call-with-terminal-client
         configuration first-id
         (lambda (type-event await-exit view)
           (declare (ignore view))
@@ -1300,7 +1300,7 @@ the version the client says it is, when it says one."
           (funcall type-event ':submit)
           (multiple-value-bind (exit ended-p) (funcall await-exit)
             (let* ((second-id (getf (rest exit) :session-id))
-                   (second    (and second-id (world-server--find-host server second-id))))
+                   (second    (and second-id (world-server/find-host server second-id))))
               (test-assert (and ended-p (eq (first exit) ':switch) second
                                 (not (equal first-id second-id))
                                 (string= (world-host-workspace first) (world-host-workspace second)))
@@ -1309,7 +1309,7 @@ the version the client says it is, when it says one."
                                 (equal (config :model (application-configuration (world-host-application second)))
                                        "gpt-5.6-terra"))
                            "The first channel has the selected model. The new channel has the saved default.")
-              (test-assert (and (eq first (world-server--find-host server first-id))
+              (test-assert (and (eq first (world-server/find-host server first-id))
                                 (world-host-live-p first))
                            "opening a new channel does not close the previous one"))))))))
   nil)
@@ -1317,15 +1317,15 @@ the version the client says it is, when it says one."
 (-> test-world-client-new-command () null)
 (defun test-world-client-new-command ()
   "Test that detached channels support sole and explicit CLI targets."
-  (world-server-tests--call
+  (world-server-tests/call
    (lambda (server configuration root)
      (test-call-with-function-replacements
-      (list (list 'main--world-configuration (lambda () configuration)))
+      (list (list 'main/world-configuration (lambda () configuration)))
       (lambda ()
         (flet ((invoke (arguments)
                  "Invoke the CLI handler and capture the output."
                  (with-output-to-string (*standard-output*)
-                   (let ((command (parse-command-line (main--top-level-command) arguments)))
+                   (let ((command (parse-command-line (main/top-level-command) arguments)))
                      (funcall (command-handler command) command)))))
           (let ((identifiers nil))
             (dolist (name '("pause" "detach"))
@@ -1335,7 +1335,7 @@ the version the client says it is, when it says one."
               (let* ((output (invoke (list "new" flag (namestring root))))
                      (host   (find-if-not (lambda (host)
                                             (member (world-host-channel host) identifiers :test #'equal))
-                                          (world-server--hosts server))))
+                                          (world-server/hosts server))))
                 (test-assert host "each invocation hosts a fresh channel in the same workspace")
                 (let ((identifier (world-host-channel host)))
                   (push identifier identifiers)
@@ -1344,7 +1344,7 @@ the version the client says it is, when it says one."
                   (test-assert (and (string= (world-host-workspace host) (world-workspace-name root))
                                     (not (world-host-attached-p host)))
                                "the created channel serves the requested directory without a client")
-                  (world-server-tests--call-with-terminal-client
+                  (world-server-tests/call-with-terminal-client
                    configuration identifier
                    (lambda (type-event await-exit view)
                      (declare (ignore type-event view))
@@ -1361,25 +1361,25 @@ the version the client says it is, when it says one."
                                "Pause selects the sole host or the explicit channel."))))))))))
   nil)
 
-(-> world-server-tests--tell (string string) string)
-(defun world-server-tests--tell (selector text)
+(-> world-server-tests/tell (string string) string)
+(defun world-server-tests/tell (selector text)
   "Run the tell command with SELECTOR and TEXT and return its output."
   (with-output-to-string (*standard-output*)
-    (let ((command (parse-command-line (main--top-level-command) (list "tell" selector text))))
+    (let ((command (parse-command-line (main/top-level-command) (list "tell" selector text))))
       (funcall (command-handler command) command))))
 
 (-> test-world-server-tell () null)
 (defun test-world-server-tell ()
   "Test that a tell submits prose to the designated channel and that a message from another channel schedules a cold recipient."
-  (world-server-tests--call
+  (world-server-tests/call
    (lambda (server configuration root)
      (declare (ignore root))
-     (world-tests--persisted-conversation configuration "btell11" 1000)
-     (world-tests--persisted-conversation configuration "btell22" 2000)
-     (world-server--reconcile configuration)
+     (world-tests/persisted-conversation configuration "btell11" 1000)
+     (world-tests/persisted-conversation configuration "btell22" 2000)
+     (world-server/reconcile configuration)
      (world-participant-rename configuration "btell11" "receiver")
      (test-call-with-function-replacements
-      (list (list 'main--world-configuration (lambda () configuration)))
+      (list (list 'main/world-configuration (lambda () configuration)))
       (lambda ()
         (test-call-with-function-replacements
          (list (list 'world-startup-connect
@@ -1389,11 +1389,11 @@ the version the client says it is, when it says one."
                        nil)))
          (lambda ()
            (test-assert (test-caught-error 'configuration-error
-                                           (lambda () (world-server-tests--tell "receiver" "absent")))
+                                           (lambda () (world-server-tests/tell "receiver" "absent")))
                         "Tell reports an absent world.")))
         (let ((started nil))
           (test-call-with-function-replacements
-           (list (list 'world-server--start-host
+           (list (list 'world-server/start-host
                        (lambda (candidate &key conversation-id directory arguments)
                          (declare (ignore candidate directory arguments))
                          (push conversation-id started)
@@ -1405,8 +1405,8 @@ the version the client says it is, when it says one."
                  (setf started nil)
                  (world-message-send configuration :sender "btell22" :channel channel :text text)
                  (let ((done-p nil))
-                   (world-server--enqueue server (lambda () (setf done-p t)))
-                   (test-assert (task-tests--wait-until (lambda () done-p) 10)
+                   (world-server/enqueue server (lambda () (setf done-p t)))
+                   (test-assert (task-tests/wait-until (lambda () done-p) 10)
                                 "message wakeups complete on the server's main thread"))
                  (let ((delivery (find text (world-inbox-deliveries configuration "btell11")
                                        :key #'world-delivery-text :test #'string=)))
@@ -1418,11 +1418,11 @@ the version the client says it is, when it says one."
         (let ((turns nil)
               (lock  (make-lock "Autolith tell test turns")))
           (test-call-with-function-replacements
-           (list (list 'application--run-turn
+           (list (list 'application/run-turn
                        (lambda (application content &rest arguments)
                          (declare (ignore arguments))
                          (with-lock-held (lock)
-                           (push (list (application-world--served-channel application)
+                           (push (list (application-world/served-channel application)
                                        (user-message-input-text content))
                                  turns))
                          ':continue)))
@@ -1430,11 +1430,11 @@ the version the client says it is, when it says one."
              (loop for selector in '("btell11" "b-tell11" "tell11" "receiver" "@RECEIVER")
                    for index from 1
                    for text = (format nil "from CLI ~D" index)
-                   do (let ((output (world-server-tests--tell selector text)))
+                   do (let ((output (world-server-tests/tell selector text)))
                         (test-assert (search (conversation-identifier-display "btell11") output)
                                      "tell acknowledges the designated channel")
                         (test-assert
-                         (task-tests--wait-until
+                         (task-tests/wait-until
                           (lambda ()
                             (with-lock-held (lock)
                               (loop for (channel content) in turns
@@ -1446,25 +1446,25 @@ the version the client says it is, when it says one."
 (-> test-world-server-tell-lisp () null)
 (defun test-world-server-tell-lisp ()
   "Test cold Lisp evaluation and explicit local confirmation in the tell command."
-  (world-server-tests--call
+  (world-server-tests/call
    (lambda (server configuration root)
      (declare (ignore root))
-     (world-tests--persisted-conversation configuration "btell31" 1000)
-     (world-tests--persisted-conversation configuration "btell32" 2000)
-     (world-server--reconcile configuration)
+     (world-tests/persisted-conversation configuration "btell31" 1000)
+     (world-tests/persisted-conversation configuration "btell32" 2000)
+     (world-server/reconcile configuration)
      (world-participant-rename configuration "btell31" "cli-receiver")
      (test-call-with-function-replacements
-      (list (list 'main--world-configuration (lambda () configuration)))
+      (list (list 'main/world-configuration (lambda () configuration)))
       (lambda ()
         (flet ((operation (source)
                  "Return the durable record of SOURCE in the recipient."
                  (find source (conversation-user-operation-snapshot
                                (application-conversation
-                                (world-host-application (world-server--find-host server "btell31"))))
+                                (world-host-application (world-server/find-host server "btell31"))))
                        :key  (lambda (item) (getf (rest item) :source))
                        :test #'string=)))
           (let* ((source "(format t \"hello from autolith tell\")")
-                 (output (world-server-tests--tell "@CLI-RECEIVER" source))
+                 (output (world-server-tests/tell "@CLI-RECEIVER" source))
                  (record (operation source)))
             (test-assert (and (eq (getf (rest record) :status) ':ok)
                               (search "hello from autolith tell" (getf (rest record) :result)))
@@ -1474,16 +1474,16 @@ the version the client says it is, when it says one."
                          "tell acknowledges the channel and does not print the output of the evaluation"))
           (let ((*query-io* (make-two-way-stream (make-string-input-stream "Delete") (make-string-output-stream))))
             (test-assert (test-caught-error 'configuration-error
-                                            (lambda () (world-server-tests--tell "btell31" "(delete \"btell32\")")))
+                                            (lambda () (world-server-tests/tell "btell31" "(delete \"btell32\")")))
                          "Input from a noninteractive stream cannot confirm Delete."))
           (flet ((tell-delete (target text answer)
                    "Run the CLI with ANSWER on a simulated terminal and return its prompt and output."
                    (let* ((prompt (make-string-output-stream))
                           (stream (make-two-way-stream (make-string-input-stream answer) prompt)))
                      (test-call-with-function-replacements
-                      (list (list 'main--world-delete-terminal (lambda () stream)))
+                      (list (list 'main/world-delete-terminal (lambda () stream)))
                       (lambda ()
-                        (let ((output (world-server-tests--tell target text)))
+                        (let ((output (world-server-tests/tell target text)))
                           (values (get-output-stream-string prompt) output)))))))
             (multiple-value-bind (prompt output) (tell-delete "btell31" "(delete \"btell32\")" "")
               (test-assert (and (search "btell32" prompt) (search "cancelled" output)
@@ -1503,24 +1503,24 @@ the version the client says it is, when it says one."
 (-> test-world-server-hosting () null)
 (defun test-world-server-hosting ()
   "Exercise hosted startup and reopening."
-  (world-server-tests--hosting-lifecycle)
-  (world-server-tests--host-failure)
+  (world-server-tests/hosting-lifecycle)
+  (world-server-tests/host-failure)
   nil)
 
-(-> world-server-tests--host-failure () null)
-(defun world-server-tests--host-failure ()
+(-> world-server-tests/host-failure () null)
+(defun world-server-tests/host-failure ()
   "Contain failures during serving and reporting while another channel answers requests."
   (dolist (report-failure-p '(nil t))
-    (world-server-tests--call
+    (world-server-tests/call
      (lambda (server configuration root)
        (declare (ignore configuration))
-       (world-server-tests--call-with-mux
+       (world-server-tests/call-with-mux
         server
         (lambda (connection)
           (let* ((other-id    (getf (world-mux-call connection ':open
-                                                   :fields (list :directory (world-tests--workspace root "healthy")))
+                                                   :fields (list :directory (world-tests/workspace root "healthy")))
                                    :channel-id))
-                 (workspace   (uiop:ensure-directory-pathname (world-tests--workspace root "interrupted")))
+                 (workspace   (uiop:ensure-directory-pathname (world-tests/workspace root "interrupted")))
                  (failure     (make-condition 'world-server-test-interruption :report-failure-p report-failure-p))
                  (serve       (symbol-function 'application-serve))
                  (failed-host nil)
@@ -1531,7 +1531,7 @@ the version the client says it is, when it says one."
                            (if (equal workspace (config :working-directory
                                                         (application-configuration application)))
                                (progn
-                                 (setf failed-host (world-server--find-host
+                                 (setf failed-host (world-server/find-host
                                                     server (conversation-identifier (application-conversation application)))
                                        lease       (application-conversation-lease application))
                                  (error failure))
@@ -1543,7 +1543,7 @@ the version the client says it is, when it says one."
                     (non-empty-string-p (autolith-error-message condition))))
                 "the client receives an error reply even if the original interruption cannot be printed")))
             (test-assert (and failed-host
-                              (task-tests--wait-until
+                              (task-tests/wait-until
                                (lambda () (eq (world-host-state failed-host) ':retired)) 20)
                               (eq (world-host-failure failed-host) failure)
                               (not (conversation-lease-held-p lease))
@@ -1553,19 +1553,19 @@ the version the client says it is, when it says one."
                          "another channel answers through the same connection")))))))
   nil)
 
-(-> world-server-tests--hosting-lifecycle () null)
-(defun world-server-tests--hosting-lifecycle ()
+(-> world-server-tests/hosting-lifecycle () null)
+(defun world-server-tests/hosting-lifecycle ()
   "Open a workspace, release its controlling view, and reopen its durable channel."
-  (world-server-tests--call
+  (world-server-tests/call
    (lambda (server configuration root)
-     (world-server-tests--call-with-mux
+     (world-server-tests/call-with-mux
       server
       (lambda (connection)
-        (let* ((workspace    (world-tests--workspace root "project"))
+        (let* ((workspace    (world-tests/workspace root "project"))
                (fields       (list :directory workspace))
                (opened       (world-mux-call connection ':open :fields fields))
                (identifier   (getf opened :channel-id))
-               (host         (world-server--find-host server identifier))
+               (host         (world-server/find-host server identifier))
                (conversation (application-conversation (world-host-application host))))
           (test-assert (and (getf opened :started-p) (string= workspace (world-host-workspace host)))
                        "the first open starts a channel in the requested workspace")
@@ -1574,7 +1574,7 @@ the version the client says it is, when it says one."
           (let ((joined (world-mux-call connection ':open :fields fields)))
             (test-assert (and (equal (getf joined :channel-id) identifier) (not (getf joined :started-p)))
                          "the next open reuses the unattended channel"))
-          (world-server-tests--call-with-terminal-client
+          (world-server-tests/call-with-terminal-client
            configuration identifier
            (lambda (type-event await-exit view)
              (declare (ignore type-event await-exit))
@@ -1584,12 +1584,12 @@ the version the client says it is, when it says one."
                (test-assert (and (getf other :started-p) (not (equal other-id identifier)))
                             "an open in a controlled workspace starts a second channel")
                (let ((ui (channel-view-ui view)))
-                 (application--builtin-rename-command
-                  (world-host-application (world-server--find-host server other-id))
+                 (application/builtin-rename-command
+                  (world-host-application (world-server/find-host server other-id))
                   (with-terminal-ui-locked (ui) (getf (channel-view-state view) :agent-name))
                   "renamed-agent")
                  (test-assert
-                  (task-tests--wait-until
+                  (task-tests/wait-until
                    (lambda ()
                      (with-terminal-ui-locked (ui)
                        (find "@renamed-agent" (terminal-ui-idle-status-details ui)
@@ -1597,27 +1597,27 @@ the version the client says it is, when it says one."
                    5)
                   "The attached idle channel shows the name assigned from another channel."))
                (world-mux-call connection ':close :channel-id other-id)
-               (test-assert (task-tests--wait-until
-                             (lambda () (not (world-server--find-host server other-id))) 20)
+               (test-assert (task-tests/wait-until
+                             (lambda () (not (world-server/find-host server other-id))) 20)
                             "closing the second channel retires its host"))))
-          (test-assert (task-tests--wait-until (lambda () (not (world-host-attached-p host))) 5)
+          (test-assert (task-tests/wait-until (lambda () (not (world-host-attached-p host))) 5)
                        "leaving the view releases its attachment")
           (test-assert (world-host-live-p host) "the channel outlives its view")
           (world-mux-call connection ':close :channel-id identifier)
-          (test-assert (task-tests--wait-until (lambda () (null (world-server--hosts server))) 20)
+          (test-assert (task-tests/wait-until (lambda () (null (world-server/hosts server))) 20)
                        "closing the last channel leaves the world without a host")
           (test-assert (getf (world-mux-call connection ':status) :autolith-version)
                        "the world answers with no channel open")
           (let ((reopened (world-mux-call connection ':open :fields fields)))
             (test-assert (and (getf reopened :started-p) (equal (getf reopened :channel-id) identifier))
                          "opening the workspace resumes its durable channel"))
-          (world-server-tests--call-with-terminal-client
+          (world-server-tests/call-with-terminal-client
            configuration identifier
            (lambda (type-event await-exit view)
              (declare (ignore await-exit))
              (let* ((ui     (channel-view-ui view))
                     (editor (terminal-ui-editor ui)))
-               (test-assert (task-tests--wait-until
+               (test-assert (task-tests/wait-until
                              (lambda ()
                                (with-terminal-ui-locked (ui)
                                  (find "keep this channel" (line-editor-history editor) :test #'equal))) 10)
@@ -1625,20 +1625,20 @@ the version the client says it is, when it says one."
                (with-terminal-ui-locked (ui)
                  (line-editor-set-text editor "draft" :cursor 2))
                (funcall type-event ':history-previous)
-               (test-assert (task-tests--wait-until
+               (test-assert (task-tests/wait-until
                              (lambda ()
                                (with-terminal-ui-locked (ui)
                                  (string= "keep this channel" (line-editor-text editor)))) 10)
                             "the composer recalls the durable input")
                (funcall type-event ':history-next)
-               (test-assert (task-tests--wait-until
+               (test-assert (task-tests/wait-until
                              (lambda ()
                                (with-terminal-ui-locked (ui)
                                  (and (string= "draft" (line-editor-text editor))
                                       (= 2 (line-editor-cursor editor))))) 10)
                             "leaving recall restores the draft and cursor"))))
           (world-mux-call connection ':close :channel-id identifier)
-          (test-assert (task-tests--wait-until (lambda () (null (world-server--hosts server))) 20)
+          (test-assert (task-tests/wait-until (lambda () (null (world-server/hosts server))) 20)
                        "the reopened channel closes")
           (let ((lease (conversation-lease-acquire configuration identifier)))
             (unwind-protect
@@ -1651,11 +1651,11 @@ the version the client says it is, when it says one."
 (-> test-world-server-switch () null)
 (defun test-world-server-switch ()
   "Test that the terminal can search and cancel a picker before switching channels."
-  (world-server-tests--call
+  (world-server-tests/call
    (lambda (server configuration root)
      (let* ((*configuration* configuration)
-            (id-a            (getf (world-server-open server (list :directory (world-tests--workspace root "a"))) :channel-id))
-            (id-b            (getf (world-server-open server (list :directory (world-tests--workspace root "b"))) :channel-id))
+            (id-a            (getf (world-server-open server (list :directory (world-tests/workspace root "a"))) :channel-id))
+            (id-b            (getf (world-server-open server (list :directory (world-tests/workspace root "b"))) :channel-id))
             (view            nil)
             (query           nil)
             (terminal
@@ -1673,7 +1673,7 @@ the version the client says it is, when it says one."
                                                :capabilities '(:approvals :debugger :evaluation))))
        (unwind-protect
             (test-call-with-function-replacements
-             (list (list 'terminal--terminal-mode-or-nil (constantly t))
+             (list (list 'terminal/terminal-mode-or-nil (constantly t))
                    (list 'platform-watch-terminal-resize (constantly nil)))
              (lambda ()
                (setf view (channel-view-create connection id-a screen))
@@ -1688,16 +1688,16 @@ the version the client says it is, when it says one."
 (-> test-world-server-startup-reservations () null)
 (defun test-world-server-startup-reservations ()
   "Exercise shared construction, unrelated admission and status."
-  (world-server-tests--call
+  (world-server-tests/call
    (lambda (server configuration root)
-     (let* ((workspace-a  (world-tests--workspace root "reservation-a"))
-            (workspace-b  (world-tests--workspace root "reservation-b"))
+     (let* ((workspace-a  (world-tests/workspace root "reservation-a"))
+            (workspace-b  (world-tests/workspace root "reservation-b"))
             (ready        (world-server-open server (list :directory workspace-b)))
             (identifier-b (getf ready :channel-id))
-            (build        (symbol-function 'application--build))
+            (build        (symbol-function 'application/build))
             (lease        (symbol-function 'conversation-lease-acquire))
             (load         (symbol-function 'conversation-load))
-            (await        (symbol-function 'world-server--wait-startup))
+            (await        (symbol-function 'world-server/wait-startup))
             (entered      (sb-thread:make-semaphore))
             (waiting      (sb-thread:make-semaphore))
             (release      (sb-thread:make-semaphore))
@@ -1707,7 +1707,7 @@ the version the client says it is, when it says one."
             (builds 0) (leases 0) (loads 0))
        (test-call-with-function-replacements
         (list
-         (list 'application--build
+         (list 'application/build
                (lambda (candidate &rest arguments)
                  (when (equal (config :working-directory candidate)
                               (uiop:ensure-directory-pathname workspace-a))
@@ -1725,7 +1725,7 @@ the version the client says it is, when it says one."
                (lambda (&rest arguments)
                  (incf loads)
                  (apply load arguments)))
-         (list 'world-server--wait-startup
+         (list 'world-server/wait-startup
                (lambda (candidate startup)
                  (sb-thread:signal-semaphore waiting)
                  (funcall await candidate startup))))
@@ -1768,28 +1768,28 @@ the version the client says it is, when it says one."
             (let* ((first      (aref results 0))
                    (second     (aref results 1))
                    (identifier (and (consp first) (getf first :channel-id)))
-                   (host       (and identifier (world-server--find-host server identifier))))
+                   (host       (and identifier (world-server/find-host server identifier))))
               (test-assert (and host (consp second)
                                 (equal identifier (getf second :channel-id))
                                 (equal (getf first :incarnation) (getf second :incarnation))
                                 (not (eq (getf first :started-p) (getf second :started-p)))
                                (= builds 1) (= leases 1)
-                               (= 1 (count identifier (world-server--hosts server) :key #'world-host-channel :test #'equal))
+                               (= 1 (count identifier (world-server/hosts server) :key #'world-host-channel :test #'equal))
                                (conversation-lease-held-p (application-conversation-lease (world-host-application host))))
                           "all A waiters settle on one host, one construction owner and one live lease"))))))
-     (world-server-tests--startup-failure server configuration root)))
+     (world-server-tests/startup-failure server configuration root)))
   nil)
 
-(-> world-server-tests--startup-failure (world-server configuration pathname) null)
-(defun world-server-tests--startup-failure (server configuration root)
+(-> world-server-tests/startup-failure (world-server configuration pathname) null)
+(defun world-server-tests/startup-failure (server configuration root)
   "Settle shared construction and spawn failures while an existing channel responds."
   (let* ((workspace  (uiop:ensure-directory-pathname
-                      (world-tests--workspace root "failed-construction")))
-         (other      (first (world-server--hosts server)))
+                      (world-tests/workspace root "failed-construction")))
+         (other      (first (world-server/hosts server)))
          (connection (world-startup-connect configuration))
          (failure    (make-condition 'world-server-test-interruption))
-         (build      (symbol-function 'application--build))
-         (await      (symbol-function 'world-server--wait-startup))
+         (build      (symbol-function 'application/build))
+         (await      (symbol-function 'world-server/wait-startup))
          (entered    (sb-thread:make-semaphore))
          (release    (sb-thread:make-semaphore))
          (waiting    (sb-thread:make-semaphore))
@@ -1801,7 +1801,7 @@ the version the client says it is, when it says one."
          (progn
            (test-call-with-function-replacements
             (list
-             (list 'application--build
+             (list 'application/build
                    (lambda (candidate &rest arguments)
                      (when (equal workspace (config :working-directory candidate))
                        (incf builds)
@@ -1809,7 +1809,7 @@ the version the client says it is, when it says one."
                        (sb-thread:wait-on-semaphore release)
                        (error failure))
                      (apply build candidate arguments)))
-             (list 'world-server--wait-startup
+             (list 'world-server/wait-startup
                    (lambda (candidate startup)
                     (with-lock-held ((world-server-lock server))
                       (push startup flights))
@@ -1853,7 +1853,7 @@ the version the client says it is, when it says one."
                             (apply spawn function arguments))))
               (lambda ()
                 (handler-case
-                    (world-server-open server (list :directory (world-tests--workspace root "failed-spawn")))
+                    (world-server-open server (list :directory (world-tests/workspace root "failed-spawn")))
                   (serious-condition (condition) (setf observed condition)))))
              (let ((startup (first (world-server-startups server))))
                (test-assert (and (eq observed failure)
@@ -1871,23 +1871,23 @@ the version the client says it is, when it says one."
 (-> test-world-server-starting-host () null)
 (defun test-world-server-starting-host ()
   "Test that explicit and workspace opens select the same starting host."
-  (world-server-tests--call
+  (world-server-tests/call
    (lambda (server configuration root)
-     (let* ((workspace (world-tests--workspace root "a"))
+     (let* ((workspace (world-tests/workspace root "a"))
             (local     (configuration-copy configuration :working-directory workspace))
-            (channel   (world-tests--persisted-conversation local "bstart1" 1000))
+            (channel   (world-tests/persisted-conversation local "bstart1" 1000))
             (starting  (make-instance 'world-host :application
                                       (make-instance 'application :configuration local :conversation channel)))
             (selected  nil)
             (starts    0))
        (unwind-protect
             (test-call-with-function-replacements
-             (list (list 'world-server--start-host
+             (list (list 'world-server/start-host
                          (lambda (candidate &rest arguments)
                            (declare (ignore candidate arguments))
                            (incf starts)
                            (values starting t)))
-                   (list 'world-server--wait-ready
+                   (list 'world-server/wait-ready
                          (lambda (candidate host)
                            (declare (ignore candidate))
                            (setf selected host))))
@@ -1915,13 +1915,13 @@ the version the client says it is, when it says one."
 (-> test-world-server-launch-options () null)
 (defun test-world-server-launch-options ()
   "Test launch options for new channels and compatibility checks for open channels."
-  (world-server-tests--call
+  (world-server-tests/call
    (lambda (server configuration root)
      (declare (ignore configuration))
-     (let* ((workspace   (world-tests--workspace root "a"))
+     (let* ((workspace   (world-tests/workspace root "a"))
             (arguments   (list :directory workspace :launch '(:immutable-p t)))
             (identifier  (getf (world-server-open server arguments) :channel-id))
-            (host        (world-server--find-host server identifier))
+            (host        (world-server/find-host server identifier))
             (application (world-host-application host)))
        (test-assert (config :immutable-p (application-configuration application))
                     "A new channel uses the requested immutable mode.")
@@ -1947,20 +1947,20 @@ the version the client says it is, when it says one."
                        "A channel running a job refuses to change permission mode.")))
        (test-assert (handler-case
                         (progn
-                          (world-server-open server (list :directory (world-tests--workspace root "b")
+                          (world-server-open server (list :directory (world-tests/workspace root "b")
                                                           :launch    '(:provider "other")))
                           nil)
                       (world-error (condition)
                         (search "--provider" (autolith-error-message condition))))
                     "A new channel requires a model when a provider is supplied.")
-       (let* ((workspace (world-tests--workspace root "immutable"))
+       (let* ((workspace (world-tests/workspace root "immutable"))
               (original  (getf (world-server-open server (list :directory workspace)) :channel-id))
               (result    (world-server-open server (list :directory workspace :launch '(:immutable-p t))))
               (other     (getf result :channel-id)))
          (test-assert (and (getf result :started-p) (not (equal other original))
                            (config :immutable-p
                                    (application-configuration
-                                    (world-host-application (world-server--find-host server other)))))
+                                    (world-host-application (world-server/find-host server other)))))
                       "A workspace open starts another channel when the available host cannot take an option.")))))
   nil)
 
@@ -1968,8 +1968,8 @@ the version the client says it is, when it says one."
 (defun test-world-server-resume-order ()
   "Test a workspace opens its latest touched conversation, not its newest channel record."
   (with-test-configuration (configuration)
-    (world-tests--persisted-conversation configuration "bolder1" 1000)
-    (world-tests--persisted-conversation configuration "bnewer2" 2000)
+    (world-tests/persisted-conversation configuration "bolder1" 1000)
+    (world-tests/persisted-conversation configuration "bnewer2" 2000)
     (world-channel-update configuration "bolder1" :title "Older work" :now 3500)
     (world-channel-update configuration "bnewer2" :title "Newer work" :now 3600)
     (let* ((world     (world-load configuration))
@@ -1984,24 +1984,24 @@ the version the client says it is, when it says one."
                    (lambda (pathname)
                      (or (rest (assoc (pathname-name pathname) dates :test #'string=)) 0))))
        (lambda ()
-         (test-assert (equal (world-server--latest-candidates server workspace)
+         (test-assert (equal (world-server/latest-candidates server workspace)
                              '(("bolder1") ("bnewer2")))
                       "the conversation written last comes first whatever its channel's record says")
-         (test-assert (null (world-server--latest-candidates server "/nowhere/"))
+         (test-assert (null (world-server/latest-candidates server "/nowhere/"))
                       "another workspace has no candidates")))))
   nil)
 
 (-> test-world-server-open-latest-touched () null)
 (defun test-world-server-open-latest-touched ()
   "Test latest channel selection across hosted, cold and attached channels."
-  (world-server-tests--call
+  (world-server-tests/call
    (lambda (server configuration root)
-     (let* ((workspace (world-tests--workspace root "a"))
+     (let* ((workspace (world-tests/workspace root "a"))
             (hosted    (getf (world-server-open server (list :directory workspace)) :channel-id))
             (dates     (list (cons hosted 6000) (cons "blater1" 5000))))
-       (world-tests--persisted-conversation
+       (world-tests/persisted-conversation
         (configuration-copy configuration :working-directory workspace) "blater1" 1000)
-       (world-server--reconcile configuration)
+       (world-server/reconcile configuration)
        (test-call-with-function-replacements
         (list (list 'conversation-storage-write-date
                     (lambda (pathname)
@@ -2045,9 +2045,9 @@ the version the client says it is, when it says one."
 (-> test-world-server-startup-inbox () null)
 (defun test-world-server-startup-inbox ()
   "Open a new inbox, reuse it and open a separate workspace channel."
-  (world-server-tests--call
+  (world-server-tests/call
    (lambda (server configuration root)
-     (let ((workspace (world-tests--workspace root "launch")))
+     (let ((workspace (world-tests/workspace root "launch")))
        (test-assert (null (world-inbox-channel (world-load configuration)))
                     "The world has no inbox before the first open.")
        (let* ((inbox      (world-server-open server '(:inbox-p t)))
@@ -2061,7 +2061,7 @@ the version the client says it is, when it says one."
          (let* ((arguments   (list :directory workspace :latest-p t))
                 (result      (world-server-open server arguments))
                 (new         (getf result :channel-id))
-                (host        (world-server--find-host server new))
+                (host        (world-server/find-host server new))
                 (application (world-host-application host)))
            (test-assert (and (getf result :started-p) (not (equal identifier new))
                              (string= (world-host-workspace host) (world-workspace-name workspace)))
@@ -2085,13 +2085,13 @@ the version the client says it is, when it says one."
 (-> test-world-server-open-passes-damage () null)
 (defun test-world-server-open-passes-damage ()
   "Test a workspace open passes over a channel whose conversation cannot be loaded, and names it."
-  (world-server-tests--call
+  (world-server-tests/call
    (lambda (server configuration root)
-     (let* ((workspace (world-tests--workspace root "a"))
+     (let* ((workspace (world-tests/workspace root "a"))
             (local     (configuration-copy configuration :working-directory workspace))
-            (broken    (world-tests--persisted-conversation local "bbroken1" 1000)))
-       (world-tests--persisted-conversation local "bgood1" 1000)
-       (world-server--reconcile configuration)
+            (broken    (world-tests/persisted-conversation local "bbroken1" 1000)))
+       (world-tests/persisted-conversation local "bgood1" 1000)
+       (world-server/reconcile configuration)
        (with-open-file (stream (conversation-log-pathname broken)
                                :direction :output :if-exists :supersede)
          (write-line "(:not-a-conversation-header)" stream))
@@ -2102,7 +2102,7 @@ the version the client says it is, when it says one."
                         (or (rest (assoc (pathname-name pathname) dates :test #'string=)) 0))))
           (lambda ()
             (multiple-value-bind (host started-p skipped)
-                (world-server--host-for server (list :directory workspace))
+                (world-server/host-for server (list :directory workspace))
               (test-assert (and started-p (string= (world-host-channel host) "bgood1"))
                            "the damaged newest channel is passed over for the next one")
               (test-assert (equal (mapcar #'first skipped) '("bbroken1"))
@@ -2112,10 +2112,10 @@ the version the client says it is, when it says one."
 (-> test-world-server-open-constraints () null)
 (defun test-world-server-open-constraints ()
   "Test an explicit fresh open bypasses a running channel and MCP settings cannot replace its tools."
-  (world-server-tests--call
+  (world-server-tests/call
    (lambda (server configuration root)
      (declare (ignore configuration))
-     (let* ((workspace (world-tests--workspace root "a"))
+     (let* ((workspace (world-tests/workspace root "a"))
             (opened    (getf (world-server-open server (list :directory workspace)) :channel-id))
             (fresh     (world-server-open server (list :directory workspace :new-p t))))
        (test-assert (and (getf fresh :started-p) (not (equal (getf fresh :channel-id) opened)))
@@ -2134,18 +2134,18 @@ the version the client says it is, when it says one."
   "Test that clients can open channels after the server installation is removed."
   (with-test-configuration (configuration root)
     (let* ((installation (merge-pathnames "installation/" root))
-           (workspace    (world-tests--workspace root "workspace"))
+           (workspace    (world-tests/workspace root "workspace"))
            (helper       (merge-pathnames "bin/autolith-search-worker" installation)))
       (ensure-directories-exist helper)
       (uiop:copy-file (merge-pathnames "bin/autolith-search-worker"
                                       (config :source-root configuration))
                       helper)
-      (world-server-tests--call-with-server
+      (world-server-tests/call-with-server
        (configuration-copy configuration :source-root installation)
        (lambda (server)
          (let ((identifier  nil)
                (incarnation nil))
-           (world-server-tests--call-with-mux
+           (world-server-tests/call-with-mux
             server
             (lambda (connection)
               (multiple-value-bind (channel started-p identity)
@@ -2154,7 +2154,7 @@ the version the client says it is, when it says one."
                 (setf identifier channel
                       incarnation identity))))
            (platform-delete-directory-tree *platform* installation :validate t)
-           (world-server-tests--call-with-mux
+           (world-server-tests/call-with-mux
             server
             (lambda (connection)
               (multiple-value-bind (channel started-p identity)
@@ -2179,15 +2179,15 @@ the version the client says it is, when it says one."
 (-> test-world-client-script () null)
 (defun test-world-client-script ()
   "Test that a script echoes each submission once and distinguishes Lisp output from values."
-  (world-server-tests--call
+  (world-server-tests/call
    (lambda (server configuration root)
      (declare (ignore configuration))
-     (world-server-tests--call-with-mux
+     (world-server-tests/call-with-mux
       server
       (lambda (connection)
         (let ((output (make-string-output-stream))
               (input  (format nil "(status)~%~%(status)~%(progn (princ 17) (values 23 29))~%")))
-          (world-client-run-script connection :directory (world-tests--workspace root "a")
+          (world-client-run-script connection :directory (world-tests/workspace root "a")
                                               :input     (make-string-input-stream input)
                                               :output    output)
           (let ((text (get-output-stream-string output)))
@@ -2202,17 +2202,17 @@ the version the client says it is, when it says one."
 (-> test-world-server-close-unattached () null)
 (defun test-world-server-close-unattached ()
   "Test that an attached channel is spared when parking an idle channel."
-  (world-server-tests--call
+  (world-server-tests/call
    (lambda (server configuration root)
      (declare (ignore configuration))
-     (world-server-tests--call-with-mux
+     (world-server-tests/call-with-mux
       server
       (lambda (connection)
         (multiple-value-bind (attached started-p incarnation)
-            (world-client-open connection :directory (world-tests--workspace root "attached"))
+            (world-client-open connection :directory (world-tests/workspace root "attached"))
           (declare (ignore started-p))
-          (let* ((idle  (world-client-open connection :directory (world-tests--workspace root "idle")))
-                 (host  (world-server--find-host server idle))
+          (let* ((idle  (world-client-open connection :directory (world-tests/workspace root "idle")))
+                 (host  (world-server/find-host server idle))
                  (route (world-mux-subscribe connection :channel-id attached :topics '(:state)
                                                         :fields (list :incarnation incarnation))))
             (unwind-protect
@@ -2223,7 +2223,7 @@ the version the client says it is, when it says one."
                                 "The attached channel can still be read after the park request.")
                    (test-assert (getf (world-mux-call connection ':park :channel-id idle) :closed-p)
                                 "The unattached channel is committed to close.")
-                   (test-assert (task-tests--wait-until (lambda () (eq (world-host-state host) ':retired)) 30)
+                   (test-assert (task-tests/wait-until (lambda () (eq (world-host-state host) ':retired)) 30)
                                 "The unattached channel is retired."))
               (world-mux-unsubscribe route))))))))
   nil)
@@ -2231,13 +2231,13 @@ the version the client says it is, when it says one."
 (-> test-world-server-annealing-progress () null)
 (defun test-world-server-annealing-progress ()
   "Test that annealing progress reaches and then leaves the state of a channel in its workspace."
-  (world-server-tests--call
+  (world-server-tests/call
    (lambda (server configuration root)
-     (world-server-tests--call-with-mux
+     (world-server-tests/call-with-mux
       server
       (lambda (connection)
         (let* ((*annealing-progress* (make-hash-table :test #'equal))
-               (workspace            (world-tests--workspace root "annealing"))
+               (workspace            (world-tests/workspace root "annealing"))
                (channel              (world-client-open connection :directory workspace))
                (reviewing            (configuration-copy configuration :working-directory workspace))
                (lock                 (make-lock "annealing state"))
@@ -2253,10 +2253,10 @@ the version the client says it is, when it says one."
                                               (setf progress (getf data :annealing-progress)))))))))
           (flet ((progress-reaches-p (predicate)
                    "Return true when the published progress satisfies PREDICATE within ten seconds."
-                   (task-tests--wait-until (lambda ()
+                   (task-tests/wait-until (lambda ()
                                              (with-lock-held (lock)
                                                (funcall predicate progress)))
-                                           10)))
+                                          10)))
             (unwind-protect
                  (progn
                    (annealing-progress-update reviewing :phase "verify" :completed 40 :total 100)
@@ -2275,17 +2275,17 @@ the version the client says it is, when it says one."
 (-> test-world-server-closing-reservation () null)
 (defun test-world-server-closing-reservation ()
   "Test that a channel can be reopened only after the lease of the old host is released."
-  (world-server-tests--call
+  (world-server-tests/call
    (lambda (server configuration root)
-     (let* ((workspace   (world-tests--workspace root "closing-owned"))
+     (let* ((workspace   (world-tests/workspace root "closing-owned"))
             (identifier  (getf (world-server-open server (list :directory workspace)) :channel-id))
-            (host        (world-server--find-host server identifier))
+            (host        (world-server/find-host server identifier))
             (application (world-host-application host))
             (lease       (application-conversation-lease application))
             (releasing   (sb-thread:make-semaphore))
             (release     (sb-thread:make-semaphore))
             (original    (symbol-function 'conversation-lease-release))
-            (build       (symbol-function 'application--build))
+            (build       (symbol-function 'application/build))
             (builds      0))
        (conversation-append-user-message (application-conversation application) "Persist before close.")
        (world-channel-register configuration identifier :workspace workspace)
@@ -2296,14 +2296,14 @@ the version the client says it is, when it says one."
                         (sb-thread:signal-semaphore releasing)
                         (sb-thread:wait-on-semaphore release))
                       (funcall original candidate)))
-              (list 'application--build (lambda (&rest arguments) (incf builds) (apply build arguments))))
+              (list 'application/build (lambda (&rest arguments) (incf builds) (apply build arguments))))
         (lambda ()
           (unwind-protect
                (progn
                  (world-server-close server identifier)
                  (unless (sb-thread:wait-on-semaphore releasing :timeout 20)
                    (error "The host did not reach lease release."))
-                 (test-assert (and (eq host (world-server--find-host server identifier))
+                 (test-assert (and (eq host (world-server/find-host server identifier))
                                    (eq (world-host-state host) ':closing)
                                    (eq lease (application-conversation-lease application))
                                    (conversation-lease-held-p lease))
@@ -2319,7 +2319,7 @@ the version the client says it is, when it says one."
             (sb-thread:signal-semaphore release))
           (join-thread (world-host-thread host))
           (test-assert (and (eq (world-host-state host) ':retired)
-                            (null (world-server--find-host server identifier))
+                            (null (world-server/find-host server identifier))
                             (not (conversation-lease-held-p lease)))
                        "The host is retired after the lease is released.")
           (let* ((opened  (world-server-open server (list :channel identifier)))
@@ -2335,22 +2335,22 @@ the version the client says it is, when it says one."
 (-> test-world-server-close-without-search-rebuild () null)
 (defun test-world-server-close-without-search-rebuild ()
   "Test that retirement can be retried after a cleanup interruption without reading the archive."
-  (world-server-tests--call
+  (world-server-tests/call
    (lambda (server configuration root)
      (declare (ignore configuration))
-     (world-server-tests--call-with-mux
+     (world-server-tests/call-with-mux
       server
       (lambda (connection)
-        (let* ((identifier   (world-client-open connection :directory (world-tests--workspace root "close-search")))
-               (host         (world-server--find-host server identifier))
+        (let* ((identifier   (world-client-open connection :directory (world-tests/workspace root "close-search")))
+               (host         (world-server/find-host server identifier))
                (application  (world-host-application host))
                (conversation (application-conversation application))
                (lease        (application-conversation-lease application))
-               (other        (world-client-open connection :directory (world-tests--workspace root "close-other")))
+               (other        (world-client-open connection :directory (world-tests/workspace root "close-other")))
                (route        (world-mux-subscribe connection :channel-id other :topics '(:state)))
                (failure      (make-condition 'world-server-test-interruption))
                (original     (symbol-function 'conversation-lease-release))
-               (map-records  (symbol-function 'conversation--map-storage-records-reverse))
+               (map-records  (symbol-function 'conversation/map-storage-records-reverse))
                (retry-p      nil)
                (scans        0))
           (dotimes (index 128)
@@ -2362,7 +2362,7 @@ the version the client says it is, when it says one."
                             (lambda (candidate)
                               (when (and (eq candidate lease) (not retry-p)) (error failure))
                               (funcall original candidate)))
-                      (list 'conversation--map-storage-records-reverse
+                      (list 'conversation/map-storage-records-reverse
                             (lambda (&rest arguments) (incf scans) (apply map-records arguments))))
                 (lambda ()
                   (world-server-close server identifier)
@@ -2386,16 +2386,16 @@ the version the client says it is, when it says one."
 (-> test-world-server-home-message () null)
 (defun test-world-server-home-message ()
   "Test that a message in the home channel is recorded there and sent to the mentioned agents only."
-  (world-server-tests--call
+  (world-server-tests/call
    (lambda (server configuration root)
      (declare (ignore root))
-     (world-tests--persisted-conversation configuration "bfirst1" 1000)
-     (world-tests--persisted-conversation configuration "bsecnd2" 2000)
-     (let ((agent (nth-value 1 (world-tests--agents configuration))))
+     (world-tests/persisted-conversation configuration "bfirst1" 1000)
+     (world-tests/persisted-conversation configuration "bsecnd2" 2000)
+     (let ((agent (nth-value 1 (world-tests/agents configuration))))
        (test-call-with-function-replacements
         (list (list 'world-message-notify (constantly nil)))
         (lambda ()
-          (world-server-tests--call-with-mux
+          (world-server-tests/call-with-mux
            server
            (lambda (connection)
              (let* ((home     (world-client-open connection :inbox-p t))
@@ -2422,7 +2422,7 @@ the version the client says it is, when it says one."
                                                         :fields (list :text message))
                                         :status))
                               "The home channel accepts the message."))
-               (test-assert (task-tests--wait-until
+               (test-assert (task-tests/wait-until
                              (lambda ()
                                (with-lock-held (lock)
                                  (and (equal (reverse texts) messages) (equal finished '(:done :done)))))
@@ -2443,17 +2443,17 @@ the version the client says it is, when it says one."
 (-> test-world-server-person-unread () null)
 (defun test-world-server-person-unread ()
   "Test that only an interactive visit to the inbox clears unread notices in all channels."
-  (world-server-tests--call
+  (world-server-tests/call
    (lambda (server configuration root)
-     (world-tests--persisted-conversation configuration "bfirst1" 1000)
-     (world-tests--persisted-conversation configuration "bsecnd2" 2000)
-     (multiple-value-bind (human first-agent second-agent) (world-tests--agents configuration)
+     (world-tests/persisted-conversation configuration "bfirst1" 1000)
+     (world-tests/persisted-conversation configuration "bsecnd2" 2000)
+     (multiple-value-bind (human first-agent second-agent) (world-tests/agents configuration)
        (declare (ignore first-agent))
-       (world-server-tests--call-with-mux
+       (world-server-tests/call-with-mux
         server
         (lambda (connection)
           (let* ((inbox    (world-client-open connection :inbox-p t))
-                 (first    (world-client-open connection :directory (world-tests--workspace root "unread-a")))
+                 (first    (world-client-open connection :directory (world-tests/workspace root "unread-a")))
                  (topics   '(:state :transcript :evaluation))
                  (messages (loop for color in '("green" "red")
                                  collect (format nil "@~A the build is ~A" (participant-name human) color))))
@@ -2474,7 +2474,7 @@ the version the client says it is, when it says one."
                              "Watching the inbox and following the transcript leave both messages unread.")
                 (world-mux-unsubscribe watch)
                 (world-mux-unsubscribe reader))
-              (let ((second (world-client-open connection :directory (world-tests--workspace root "unread-b")))
+              (let ((second (world-client-open connection :directory (world-tests/workspace root "unread-b")))
                     (lock   (make-lock "inbox events"))
                     (live   nil)
                     (count  nil))
@@ -2494,7 +2494,7 @@ the version the client says it is, when it says one."
                                                     (with-lock-held (lock)
                                                       (let ((records (getf (getf (rest event) :data) :records)))
                                                         (setf live (append live (texts records))))))))))
-                    (test-assert (task-tests--wait-until
+                    (test-assert (task-tests/wait-until
                                   (lambda ()
                                     (with-lock-held (lock)
                                       (and (eql count 0) (equal messages live))))
@@ -2512,8 +2512,8 @@ the version the client says it is, when it says one."
         :capabilities '(:evaluation)))))
   nil)
 
-(-> world-server-tests--resume-open (world-server string) null)
-(defun world-server-tests--resume-open (server workspace)
+(-> world-server-tests/resume-open (world-server string) null)
+(defun world-server-tests/resume-open (server workspace)
   "Test that a client can recover the receipt if the connection closes before the open reply."
   (let* ((locator    (world-server-locator server))
          (resumption (make-world-mux-resumption))
@@ -2581,10 +2581,10 @@ the version the client says it is, when it says one."
 (-> test-world-server-open-receipt-after-disconnect () null)
 (defun test-world-server-open-receipt-after-disconnect ()
   "Test that clients can recover open receipts after a disconnect."
-  (world-server-tests--call
+  (world-server-tests/call
    (lambda (server configuration root)
      (declare (ignore configuration))
-     (world-server-tests--resume-open server (world-workspace-name (world-tests--workspace root "resume")))))
+     (world-server-tests/resume-open server (world-workspace-name (world-tests/workspace root "resume")))))
   nil)
 
 (-> test-world-client-startup-reuses-world () null)
@@ -2658,8 +2658,8 @@ the version the client says it is, when it says one."
                       (values panel nil)))
               (list 'world-terminal-client-screen-create (constantly screen))
               (list 'world-terminal-screen-show-loading (constantly nil))
-              (list 'terminal--terminal-mode-or-nil (constantly nil))
-              (list 'main--call-with-channel-wait
+              (list 'terminal/terminal-mode-or-nil (constantly nil))
+              (list 'main/call-with-channel-wait
                     (lambda (candidate function &key startup-p)
                       (declare (ignore candidate startup-p))
                       (funcall function)))
@@ -2675,7 +2675,7 @@ the version the client says it is, when it says one."
                             (otherwise
                              (values "bsecnd2" started-p "target-epoch")))
                           (values "bfirst1" nil "source-epoch"))))
-              (list 'main--attach-world-channel
+              (list 'main/attach-world-channel
                     (lambda (candidate identifier mode &key screen notice client-version attached-function
                                                          wait-p initial-input update-notice incarnation)
                       (declare (ignore screen update-notice))
@@ -2723,7 +2723,7 @@ the version the client says it is, when it says one."
                       (push ':report lifecycle)
                       (throw 'client-exit (getf fields :status)))))
              (lambda ()
-               (main--run-world-client configuration :permission-mode ':full-access :launch launch))))
+               (main/run-world-client configuration :permission-mode ':full-access :launch launch))))
           (if (eq outcome ':source-lost) 1 77))
          "The terminal relays the exit status.")
         (destructuring-bind ((initial-connection &rest initial) (switch-connection &rest switch)) (reverse opens)
@@ -2839,7 +2839,7 @@ the version the client says it is, when it says one."
                (handler-case
                    (sb-sys:with-deadline (:seconds 1)
                      (multiple-value-list
-                      (main--call-with-channel-wait
+                      (main/call-with-channel-wait
                        screen
                        (lambda ()
                          (unwind-protect
@@ -2871,7 +2871,7 @@ the version the client says it is, when it says one."
            ;; No callback ran in the gap between watches.
            (setf physical-rows 32)
            (test-assert
-            (main--call-with-channel-wait screen
+            (main/call-with-channel-wait screen
               (lambda ()
                 (sb-thread:wait-on-semaphore resized :timeout 1)))
             "The next wait notices a size change that arrived without a watch")
@@ -2914,7 +2914,7 @@ the version the client says it is, when it says one."
                  "The modal reader gets the decoded key, then resumes the application's deferred Ctrl-V paste")
     (test-assert (eq (handler-case
                          (sb-sys:with-deadline (:seconds 1)
-                           (main--call-with-channel-wait screen (lambda () (sleep 2))))
+                           (main/call-with-channel-wait screen (lambda () (sleep 2))))
                        (world-terminal-client-cancelled () ':cancelled))
                      ':cancelled)
                  "Physical stream end cancels an active wait")
@@ -3001,7 +3001,7 @@ the version the client says it is, when it says one."
          (setf result
                (handler-case
                    (sb-sys:with-deadline (:seconds 2)
-                     (main--call-with-channel-wait
+                     (main/call-with-channel-wait
                       screen
                       (lambda ()
                         (sb-thread:wait-on-semaphore waiting)
@@ -3111,7 +3111,7 @@ the version the client says it is, when it says one."
                   (test-assert
                    (eq (handler-case
                            (sb-sys:with-deadline (:seconds 2)
-                             (main--call-with-channel-loading
+                             (main/call-with-channel-loading
                               screen "Opening channel"
                               (lambda (progress)
                                 (funcall progress 4 "Waiting for channel")
@@ -3287,7 +3287,7 @@ the version the client says it is, when it says one."
                (list 'world-client-sidebar (constantly nil))
                (list 'world-terminal-client-screen-create (constantly screen))
                (list 'world-terminal-screen-show-loading (constantly nil))
-               (list 'terminal--terminal-mode-or-nil (constantly nil))
+               (list 'terminal/terminal-mode-or-nil (constantly nil))
                (list 'world-terminal-client-screen-release (constantly nil))
                (list 'world-mux-close (lambda (candidate) (setf closed candidate) nil))
                (list 'world-client-open
@@ -3295,12 +3295,12 @@ the version the client says it is, when it says one."
                        (declare (ignore arguments))
                        (test-assert (eq candidate connection) "Open uses the connected world.")
                        (error failure)))
-               (list 'main--attach-world-channel
+               (list 'main/attach-world-channel
                      (lambda (&rest arguments)
                        (declare (ignore arguments))
                        (test-assert nil "A failed start cannot attach a channel."))))
          (lambda ()
-           (test-assert (eq failure (handler-case (progn (main--run-world-client configuration) nil)
+           (test-assert (eq failure (handler-case (progn (main/run-world-client configuration) nil)
                                       (world-protocol-error (condition) condition)))
                         "The terminal start reports the original failure.")))
         (test-assert (eq closed (when (eq stage ':open) connection))
@@ -3311,10 +3311,10 @@ the version the client says it is, when it says one."
 (defun test-world-server-stop ()
   "Test that stop reports busy during a write and succeeds on retry."
   (with-test-configuration (configuration root)
-    (world-server-tests--call-with-server
+    (world-server-tests/call-with-server
      configuration
      (lambda (server)
-       (let* ((opened   (world-server-open server (list :directory (world-tests--workspace root "project"))))
+       (let* ((opened   (world-server-open server (list :directory (world-tests/workspace root "project"))))
               (channel  (getf opened :channel-id))
               (locator  (world-server-locator server))
               (output   (symbol-function 'autolith-protocol::world-mux--output-item))
@@ -3385,7 +3385,7 @@ the version the client says it is, when it says one."
                          (let ((stopped-p (equal (world-frame-read stream) '(:reply :id 4 :result (:status :stopped)))))
                            (test-assert stopped-p "A fresh stop operation succeeds on the idle connection.")
                            (when stopped-p
-                             (test-assert (and (null (world-server--hosts server))
+                             (test-assert (and (null (world-server/hosts server))
                                                (not (conversation-lease-busy-p configuration channel)))
                                           "The server replies after it retires the host and releases the conversation lease.")
                              (let ((lease (lease-acquire (world-server-lock-pathname configuration))))
@@ -3400,14 +3400,14 @@ the version the client says it is, when it says one."
 (-> test-world-user-operation () null)
 (defun test-world-user-operation ()
   "Test that the server shows and stores a command that a client reports as run locally."
-  (world-server-tests--call
+  (world-server-tests/call
    (lambda (server configuration root)
      (declare (ignore configuration))
-     (let* ((id      (getf (world-server-open server (list :directory (namestring (world-tests--workspace root "a"))))
+     (let* ((id      (getf (world-server-open server (list :directory (namestring (world-tests/workspace root "a"))))
                            :channel-id))
             (lock    (make-lock "User operation events"))
             (records nil))
-       (world-server-tests--call-with-mux
+       (world-server-tests/call-with-mux
         server
         (lambda (connection)
           (let ((route (world-mux-subscribe
@@ -3424,7 +3424,7 @@ the version the client says it is, when it says one."
             (world-mux-call connection ':user-operation
                             :channel-id id :route route
                             :fields     '(:source "(model)" :status :aborted :text "no model"))
-            (test-assert (task-tests--wait-until
+            (test-assert (task-tests/wait-until
                           (lambda ()
                             (with-lock-held (lock)
                               (equal (reverse records) '((:input "(model)") (:output "no model")))))
@@ -3432,7 +3432,7 @@ the version the client says it is, when it says one."
                          "The subscriber receives the source and the outcome as transcript records.")
             (let ((operation (first (conversation-user-operation-snapshot
                                      (application-conversation
-                                      (world-host-application (world-server--find-host server id)))))))
+                                      (world-host-application (world-server/find-host server id)))))))
               (test-assert (and (equal (getf (rest operation) :source) "(model)")
                                 (eq (getf (rest operation) :status) ':aborted))
                            "The conversation retains the reported command as a user operation."))))))))
@@ -3441,18 +3441,18 @@ the version the client says it is, when it says one."
 (-> test-world-native-fresh-channel-rename () null)
 (defun test-world-native-fresh-channel-rename ()
   "Test that a fresh channel can be renamed through a native subscription."
-  (world-server-tests--call
+  (world-server-tests/call
    (lambda (server configuration root)
-     (world-server-tests--call-with-mux
+     (world-server-tests/call-with-mux
       server
       (lambda (connection)
         (world-ensure-inbox configuration)
         (multiple-value-bind (identifier started-p incarnation)
             (world-client-open connection
-                               :directory (world-tests--workspace root "native-rename")
+                               :directory (world-tests/workspace root "native-rename")
                                :new-p     t)
           (declare (ignore started-p))
-          (let* ((application  (world-host-application (world-server--find-host server identifier)))
+          (let* ((application  (world-host-application (world-server/find-host server identifier)))
                  (conversation (application-conversation application))
                  (human        (world-human-participant (world-load configuration)))
                  (client       (make-instance 'client-subscription-test-client
@@ -3514,18 +3514,18 @@ the version the client says it is, when it says one."
 (-> test-world-channel-command-admission () null)
 (defun test-world-channel-command-admission ()
   "Test that a native route returns status during an active turn."
-  (world-server-tests--call
+  (world-server-tests/call
    (lambda (server configuration root)
-     (let* ((channel      (getf (world-server-open server (list :directory (world-tests--workspace root "admission")))
+     (let* ((channel      (getf (world-server-open server (list :directory (world-tests/workspace root "admission")))
                                 :channel-id))
-            (application  (world-host-application (world-server--find-host server channel)))
+            (application  (world-host-application (world-server/find-host server channel)))
             (conversation (application-conversation application))
             (controller   (application-input-controller application))
             (event-lock   (make-lock "Command admission events"))
             (events       nil))
        (conversation-append-user-message conversation "working")
        (world-register-conversation configuration conversation)
-       (world-server-tests--call-with-mux
+       (world-server-tests/call-with-mux
         server
         (lambda (connection)
           (let ((route (world-mux-subscribe
@@ -3542,7 +3542,7 @@ the version the client says it is, when it says one."
                         (identifier (getf reply :submission-id)))
                    (test-assert (eq (getf reply :status) ':admitted)
                                 "Status is admitted without queuing behind the turn.")
-                   (test-assert (task-tests--wait-until
+                   (test-assert (task-tests/wait-until
                                  (lambda ()
                                    (with-lock-held (event-lock)
                                      (some (lambda (event)
@@ -3563,14 +3563,14 @@ the version the client says it is, when it says one."
 (-> test-world-channel-queue-editing () null)
 (defun test-world-channel-queue-editing ()
   "Test that a merged steering edit and each queued edit survive cycling without loss or duplication."
-  (world-server-tests--call
+  (world-server-tests/call
    (lambda (server configuration root)
      (declare (ignore configuration))
-     (let* ((directory   (world-tests--workspace root "queue-editing"))
+     (let* ((directory   (world-tests/workspace root "queue-editing"))
             (channel     (getf (world-server-open server (list :directory directory)) :channel-id))
-            (application (world-host-application (world-server--find-host server channel)))
+            (application (world-host-application (world-server/find-host server channel)))
             (controller  (application-input-controller application)))
-       (world-server-tests--call-with-mux
+       (world-server-tests/call-with-mux
         server
         (lambda (connection)
           (let* ((terminal (make-instance 'queued-recording-terminal :rows 24 :columns 80))
@@ -3633,15 +3633,15 @@ the version the client says it is, when it says one."
 (-> test-world-channel-interrupt-turn () null)
 (defun test-world-channel-interrupt-turn ()
   "Check turn interruption and scoped recall state over native transport."
-  (world-server-tests--call
+  (world-server-tests/call
    (lambda (server configuration root)
      (declare (ignore configuration))
-     (let* ((directory   (world-tests--workspace root "interrupt"))
+     (let* ((directory   (world-tests/workspace root "interrupt"))
             (channel     (getf (world-server-open server (list :directory directory)) :channel-id))
-            (application (world-host-application (world-server--find-host server channel)))
+            (application (world-host-application (world-server/find-host server channel)))
             (controller  (application-input-controller application))
             (first-token nil))
-       (world-server-tests--call-with-mux
+       (world-server-tests/call-with-mux
         server
         (lambda (connection)
           (let ((input (world-mux-subscribe connection :channel-id channel :topics '(:state)))
@@ -3671,7 +3671,7 @@ the version the client says it is, when it says one."
                  (test-assert (eq (interrupt-turn watch first-token) ':permission-denied)
                               "A watch subscription cannot interrupt the turn.")
                  (test-assert (eq (interrupt-turn input "") ':invalid-arguments) "An empty token is invalid.")
-                 (world-server-tests--call-with-mux
+                 (world-server-tests/call-with-mux
                   server
                   (lambda (foreign-connection)
                     (let* ((foreign     (world-mux-subscribe foreign-connection :channel-id channel :topics '(:state)))

@@ -203,7 +203,7 @@ evaluates without interleaving the person's commands.")
 
 (defmethod resource-observe ((resource emacs-current-resource) (context tool-context))
   "Observe the person's visible windows, region and file buffers as text."
-  (let* ((snapshot (emacs-resource--call context *emacs-current-elisp*
+  (let* ((snapshot (emacs-resource/call context *emacs-current-elisp*
                                          (princ-to-string *emacs-current-region-characters*)
                                          (princ-to-string *emacs-current-maximum-buffers*)))
          (allowed  (make-hash-table :test #'equal)))
@@ -213,24 +213,24 @@ evaluates without interleaving the person's commands.")
                  (remove-if-not
                   (lambda (entry)
                     (let* ((name     (json-get entry "buffer"))
-                           (file     (emacs-current--file entry))
+                           (file     (emacs-current/file entry))
                            (identity (list name file)))
                       (multiple-value-bind (value present-p) (gethash identity allowed)
                         (if present-p
                             value
                             (setf (gethash identity allowed)
-                                  (emacs-buffer--authorized-p context name
+                                  (emacs-buffer/authorized-p context name
                                                               :file file :tool-name "resource.read"))))))
                   (coerce (json-get snapshot key) 'list)))))
     (setf (gethash "buffer-count" snapshot) (length (json-get snapshot "buffers")))
     (when-let ((selected (find-if (lambda (entry) (eq (json-get entry "selected") t))
                                   (coerce (json-get snapshot "windows") 'list))))
       (setf (gethash "region" snapshot)
-            (emacs-resource--call context *emacs-current-region-elisp*
+            (emacs-resource/call context *emacs-current-region-elisp*
                                   (json-get selected "buffer")
-                                  (or (emacs-current--file selected) "")
+                                  (or (emacs-current/file selected) "")
                                   (princ-to-string *emacs-current-region-characters*))))
-    (let ((content (emacs-current--render snapshot)))
+    (let ((content (emacs-current/render snapshot)))
       (make-instance 'resource-observation
                      :uri      (resource-uri resource)
                      :revision (resource-snapshot-digest *emacs-resource-digest-key* content)
@@ -238,29 +238,29 @@ evaluates without interleaving the person's commands.")
 
 (defmethod resource-observe ((resource emacs-buffer-resource) (context tool-context))
   "Authorize the buffer's current identity before retrieving its text."
-  (let ((file (emacs-buffer--file resource context)))
-    (unless (emacs-buffer--authorized-p context (emacs-buffer-resource-name resource)
+  (let ((file (emacs-buffer/file resource context)))
+    (unless (emacs-buffer/authorized-p context (emacs-buffer-resource-name resource)
                                         :file file :tool-name "resource.read")
       (error 'tool-error :message "Reading this Emacs buffer requires full-access approval."
                         :code     ':permission-denied))
-    (emacs-buffer--read resource context file)))
+    (emacs-buffer/read resource context file)))
 
 (defmethod text-resource-current-observation ((resource emacs-buffer-resource) (context tool-context))
   "Read the current text of the buffer."
-  (emacs-buffer--read resource context (emacs-buffer--file resource context)))
+  (emacs-buffer/read resource context (emacs-buffer/file resource context)))
 
 (defmethod text-resource-check-edit-base
     ((resource emacs-buffer-resource) (context tool-context) (state text-resource-observation-state))
   "Authorize the identity of the buffer if the text has the observed revision."
-  (let ((current (text-resource--check-revision
+  (let ((current (text-resource/check-revision
                   resource state (text-resource-current-observation resource context))))
-    (emacs-buffer--authorize context current "resource.edit")
+    (emacs-buffer/authorize context current "resource.edit")
     current))
 
 (defmethod text-resource-commit
     ((resource emacs-buffer-resource) (context tool-context) &key base content)
   "Use Emacs's widened identity-and-content CAS without saving the buffer."
-  (emacs-buffer--replace resource context :base base :content content))
+  (emacs-buffer/replace resource context :base base :content content))
 
 (defmethod text-resource-observation-annotations ((observation emacs-buffer-observation))
   "Describe the buffer's file, major mode, modified state and write protection."
@@ -300,54 +300,54 @@ evaluates without interleaving the person's commands.")
 (defun emacs-buffer-uri (name)
   "Return the canonical emacs:buffer/ URI of the buffer named NAME."
   (format nil "emacs:buffer/~A"
-          (resource-uri-encode name #'emacs-buffer--uri-safe-octet-p)))
+          (resource-uri-encode name #'emacs-buffer/uri-safe-octet-p)))
 
 
 ;;;; -- Private Functions --
 
-(-> emacs-resource--call (tool-context string &rest string) json-object)
-(defun emacs-resource--call (context body &rest arguments)
+(-> emacs-resource/call (tool-context string &rest string) json-object)
+(defun emacs-resource/call (context body &rest arguments)
   "Evaluate elisp BODY with ARGUMENTS in the Emacs of CONTEXT. Signal a TOOL-ERROR if Emacs reports an error."
   (handler-case
       (apply #'emacs-server-call (tool-context-configuration context) body arguments)
     (emacs-server-error (condition)
       (error 'tool-error :message (autolith-error-message condition)))))
 
-(-> emacs-buffer--uri-safe-octet-p ((unsigned-byte 8)) boolean)
-(defun emacs-buffer--uri-safe-octet-p (octet)
+(-> emacs-buffer/uri-safe-octet-p ((unsigned-byte 8)) boolean)
+(defun emacs-buffer/uri-safe-octet-p (octet)
   "Return true when OCTET may appear literally in an emacs:buffer/ identifier."
   (or (resource-uri-unreserved-octet-p octet) (= octet #x2A)))
 
-(-> emacs-buffer--snapshot-elisp () string)
-(defun emacs-buffer--snapshot-elisp ()
+(-> emacs-buffer/snapshot-elisp () string)
+(defun emacs-buffer/snapshot-elisp ()
   "Return elisp snapshotting the current widened buffer within the size limit."
   (format nil *emacs-buffer-snapshot-elisp* *emacs-buffer-maximum-characters*))
 
-(-> emacs-buffer--file (emacs-buffer-resource tool-context) (option string))
-(defun emacs-buffer--file (resource context)
+(-> emacs-buffer/file (emacs-buffer-resource tool-context) (option string))
+(defun emacs-buffer/file (resource context)
   "Return the name of the file that the buffer of RESOURCE visits, or NIL.
 Signal an error if the buffer does not exist."
-  (let ((metadata (emacs-resource--call context *emacs-buffer-metadata-elisp*
+  (let ((metadata (emacs-resource/call context *emacs-buffer-metadata-elisp*
                                         (emacs-buffer-resource-name resource))))
     (when (equal (json-get metadata "status") "missing")
       (error 'tool-error :message "The requested Emacs buffer does not exist."))
-    (emacs-current--file metadata)))
+    (emacs-current/file metadata)))
 
-(-> emacs-buffer--read
+(-> emacs-buffer/read
     (emacs-buffer-resource tool-context (option string))
     (values emacs-buffer-observation &optional))
-(defun emacs-buffer--read (resource context file)
+(defun emacs-buffer/read (resource context file)
   "Return the current observation of the buffer of RESOURCE, which visits FILE."
-  (emacs-buffer--observation
+  (emacs-buffer/observation
    resource
-   (emacs-resource--call context
-                         (format nil *emacs-buffer-read-elisp* (emacs-buffer--snapshot-elisp))
+   (emacs-resource/call context
+                         (format nil *emacs-buffer-read-elisp* (emacs-buffer/snapshot-elisp))
                          (emacs-buffer-resource-name resource) (or file ""))))
 
-(-> emacs-buffer--observation
+(-> emacs-buffer/observation
     (emacs-buffer-resource json-object)
     (values emacs-buffer-observation &optional))
-(defun emacs-buffer--observation (resource snapshot)
+(defun emacs-buffer/observation (resource snapshot)
   "Return the observation of RESOURCE from the Emacs reply SNAPSHOT. Signal an error for an unusable reply."
   (let ((status (json-get snapshot "status"))
         (name   (emacs-buffer-resource-name resource)))
@@ -379,14 +379,14 @@ Signal an error if the buffer does not exist."
                      :modified-p      (eq (json-get snapshot "modified") t)
                      :read-only-p     (eq (json-get snapshot "read-only") t)))))
 
-(-> emacs-buffer--authorized-p
+(-> emacs-buffer/authorized-p
     (tool-context string &key (:file (option string)) (:tool-name non-empty-string))
     boolean)
-(defun emacs-buffer--authorized-p (context name &key file tool-name)
+(defun emacs-buffer/authorized-p (context name &key file tool-name)
   "Return whether CONTEXT may access NAME visiting FILE, canonicalizing file paths."
   (if file
       (let ((path (workspace-tool-resolve-path context file)))
-        (or (workspace-tool--read-path-allowed-p path (workspace-tool-readable-roots context))
+        (or (workspace-tool/read-path-allowed-p path (workspace-tool-readable-roots context))
             (workspace-tool-authorize-outside-path context path tool-name)))
       (handler-case
           (eq (tool-context-authorize-command
@@ -397,10 +397,10 @@ Signal an error if the buffer does not exist."
         (command-authorization-unavailable ()
           nil))))
 
-(-> emacs-buffer--authorize (tool-context emacs-buffer-observation non-empty-string) null)
-(defun emacs-buffer--authorize (context observation tool-name)
+(-> emacs-buffer/authorize (tool-context emacs-buffer-observation non-empty-string) null)
+(defun emacs-buffer/authorize (context observation tool-name)
   "Require full access for non-file buffers and files outside the readable roots."
-  (unless (emacs-buffer--authorized-p
+  (unless (emacs-buffer/authorized-p
            context (getf (resource-observation-metadata observation) :buffer)
            :file      (let ((file (emacs-buffer-observation-file observation)))
                         (and file (uiop:native-namestring file)))
@@ -408,19 +408,19 @@ Signal an error if the buffer does not exist."
     (error 'tool-authority-denied :message "Access to this Emacs buffer requires full-access approval."))
   nil)
 
-(-> emacs-buffer--replace
+(-> emacs-buffer/replace
     (emacs-buffer-resource tool-context
      &key (:base emacs-buffer-observation) (:content string))
     (values emacs-buffer-observation &optional))
-(defun emacs-buffer--replace (resource context &key base content)
+(defun emacs-buffer/replace (resource context &key base content)
   "Replace RESOURCE's text with CONTENT in Emacs while it still equals BASE's text."
   (when (> (length content) *emacs-buffer-maximum-characters*)
     (error 'tool-error
            :message (format nil "The edited buffer would hold ~:D characters; emacs: writes at most ~:D."
                             (length content) *emacs-buffer-maximum-characters*)))
-  (let* ((reply  (emacs-resource--call context
+  (let* ((reply  (emacs-resource/call context
                                        (format nil *emacs-buffer-replace-elisp*
-                                               (emacs-buffer--snapshot-elisp))
+                                               (emacs-buffer/snapshot-elisp))
                                        (emacs-buffer-resource-name resource)
                                        (resource-observation-content base)
                                       content
@@ -437,17 +437,17 @@ Signal an error if the buffer does not exist."
               :message (format nil "Buffer ~S is read-only in Emacs."
                                (emacs-buffer-resource-name resource))))
       (t
-       (emacs-buffer--observation resource reply)))))
+       (emacs-buffer/observation resource reply)))))
 
-(-> emacs-current--render (json-object) string)
-(defun emacs-current--render (snapshot)
+(-> emacs-current/render (json-object) string)
+(defun emacs-current/render (snapshot)
   "Render the emacs:current SNAPSHOT as text naming each buffer by its URI."
   (with-output-to-string (stream)
     (format stream "Visible windows:~%")
     (loop for window across (json-get snapshot "windows")
           do (format stream "- ~A~@[, visiting ~A~] (~A), point at line ~D column ~D~:[~;, unsaved~]~:[~;, selected~]~%"
                      (emacs-buffer-uri (json-get window "buffer"))
-                     (emacs-current--file window)
+                     (emacs-current/file window)
                      (json-get window "mode")
                      (json-get window "line")
                      (json-get window "column")
@@ -466,15 +466,15 @@ Signal an error if the buffer does not exist."
     (loop for buffer across (json-get snapshot "buffers")
           do (format stream "- ~A, visiting ~A~:[~;, unsaved~]~%"
                      (emacs-buffer-uri (json-get buffer "buffer"))
-                     (emacs-current--file buffer)
+                     (emacs-current/file buffer)
                      (eq (json-get buffer "modified") t)))
     (let ((omitted (- (json-get snapshot "buffer-count")
                       (length (json-get snapshot "buffers")))))
       (when (plusp omitted)
         (format stream "- and ~D more~%" omitted)))))
 
-(-> emacs-current--file (json-object) (option string))
-(defun emacs-current--file (entry)
+(-> emacs-current/file (json-object) (option string))
+(defun emacs-current/file (entry)
   "Return the file name in ENTRY, or NIL for a non-file buffer."
   (let ((file (json-get entry "file")))
     (and (stringp file) file)))

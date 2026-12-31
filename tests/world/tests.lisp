@@ -2,16 +2,16 @@
 
 ;;;; -- World Store Tests --
 
-(-> world-tests--workspace (pathname string) string)
-(defun world-tests--workspace (root name)
+(-> world-tests/workspace (pathname string) string)
+(defun world-tests/workspace (root name)
   "Create and return the canonical name of workspace NAME below ROOT."
   (let ((directory (merge-pathnames (format nil "~A/" name) root)))
     (ensure-directories-exist (merge-pathnames "marker" directory))
     (workspace-directory-name directory)))
 
-(-> world-tests--call-with-mention-view
+(-> world-tests/call-with-mention-view
     (configuration string function &key (:columns (integer 1))) null)
-(defun world-tests--call-with-mention-view (configuration identifier function &key (columns 80))
+(defun world-tests/call-with-mention-view (configuration identifier function &key (columns 80))
   "Call FUNCTION with a view and UI that resolve mentions through the local server dispatcher."
   (let* ((server     (test-world-server configuration))
          (connection (make-world-mux-connection :scope "test"))
@@ -114,12 +114,12 @@
                                 (eq (participant-name-source (world-participant-find world "active")) ':generated))
                            "Converted handles avoid existing names and reserved mentions.")
               (test-assert (and (equal (channel-title (world-channel-find world "old-home")) "Last recorded home")
-                                (= (gethash "retired" (world--deleted-channel-table world)) 1002))
+                                (= (gethash "retired" (world/deleted-channel-table world)) 1002))
                            "The last recorded channel metadata and unrelated storage tombstones survive conversion.")
-              (test-assert (and (equal (world-delivery--record (first deliveries)) notice)
-                                (equal (world-delivery--record (second deliveries)) idle)
+              (test-assert (and (equal (world-delivery/record (first deliveries)) notice)
+                                (equal (world-delivery/record (second deliveries)) idle)
                                 (equal (first (first pending)) "historic")
-                                (equal (world-delivery--record (rest (first pending))) notice)
+                                (equal (world-delivery/record (rest (first pending))) notice)
                                 (equal (world-delivery-submission (third deliveries))
                                        '(:id "submitted" :client "tui" :source :queue)))
                            "Pending receipts, sender labels, routing and idle events replay after migration."))
@@ -144,7 +144,7 @@
 (defun test-world-persistence ()
   "Test that participants and channels persist with derived residents and subscribers."
   (with-test-configuration (configuration root)
-    (let* ((workspace (world-tests--workspace root "project"))
+    (let* ((workspace (world-tests/workspace root "project"))
            (inbox     (world-ensure-inbox configuration :now 1000))
            (human     (world-human-participant (world-load configuration))))
       (multiple-value-bind (side agent)
@@ -198,25 +198,25 @@
                               (world-participant-find (world-load configuration) (participant-identifier human))))
                        "The channel is removed from subscriptions after unsubscription.")))))
   (with-test-configuration (configuration root)
-    (let* ((directory (world-tests--workspace root "remembered"))
+    (let* ((directory (world-tests/workspace root "remembered"))
            (key       (concatenate 'string "git:" directory ".git/")))
       (let ((home (world-channel-register configuration "brepository" :workspace directory)))
-        (let* ((attributed (world--copy-channel home :repository-key key :repository-directory directory))
-               (record     (world--channel-record attributed))
+        (let* ((attributed (world/copy-channel home :repository-key key :repository-directory directory))
+               (record     (world/channel-record attributed))
                (legacy     (copy-list record)))
           (remf (rest legacy) :repository-key)
           (remf (rest legacy) :repository-directory)
-          (test-assert (null (channel-repository-key (world--record->channel #p"world.sexp" legacy)))
+          (test-assert (null (channel-repository-key (world/record->channel #p"world.sexp" legacy)))
                        "Old channel records without attribution load as unknown.")
           (dolist (pair (list (list nil directory) (list key nil)
                              (list "git:relative/" directory) (list key "relative/")))
             (let ((invalid (copy-list record)))
               (setf (getf (rest invalid) :repository-key) (first pair)
                     (getf (rest invalid) :repository-directory) (second pair))
-              (test-assert (handler-case (progn (world--record->channel #p"world.sexp" invalid) nil)
+              (test-assert (handler-case (progn (world/record->channel #p"world.sexp" invalid) nil)
                              (world-error () t))
                            "An attribution is a validated absolute key/folder pair.")))
-          (world--transact configuration
+          (world/transact configuration
                            (lambda (world)
                              (declare (ignore world))
                              (values (list record) nil)))
@@ -233,7 +233,7 @@
 (defun test-world-deletion-rules ()
   "Test that channel deletion requires explicit residents and removes their subscriptions."
   (with-test-configuration (configuration root)
-    (let* ((workspace (world-tests--workspace root "project"))
+    (let* ((workspace (world-tests/workspace root "project"))
            (inbox     (world-ensure-inbox configuration :now 2000))
            (human     (world-human-participant (world-load configuration))))
       (world-channel-register configuration "b-task" :workspace workspace :name "lead" :now 2001)
@@ -302,8 +302,8 @@
                    "a dangling residence is reported with its participant")))
   nil)
 
-(-> world-tests--persisted-conversation (configuration string timestamp &key (:register-p boolean)) conversation)
-(defun world-tests--persisted-conversation (configuration identifier created-at &key (register-p t))
+(-> world-tests/persisted-conversation (configuration string timestamp &key (:register-p boolean)) conversation)
+(defun world-tests/persisted-conversation (configuration identifier created-at &key (register-p t))
   "Create conversation IDENTIFIER with one durable message."
   (let ((conversation (conversation-create configuration
                                           :identifier identifier
@@ -312,8 +312,8 @@
     (when register-p (world-register-conversation configuration conversation))
     conversation))
 
-(-> world-tests--inbox (configuration) string)
-(defun world-tests--inbox (configuration)
+(-> world-tests/inbox (configuration) string)
+(defun world-tests/inbox (configuration)
   "Return the identifier of the person's inbox in CONFIGURATION's world."
   (channel-identifier (world-inbox-channel (world-load configuration))))
 
@@ -321,11 +321,11 @@
 (defun test-world-agent-keeps-model-choice ()
   "Test a model chosen in a channel becomes its resident agent's own setting."
   (with-test-configuration (configuration)
-    (let* ((conversation (world-tests--persisted-conversation configuration "bmodel1" 1000))
+    (let* ((conversation (world-tests/persisted-conversation configuration "bmodel1" 1000))
            (application  (make-instance 'application
                                         :configuration configuration
                                         :conversation  conversation)))
-      (application--persist-model-selection
+      (application/persist-model-selection
        application
        (configuration-copy configuration :model "gpt-6-luna" :reasoning-effort "low"))
       (let ((agent (find ':agent (world-channel-residents (world-load configuration) "bmodel1")
@@ -340,10 +340,10 @@
 (defun test-world-application-sync ()
   "Test the server's start migrates every session, a host syncs its own, and a missing conversation is tolerated."
   (with-test-configuration (configuration)
-    (world-tests--persisted-conversation configuration "b-hook" 1000)
+    (world-tests/persisted-conversation configuration "b-hook" 1000)
     (let ((application (make-instance 'application
                                       :configuration configuration)))
-      (world-server--reconcile configuration)
+      (world-server/reconcile configuration)
       (test-assert (world-channel-find (world-load configuration) "b-hook")
                    "the server's start migrates persisted conversations")
       (test-assert (handler-case (progn (application-world-sync application) t)
@@ -351,7 +351,7 @@
                    "sync without a conversation warns about nothing")
       (let ((hosted (make-instance 'application
                                    :configuration configuration
-                                   :conversation  (world-tests--persisted-conversation
+                                   :conversation  (world-tests/persisted-conversation
                                                    configuration "b-other" 2000))))
         (flet ((residence ()
                  "Return the channel the person lives in."
@@ -364,8 +364,8 @@
                        "a sync migrates the conversation and the person stays in the inbox")))))
   nil)
 
-(-> world-tests--read (configuration conversation string &rest t) string)
-(defun world-tests--read (configuration conversation identifier &rest arguments)
+(-> world-tests/read (configuration conversation string &rest t) string)
+(defun world-tests/read (configuration conversation identifier &rest arguments)
   "Read channel IDENTIFIER for CONVERSATION with ARGUMENTS and return its text."
   (let* ((context  (make-instance 'tool-context
                                   :configuration configuration
@@ -388,7 +388,7 @@
 (defun test-world-agent-name-header ()
   "Test assistant messages carry the name of the channel's agent, and autolith without one."
   (with-test-configuration (configuration)
-    (let* ((conversation (world-tests--persisted-conversation configuration "bnamed1" 1000 :register-p nil))
+    (let* ((conversation (world-tests/persisted-conversation configuration "bnamed1" 1000 :register-p nil))
            (application  (make-instance 'application
                                         :configuration configuration
                                         :conversation  conversation)))
@@ -413,7 +413,7 @@
             in '((:agent "bserved" ("bserved") "online")
                  (:agent "bidle11" ("bserved") "offline")
                  (:human "binbox1" ()          nil))
-          do (test-assert (equal (channel-resource--availability
+          do (test-assert (equal (channel-resource/availability
                                   (participant kind residence) served)
                                  expected)
                           (format nil "a ~(~A~) residing in ~A is ~A" kind residence expected))))
@@ -423,10 +423,10 @@
 (defun test-world-channel-resource ()
   "Test channel: reads describe a channel and page its history."
   (with-test-configuration (configuration)
-    (let ((first  (world-tests--persisted-conversation configuration "bfirst1" 1000))
-          (second (world-tests--persisted-conversation configuration "bsecnd2" 2000)))
-      (world-server--reconcile configuration)
-      (let ((listing (world-tests--read configuration first "list")))
+    (let ((first  (world-tests/persisted-conversation configuration "bfirst1" 1000))
+          (second (world-tests/persisted-conversation configuration "bsecnd2" 2000)))
+      (world-server/reconcile configuration)
+      (let ((listing (world-tests/read configuration first "list")))
         (test-assert (and (search "3 channels" listing)
                           (search "inbox" listing)
                           (search "b-first1" listing)
@@ -434,28 +434,28 @@
                           (search "(agent " listing)
                           (search "user (human" listing))
                      "channel:list surveys every migrated conversation and the inbox with their residents"))
-      (let ((current (world-tests--read configuration first "current")))
+      (let ((current (world-tests/read configuration first "current")))
         (test-assert (and (search "Channel b-first1" current)
                           (search "Residents: " current)
                           (search "hello from bfirst1" current))
                      "channel:current describes the current channel and reads its history"))
-      (let ((other (world-tests--read configuration first "id/b-secnd2" "record-count" 1)))
+      (let ((other (world-tests/read configuration first "id/b-secnd2" "record-count" 1)))
         (test-assert (and (search "Channel b-secnd2" other)
                           (search "hello from bsecnd2" other)
                           (not (search "hello from bfirst1" other)))
                      "channel:id/<id> reads another channel's history with the usual arguments"))
       (conversation-append-user-message second "a second message")
       (test-assert (search "a second message"
-                           (world-tests--read configuration first "id/bsecnd2"))
+                           (world-tests/read configuration first "id/bsecnd2"))
                    "a read reconciles a conversation that grew since the last read")
       (test-assert (search "Channel b-secnd2"
-                           (world-tests--read configuration first "id/SECND"))
+                           (world-tests/read configuration first "id/SECND"))
                    "channel:id/ accepts a unique fragment of the identifier")
-      (test-assert (handler-case (progn (world-tests--read configuration first "id/bnone11") nil)
+      (test-assert (handler-case (progn (world-tests/read configuration first "id/bnone11") nil)
                      (tool-error (condition)
                        (eq (tool-error-code condition) ':not-found)))
                    "an unknown channel is a not-found failure")
-      (test-assert (handler-case (progn (world-tests--read configuration first "id/b") nil)
+      (test-assert (handler-case (progn (world-tests/read configuration first "id/b") nil)
                      (tool-error (condition)
                        (and (search "b-first1" (autolith-error-message condition))
                             (search "b-secnd2" (autolith-error-message condition)))))
@@ -466,8 +466,8 @@
 (defun test-world-channel-resolve ()
   "Test channels resolve by full identifier, unique fragment, or report their candidates."
   (with-test-configuration (configuration)
-    (world-tests--persisted-conversation configuration "bfirst1" 1000)
-    (world-tests--persisted-conversation configuration "bsecnd2" 2000)
+    (world-tests/persisted-conversation configuration "bfirst1" 1000)
+    (world-tests/persisted-conversation configuration "bsecnd2" 2000)
     (let ((world (world-load configuration)))
       (world-channel-update configuration "bsecnd2" :title "Second thoughts")
       (setf world (world-load configuration))
@@ -502,8 +502,8 @@
                    "a designated fragment resolves like any other")))
   nil)
 
-(-> world-tests--agents (configuration) (values participant participant participant))
-(defun world-tests--agents (configuration)
+(-> world-tests/agents (configuration) (values participant participant participant))
+(defun world-tests/agents (configuration)
   "Return the human and the agents of channels bfirst1 and bsecnd2 after reconciliation."
   (let ((world (world-load configuration)))
     (flet ((agent (channel)
@@ -515,9 +515,9 @@
 (defun test-world-message-send ()
   "Test posts, mentions, and settlement by receipt without forwarding to subscribers."
   (with-test-configuration (configuration)
-    (let ((first (world-tests--persisted-conversation configuration "bfirst1" 1000)))
-      (world-tests--persisted-conversation configuration "bsecnd2" 2000)
-      (multiple-value-bind (human first-agent second-agent) (world-tests--agents configuration)
+    (let ((first (world-tests/persisted-conversation configuration "bfirst1" 1000)))
+      (world-tests/persisted-conversation configuration "bsecnd2" 2000)
+      (multiple-value-bind (human first-agent second-agent) (world-tests/agents configuration)
         (world-participant-subscribe configuration (participant-identifier second-agent) "bfirst1")
         (let ((result (world-message-send configuration
                                           :sender   (participant-identifier human)
@@ -597,9 +597,9 @@
 (defun test-world-idle-wakeup-recipients ()
   "Check idle delivery to subscribers and reciprocal subscription refusal."
   (with-test-configuration (configuration)
-    (world-tests--persisted-conversation configuration "bfirst1" 1000)
-    (world-tests--persisted-conversation configuration "bsecnd2" 2000)
-    (multiple-value-bind (human parent watcher) (world-tests--agents configuration)
+    (world-tests/persisted-conversation configuration "bfirst1" 1000)
+    (world-tests/persisted-conversation configuration "bsecnd2" 2000)
+    (multiple-value-bind (human parent watcher) (world-tests/agents configuration)
       (declare (ignore human))
       (let* ((identifier "bchild3")
              (owner      (participant-identifier parent))
@@ -622,13 +622,13 @@
                                      (eq (world-delivery-event delivery) ':idle-subscription))
                                    (append parent-inbox other-inbox)))
                        "idle subscribers receive lifecycle events regardless of parentage")
-          (let* ((delivery (world-delivery--record->delivery
-                            (world-delivery--record (first parent-inbox))))
-                 (entry    (application--channel-message-entry
+          (let* ((delivery (world-delivery/record->delivery
+                            (world-delivery/record (first parent-inbox))))
+                 (entry    (application/channel-message-entry
                             (make-instance 'transcript-presenter) (world-delivery-request delivery) nil)))
             (test-assert (equal (mapcar #'termdown:item-role entry) '(:dim :legend-accent :dim))
                          "a persisted idle event renders as a dim notice with an agent mention")
-            (world-tests--call-with-mention-view
+            (world-tests/call-with-mention-view
              configuration "bfirst1"
              (lambda (view ui)
                (terminal-ui-append-finalized ui ':idle entry)
@@ -652,9 +652,9 @@
                          :sender-name "Sender" :sender-kind ':agent :source "source"
                          :target "target" :text "héλ" :images (list "image.png")
                          :mentions (list "mentioned") :kind ':post))
-         (delivery (world-delivery--record->delivery record))
-         (encoded  (world-delivery--record delivery)))
-    (test-assert (and (world-delivery--record-p record) (equal record encoded))
+         (delivery (world-delivery/record->delivery record))
+         (encoded  (world-delivery/record delivery)))
+    (test-assert (and (world-delivery/record-p record) (equal record encoded))
                  "a delivery round-trips all stored fields")
     (test-assert (let ((*read-eval* nil))
                    (equal encoded (read-from-string (prin1-to-string encoded))))
@@ -670,43 +670,43 @@
     (dolist (indicator '(:id :time :sender :sender-name :source :target :text :mentions :kind))
       (let ((missing (copy-tree record)))
         (remf (rest missing) indicator)
-        (test-assert (not (world-delivery--record-p missing))
+        (test-assert (not (world-delivery/record-p missing))
                      "every required delivery property must be present, including NIL mentions")))
     (let ((unmentioned (copy-tree record)))
       (setf (getf (rest unmentioned) :mentions) nil)
-      (test-assert (world-delivery--record-p unmentioned) "explicit NIL mentions are valid"))
+      (test-assert (world-delivery/record-p unmentioned) "explicit NIL mentions are valid"))
     (let ((empty (copy-tree record)))
       (setf (getf (rest empty) :text) "" (getf (rest empty) :images) nil)
-      (test-assert (not (world-delivery--record-p empty)) "a delivery requires text or an image"))
+      (test-assert (not (world-delivery/record-p empty)) "a delivery requires text or an image"))
     (dolist (entry '((:id "") (:time "yesterday") (:sender "") (:sender-name "")
                      (:sender-kind :channel) (:source "") (:target "") (:text nil)
                      (:mentions ("")) (:mentions :invalid) (:kind :invalid) (:event :invalid)))
       (let ((invalid (copy-tree record)))
         (setf (getf (rest invalid) (first entry)) (second entry))
-        (test-assert (not (world-delivery--record-p invalid)) "invalid domain values are refused")))
+        (test-assert (not (world-delivery/record-p invalid)) "invalid domain values are refused")))
     (let ((*world-message-text-limit* 3))
-      (test-assert (world-delivery--record-p record) "the character limit admits its exact boundary")
+      (test-assert (world-delivery/record-p record) "the character limit admits its exact boundary")
       (let ((large (copy-tree record)))
         (setf (getf (rest large) :text) "héλx")
-        (test-assert (not (world-delivery--record-p large)) "text beyond the character limit is refused")))
+        (test-assert (not (world-delivery/record-p large)) "text beyond the character limit is refused")))
     (dolist (invalid (list nil (list :delivery :id) (list* :delivery :id "delivery" :tail)
                            (cons :other (rest record))
                            (append record (list :unknown t)) (append record (list :version 1))
                            (append record (list :id "duplicate"))))
-      (test-assert (not (world-delivery--record-p invalid))
+      (test-assert (not (world-delivery/record-p invalid))
                    "only a finite delivery plist with known unique properties is accepted"))
     (let ((cyclic (copy-tree record)))
       (setf (rest (last cyclic)) (rest cyclic))
-      (test-assert (not (world-delivery--record-p cyclic)) "cyclic property lists are refused")))
+      (test-assert (not (world-delivery/record-p cyclic)) "cyclic property lists are refused")))
   nil)
 
 (-> test-world-message-outbox () null)
 (defun test-world-message-outbox ()
   "Test a send is recorded before fan-out, resumes under its identifier, and reaches each inbox once."
   (with-test-configuration (configuration)
-    (world-tests--persisted-conversation configuration "bfirst1" 1000)
-    (world-tests--persisted-conversation configuration "bsecnd2" 2000)
-    (multiple-value-bind (human first-agent second-agent) (world-tests--agents configuration)
+    (world-tests/persisted-conversation configuration "bfirst1" 1000)
+    (world-tests/persisted-conversation configuration "bsecnd2" 2000)
+    (multiple-value-bind (human first-agent second-agent) (world-tests/agents configuration)
       (declare (ignore first-agent))
       (flet ((delivery (identifier target)
                "Return a post IDENTIFIER from the person to TARGET."
@@ -796,11 +796,11 @@
         (world-inbox-settle configuration "bfirst1" '("crash11"))
         (world-outbox-write configuration "resume1"
                             (list (cons "bfirst1" (delivery "resume1" "bfirst1"))))
-        (let ((deliver  #'world-message--deliver)
+        (let ((deliver  #'world-message/deliver)
               (raced-p  nil)
               (received (conversation-load-by-id configuration "bfirst1")))
           (test-call-with-function-replacements
-           (list (list 'world-message--deliver
+           (list (list 'world-message/deliver
                        (lambda (&rest arguments)
                          ;; Another resumer completes and the recipient records
                          ;; its receipt before this resumer attempts delivery.
@@ -825,11 +825,11 @@
 (defun test-world-channel-tools ()
   "Test the channel tools act as the conversation's participant."
   (with-test-configuration (configuration)
-    (let ((first (world-tests--persisted-conversation configuration "bfirst1" 1000)))
-      (world-tests--child-conversation configuration "bsecnd2"
+    (let ((first (world-tests/persisted-conversation configuration "bfirst1" 1000)))
+      (world-tests/child-conversation configuration "bsecnd2"
                                       :root "bfirst1" :parent "bfirst1" :name "reviewer" :created-at 2000)
       (world-participant-rename configuration "bfirst1" "lead")
-      (multiple-value-bind (human first-agent second-agent) (world-tests--agents configuration)
+      (multiple-value-bind (human first-agent second-agent) (world-tests/agents configuration)
         (declare (ignore human second-agent))
         (let* ((registry (channel-register-tools (make-instance 'tool-registry)))
                (agent    (agent-create :configuration configuration
@@ -891,11 +891,11 @@
 (defun test-world-channel-tools-first-send ()
   "Test that the first local send uses the workspace selected after conversation creation."
   (with-test-configuration (configuration root)
-    (world-tests--persisted-conversation configuration "bfirst1" 1000)
-    (world-tests--persisted-conversation configuration "bsecnd2" 2000)
-    (multiple-value-bind (human first-agent second-agent) (world-tests--agents configuration)
+    (world-tests/persisted-conversation configuration "bfirst1" 1000)
+    (world-tests/persisted-conversation configuration "bsecnd2" 2000)
+    (multiple-value-bind (human first-agent second-agent) (world-tests/agents configuration)
       (declare (ignore first-agent second-agent))
-      (let* ((workspace                             (world-tests--workspace root "new-channel"))
+      (let* ((workspace                             (world-tests/workspace root "new-channel"))
              (conversation                          (conversation-create configuration
                                                                          :identifier "o6E1D2R"))
              (configuration                         (configuration-copy configuration :working-directory workspace))
@@ -950,9 +950,9 @@
 (defun test-world-handles ()
   "Test initial handles and checked explicit renaming."
   (with-test-configuration (configuration)
-    (world-tests--persisted-conversation configuration "bfirst1" 1000)
-    (world-tests--persisted-conversation configuration "bsecnd2" 2000)
-    (multiple-value-bind (human first-agent second-agent) (world-tests--agents configuration)
+    (world-tests/persisted-conversation configuration "bfirst1" 1000)
+    (world-tests/persisted-conversation configuration "bsecnd2" 2000)
+    (multiple-value-bind (human first-agent second-agent) (world-tests/agents configuration)
       (declare (ignore human))
       (let ((renamed (world-participant-rename configuration
                                                (participant-identifier first-agent)
@@ -986,9 +986,9 @@
 (defun test-world-agent-names ()
   "Test an agent's starting handle, and what may replace it: an explicit name always, an inferred one once."
   (with-test-configuration (configuration)
-    (world-tests--persisted-conversation configuration "bfirst1" 1000)
-    (world-tests--persisted-conversation configuration "bsecnd2" 2000)
-    (multiple-value-bind (human first-agent second-agent) (world-tests--agents configuration)
+    (world-tests/persisted-conversation configuration "bfirst1" 1000)
+    (world-tests/persisted-conversation configuration "bsecnd2" 2000)
+    (multiple-value-bind (human first-agent second-agent) (world-tests/agents configuration)
       (declare (ignore human))
       (let ((first-id  (participant-identifier first-agent))
             (second-id (participant-identifier second-agent))
@@ -1027,8 +1027,8 @@
                                                              (participant-name inferred)))
                               first-id)
                        "the inferred handle is at once the one mentions use")
-          (let ((replayed (world--record->participant
-                           #P"world.sexp" (world--participant-record inferred))))
+          (let ((replayed (world/record->participant
+                           #P"world.sexp" (world/participant-record inferred))))
             (test-assert (and (eq (participant-name-source replayed) ':generated)
                               (equal (participant-name replayed) (participant-name inferred)))
                          "world records keep an inferred name and where it came from"))
@@ -1044,7 +1044,7 @@
 (defun test-world-composer-mentions ()
   "Test one human send records both the addressed post and any remote mention."
   (with-test-configuration (configuration root)
-    (world-tests--persisted-conversation configuration "bsecnd2" 2000)
+    (world-tests/persisted-conversation configuration "bsecnd2" 2000)
     (let* ((other        (find ':agent (world-channel-residents (world-load configuration) "bsecnd2")
                                :key #'participant-kind))
            (handle       (participant-name other))
@@ -1053,7 +1053,7 @@
                                         :configuration configuration
                                         :conversation  conversation))
            (text         (format nil "Ask @~A now" handle))
-           (source       (test-conversation--write-tiny-png (merge-pathnames "send.png" root)))
+           (source       (test-conversation/write-tiny-png (merge-pathnames "send.png" root)))
            (submission   '(:id "submitted" :client "terminal" :source :queue))
            (input        (user-message-input-create :text text :image-pathnames (list source) :submission submission))
            (sent         (application-world-send application :input input :prefer-steering-p nil))
@@ -1095,7 +1095,7 @@
                (application-world-deliver application)
                (application-input-controller-stop controller)
                (setf controller (application-input-controller-create application))
-               (let* ((work    (application-input-controller--next-work controller))
+               (let* ((work    (application-input-controller/next-work controller))
                       (input   (second work))
                       (receipt (world-delivery-pending-identifier post)))
                  (test-assert
@@ -1105,7 +1105,7 @@
                        (equal (user-message-input-pending-input-identifier input) receipt)
                        (equal (application-input-controller-active-work-identifier controller) receipt)
                        (null (world-inbox-deliveries configuration "bfresh4"))
-                       (null (application-input-controller--state controller :work-items)))
+                       (null (application-input-controller/state controller :work-items)))
                   "retry and recovery admit one ordinary human message under its world receipt")
                  (multiple-value-bind (ignored record)
                      (conversation-append-user-message conversation input :pending-input-identifier receipt)
@@ -1118,7 +1118,7 @@
                  (setf controller (application-input-controller-create application))
                  (application-input-controller-admit-world-message
                   controller decoded receipt :pending-p (constantly nil))
-                 (test-assert (null (application-input-controller--state controller :work-items))
+                 (test-assert (null (application-input-controller/state controller :work-items))
                               "recorded input and a stale settled delivery cannot replay")))
           (application-input-controller-stop controller)))
       (let ((entries (funcall (application-world-mention-function configuration)
@@ -1152,9 +1152,9 @@
 (defun test-world-portable-files ()
   "Test the world and its inboxes are written as plain text any Lisp reads."
   (with-test-configuration (configuration)
-    (world-tests--persisted-conversation configuration "bfirst1" 1000)
-    (world-tests--persisted-conversation configuration "bsecnd2" 2000)
-    (multiple-value-bind (human) (world-tests--agents configuration)
+    (world-tests/persisted-conversation configuration "bfirst1" 1000)
+    (world-tests/persisted-conversation configuration "bsecnd2" 2000)
+    (multiple-value-bind (human) (world-tests/agents configuration)
       (world-message-send configuration :sender   (participant-identifier human)
                                         :channel  "bfirst1"
                                         :text     "hello"
@@ -1171,9 +1171,9 @@
 (defun test-world-compaction ()
   "Test a grown world log is compacted to the records it needs, and a lean one is left alone."
   (with-test-configuration (configuration)
-    (world-tests--persisted-conversation configuration "bfirst1" 1000)
-    (world-tests--persisted-conversation configuration "bsecnd2" 2000)
-    (multiple-value-bind (human agent) (world-tests--agents configuration)
+    (world-tests/persisted-conversation configuration "bfirst1" 1000)
+    (world-tests/persisted-conversation configuration "bsecnd2" 2000)
+    (multiple-value-bind (human agent) (world-tests/agents configuration)
       (declare (ignore human))
       (let ((pathname (configuration-world-path configuration)))
         (flet ((records ()
@@ -1203,9 +1203,9 @@
 (defun test-world-presentation-cache ()
   "Test presentation follows every change to the log, even within one second, and folds no record twice."
   (with-test-configuration (configuration)
-    (world-tests--persisted-conversation configuration "bfirst1" 1000)
-    (world-tests--persisted-conversation configuration "bsecnd2" 2000)
-    (multiple-value-bind (human first-agent) (world-tests--agents configuration)
+    (world-tests/persisted-conversation configuration "bfirst1" 1000)
+    (world-tests/persisted-conversation configuration "bsecnd2" 2000)
+    (multiple-value-bind (human first-agent) (world-tests/agents configuration)
       (declare (ignore human))
       (let* (
              (application (make-instance 'application
@@ -1221,8 +1221,8 @@
                    identifier))))
           (name)
           (test-call-with-function-replacements
-           (list (list 'world--reduce-record
-                       (let ((reduce (symbol-function 'world--reduce-record)))
+           (list (list 'world/reduce-record
+                       (let ((reduce (symbol-function 'world/reduce-record)))
                          (lambda (pathname world record)
                            (incf folds)
                            (funcall reduce pathname world record)))))
@@ -1242,9 +1242,9 @@
 (defun test-world-mention-highlighting ()
   "Test that mentions open the current channel of their participant."
   (with-test-configuration (configuration)
-    (world-tests--persisted-conversation configuration "bfirst1" 1000)
-    (world-tests--persisted-conversation configuration "bsecnd2" 2000)
-    (multiple-value-bind (human first-agent second-agent) (world-tests--agents configuration)
+    (world-tests/persisted-conversation configuration "bfirst1" 1000)
+    (world-tests/persisted-conversation configuration "bsecnd2" 2000)
+    (multiple-value-bind (human first-agent second-agent) (world-tests/agents configuration)
       ;; Explicit names take precedence over a different participant's ID.
       (setf human (world-participant-rename configuration (participant-identifier human)
                                             (participant-identifier first-agent)))
@@ -1253,15 +1253,15 @@
                (publication (list :source     (format nil "@~A" name)
                                   :mentions   (list (list name ':legend-accent))
                                   :finished-p t))
-               (entry       (terminal-ui--markdown-render publication 40)))
-          (world-tests--call-with-mention-view
+               (entry       (terminal-ui/markdown-render publication 40)))
+          (world-tests/call-with-mention-view
            configuration "bfirst1"
            (lambda (view ui)
              (terminal-ui-append-finalized ui ':mention entry)
              (let ((destination
                      (if (eq participant second-agent)
                          (participant-residence
-                          (world--update-participant
+                          (world/update-participant
                            configuration (participant-identifier participant)
                            :operation ':test :now (get-universal-time)
                            :change (lambda (world participant)
@@ -1274,7 +1274,7 @@
                                    (list ':switch :session-id destination))
                             "A mention click selects the current residence of a person or agent.")))
            :columns 40)))
-      (world-tests--call-with-mention-view
+      (world-tests/call-with-mention-view
        configuration "bfirst1"
        (lambda (view ui)
          (let* ((label          (concatenate 'string "@" (participant-name human)))
@@ -1282,9 +1282,9 @@
                 (source         (format nil "~A~%`~A`~%a~A~%[~A](https://example.test)"
                                         label label label label)))
            (flet ((record (sequence text mentions)
-                    (application-transcript--record
+                    (application-transcript/record
                      "mention-test" :order (list sequence 0) :kind ':message
-                     :data (application-transcript--text ':markdown text :role ':user :mentions mentions))))
+                     :data (application-transcript/text ':markdown text :role ':user :mentions mentions))))
              (terminal-channel-records-reset
               (channel-view-records view)
               (list (record 1 source (list (list :label label :participant-id participant-id)))
@@ -1292,7 +1292,7 @@
               nil))
            (let ((hits (loop for row from 1 to 12
                              append (loop for column from 1 to 80
-                                          for action = (terminal-ui-fullscreen--click-action ui column row)
+                                          for action = (terminal-ui-fullscreen/click-action ui column row)
                                           when (eq (first action) ':open-mention)
                                             collect (list column row action)))))
              (test-assert (and (= (length hits) (length label))
@@ -1308,7 +1308,7 @@
                                  (list ':switch :session-id (participant-residence first-agent)))
                           "A click opens the participant by ID even if the label matches another name.")))))
       (dolist (designator '("@nobody" "bmissing1"))
-        (world-tests--call-with-mention-view
+        (world-tests/call-with-mention-view
          configuration "bfirst1"
          (lambda (view ui)
            (terminal-ui-append-finalized
@@ -1329,9 +1329,9 @@
 (defun test-world-mention-boundaries ()
   "Test an @ inside a word, an address or a path mentions nobody, in sends and in mention bindings alike."
   (with-test-configuration (configuration)
-    (world-tests--persisted-conversation configuration "bfirst1" 1000)
-    (world-tests--persisted-conversation configuration "bsecnd2" 2000)
-    (multiple-value-bind (human first-agent second-agent) (world-tests--agents configuration)
+    (world-tests/persisted-conversation configuration "bfirst1" 1000)
+    (world-tests/persisted-conversation configuration "bsecnd2" 2000)
+    (multiple-value-bind (human first-agent second-agent) (world-tests/agents configuration)
       (declare (ignore human second-agent))
       (let* ((world (world-load configuration))
              (known (participant-name first-agent))
@@ -1350,7 +1350,7 @@
           (destructuring-bind (text expected) case
             (test-assert (equal (world-message-mentions world text) expected)
                          (format nil "~S mentions ~S" text expected))
-            (test-assert (eq (not (null (application-transcript--mentions world text))) (not (null expected)))
+            (test-assert (eq (not (null (application-transcript/mentions world text))) (not (null expected)))
                          (format nil "the mention bindings of ~S agree with the scanner" text))))
         (test-assert (equal (getf (world-message-send configuration
                                                       :sender   (participant-identifier
@@ -1368,10 +1368,10 @@
 (defun test-world-inbox ()
   "Test the inbox roots the channel tree, excludes agents, and preserves message origins."
   (with-test-configuration (configuration)
-    (world-tests--persisted-conversation configuration "bfirst1" 1000)
-    (world-tests--persisted-conversation configuration "bsecnd2" 2000)
+    (world-tests/persisted-conversation configuration "bfirst1" 1000)
+    (world-tests/persisted-conversation configuration "bsecnd2" 2000)
     (let ((human (world-human-participant (world-load configuration))))
-      (let* ((inbox (world-tests--inbox configuration))
+      (let* ((inbox (world-tests/inbox configuration))
              (world (world-load configuration)))
         (test-assert (and (null (channel-parent (world-inbox-channel world)))
                           (every (lambda (identifier)
@@ -1398,9 +1398,9 @@
                                    (string= (world-delivery-source post) "bfirst1"))))
                        "the person's message names the channel it was sent from, not the inbox")))))
   (with-test-configuration (configuration)
-    (world-tests--persisted-conversation configuration "bfirst1" 1000)
-    (world-tests--persisted-conversation configuration "bsecnd2" 2000)
-    (multiple-value-bind (human agent) (world-tests--agents configuration)
+    (world-tests/persisted-conversation configuration "bfirst1" 1000)
+    (world-tests/persisted-conversation configuration "bsecnd2" 2000)
+    (multiple-value-bind (human agent) (world-tests/agents configuration)
       (declare (ignore human))
       (let* ((world        (world-load configuration))
              (inbox        (channel-identifier (world-inbox-channel world)))
@@ -1416,11 +1416,11 @@
                      "creating sibling and nested channels preserves agent ancestry"))))
   nil)
 
-(-> world-tests--child-conversation
+(-> world-tests/child-conversation
     (configuration string &key (:root string) (:parent string) (:name string)
                                (:created-at timestamp))
     conversation)
-(defun world-tests--child-conversation
+(defun world-tests/child-conversation
        (configuration identifier &key root parent name created-at)
   "Create a named child conversation below ROOT with one durable message."
   (let ((conversation
@@ -1438,8 +1438,8 @@
 (defun test-world-child-loadable ()
   "Test a child agent's conversation loads by its identifier like any channel's."
   (with-test-configuration (configuration)
-    (world-tests--persisted-conversation configuration "broot11" 1000)
-    (world-tests--child-conversation configuration "e5a1b2c3-0000-4000-8000-000000000001"
+    (world-tests/persisted-conversation configuration "broot11" 1000)
+    (world-tests/child-conversation configuration "e5a1b2c3-0000-4000-8000-000000000001"
                                      :root "broot11" :parent "broot11" :name "helper"
                                      :created-at 1500)
     (let ((conversation (conversation-load-by-id configuration "e5a1b2c3-0000-4000-8000-000000000001")))
@@ -1455,12 +1455,12 @@
 (defun test-world-inbox-modeline ()
   "Test that the inbox names itself where a channel names its model."
   (with-test-configuration (configuration)
-    (world-tests--persisted-conversation configuration "bfirst1" 1000)
+    (world-tests/persisted-conversation configuration "bfirst1" 1000)
     (let* (
            (application (make-instance 'application
                                        :configuration configuration
                                        :conversation  (conversation-load-by-id
-                                                       configuration (world-tests--inbox configuration)))))
+                                                       configuration (world-tests/inbox configuration)))))
       (let ((text (test-terminal-row-text (terminal-status-details (application-status-state application)))))
         (test-assert (and (search "inbox" text)
                           (not (search (config :model configuration) text)))
@@ -1499,7 +1499,7 @@
                            (when unrelated (incf bytes position))
                            (values position incomplete records start next))))))
          (lambda ()
-           (world-server-tests--call-with-server
+           (world-server-tests/call-with-server
             configuration
             (lambda (server)
               (let ((response (world-server-open server (list :directory (namestring root) :channel "small"))))
@@ -1517,8 +1517,8 @@
 (defun test-world-channel-designation-and-list ()
   "Test channel tools name a channel by its agent, channel:list stays bounded, and a send says what happened."
   (with-test-configuration (configuration)
-    (world-tests--persisted-conversation configuration "bfirst1" 1000)
-    (world-tests--persisted-conversation configuration "bsecnd2" 2000)
+    (world-tests/persisted-conversation configuration "bfirst1" 1000)
+    (world-tests/persisted-conversation configuration "bsecnd2" 2000)
     (world-participant-rename configuration "bsecnd2" "researcher")
     (world-participant-rename configuration "bfirst1" "bsecnd2")
     (let* ((world (world-load configuration))
@@ -1541,15 +1541,15 @@
                       (progn (world-channel-designated world "@nobody" :error-p nil) nil)
                     (world-error () t))
                    "an explicit unknown participant is refused even during optional resolution")
-      (let ((bounded (channel-resource--list-text world nil :maximum 1))
-            (matched (channel-resource--list-text world nil :query "researcher")))
+      (let ((bounded (channel-resource/list-text world nil :maximum 1))
+            (matched (channel-resource/list-text world nil :query "researcher")))
         (test-assert (search "1 of 3 channels" bounded)
                      "channel:list shows at most max-results channels and says how many there are")
         (test-assert (and (search "1 of 1 channel matching" matched)
                           (search "b-secnd2" matched)
                           (not (search "b-first1" matched)))
                      "channel:list keeps the channels matching its query"))
-      (let ((text (channel-tool--send-text configuration
+      (let ((text (channel-tool/send-text configuration
                                             (list :id "m1" :channels '("bsecnd2") :pending '("bfirst1")))))
         (test-assert (and (search (participant-name agent) text)
                           (search (participant-name (world-participant-find world "bfirst1")) text))
@@ -1560,10 +1560,10 @@
 (defun test-world-channel-paths ()
   "Test canonical addresses through durable rename, discovery and ambiguity."
   (with-test-configuration (configuration)
-    (world-tests--persisted-conversation configuration "broot11" 1000)
-    (world-tests--child-conversation configuration "bkid11" :root "broot11" :parent "broot11"
+    (world-tests/persisted-conversation configuration "broot11" 1000)
+    (world-tests/child-conversation configuration "bkid11" :root "broot11" :parent "broot11"
                                                          :name "helper" :created-at 1500)
-    (world-tests--child-conversation configuration "bpeer11" :root "broot11" :parent "broot11"
+    (world-tests/child-conversation configuration "bpeer11" :root "broot11" :parent "broot11"
                                                           :name "peer" :created-at 1600)
     (world-participant-rename configuration "broot11" "lead")
     (labels ((resolve (address identifier)
@@ -1575,12 +1575,12 @@
 
              (colliding-name (identifier name)
                "Give two siblings the same valid handle to exercise disambiguation."
-               (world--transact
+               (world/transact
                 configuration
                 (lambda (world)
-                  (let ((participant (world--copy-participant
+                  (let ((participant (world/copy-participant
                                       (world-participant-find world identifier) :name name)))
-                    (values (list (world--participant-record participant)) participant)))))
+                    (values (list (world/participant-record participant)) participant)))))
 
              (reject (address &rest details)
                "Refuse ADDRESS and, for ambiguity, report the candidate paths in DETAILS."
@@ -1604,7 +1604,7 @@
         (test-assert (eq (world-channel-designated world "@parent" :sender (world-participant-find world "bkid11"))
                          (world-channel-find world "broot11"))
                     "the child's @parent address resolves to the parent channel")
-        (test-assert (search ":/lead/helper" (channel-resource--list-text world nil :query ":/lead/helper"))
+        (test-assert (search ":/lead/helper" (channel-resource/list-text world nil :query ":/lead/helper"))
                     "The channel list contains the ancestry path of an unloaded agent."))
       (world-participant-rename configuration "broot11" "captain")
       (reject ":/lead/helper")
@@ -1632,7 +1632,7 @@
         (dolist (channel (world-channels world))
           (resolve (world-channel-path world channel :paths paths) (channel-identifier channel))))))
   (with-test-configuration (configuration)
-    (world-tests--persisted-conversation configuration "broot11" 1000)
+    (world-tests/persisted-conversation configuration "broot11" 1000)
     (let* ((world (world-load configuration))
            (inbox (world-inbox-channel world))
            (root  (world-channel-find world "broot11")))
@@ -1643,13 +1643,13 @@
                               (world-channel-path (world-load configuration)
                                                   (world-channel-find (world-load configuration) "bstand1")))
                      "Top-level channels have addresses directly below the inbox.")
-        (world--transact
+        (world/transact
          configuration
          (lambda (world)
            (values
             (loop for identifier in (list "broot11" (participant-identifier standalone))
-                  collect (world--participant-record
-                           (world--copy-participant (world-participant-find world identifier) :name "inbox")))
+                  collect (world/participant-record
+                           (world/copy-participant (world-participant-find world identifier) :name "inbox")))
             nil)))
         (let* ((world (world-load configuration))
                (paths (world-channel-paths world)))
@@ -1668,8 +1668,8 @@
 (defun test-world-agent-children ()
   "Test an agent's children are the channels nested in its own, counted once, and its channel lists them."
   (with-test-configuration (configuration)
-    (world-tests--persisted-conversation configuration "broot11" 1000)
-    (world-tests--child-conversation configuration "bkid11" :root "broot11" :parent
+    (world-tests/persisted-conversation configuration "broot11" 1000)
+    (world-tests/child-conversation configuration "bkid11" :root "broot11" :parent
                                     "broot11" :name "helper" :created-at 1500)
     (test-assert (equal (mapcar #'channel-identifier
                                (world-channel-children (world-load configuration) "broot11"))
@@ -1681,15 +1681,15 @@
 (defun test-world-child-lifecycle ()
   "Test child updates, compaction, renaming and removal through registered tools."
   (with-test-configuration (configuration)
-    (let ((root (world-tests--persisted-conversation configuration "broot11" 1000)))
-      (world-tests--child-conversation configuration "bkid11" :root "broot11" :parent
+    (let ((root (world-tests/persisted-conversation configuration "broot11" 1000)))
+      (world-tests/child-conversation configuration "bkid11" :root "broot11" :parent
                                        "broot11" :name "helper" :created-at 1500)
-      (world-tests--child-conversation configuration "bgrand11" :root "broot11" :parent
+      (world-tests/child-conversation configuration "bgrand11" :root "broot11" :parent
                                        "bkid11" :name "aide" :created-at 1600)
-      (world-tests--child-conversation configuration "bsib11" :root "broot11" :parent
+      (world-tests/child-conversation configuration "bsib11" :root "broot11" :parent
                                        "broot11" :name "sibling" :created-at 1700)
       (let* ((*active-application* nil)
-             (orchestrator         (task-tests--orchestrator))
+             (orchestrator         (task-tests/orchestrator))
              (parent
               (agent-create :configuration configuration :provider
                             (make-instance 'model-provider) :conversation root
@@ -1799,12 +1799,12 @@
 (defun test-world-child-removal-batch ()
   "Test that a busy child refuses the removal of all selected children until it is idle."
   (with-test-configuration (configuration)
-    (world-tests--persisted-conversation configuration "bremove11" 1000)
-    (world-tests--child-conversation configuration "bremovea" :root "bremove11" :parent "bremove11"
+    (world-tests/persisted-conversation configuration "bremove11" 1000)
+    (world-tests/child-conversation configuration "bremovea" :root "bremove11" :parent "bremove11"
                                                             :name "one" :created-at 1500)
-    (world-tests--child-conversation configuration "bremoveb" :root "bremove11" :parent "bremovea"
+    (world-tests/child-conversation configuration "bremoveb" :root "bremove11" :parent "bremovea"
                                                             :name "two" :created-at 1600)
-    (world-tests--child-conversation configuration "bremovec" :root "bremove11" :parent "bremove11"
+    (world-tests/child-conversation configuration "bremovec" :root "bremove11" :parent "bremove11"
                                                             :name "three" :created-at 1700)
     (let ((lease (conversation-lease-acquire configuration "bremovec")))
       (unwind-protect
@@ -1824,15 +1824,15 @@
 (defun test-world-child-removal-interleavings ()
   "Reject a stale deletion plan that misses a newly added descendant."
   (with-test-configuration (configuration)
-    (world-tests--persisted-conversation configuration "brace11" 1000)
-    (world-tests--child-conversation configuration "braceaa" :root "brace11" :parent "brace11"
+    (world-tests/persisted-conversation configuration "brace11" 1000)
+    (world-tests/child-conversation configuration "braceaa" :root "brace11" :parent "brace11"
                                                            :name "selected" :created-at 1500)
     (let* ((channel           (world-channel-find (world-load configuration) "braceaa"))
-           (quiesce           (symbol-function 'channel--quiesce))
+           (quiesce           (symbol-function 'channel/quiesce))
            (delete-worktree   (symbol-function 'task-worktree-discard))
            (destructive-calls 0))
       (test-call-with-function-replacements
-       (list (list 'channel--quiesce
+       (list (list 'channel/quiesce
                    (lambda (&rest arguments)
                      (apply quiesce arguments)
                      (world-channel-register configuration "bracenew" :parent    "braceaa"
@@ -1858,17 +1858,17 @@
   "Test that an interrupted cleanup is finished later and that removed children do not return."
   (with-test-configuration (configuration)
     (dolist (root '("bfirst11" "bsecond11"))
-      (world-tests--persisted-conversation configuration root 1000))
-    (world-tests--child-conversation configuration "bfirstaa" :root "bfirst11" :parent "bfirst11"
+      (world-tests/persisted-conversation configuration root 1000))
+    (world-tests/child-conversation configuration "bfirstaa" :root "bfirst11" :parent "bfirst11"
                                                            :name "first" :created-at 1500)
-    (world-tests--child-conversation configuration "bsecondaa" :root "bsecond11" :parent "bsecond11"
+    (world-tests/child-conversation configuration "bsecondaa" :root "bsecond11" :parent "bsecond11"
                                                             :name "second" :created-at 1600)
     (let* ((channels    '("bfirstaa" "bsecondaa"))
-           (delete-root (symbol-function 'task-child--delete-root-storage))
+           (delete-root (symbol-function 'task-child/delete-root-storage))
            (deletes     0)
            (intent      nil))
       (test-call-with-function-replacements
-       (list (list 'task-child--delete-root-storage
+       (list (list 'task-child/delete-root-storage
                    (lambda (&rest arguments)
                      (when (= 2 (incf deletes))
                        (error 'task-error :message "Second root storage cleanup failed."))
@@ -1891,13 +1891,13 @@
                    "a partially completed cleanup can resume after an earlier root directory is already gone")
       ;; Drop followers and compact, then discover before retry as another
       ;; process would. Deleted storage must never turn into live agents again.
-      (sexp-store:store-compact (world--store configuration))
+      (sexp-store:store-compact (world/store configuration))
       (let ((*world-followers* (make-hash-table :test #'equal))
             (*world-checked*   (make-hash-table :test #'equal)))
         (test-assert (every (lambda (id) (not (world-channel-find (world-load configuration) id))) channels)
                      "compaction and fresh discovery preserve storage-deletion tombstones")
         (test-assert (probe-file intent) "discovery does not hide or consume pending cleanup")
-        (world-server--reconcile configuration))
+        (world-server/reconcile configuration))
       (test-assert (and (not (probe-file intent))
                         (every (lambda (id) (not (conversation-task-pathname-for-id configuration id))) channels)
                         (every (lambda (id) (not (world-channel-find (world-load configuration) id))) channels))
@@ -1908,10 +1908,10 @@
 (defun test-world-agent-hierarchy ()
   "Test child agents of child agents nest under their own parents and preserve that ancestry on registration retry."
   (with-test-configuration (configuration)
-    (world-tests--persisted-conversation configuration "broot11" 1000)
-    (world-tests--child-conversation configuration "exec-one"
+    (world-tests/persisted-conversation configuration "broot11" 1000)
+    (world-tests/child-conversation configuration "exec-one"
                                      :root "broot11" :parent "broot11" :name "planner" :created-at 1500)
-    (let ((grandchild (world-tests--child-conversation configuration "exec-two"
+    (let ((grandchild (world-tests/child-conversation configuration "exec-two"
                                                        :root       "broot11"
                                                        :parent     "exec-one"
                                                        :name       "checker"
@@ -1946,10 +1946,10 @@
 
 A parent that writes @parent to its own child reaches nobody but the child."
   (with-test-configuration (configuration)
-    (world-tests--persisted-conversation configuration "broot11" 1000)
-    (world-tests--child-conversation configuration "exec-one"
+    (world-tests/persisted-conversation configuration "broot11" 1000)
+    (world-tests/child-conversation configuration "exec-one"
                                      :root "broot11" :parent "broot11" :name "planner" :created-at 1500)
-    (world-tests--child-conversation configuration "exec-two"
+    (world-tests/child-conversation configuration "exec-two"
                                      :root "broot11" :parent "exec-one" :name "checker" :created-at 1600)
     (let* ((world   (world-load configuration))
            (human   (world-human-participant world))
@@ -1995,12 +1995,12 @@ A parent that writes @parent to its own child reaches nobody but the child."
 (defun test-world-person-notice ()
   "Test a message for the person lands in the inbox, shows there, settles, and starts no agent turn."
   (with-test-configuration (configuration)
-    (world-tests--persisted-conversation configuration "bfirst1" 1000)
-    (world-tests--persisted-conversation configuration "bsecnd2" 2000)
-    (multiple-value-bind (human first-agent second-agent) (world-tests--agents configuration)
+    (world-tests/persisted-conversation configuration "bfirst1" 1000)
+    (world-tests/persisted-conversation configuration "bsecnd2" 2000)
+    (multiple-value-bind (human first-agent second-agent) (world-tests/agents configuration)
       (declare (ignore first-agent))
       (world-participant-subscribe configuration (participant-identifier human) "bsecnd2")
-      (let* ((inbox       (world-tests--inbox configuration))
+      (let* ((inbox       (world-tests/inbox configuration))
              (terminal    (make-instance 'waiting-recording-terminal :columns 80))
              (ui          (terminal-ui-create :terminal terminal))
              (application (make-instance 'application
@@ -2042,7 +2042,7 @@ A parent that writes @parent to its own child reaches nobody but the child."
                  (test-assert (null (world-inbox-deliveries configuration inbox))
                               "a shown notice leaves the inbox's waiting messages")
                  (let ((records nil))
-                   (conversation--map-storage-records
+                   (conversation/map-storage-records
                     (conversation-pathname (conversation-load-by-id configuration inbox))
                     (lambda (record) (push record records)))
                    (test-assert (find-if (lambda (record)
@@ -2060,7 +2060,7 @@ A parent that writes @parent to its own child reaches nobody but the child."
 (defun test-world-child-participants ()
   "Test child task conversations become nested channels with steerable participants."
   (with-test-configuration (configuration)
-    (let* ((root (world-tests--persisted-conversation configuration "broot11" 1000))
+    (let* ((root (world-tests/persisted-conversation configuration "broot11" 1000))
            (child
             (conversation-create configuration :identifier "exec-one" :parent-identifier
                                  "broot11" :storage-root
@@ -2087,9 +2087,9 @@ A parent that writes @parent to its own child reaches nobody but the child."
            "an unnamed child agent starts with a readable handle under the root's agent")
           (test-assert
            (string= (participant-residence (world-human-participant world))
-                    (world-tests--inbox configuration))
+                    (world-tests/inbox configuration))
            "the person resides in the inbox")
-          (let ((text (world-tests--read configuration root "id/exec-one")))
+          (let ((text (world-tests/read configuration root "id/exec-one")))
             (test-assert
              (and (search "Channel exec-one" text) (search "nested under b-root11" text)
                   (search "do the task" text))
@@ -2151,7 +2151,7 @@ A parent that writes @parent to its own child reaches nobody but the child."
 (defun test-world-channel-catalogue ()
   "Test that hosted-only channels appear without overwriting durable metadata."
   (with-test-configuration (configuration)
-    (let* ((conversation (world-tests--persisted-conversation configuration "bcatalog" 1000))
+    (let* ((conversation (world-tests/persisted-conversation configuration "bcatalog" 1000))
            (directory    (namestring (config :working-directory configuration)))
            (statuses     (list (list :session-id "bcatalog" :cwd directory :conversation-title "stale live title")
                                (list :session-id "blivecat" :cwd directory :conversation-title "fresh hosted channel"))))
@@ -2166,7 +2166,7 @@ A parent that writes @parent to its own child reaches nobody but the child."
            (test-assert (equal (channel-title (world-channel-find catalogue "bcatalog"))
                                (channel-title (world-channel-find durable "bcatalog")))
                         "Durable metadata takes precedence over live discovery.")
-           (test-assert (search "fresh hosted channel" (world-tests--read configuration conversation "id/blivecat"))
+           (test-assert (search "fresh hosted channel" (world-tests/read configuration conversation "id/blivecat"))
                         "A discovered channel resolves before history exists."))))))
   nil)
 
@@ -2174,12 +2174,12 @@ A parent that writes @parent to its own child reaches nobody but the child."
 (defun test-world-channel-storage ()
   "Test nested task history resolution and exact primary/task storage preference."
   (with-test-configuration (configuration)
-   (let* ((current  (world-tests--persisted-conversation configuration "bcstoroot" 1000))
+   (let* ((current  (world-tests/persisted-conversation configuration "bcstoroot" 1000))
           (child
-           (world-tests--child-conversation configuration "bcstokid" :root "bcstoroot" :parent
+           (world-tests/child-conversation configuration "bcstokid" :root "bcstoroot" :parent
             "bcstoroot" :name "child" :created-at 1500))
           (grandchild
-           (world-tests--child-conversation configuration "bcstogrand" :root "bcstoroot" :parent
+           (world-tests/child-conversation configuration "bcstogrand" :root "bcstoroot" :parent
             "bcstokid" :name "grandchild" :created-at 1600))
           (identity (conversation-pathname grandchild))
           (cache    (make-hash-table :test #'equal)))
@@ -2190,9 +2190,9 @@ A parent that writes @parent to its own child reaches nobody but the child."
                       (conversation-pathnames-for-ids configuration '("bcstogrand") :cache cache)))
       "the batch locator preserves the exact stable child identity")
      (test-assert
-      (search "work for bcstokid" (world-tests--read configuration current "id/bcstogrand"))
+      (search "work for bcstokid" (world-tests/read configuration current "id/bcstogrand"))
       "a resource reads nested task history using its actual storage root")
-     (let* ((primary (world-tests--persisted-conversation configuration "bcstogrand" 2000))
+     (let* ((primary (world-tests/persisted-conversation configuration "bcstogrand" 2000))
             (batch   (conversation-pathnames-for-ids configuration '("bcstogrand") :cache cache))
             (task-batch
              (conversation-pathnames-for-ids configuration '("bcstogrand") :prefer-task-p t)))
@@ -2204,7 +2204,7 @@ A parent that writes @parent to its own child reaches nobody but the child."
          (equal identity (gethash "bcstogrand" task-batch)))
         "primary discovery and task cleanup share explicit storage precedence"))
      (let ((other
-            (world-tests--child-conversation configuration "bcstoraw" :root "CaseRoot" :parent
+            (world-tests/child-conversation configuration "bcstoraw" :root "CaseRoot" :parent
              "bcstoroot" :name "casechild" :created-at 2500)))
        (test-assert
         (equal (conversation-pathname other)
@@ -2217,10 +2217,10 @@ A parent that writes @parent to its own child reaches nobody but the child."
   "Test unpublished, conflicting and fully published cleanup intent recovery."
   (with-test-configuration (configuration)
    (dolist (identifier '("bintentaa" "bintentbb"))
-     (world-tests--persisted-conversation configuration identifier 1000))
+     (world-tests/persisted-conversation configuration identifier 1000))
    (let* ((channels   '("bintentaa" "bintentbb"))
           (identities (conversation-pathnames-for-ids configuration channels))
-          (intent     (merge-pathnames "states.sexp" (channel--removal-root configuration)))
+          (intent     (merge-pathnames "states.sexp" (channel/removal-root configuration)))
           (participants
            (loop for identifier in channels
                  append (mapcar #'participant-identifier

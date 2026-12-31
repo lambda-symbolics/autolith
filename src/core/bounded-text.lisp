@@ -28,8 +28,8 @@ prefix without a notice."
               (bounded-string-prefix-length (length text) :limit limit :uri uri)
             (concatenate 'string (subseq text 0 kept) notice))))))
 
-(-> condition--report-text (condition &key (:limit (integer 0 *))) string)
-(defun condition--report-text (condition &key (limit 1000))
+(-> condition/report-text (condition &key (:limit (integer 0 *))) string)
+(defun condition/report-text (condition &key (limit 1000))
   "Return a bounded report of CONDITION, or a fallback if reporting fails."
   (check-type limit (integer 0))
   (handler-case
@@ -37,8 +37,8 @@ prefix without a notice."
     (serious-condition ()
       (bounded-string "Condition reporting failed." :limit limit))))
 
-(-> text--bounded-ellipsis (string integer &key (:ellipsis string) (:prefix-limit integer)) string)
-(defun text--bounded-ellipsis (text limit &key (ellipsis "...")
+(-> text/bounded-ellipsis (string integer &key (:ellipsis string) (:prefix-limit integer)) string)
+(defun text/bounded-ellipsis (text limit &key (ellipsis "...")
                                            (prefix-limit (max 0 (- limit (length ellipsis)))))
   "Append ELLIPSIS only when TEXT exceeds LIMIT, keeping PREFIX-LIMIT characters."
   (if (> (length text) limit)
@@ -50,7 +50,7 @@ prefix without a notice."
   "Return a single-line prefix of CONTENT no longer than LIMIT characters."
   (let ((trimmed (serapeum:trim-whitespace
                   (serapeum:collapse-whitespace content))))
-    (text--bounded-ellipsis trimmed limit)))
+    (text/bounded-ellipsis trimmed limit)))
 
 (-> bounded-string-prefix-length
     (integer &key (:limit integer) (:uri (option string)))
@@ -65,13 +65,13 @@ LIMIT and NIL instead."
   (check-type limit (integer 0))
   (if (<= length limit)
       (values length nil)
-      (let ((kept (- limit (length (bounded-string--notice length uri)))))
+      (let ((kept (- limit (length (bounded-string/notice length uri)))))
         (if (minusp kept)
             (values limit nil)
-            (values kept (bounded-string--notice (- length kept) uri))))))
+            (values kept (bounded-string/notice (- length kept) uri))))))
 
-(-> bounded-string--notice (integer (option string)) string)
-(defun bounded-string--notice (omitted uri)
+(-> bounded-string/notice (integer (option string)) string)
+(defun bounded-string/notice (omitted uri)
   "Return the line telling the reader OMITTED characters were left out, and where to read them when URI says."
   (if uri
       (format nil "~%... ~:D characters omitted; read the complete result at ~A" omitted uri)

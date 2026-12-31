@@ -2,19 +2,19 @@
 
 ;;;; -- Conversation History Resource Tests --
 
-(-> conversation-resource-tests--append (conversation function) (integer 1))
-(defun conversation-resource-tests--append (conversation function)
+(-> conversation-resource-tests/append (conversation function) (integer 1))
+(defun conversation-resource-tests/append (conversation function)
   "Call FUNCTION to append one record to CONVERSATION and return its sequence."
   (let ((sequence (conversation-next-sequence conversation)))
     (funcall function)
     sequence))
 
-(-> conversation-resource-tests--populate (conversation) list)
-(defun conversation-resource-tests--populate (conversation)
+(-> conversation-resource-tests/populate (conversation) list)
+(defun conversation-resource-tests/populate (conversation)
   "Append a compacted history to CONVERSATION and return its sequences by name."
   (flet ((append-record (function)
            "Append one record through FUNCTION and return its sequence."
-           (conversation-resource-tests--append conversation function)))
+           (conversation-resource-tests/append conversation function)))
     (list
      :question
      (append-record
@@ -62,8 +62,8 @@
         (conversation-append-user-message
          conversation "Čeština with an emoji 🙂 at the end."))))))
 
-(-> conversation-resource-tests--context (configuration conversation) tool-context)
-(defun conversation-resource-tests--context (configuration conversation)
+(-> conversation-resource-tests/context (configuration conversation) tool-context)
+(defun conversation-resource-tests/context (configuration conversation)
   "Return a primary tool context for CONVERSATION."
   (make-instance 'tool-context
                  :configuration configuration
@@ -71,8 +71,8 @@
                  :conversation  conversation
                  :registry      (make-instance 'tool-registry)))
 
-(-> conversation-resource-tests--read-tool () resource-read-tool)
-(defun conversation-resource-tests--read-tool ()
+(-> conversation-resource-tests/read-tool () resource-read-tool)
+(defun conversation-resource-tests/read-tool ()
   "Return a resource read tool for direct conversation resource reads."
   (make-instance 'resource-read-tool
                  :namespace         "resource"
@@ -81,31 +81,31 @@
                  :parameters        (tool-object-schema (json-object) '())
                  :resource-registry (make-resource-registry)))
 
-(-> conversation-resource-tests--read (tool-context string &rest t) string)
-(defun conversation-resource-tests--read (context identifier &rest arguments)
+(-> conversation-resource-tests/read (tool-context string &rest t) string)
+(defun conversation-resource-tests/read (context identifier &rest arguments)
   "Read conversation IDENTIFIER under CONTEXT with ARGUMENTS and return its text."
   (let* ((resource (make-instance 'conversation-resource :uri (format nil "channel:~A" identifier)
                                   :conversation               (tool-context-conversation context)))
          (result   (resource-tool-read resource
-                                       (conversation-resource-tests--read-tool)
+                                       (conversation-resource-tests/read-tool)
                                        context
                                        (apply #'json-object arguments))))
     (test-assert (tool-result-success-p result)
                  "conversation resource reads succeed")
     (tool-result-content result)))
 
-(-> conversation-resource-tests--rejected-p (tool-context string &rest t) boolean)
-(defun conversation-resource-tests--rejected-p (context identifier &rest arguments)
+(-> conversation-resource-tests/rejected-p (tool-context string &rest t) boolean)
+(defun conversation-resource-tests/rejected-p (context identifier &rest arguments)
   "Return true when reading conversation IDENTIFIER with ARGUMENTS signals."
   (handler-case
       (progn
-        (apply #'conversation-resource-tests--read context identifier arguments)
+        (apply #'conversation-resource-tests/read context identifier arguments)
         nil)
     (autolith-error ()
       t)))
 
-(-> conversation-resource-tests--heading (integer) string)
-(defun conversation-resource-tests--heading (sequence)
+(-> conversation-resource-tests/heading (integer) string)
+(defun conversation-resource-tests/heading (sequence)
   "Return the beginning of the rendered heading for record SEQUENCE."
   (format nil "[sequence ~D |" sequence))
 
@@ -114,15 +114,15 @@
   "Test that search returns the newest matches across a compaction."
   (with-test-configuration (configuration)
     (let* ((conversation (conversation-create configuration :identifier "resource-search"))
-           (sequences    (conversation-resource-tests--populate conversation))
-           (context      (conversation-resource-tests--context configuration conversation)))
+           (sequences    (conversation-resource-tests/populate conversation))
+           (context      (conversation-resource-tests/context configuration conversation)))
       (flet ((search-text (query &rest arguments)
                "Return the rendered search of the current conversation for QUERY."
-               (apply #'conversation-resource-tests--read context "current"
+               (apply #'conversation-resource-tests/read context "current"
                       "query" query arguments))
              (heading (name)
                "Return the heading prefix of the record appended as NAME."
-               (conversation-resource-tests--heading (getf sequences name))))
+               (conversation-resource-tests/heading (getf sequences name))))
         (let ((found (search-text "Argo  DECODER")))
           (test-assert
            (and (search "2 records" found)
@@ -157,10 +157,10 @@
                             (not (search (heading :question) found)))
                        "The two newest matches straddle a compaction."))
         (test-assert
-         (conversation-resource-tests--rejected-p context "current" "query" " ")
+         (conversation-resource-tests/rejected-p context "current" "query" " ")
          "blank queries are rejected")
         (let ((*resource-tool-notes* nil))
-          (conversation-resource-tests--read context "current" "query" "argo" "start-sequence" 1)
+          (conversation-resource-tests/read context "current" "query" "argo" "start-sequence" 1)
           (test-assert (search "ignores start-sequence" (format nil "~{~A~}" *resource-tool-notes*))
                        "a search ignores window arguments with a note instead of failing")))))
   nil)
@@ -170,12 +170,12 @@
   "Test that sequence windows count projected records across a compaction."
   (with-test-configuration (configuration)
     (let* ((conversation (conversation-create configuration :identifier "resource-windows"))
-           (sequences    (conversation-resource-tests--populate conversation))
-           (context      (conversation-resource-tests--context configuration conversation)))
+           (sequences    (conversation-resource-tests/populate conversation))
+           (context      (conversation-resource-tests/context configuration conversation)))
       (flet ((heading (name)
                "Return the heading prefix of the record appended as NAME."
-               (conversation-resource-tests--heading (getf sequences name))))
-        (let ((newest (conversation-resource-tests--read context "current"
+               (conversation-resource-tests/heading (getf sequences name))))
+        (let ((newest (conversation-resource-tests/read context "current"
                                                          "record-count" 2)))
           (test-assert
            (and (search "newest records" newest)
@@ -186,7 +186,7 @@
                                 (getf sequences :summary))
                         newest))
            "the default window ends at the newest record and names the compaction"))
-        (let ((window (conversation-resource-tests--read
+        (let ((window (conversation-resource-tests/read
                        context "current"
                        "start-sequence" (getf sequences :result)
                        "record-count" 2)))
@@ -199,7 +199,7 @@
                                 (1+ (getf sequences :summary)))
                         window))
            "a sequence window crosses the compaction boundary and offers the next page"))
-        (let ((all (conversation-resource-tests--read context "current"
+        (let ((all (conversation-resource-tests/read context "current"
                                                       "start-sequence" 1
                                                       "record-count" 200)))
           (test-assert
@@ -220,11 +220,11 @@
           (conversation-append-user-message conversation long)
           (test-assert
            (search "[record truncated after"
-                   (conversation-resource-tests--read context "current"
+                   (conversation-resource-tests/read context "current"
                                                       "record-count" 2))
            "a long record is truncated inside a multi-record window")
           (test-assert
-           (search long (conversation-resource-tests--read context "current"
+           (search long (conversation-resource-tests/read context "current"
                                                            "record-count" 1))
            "a record read alone is shown in full")))))
   nil)
@@ -241,8 +241,8 @@
         (write-string "0123456789abcDEFghijkl Žluťoučký" stream))
       (flet ((contains-p (term)
                "Return true when the segment holds TERM's longest literal run."
-               (conversation-search--segment-contains-p
-                pathname (conversation-search--fragment term))))
+               (conversation-search/segment-contains-p
+                pathname (conversation-search/fragment term))))
         (test-assert (contains-p "ghijkl")
                      "a fragment spanning two buffer blocks is found")
         (test-assert (contains-p "ABCdefGHI")
@@ -253,9 +253,9 @@
                      "non-ASCII letters are not case folded")
         (test-assert (not (contains-p "absent"))
                      "a missing fragment is reported absent")
-        (test-assert (null (conversation-search--fragment "\"\\"))
+        (test-assert (null (conversation-search/fragment "\"\\"))
                      "a term of only escaped characters has no fragment")
-        (test-assert (equalp (conversation-search--fragments
+        (test-assert (equalp (conversation-search/fragments
                               (list "ab" "\"Quoted\"" "\\"))
                              (list (utf8-string-to-octets "quoted")
                                    (utf8-string-to-octets "ab")))
@@ -267,7 +267,7 @@
   "Test that receipts are found once and that a later search only reads new chunks."
   (with-test-configuration (configuration)
     (let* ((conversation (conversation-create configuration))
-           (map          (symbol-function 'conversation--map-segment-records))
+           (map          (symbol-function 'conversation/map-segment-records))
            (reads        nil))
       (flet ((retrieve (call &key (category ':success))
                "Append a receipt and a tool result in CATEGORY for the tool call CALL."
@@ -286,7 +286,7 @@
                "Return the call and the result of each receipt and note the chunks that are read."
                (setf reads nil)
                (test-call-with-function-replacements
-                (list (list 'conversation--map-segment-records
+                (list (list 'conversation/map-segment-records
                             (lambda (identity segment function)
                               (push segment reads)
                               (funcall map identity segment function))))

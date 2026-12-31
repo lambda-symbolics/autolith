@@ -2,11 +2,11 @@
 
 ;;;; -- Durable Asynchronous Lisp Messages --
 
-(-> conversation-async-lisp--event-p (t) boolean)
-(defun conversation-async-lisp--event-p (record)
+(-> conversation-async-lisp/event-p (t) boolean)
+(defun conversation-async-lisp/event-p (record)
   "Recognize a finite, portable asynchronous Lisp event or delivery record."
   (handler-case
-      (and (conversation--record-form-p record)
+      (and (conversation/record-form-p record)
            (member (first record) '(:async-lisp-event :async-lisp-delivered))
            (non-empty-string-p (getf (rest record) :source))
            (non-empty-string-p (getf (rest record) :submission-identifier))
@@ -19,8 +19,8 @@
     (error ()
       nil)))
 
-(-> conversation-async-lisp--message (list) string)
-(defun conversation-async-lisp--message (event)
+(-> conversation-async-lisp/message (list) string)
+(defun conversation-async-lisp/message (event)
   "Label EVENT as an explicit user evaluation or untrusted evaluation output."
   (let ((properties (rest event)))
     (if (eq (getf properties :kind) ':source)
@@ -60,11 +60,11 @@ context and without starting another model turn."
                     :submission-identifier identifier
                     :kind                  (if result ':result ':source)
                     :result                (and result (copy-seq result))))))
-      (conversation--project-record ':async-lisp-event conversation (rest record))
+      (conversation/project-record ':async-lisp-event conversation (rest record))
       (copy-seq identifier))))
 
-(-> conversation-async-lisp--safe-boundary-p (conversation) boolean)
-(defun conversation-async-lisp--safe-boundary-p (conversation)
+(-> conversation-async-lisp/safe-boundary-p (conversation) boolean)
+(defun conversation-async-lisp/safe-boundary-p (conversation)
   "Return true when every projected function call has its matching output."
   (let ((pending (make-hash-table :test #'equal)))
     (dolist (item (conversation-input-items conversation))
@@ -75,29 +75,29 @@ context and without starting another model turn."
          (remhash (json-get item "call_id") pending))))
     (zerop (hash-table-count pending))))
 
-(defmethod conversation--project-record
+(defmethod conversation/project-record
     ((kind (eql :async-lisp-event)) (conversation conversation) properties)
   "Restore a validated asynchronous event into its pending projection queue."
   (let ((record (list* kind properties)))
-    (unless (conversation-async-lisp--event-p record)
-      (conversation--record-error conversation properties "Invalid async Lisp event."))
+    (unless (conversation-async-lisp/event-p record)
+      (conversation/record-error conversation properties "Invalid async Lisp event."))
     (deque-push-back (conversation-pending-async-lisp-events conversation)
                      (copy-tree record))))
 
-(defmethod conversation--project-record
+(defmethod conversation/project-record
     ((kind (eql :async-lisp-delivered)) (conversation conversation) properties)
   "Replay one durable delivery and remove exactly its matching pending event."
   (let* ((record (list* kind properties))
          (queue  (conversation-pending-async-lisp-events conversation))
          (event  (first (deque->list queue))))
-    (unless (and (conversation-async-lisp--event-p record)
+    (unless (and (conversation-async-lisp/event-p record)
                  event
                  (equal (getf (rest event) :submission-identifier)
                         (getf properties :submission-identifier))
                  (eq (getf (rest event) :kind) (getf properties :kind)))
-      (conversation--record-error conversation properties "Invalid async Lisp delivery."))
-    (conversation--append-input-item
-     conversation (user-message-item (conversation-async-lisp--message event)))
+      (conversation/record-error conversation properties "Invalid async Lisp delivery."))
+    (conversation/append-input-item
+     conversation (user-message-item (conversation-async-lisp/message event)))
     (deque-pop-front queue)))
 
 (-> conversation-flush-async-lisp-events (conversation) (integer 0))
@@ -109,7 +109,7 @@ that event pending for retry; replay reconstructs the same messages and queue."
   (with-recursive-lock-held ((conversation-append-lock conversation))
     (let ((queue (conversation-pending-async-lisp-events conversation)))
       (if (or (deque-empty-p queue)
-              (not (conversation-async-lisp--safe-boundary-p conversation)))
+              (not (conversation-async-lisp/safe-boundary-p conversation)))
           0
           (loop for event = (first (deque->list queue))
                 while event
@@ -122,6 +122,6 @@ that event pending for retry; replay reconstructs the same messages and queue."
                          :submission-identifier (getf properties :submission-identifier)
                          :kind                  (getf properties :kind)
                          :result                (getf properties :result)))
-                do (conversation--project-record
+                do (conversation/project-record
                     ':async-lisp-delivered conversation (rest record))
                 count t)))))

@@ -60,8 +60,8 @@
 
 ;;;; -- Remote ACP Processes --
 
-(-> acp-remote-tests--call-with-server (pathname list function) t)
-(defun acp-remote-tests--call-with-server (root arguments function)
+(-> acp-remote-tests/call-with-server (pathname list function) t)
+(defun acp-remote-tests/call-with-server (root arguments function)
   "Run bin/autolith acp with ARGUMENTS under ROOT, call FUNCTION with its URL, then interrupt it.
 
 Stop the world server that the process started. Return what FUNCTION returns."
@@ -87,11 +87,11 @@ Stop the world server that the process started. Return what FUNCTION returns."
                         :ignore-error-status t)
       (let ((status (uiop:wait-process process)))
         (test-assert (eql 130 status) "an interrupted remote ACP server exits with status 130"))
-      (world-startup-call (main--world-configuration) ':stop))
+      (world-startup-call (main/world-configuration) ':stop))
     result))
 
-(-> acp-remote-tests--initialize (agentcomms:acp-channel) hash-table)
-(defun acp-remote-tests--initialize (channel)
+(-> acp-remote-tests/initialize (agentcomms:acp-channel) hash-table)
+(defun acp-remote-tests/initialize (channel)
   "Initialize an ACP client over CHANNEL and return the agent's answer."
   (let ((client (make-instance 'agentcomms:acp-client)))
     (agentcomms:acp-client-connect client channel)
@@ -103,11 +103,11 @@ Stop the world server that the process started. Return what FUNCTION returns."
   "Serve ACP over WebSocket from a real process and end it with Ctrl-C."
   (with-test-configuration (configuration root)
     (declare (ignore configuration))
-    (acp-launcher-tests--call-with-roots
+    (acp-launcher-tests/call-with-roots
      root
      (lambda ()
        (with-test-environment (("AUTOLITH_ACTIVE_CORE" (uiop:getenv "AUTOLITH_TEST_ACTIVE_CORE")))
-         (acp-remote-tests--call-with-server
+         (acp-remote-tests/call-with-server
           root '("--websocket" "127.0.0.1:0" "--token" "s3cret")
           (lambda (url)
             (test-assert (eql 0 (search "ws://127.0.0.1:" url)) "the endpoint is a WebSocket URL")
@@ -118,7 +118,7 @@ Stop the world server that the process started. Return what FUNCTION returns."
              (equal "autolith"
                     (agentcomms:json-get
                      (agentcomms:json-get
-                      (acp-remote-tests--initialize
+                      (acp-remote-tests/initialize
                        (agentcomms:acp-websocket-connect (format nil "~A?token=s3cret" url)))
                       "agentInfo")
                      "name"))
@@ -130,11 +130,11 @@ Stop the world server that the process started. Return what FUNCTION returns."
   "Serve ACP over Streamable HTTP from a real process."
   (with-test-configuration (configuration root)
     (declare (ignore configuration))
-    (acp-launcher-tests--call-with-roots
+    (acp-launcher-tests/call-with-roots
      root
      (lambda ()
        (with-test-environment (("AUTOLITH_ACTIVE_CORE" (uiop:getenv "AUTOLITH_TEST_ACTIVE_CORE")))
-         (acp-remote-tests--call-with-server
+         (acp-remote-tests/call-with-server
           root '("--http" "0")
           (lambda (url)
             (multiple-value-bind (body status headers)

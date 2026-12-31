@@ -1,26 +1,26 @@
 (in-package #:autolith)
 
-(-> application-client--usage-field (t string) (option integer))
-(defun application-client--usage-field (usage name)
+(-> application-client/usage-field (t string) (option integer))
+(defun application-client/usage-field (usage name)
   "Return the counter NAME if it fits a native frame, or NIL if unavailable."
-  (let ((value (conversation--usage-field usage name)))
+  (let ((value (conversation/usage-field usage name)))
     (when (world-frame-rational-p value) value)))
 
-(-> application-client--usage (application list) list)
-(defun application-client--usage (application usage)
+(-> application-client/usage (application list) list)
+(defun application-client/usage (application usage)
   "Return request counters and the latest runtime context estimate, window and compaction threshold."
   (let* ((conversation  (application-conversation application))
          (cached-usage  (with-recursive-lock-held ((conversation-append-lock conversation))
                           (conversation-prompt-cache-usage conversation)))
-         (input         (application-client--usage-field (or usage cached-usage) "input_tokens"))
+         (input         (application-client/usage-field (or usage cached-usage) "input_tokens"))
          (configuration (application-configuration application))
          (window        (and (configuration-model-selected-p configuration) (not (conversation-inbox-p conversation))
                              (config :context-window configuration)))
          (estimate      (and window (application-context-estimate-cache application)))
          (used          (second estimate)))
     (list :input              input
-          :output             (application-client--usage-field usage "output_tokens")
-          :cached             (application-client--usage-field (or usage cached-usage) "cached_input_tokens")
+          :output             (application-client/usage-field usage "output_tokens")
+          :cached             (application-client/usage-field (or usage cached-usage) "cached_input_tokens")
           :context-used       (when (world-frame-rational-p used) used)
           :context-limit      (when (world-frame-rational-p window) window)
           :compaction-limit   (when (world-frame-rational-p window) (configuration-compaction-token-limit configuration))
@@ -29,15 +29,15 @@
 (-> application-client-live-job-count (application) integer)
 (defun application-client-live-job-count (application)
   "Count the nonterminal jobs visible to APPLICATION."
-  (let ((orchestrator (application--task-orchestrator application)))
+  (let ((orchestrator (application/task-orchestrator application)))
     (if orchestrator
         (count-if-not #'job-terminal-p
                       (task-orchestrator-list-visible-jobs
                        orchestrator (application-agent application)))
         0)))
 
-(-> application-client--goal (application) list)
-(defun application-client--goal (application)
+(-> application-client/goal (application) list)
+(defun application-client/goal (application)
   "Return the objective and status of the current mission goal."
   (let ((goal (application-goal application)))
     (when (mission-goal-p goal)
@@ -47,8 +47,8 @@
             :created-at    (getf goal :created-at)
             :continuations (getf goal :continuations 0)))))
 
-(-> application-client--plan (configuration) list)
-(defun application-client--plan (configuration)
+(-> application-client/plan (configuration) list)
+(defun application-client/plan (configuration)
   "Return the ordered steps of the current workspace plan, or NIL."
   (when-let ((plan (plan-load configuration)))
     (list :explanation (workspace-plan-explanation plan)
@@ -58,30 +58,30 @@
                                            :text   (plan-step-text step)
                                            :status (plan-step-status step))))))
 
-(-> application-client--pending-locked (application-input-controller) list)
-(defun application-client--pending-locked (controller)
+(-> application-client/pending-locked (application-input-controller) list)
+(defun application-client/pending-locked (controller)
   "Capture editable submission counts and FIFO entries under the controller lock."
   (let* ((entries (loop for queue in (list (application-input-controller-work-items controller)
                                          (application-input-controller-steering-items controller))
                         for status in '(:queued :steering)
                         nconc (loop for index below (deque-count queue)
                                     for item = (deque-ref queue index)
-                                    for work = (if (eq status ':steering) (application-input-controller--steering-work item) item)
-                                    for id = (getf (application-input-controller--work-submission work) :id)
+                                    for work = (if (eq status ':steering) (application-input-controller/steering-work item) item)
+                                    for id = (getf (application-input-controller/work-submission work) :id)
                                     when (and id (input-work-editable-p work))
                                       collect (list :submission-id id :status status
                                                     :text (user-message-input-text (second work))))))
-         (counts  (application-input-controller--pending-input-counts-locked controller)))
+         (counts  (application-input-controller/pending-input-counts-locked controller)))
     (setf (getf counts :queued)   (count ':queued entries :key (lambda (entry) (getf entry :status)))
           (getf counts :steering) (count ':steering entries :key (lambda (entry) (getf entry :status))))
     (list* :active-submission-id
-           (getf (application-input-controller--work-submission (application-input-controller-active-work controller)) :id)
+           (getf (application-input-controller/work-submission (application-input-controller-active-work controller)) :id)
            :entries entries counts)))
 
-(-> application-client--route-pending (client-hub t list) list)
-(defun application-client--route-pending (hub route pending)
+(-> application-client/route-pending (client-hub t list) list)
+(defun application-client/route-pending (hub route pending)
   "Return counts and private submission details in the writable scope of ROUTE."
-  (let ((scope                (and route (not (world-mux-route-watches-p route)) (application-client--route-scope route)))
+  (let ((scope                (and route (not (world-mux-route-watches-p route)) (application-client/route-scope route)))
         (active-submission-id (getf pending :active-submission-id))
         (copy                 (copy-list pending)))
     (setf (getf copy :active-submission-id)
@@ -103,60 +103,60 @@
          (hub        (application-client-hub application))
          (pending    (if controller
                          (with-lock-held ((application-input-controller-lock controller))
-                           (application-client--pending-locked controller))
+                           (application-client/pending-locked controller))
                          (list :queued 0 :steering 0 :applying 0 :active-submission-id nil))))
     (with-lock-held ((client-hub-lock hub))
-      (application-client--route-pending hub recall-route pending))))
+      (application-client/route-pending hub recall-route pending))))
 
-(-> application-client--activity-label ((option string) &optional string) (option string))
-(defun application-client--activity-label (text &optional fallback)
+(-> application-client/activity-label ((option string) &optional string) (option string))
+(defun application-client/activity-label (text &optional fallback)
   "Return a sanitized single-line activity label, or FALLBACK if absent."
   (let ((label (when text (sanitize-text text :single-line-p t))))
     (if (non-empty-string-p label)
         label
         fallback)))
 
-(-> application-client--activity-row (list keyword) list)
-(defun application-client--activity-row (row kind)
+(-> application-client/activity-row (list keyword) list)
+(defun application-client/activity-row (row kind)
   "Project one live presentation ROW without exposing raw tool arguments."
   (let ((common (list :id          (copy-seq (getf row :id))
                       :kind        kind
                       :state       (getf row :state)
-                      :title       (application-client--activity-label (or (getf row :title) (getf row :label)))
+                      :title       (application-client/activity-label (or (getf row :title) (getf row :label)))
                       :index       (getf row :index)
                       :duration-ms (getf row :duration-ms)
                       :detached    (not (null (getf row :detached))))))
     (ecase kind
       (:job
-       (let* ((tool  (application-client--activity-label (getf row :tool) "tool"))
-              (label (application-client--activity-label (getf row :public-description) tool)))
+       (let* ((tool  (application-client/activity-label (getf row :tool) "tool"))
+              (label (application-client/activity-label (getf row :public-description) tool)))
          (append common (list :tool            tool
                               :description     label
                               :activity-age-ms (getf row :activity-age-ms)))))
       (:child
        (append common
-               (list :agent                    (application-client--activity-label (getf row :agent) "child")
-                     :assignment               (application-client--activity-label (getf row :assignment) "")
+               (list :agent                    (application-client/activity-label (getf row :agent) "child")
+                     :assignment               (application-client/activity-label (getf row :assignment) "")
                      :request-count            (getf row :request-count)
-                     :current-tool             (application-client--activity-label (getf row :current-tool))
+                     :current-tool             (application-client/activity-label (getf row :current-tool))
                      :current-tool-duration-ms (getf row :current-tool-duration-ms)
                      :recent-tools             (loop for tool in (getf row :recent-tools)
                                                      repeat *terminal-agent-activity-recent-tool-limit*
-                                                     collect (application-client--activity-label tool "tool"))))))))
+                                                     collect (application-client/activity-label tool "tool"))))))))
 
-(-> application-client--activities (application) list)
-(defun application-client--activities (application)
+(-> application-client/activities (application) list)
+(defun application-client/activities (application)
   "Return the job and child channel activities."
   (let* ((orchestrator (application-task-presentation-orchestrator application))
-         (jobs         (and orchestrator (application--live-job-activities application orchestrator)))
+         (jobs         (and orchestrator (application/live-job-activities application orchestrator)))
          (children     (application-world-child-activities application)))
     (loop for rows in (list jobs children)
           for kind in '(:job :child)
           nconc (loop for row in rows
-                      collect (application-client--activity-row row kind)))))
+                      collect (application-client/activity-row row kind)))))
 
-(-> application-client--activities-equal-p (list list) boolean)
-(defun application-client--activities-equal-p (left right)
+(-> application-client/activities-equal-p (list list) boolean)
+(defun application-client/activities-equal-p (left right)
   "Compare ordered activity projections, ignoring the three sampled elapsed fields."
   (and (= (length left) (length right))
        (every (lambda (left-row right-row)
@@ -170,10 +170,10 @@
 
 (defmethod (setf application-tool-registry) :after ((registry tool-registry) (application application))
   "Invalidate operation completions when APPLICATION adopts a different registry."
-  (extension-registry--advance-generation))
+  (extension-registry/advance-generation))
 
-(-> application-client--completion-revision (application) string)
-(defun application-client--completion-revision (application)
+(-> application-client/completion-revision (application) string)
+(defun application-client/completion-revision (application)
   "Identify the registry generation and whether APPLICATION can offer web.run."
   (let ((provider (and (slot-boundp application 'provider) (application-provider application))))
     (format nil "~D~:[-~;+~]" *extension-registry-generation*
@@ -189,8 +189,8 @@
     (multiple-value-bind (turn-state turn-token)
         (application-input-controller-turn-observation controller)
       (let ((state (list* :workspace          (namestring (config :working-directory configuration))
-                          :activity           (application-client--activity-label (first activity))
-                          :elapsed-ms         (when activity (task--milliseconds-between (second activity) (get-internal-real-time)))
+                          :activity           (application-client/activity-label (first activity))
+                          :elapsed-ms         (when activity (task/milliseconds-between (second activity) (get-internal-real-time)))
                           :worked-seconds     (third activity)
                           :compacting-p       (application-compacting-p application)
                           :annealing-progress (annealing-progress-running-snapshot configuration)
@@ -201,14 +201,14 @@
                           :turn-token         turn-token
                           :turn-exit-status   (when (and controller (eq turn-state ':idle))
                                                 (application-input-controller-turn-exit-status controller))
-                          :usage              (application-client--usage application usage)
+                          :usage              (application-client/usage application usage)
                           :live-job-count     (application-client-live-job-count application)
-                          :goal               (application-client--goal application)
-                          :plan               (application-client--plan configuration)
-                          :activities         (application-client--activities application)
+                          :goal               (application-client/goal application)
+                          :plan               (application-client/plan configuration)
+                          :activities         (application-client/activities application)
                           :interactions       interactions
                           (application-status-state application))))
-        (setf (getf state :completion-revision) (application-client--completion-revision application))
+        (setf (getf state :completion-revision) (application-client/completion-revision application))
         (when queue
           (setf (getf state :queue) queue))
         state))))

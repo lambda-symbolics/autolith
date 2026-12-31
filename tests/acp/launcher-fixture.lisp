@@ -2,8 +2,8 @@
 
 ;;;; -- ACP Launcher Fixture --
 
-(-> acp-launcher-tests--call-with-roots (pathname function &key (:reuse-cache-p boolean)) t)
-(defun acp-launcher-tests--call-with-roots (root function &key reuse-cache-p)
+(-> acp-launcher-tests/call-with-roots (pathname function &key (:reuse-cache-p boolean)) t)
+(defun acp-launcher-tests/call-with-roots (root function &key reuse-cache-p)
   "Run FUNCTION with isolated process configuration and optionally reuse the build cache."
   (test-call-with-environment
    (list (list "XDG_CONFIG_HOME" (namestring (merge-pathnames "config/" root)))
@@ -32,10 +32,10 @@
                      (acp-launcher-test-failure-exit-code condition)
                      (acp-launcher-test-failure-stderr condition)))))
 
-(-> acp-launcher-tests--initialize
+(-> acp-launcher-tests/initialize
     (string &key (:arguments list) (:directory pathname) (:timeout real)
                  (:new-session-p boolean)) hash-table)
-(defun acp-launcher-tests--initialize (program &key arguments
+(defun acp-launcher-tests/initialize (program &key arguments
                                                    (directory *default-pathname-defaults*)
                                                    (timeout 180) new-session-p)
   "Initialize PROGRAM over standard I/O, optionally create a session, and return initialization."
@@ -68,8 +68,8 @@
                :stderr (subseq diagnostics (max 0 (- (length diagnostics) 8192))))))
     result))
 
-(-> acp-launcher-tests--world-log-markers (vector integer) list)
-(defun acp-launcher-tests--world-log-markers (octets end)
+(-> acp-launcher-tests/world-log-markers (vector integer) list)
+(defun acp-launcher-tests/world-log-markers (octets end)
   "Return fixed labels for known markers present in the detached log sample."
   (let* ((handoff-path "The world-terminal handoff path is unavailable or outside private state.")
          (bare-line    (utf8-string-to-octets (format nil "~A~%" handoff-path))))
@@ -100,8 +100,8 @@
            when (search (utf8-string-to-octets marker) octets :end2 end)
              collect label))))
 
-(-> acp-launcher-tests--report-world-log (pathname pathname) null)
-(defun acp-launcher-tests--report-world-log (pathname root)
+(-> acp-launcher-tests/report-world-log (pathname pathname) null)
+(defun acp-launcher-tests/report-world-log (pathname root)
   "Report bounded marker evidence from one regular log inside ROOT."
   (handler-case
       (if (eq ':file (ls-compat.files:confined-path-inspection-status
@@ -113,7 +113,7 @@
               (unless (file-position input start)
                 (error 'file-error :pathname pathname))
               (let* ((scanned (read-sequence octets input))
-                     (markers (acp-launcher-tests--world-log-markers octets scanned)))
+                     (markers (acp-launcher-tests/world-log-markers octets scanned)))
                 (format *error-output* "~&ACP detached log: bytes=~D scanned=~D tail-only=~:[no~;yes~] markers:~{ ~A~}~%"
                         size scanned (plusp start) (or markers '("none"))))))
           (format *error-output* "~&ACP detached log: unavailable~%"))
@@ -121,8 +121,8 @@
       (format *error-output* "~&ACP detached log: unavailable~%")))
   nil)
 
-(-> acp-launcher-tests--report-world-logs (configuration pathname) null)
-(defun acp-launcher-tests--report-world-logs (configuration root)
+(-> acp-launcher-tests/report-world-logs (configuration pathname) null)
+(defun acp-launcher-tests/report-world-logs (configuration root)
   "Report at most four fixture log entries without exposing their names or contents."
   (let* ((directory  (merge-pathnames "logs/" (world-endpoint-directory configuration)))
          (inspection (ls-compat.files:confined-path-inspect directory root :root-policy ':root-inclusive)))
@@ -137,20 +137,20 @@
                       (string= entry ".log" :start1 12)
                       (every (lambda (character) (find character "0123456789ABCDEF"))
                              (subseq entry 0 12)))
-             (acp-launcher-tests--report-world-log (merge-pathnames entry directory) root)))))
+             (acp-launcher-tests/report-world-log (merge-pathnames entry directory) root)))))
       (:missing
        (format *error-output* "~&ACP detached log directory: missing~%"))
       (otherwise
        (format *error-output* "~&ACP detached log directory: unavailable~%"))))
   nil)
 
-(-> acp-launcher-tests--initialize-with-caller-environment (string) hash-table)
-(defun acp-launcher-tests--initialize-with-caller-environment (program)
+(-> acp-launcher-tests/initialize-with-caller-environment (string) hash-table)
+(defun acp-launcher-tests/initialize-with-caller-environment (program)
   "Create an ACP session and observe restored ASDF values from executable user init."
   ;; Use the short, owned fixture root so the default management socket fits on Darwin.
   (test-call-with-temporary-root
    (lambda (root)
-     (acp-launcher-tests--call-with-roots
+     (acp-launcher-tests/call-with-roots
       root
       (lambda ()
         (let* ((configuration (configuration-create :defer-provider-validation-p t))
@@ -180,9 +180,9 @@
                                 (lambda (condition)
                                   (declare (ignore condition))
                                   (handler-case
-                                      (acp-launcher-tests--report-world-logs configuration root)
+                                      (acp-launcher-tests/report-world-logs configuration root)
                                     (serious-condition () nil)))))
-                           (acp-launcher-tests--initialize
+                           (acp-launcher-tests/initialize
                             program :arguments '("acp") :directory root :new-session-p t))))
                    (with-open-file (stream observation)
                      (let ((*read-eval* nil))

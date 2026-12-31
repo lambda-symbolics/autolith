@@ -2,9 +2,9 @@
 
 ;;;; -- Default Tool Set --
 
-(-> default-tools--register
+(-> default-tools/register
     (tool-registry list &key (:correction-metadata-p boolean)) tool)
-(defun default-tools--register (registry specification &key (correction-metadata-p t))
+(defun default-tools/register (registry specification &key (correction-metadata-p t))
   "Create and register one default tool with optional correction metadata."
   (destructuring-bind
       (class namespace name description parameters
@@ -24,8 +24,8 @@
              :correction-metadata-p correction-metadata-p
             initialization-arguments))))
 
-(-> default-tools--worker-host-tools-property () json-object)
-(defun default-tools--worker-host-tools-property ()
+(-> default-tools/worker-host-tools-property () json-object)
+(defun default-tools/worker-host-tools-property ()
   "Return the explicit bounded worker callback capability schema."
   (json-object
    "type" "array"
@@ -33,8 +33,8 @@
    "maxItems" 64
    "description" "Supply exact host tool names to allow callbacks. The original authority applies."))
 
-(-> default-tools--required-form-schema (string) json-object)
-(defun default-tools--required-form-schema (description)
+(-> default-tools/required-form-schema (string) json-object)
+(defun default-tools/required-form-schema (description)
   "Return a closed schema containing FORMS, compilation mode, REPL, and async policy."
   (let ((properties
           (json-object
@@ -43,13 +43,13 @@
                       "Compile before executing; defaults to false.")
            "repl" (tool-string-property
                    "The persistent REPL name; defaults to default.")
-            "host-tools" (default-tools--worker-host-tools-property)
+            "host-tools" (default-tools/worker-host-tools-property)
            "async" (tool-boolean-property
                     "Run as a background job. Defaults to false."))))
     (tool-object-schema properties '("forms"))))
 
-(-> default-tools--lisp-system-schema () json-object)
-(defun default-tools--lisp-system-schema ()
+(-> default-tools/lisp-system-schema () json-object)
+(defun default-tools/lisp-system-schema ()
   "Return the shared schema for loading a system or running its tests."
   (tool-object-schema
    (json-object
@@ -62,10 +62,10 @@
               "Run as a background job. Defaults to false."))
    '("system")))
 
-(-> default-tools--lisp-repl-control-schema
+(-> default-tools/lisp-repl-control-schema
     (&key (:include-image boolean))
     json-object)
-(defun default-tools--lisp-repl-control-schema (&key include-image)
+(defun default-tools/lisp-repl-control-schema (&key include-image)
   "Return the shared schema for named REPL lifecycle operations."
   (let ((properties
           (json-object
@@ -77,8 +77,8 @@
              "The pristine or saved worker image; defaults to pristine.")))
     (tool-object-schema properties nil)))
 
-(-> default-tools--register-workspace (tool-registry &key (:knowledge-p boolean)) tool-registry)
-(defun default-tools--register-workspace (registry &key (knowledge-p t))
+(-> default-tools/register-workspace (tool-registry &key (:knowledge-p boolean)) tool-registry)
+(defun default-tools/register-workspace (registry &key (knowledge-p t))
   "Register the default resource and image-inspection tools in REGISTRY.
 
 KNOWLEDGE-P enables proposition proofs and structured views in fact: resources."
@@ -113,7 +113,7 @@ KNOWLEDGE-P enables proposition proofs and structured views in fact: resources."
     (resource-registry-register
      resource-registry
      (make-instance 'shell-log-resolver :scheme "shell-log"))
-    (default-tools--register
+    (default-tools/register
      registry
      (list
       'resource-read-tool
@@ -163,7 +163,7 @@ KNOWLEDGE-P enables proposition proofs and structured views in fact: resources."
                     :description           "Edit a resource. Specify the name of each operation in the op field."
                     :correction-metadata-p t
                     :resource-registry     resource-registry)))
-  (default-tools--register
+  (default-tools/register
    registry
    (list
     'fs-view-image-tool
@@ -176,8 +176,8 @@ KNOWLEDGE-P enables proposition proofs and structured views in fact: resources."
      '("path"))))
   registry)
 
-(-> default-tools--register-shell (tool-registry) tool-registry)
-(defun default-tools--register-shell (registry)
+(-> default-tools/register-shell (tool-registry) tool-registry)
+(defun default-tools/register-shell (registry)
   "Register external commands and supported owner-local reusable shells."
   (let* ((pool        (or (tool-registry-runtime-binding registry 'shell-session-pool)
                           (tool-registry-bind-runtime registry 'shell-session-pool
@@ -191,11 +191,11 @@ KNOWLEDGE-P enables proposition proofs and structured views in fact: resources."
             "session" (tool-string-property "Optional owner-local persistent shell name. Variables, functions and cwd survive commands. After exit or cancellation, use shell.reset before reuse.")
             "separate-output" (tool-boolean-property "Capture stdout/stderr separately; defaults to false (merged output). Separate streams have no reconstructed interleaving.")
             "async" (tool-boolean-property "Run as a background job and return at once. In the primary session its completion wakes you, so do not poll it. Defaults to false."))))
-    (default-tools--register
+    (default-tools/register
      registry (list 'shell-run-tool "shell" "run" description
                     (tool-object-schema properties '("command")) :session-pool pool))
     (dolist (operation '(:sessions :reset :close))
-      (default-tools--register
+      (default-tools/register
        registry
        (list 'shell-session-tool "shell" (string-downcase (symbol-name operation))
              (ecase operation
@@ -216,13 +216,13 @@ KNOWLEDGE-P enables proposition proofs and structured views in fact: resources."
              :operation operation :session-pool pool))))
   registry)
 
-(-> default-tools--register-web-search
+(-> default-tools/register-web-search
     (tool-registry (option configuration)) tool-registry)
-(defun default-tools--register-web-search (registry configuration)
+(defun default-tools/register-web-search (registry configuration)
   "Register SearXNG search in REGISTRY only if CONFIGURATION has an endpoint."
   (let ((*extension-registration-source* ':builtin))
     (if (and configuration (config :searxng-endpoint configuration))
-        (default-tools--register
+        (default-tools/register
          registry
          (list 'web-search-tool "web_extra" "search"
                "Search the web through the configured SearXNG instance. Return JSON search results, including titles, URLs and snippets. Use web_extra.gist to retrieve a result page."
@@ -230,8 +230,8 @@ KNOWLEDGE-P enables proposition proofs and structured views in fact: resources."
         (tool-registry-delete-if registry (lambda (tool) (typep tool 'web-search-tool)))))
   registry)
 
-(-> default-tools--register-web (tool-registry (option configuration)) tool-registry)
-(defun default-tools--register-web (registry configuration)
+(-> default-tools/register-web (tool-registry (option configuration)) tool-registry)
+(defun default-tools/register-web (registry configuration)
   "Register the configured web search and web page retrieval tools in REGISTRY."
   (tool-registry-register
    registry
@@ -239,17 +239,17 @@ KNOWLEDGE-P enables proposition proofs and structured views in fact: resources."
                   :namespace   "web"
                   :name        "run"
                   :description "Search the web, find current information, and open results."))
-  (default-tools--register
+  (default-tools/register
    registry
    (list
     'web-gist-tool
     "web_extra" "gist"
     "Retrieve one HTML, Markdown, or plain-text page over HTTP or HTTPS, following redirects. HTML is converted to Markdown; Markdown and plain text are returned as text. Supply a known URL from the user or search results. JSON responses, such as REST API replies, are refused, so fetch those with shell.run instead."
     (web-gist-parameters)))
-  (default-tools--register-web-search registry configuration))
+  (default-tools/register-web-search registry configuration))
 
-(-> default-tools--register-search (tool-registry worker) tool-registry)
-(defun default-tools--register-search (registry worker)
+(-> default-tools/register-search (tool-registry worker) tool-registry)
+(defun default-tools/register-search (registry worker)
   "Register indexed workspace search tools using WORKER in REGISTRY."
   (dolist
       (specification
@@ -320,13 +320,13 @@ KNOWLEDGE-P enables proposition proofs and structured views in fact: resources."
                   (json-object "type" "object" "required" #("patterns"))))
            schema)
          :engine worker)))
-    (default-tools--register registry specification))
+    (default-tools/register registry specification))
   registry)
 
-(-> default-tools--register-papercut (tool-registry) tool-registry)
-(defun default-tools--register-papercut (registry)
+(-> default-tools/register-papercut (tool-registry) tool-registry)
+(defun default-tools/register-papercut (registry)
   "Register the model-facing papercut report tool in REGISTRY."
-  (default-tools--register
+  (default-tools/register
    registry
    (list
     'papercut-report-tool
@@ -346,10 +346,10 @@ KNOWLEDGE-P enables proposition proofs and structured views in fact: resources."
      '("title" "content"))))
   registry)
 
-(-> default-tools--register-procedure (tool-registry) tool-registry)
-(defun default-tools--register-procedure (registry)
+(-> default-tools/register-procedure (tool-registry) tool-registry)
+(defun default-tools/register-procedure (registry)
   "Register procedure definition in REGISTRY."
-  (default-tools--register
+  (default-tools/register
    registry
    (list 'procedure-define-tool
          "procedure" "define"
@@ -363,8 +363,8 @@ KNOWLEDGE-P enables proposition proofs and structured views in fact: resources."
           '("id" "source"))))
   registry)
 
-(-> default-tools--register-diagnosis (tool-registry) tool-registry)
-(defun default-tools--register-diagnosis (registry)
+(-> default-tools/register-diagnosis (tool-registry) tool-registry)
+(defun default-tools/register-diagnosis (registry)
   "Register the tool testing hypotheses with probes in REGISTRY."
   (let ((pattern-array
           (json-object "type" "array"
@@ -372,7 +372,7 @@ KNOWLEDGE-P enables proposition proofs and structured views in fact: resources."
                                             "items" (json-object
                                                      "description" "A predicate, then values or parameters such as ?service.")
                                             "description" "One fact pattern, or [\"not\", PATTERN]."))))
-    (default-tools--register
+    (default-tools/register
      registry
      (list 'diagnosis-run-tool
            "diagnosis" "run"
@@ -410,8 +410,8 @@ KNOWLEDGE-P enables proposition proofs and structured views in fact: resources."
             nil))))
   registry)
 
-(-> default-tools--register-plan (tool-registry &key (:knowledge-p boolean)) tool-registry)
-(defun default-tools--register-plan (registry &key (knowledge-p t))
+(-> default-tools/register-plan (tool-registry &key (:knowledge-p boolean)) tool-registry)
+(defun default-tools/register-plan (registry &key (knowledge-p t))
   "Register workspace plan tools in REGISTRY.
 
 KNOWLEDGE-P lets steps name the facts they require and the fact that verifies
@@ -466,11 +466,11 @@ them."
              (tool-string-property
               "Optional short explanation of the plan."))
             '("steps")))))
-      (default-tools--register registry specification)))
+      (default-tools/register registry specification)))
   registry)
 
-(-> default-tools--register-lisp (tool-registry) tool-registry)
-(defun default-tools--register-lisp (registry)
+(-> default-tools/register-lisp (tool-registry) tool-registry)
+(defun default-tools/register-lisp (registry)
   "Register Lisp worker, scratchpad, and source-checking tools in REGISTRY."
   (let ((empty-schema (tool-object-schema (json-object) nil)))
     (dolist
@@ -480,7 +480,7 @@ them."
            'lisp-eval-tool
            "lisp" "eval"
             "Evaluate or compile forms in a named REPL. Later forms can use packages loaded by earlier forms. A failure identifies the failing form."
-           (default-tools--required-form-schema
+           (default-tools/required-form-schema
              "The forms in execution order."))
           (list
            'lisp-scratchpad-run-tool
@@ -492,7 +492,7 @@ them."
                      "The relative scratchpad Lisp file path.")
              "repl" (tool-string-property
                      "The persistent REPL name; defaults to default.")
-             "host-tools" (default-tools--worker-host-tools-property)
+             "host-tools" (default-tools/worker-host-tools-property)
              "async" (tool-boolean-property
                         "Run as a background job. Defaults to false."))
             '("path")))
@@ -512,7 +512,7 @@ them."
            'lisp-system-tool
            "lisp" "load-system"
             "Load an ASDF or Quicklisp system in a named REPL."
-           (default-tools--lisp-system-schema))
+           (default-tools/lisp-system-schema))
           (list
            'lisp-describe-tool
            "lisp" "describe"
@@ -572,22 +572,22 @@ them."
            'lisp-system-tool
            "lisp" "run-tests"
             "Run ASDF tests for one system in a named REPL."
-           (default-tools--lisp-system-schema))
+           (default-tools/lisp-system-schema))
           (list
            'lisp-reset-tool
            "lisp" "reset"
            "Discard one named REPL and recreate it from pristine or a compatible saved image."
-           (default-tools--lisp-repl-control-schema :include-image t))
+           (default-tools/lisp-repl-control-schema :include-image t))
           (list
            'lisp-start-tool
            "lisp" "start"
            "Start a named persistent REPL from pristine or a compatible saved image without silently switching an existing REPL."
-           (default-tools--lisp-repl-control-schema :include-image t))
+           (default-tools/lisp-repl-control-schema :include-image t))
           (list
            'lisp-stop-tool
            "lisp" "stop"
            "Stop and forget one named persistent REPL."
-           (default-tools--lisp-repl-control-schema))
+           (default-tools/lisp-repl-control-schema))
           (list
            'lisp-repls-tool
            "lisp" "repls"
@@ -611,11 +611,11 @@ them."
              "note" (tool-string-property
                      "What changed in this image and when to use it."))
             '("image" "note")))))
-      (default-tools--register registry specification)))
+      (default-tools/register registry specification)))
   registry)
 
-(-> default-tools--self-repair-schema (list) list)
-(defun default-tools--self-repair-schema (specification)
+(-> default-tools/self-repair-schema (list) list)
+(defun default-tools/self-repair-schema (specification)
   "Add optional explicit repair metadata to self mutation and exercise schemas."
   (let* ((class      (first specification))
          (properties (json-get (fifth specification) "properties")))
@@ -634,8 +634,8 @@ them."
                           "description" "The scope of the check. Defaults to focused.")))
     specification))
 
-(-> default-tools--register-self (tool-registry) tool-registry)
-(defun default-tools--register-self (registry)
+(-> default-tools/register-self (tool-registry) tool-registry)
+(defun default-tools/register-self (registry)
   "Register active-image inspection and mutation tools in REGISTRY."
   (let ((empty-schema (tool-object-schema (json-object) nil)))
     (dolist
@@ -707,11 +707,11 @@ them."
              "title" (tool-string-property
                       "A single private image-commit title under 72 characters."))
             '("title")))))
-      (default-tools--register registry (default-tools--self-repair-schema specification))))
+      (default-tools/register registry (default-tools/self-repair-schema specification))))
   registry)
 
-(-> default-tools--remove-mutable-self-tools (tool-registry) tool-registry)
-(defun default-tools--remove-mutable-self-tools (registry)
+(-> default-tools/remove-mutable-self-tools (tool-registry) tool-registry)
+(defun default-tools/remove-mutable-self-tools (registry)
   "Remove every tool from REGISTRY that runs Lisp in the active image."
   (tool-registry-delete-if registry
                            (lambda (tool)
@@ -729,28 +729,28 @@ Omit mutable self tools and calls to stored procedures when IMMUTABLE-P is true.
                                                         :procedures-p (and knowledge-p (not immutable-p))))
          (*extension-registration-source* ':builtin)
          (search-worker                   (search-worker-create :configuration configuration)))
-    (default-tools--register-workspace registry :knowledge-p knowledge-p)
+    (default-tools/register-workspace registry :knowledge-p knowledge-p)
     (channel-register-tools registry)
-    (default-tools--register-web registry configuration)
-    (default-tools--register-search registry search-worker)
-    (default-tools--register-shell registry)
-    (default-tools--register-papercut registry)
+    (default-tools/register-web registry configuration)
+    (default-tools/register-search registry search-worker)
+    (default-tools/register-shell registry)
+    (default-tools/register-papercut registry)
     (lode-register-tools registry)
     (lode-change-register-tools registry)
-    (default-tools--register-plan registry :knowledge-p knowledge-p)
+    (default-tools/register-plan registry :knowledge-p knowledge-p)
     (when knowledge-p
-      (default-tools--register-procedure registry))
+      (default-tools/register-procedure registry))
     (when (and configuration
                knowledge-p
                (config :diagnosis-p configuration))
-      (default-tools--register-diagnosis registry))
-    (default-tools--register-lisp registry)
-    (default-tools--register-self registry)
+      (default-tools/register-diagnosis registry))
+    (default-tools/register-lisp registry)
+    (default-tools/register-self registry)
     (rlm-register-tools registry)
     (mission-register-tools registry)
     (mission-review-augment-tool-registry registry)
     (mission-schedule-register-tools registry)
     (skill-augment-tool-registry registry)
     (when immutable-p
-      (default-tools--remove-mutable-self-tools registry))
+      (default-tools/remove-mutable-self-tools registry))
     (lode-apply-installations registry configuration)))

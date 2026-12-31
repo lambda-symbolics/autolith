@@ -23,8 +23,8 @@ Older inputs page in from the conversation as history traversal reaches them.")
 
 ;;;; -- Literal Server Forms --
 
-(-> terminal-form--readable-value (t) t)
-(defun terminal-form--readable-value (form)
+(-> terminal-form/readable-value (t) t)
+(defun terminal-form/readable-value (form)
   "Return FORM with native objects and arrays in protocol notation."
   (let ((seen (make-hash-table :test 'eq)))
     (labels ((convert (value &optional structured-p)
@@ -62,7 +62,7 @@ Older inputs page in from the conversation as history traversal reaches them.")
                        (with-standard-io-syntax
                          (let ((*print-readably* nil)
                                (*print-circle*   t))
-                           (write-to-string (terminal-form--readable-value form)))))))
+                           (write-to-string (terminal-form/readable-value form)))))))
 
 
 ;;;; -- Terminal Objects --
@@ -108,8 +108,8 @@ hide its side panel while such frames show, as during the boot screen."))
   "Ask Clinedi to release the alternate screen."
   (clinedi:terminal-leave-alternate-screen terminal))
 
-(-> terminal-screen--check-status (keyword (member nil :pending :active)) (member :active :pending))
-(defun terminal-screen--check-status (status previous)
+(-> terminal-screen/check-status (keyword (member nil :pending :active)) (member :active :pending))
+(defun terminal-screen/check-status (status previous)
   "Return the acquisition STATUS, or signal when the terminal cannot acquire a screen."
   (ecase status
     (:unsupported
@@ -123,8 +123,8 @@ hide its side panel while such frames show, as during the boot screen."))
     (:active
      ':active)))
 
-(-> terminal-screen--require-editor-ready (terminal (member nil :pending :active)) null)
-(defun terminal-screen--require-editor-ready (terminal status)
+(-> terminal-screen/require-editor-ready (terminal (member nil :pending :active)) null)
+(defun terminal-screen/require-editor-ready (terminal status)
   "Allow editor handoff once acquisition finishes or when native input is inactive."
   (when (and (not (eq status ':active))
              (or (eq status ':pending)
@@ -139,15 +139,15 @@ hide its side panel while such frames show, as during the boot screen."))
      &key (cursor-row 0) (cursor-column 0) (cursor-visible-p t) whole-screen-p)
   "Paint ROWS through PAINTER using the terminal's acquired modes."
   (declare (ignore whole-screen-p))
-  (terminal--paint-frame terminal painter rows :state-owner     terminal
+  (terminal/paint-frame terminal painter rows :state-owner      terminal
                                               :cursor-row       cursor-row
                                               :cursor-column    cursor-column
                                               :cursor-visible-p cursor-visible-p))
 
-(-> terminal--paint-frame
+(-> terminal/paint-frame
     (terminal t list &key (:state-owner (option terminal)) (:cursor-row integer)
      (:cursor-column integer) (:cursor-visible-p t)) null)
-(defun terminal--paint-frame
+(defun terminal/paint-frame
     (terminal painter rows &key state-owner (cursor-row 0) (cursor-column 0) (cursor-visible-p t))
   "Write the physical frame for TERMINAL. STATE-OWNER supplies the acquired modes."
   (let ((base (terminal-base-rendition terminal)))
@@ -155,7 +155,7 @@ hide its side panel while such frames show, as during the boot screen."))
      painter
      (mapcar (lambda (row) (terminal-row-with-base-rendition row base)) rows)
      (lambda (controls)
-       (terminal--write terminal controls)
+       (terminal/write terminal controls)
        (terminal-flush terminal))
      :height           (max 1 (terminal-rows terminal))
      :width            (max 1 (terminal-columns terminal))
@@ -175,8 +175,8 @@ hide its side panel while such frames show, as during the boot screen."))
 ;;;; -- Stream Terminals --
 
 (defclass stream-terminal (terminal clinedi:host-terminal) ()
-  (:default-initargs                          :event-decoder           #'terminal--decode-editing-event
-                     :event-prefix-p-function #'terminal--event-prefix-p
+  (:default-initargs                          :event-decoder           #'terminal/decode-editing-event
+                     :event-prefix-p-function #'terminal/event-prefix-p
                      :styling-p-function      #'terminal-environment-styling-p)
   (:documentation "Native stream transport with Autolith's input and styling policy."))
 
@@ -658,12 +658,12 @@ within this recent window.")
 (define-condition terminal-fullscreen-unavailable (terminal-error) ()
   (:documentation "The physical terminal cannot provide a restorable alternate screen."))
 
-(defgeneric terminal--write (terminal text)
+(defgeneric terminal/write (terminal text)
   (:documentation "Write trusted renderer TEXT through the terminal transport."))
 
 (defmethod clinedi:terminal-write ((terminal terminal) (text string))
   "Route Clinedi output through the application's terminal transport."
-  (terminal--write terminal text))
+  (terminal/write terminal text))
 
 (defgeneric terminal-plain-output-p (terminal)
   (:documentation
@@ -680,16 +680,16 @@ screen will ever show it."))
 
 ;;; Clinedi encodes OSC 7501 reports. This layer decides what each report says.
 
-(-> terminal--program-status-sequence
+(-> terminal/program-status-sequence
     (keyword &key (:kind (option keyword)) (:title (option string)))
     string)
-(defun terminal--program-status-sequence (state &key kind title)
+(defun terminal/program-status-sequence (state &key kind title)
   "Return the OSC 7501 root report of Autolith in STATE."
   (clinedi:program-status-sequence *terminal-program-status-application* state
                                    :kind kind :title title))
 
-(-> terminal--program-status-outcome ((integer 0)) keyword)
-(defun terminal--program-status-outcome (status)
+(-> terminal/program-status-outcome ((integer 0)) keyword)
+(defun terminal/program-status-outcome (status)
   "Return the completion state for STATUS, with 130 denoting cancellation."
   (case status
     (0

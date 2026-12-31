@@ -2,16 +2,16 @@
 
 ;;;; -- Read-only Conversation Replay --
 
-(-> conversation-replay--user-turn-record-p (list) boolean)
-(defun conversation-replay--user-turn-record-p (record)
+(-> conversation-replay/user-turn-record-p (list) boolean)
+(defun conversation-replay/user-turn-record-p (record)
   "Return true when RECORD begins one ordinary durable user turn."
   (and (eq (first record) ':message)
        (eq (getf (rest record) :role) ':user)
        (not (getf (rest record) :automatic-p))
        t))
 
-(-> conversation-replay--project-provider-item (list) (option list))
-(defun conversation-replay--project-provider-item (record)
+(-> conversation-replay/project-provider-item (list) (option list))
+(defun conversation-replay/project-provider-item (record)
   "Return the bounded replay projection of provider-item RECORD."
   (let ((wire-json (getf (rest record) :wire-json))
         (sequence  (getf (rest record) :seq))
@@ -68,7 +68,7 @@
           (list :operation-request
                 (copy-tree (getf properties :operation-request)))))))
     (:provider-item
-     (conversation-replay--project-provider-item record))
+     (conversation-replay/project-provider-item record))
     (:tool-result
      (list ':tool-result
            :seq     (getf (rest record) :seq)
@@ -92,7 +92,7 @@
            :seq     (getf (rest record) :seq)
            :time    (getf (rest record) :time)
            :role ':user :automatic-p t
-           :content (conversation-async-lisp--message record)))
+           :content (conversation-async-lisp/message record)))
     (:native-compaction
      (let ((summary (getf (rest record) :summary)))
        (and (stringp summary)
@@ -125,7 +125,7 @@
              :pathname identity
              :sequence nil))
     (let ((conversation
-            (conversation--from-header
+            (conversation/from-header
              identity active (conversation-peek-header active))))
       (setf (conversation-log-pathname conversation) active)
       conversation)))

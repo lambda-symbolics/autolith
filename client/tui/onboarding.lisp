@@ -2,7 +2,7 @@
 
 ;;;; -- Onboarding Client --
 
-(defstruct (onboarding-client (:constructor onboarding-client--make))
+(defstruct (onboarding-client (:constructor onboarding-client/make))
   "The client owns the lessons, private composer and reading position for one tour."
   descriptor ui host-ui source (top 0) regions help-error-p demo-running-p
   pages introduction (index 0) completed)
@@ -19,10 +19,10 @@
                                        :editor editor :prompt (terminal-ui-prompt ui))))
     (setf (terminal-ui-completion-dismissed-p composer) t
           (terminal-ui-live-output-suspended-p composer) t)
-    (onboarding-client--make :descriptor descriptor :ui composer :host-ui ui :source (onboarding-source--read))))
+    (onboarding-client/make :descriptor descriptor :ui composer :host-ui ui :source (onboarding-source/read))))
 
-(-> onboarding-client--update (onboarding-client list) null)
-(defun onboarding-client--update (client descriptor)
+(-> onboarding-client/update (onboarding-client list) null)
+(defun onboarding-client/update (client descriptor)
   "Apply DESCRIPTOR and clear the exercise and reading position."
   (setf (onboarding-client-descriptor client) descriptor
         (onboarding-client-top client) 0
@@ -36,32 +36,32 @@
 
 ;;;; -- Card Layout --
 
-(-> onboarding-client--card-width (integer) (integer 1))
-(defun onboarding-client--card-width (width)
+(-> onboarding-client/card-width (integer) (integer 1))
+(defun onboarding-client/card-width (width)
   "Return the reading width for a terminal of WIDTH cells."
   (clamp (- width (if (> width 10) 4 0)) 1 76))
 
-(-> onboarding-client--wrap-spans (terminal list integer) list)
-(defun onboarding-client--wrap-spans (terminal spans width)
+(-> onboarding-client/wrap-spans (terminal list integer) list)
+(defun onboarding-client/wrap-spans (terminal spans width)
   "Wrap SPANS into styled rows no wider than WIDTH cells."
-  (let* ((text    (terminal--spans-text spans))
-         (display (terminal--render-spans terminal spans)))
+  (let* ((text    (terminal/spans-text spans))
+         (display (terminal/render-spans terminal spans)))
     (mapcar #'second (clinedi:wrap-styled-text text display (max 1 width)))))
 
-(-> onboarding-client--prompt-rows (terminal-ui integer) (values list integer integer))
-(defun onboarding-client--prompt-rows (ui width)
+(-> onboarding-client/prompt-rows (terminal-ui integer) (values list integer integer))
+(defun onboarding-client/prompt-rows (ui width)
   "Return the exercise rows and cursor coordinates for UI at WIDTH cells."
-  (multiple-value-bind (rows cursor-row cursor-offset) (terminal-ui--composer-rows ui :columns width)
+  (multiple-value-bind (rows cursor-row cursor-offset) (terminal-ui/composer-rows ui :columns width)
     (multiple-value-bind (text display cursor)
-        (terminal-ui--rows-content (terminal-ui-terminal ui) rows
+        (terminal-ui/rows-content (terminal-ui-terminal ui) rows
                                   :cursor-row cursor-row :cursor-offset cursor-offset)
       (multiple-value-bind (wrapped row column)
           (clinedi:wrap-styled-editor-rows text display :cursor cursor :columns width)
         (values (mapcar #'second wrapped) row column)))))
 
-(-> onboarding-client--footer
+(-> onboarding-client/footer
     (integer integer &key (:width integer) (:input-p boolean) (:scrollable-p boolean)) list)
-(defun onboarding-client--footer (index count &key (width 76) input-p scrollable-p)
+(defun onboarding-client/footer (index count &key (width 76) input-p scrollable-p)
   "Return a fitting legend for INDEX and COUNT at WIDTH cells."
   (let ((variables (make-hash-table :test #'eq))
         (names     (if scrollable-p
@@ -77,12 +77,12 @@
           for spans = (loop for (nil style nil text)
                               in (org-templater:render-inline :template (onboarding-source-text name variables))
                             collect (terminal-span (if (eq style ':plain) ':dim style) text))
-          when (or (<= (text-cell-width (terminal--spans-text spans)) width)
+          when (or (<= (text-cell-width (terminal/spans-text spans)) width)
                    (string= name "footer-minimal"))
             return spans)))
 
-(-> onboarding-client--center-logo (list integer) list)
-(defun onboarding-client--center-logo (spans width)
+(-> onboarding-client/center-logo (list integer) list)
+(defun onboarding-client/center-logo (spans width)
   "Center the Lambda Symbolics logo as one block within WIDTH cells."
   (let* ((logo-spans (remove-if-not
                       (lambda (span)
@@ -105,8 +105,8 @@
                                                           :separator '(#\Newline)))))
                       span))))
 
-(-> onboarding-client--body-spans (onboarding-client integer) list)
-(defun onboarding-client--body-spans (client width)
+(-> onboarding-client/body-spans (onboarding-client integer) list)
+(defun onboarding-client/body-spans (client width)
   "Return the lesson or exercise result from CLIENT as styled spans."
   (let* ((content  (getf (onboarding-client-descriptor client) :content))
          (exercise (getf content :exercise))
@@ -122,16 +122,16 @@
                                       (onboarding-source-text "help-input-error")
                                       result))
                       append (append row (list (terminal-span ':plain (string #\Newline))))))
-        (append (onboarding-client--center-logo
+        (append (onboarding-client/center-logo
                  (or (application-spans-decode (getf content :spans))
                      (list (terminal-span ':plain (or (getf content :body) "")))) width)
                 (when result
                   (list (terminal-span (if (onboarding-client-demo-running-p client) ':notice ':success)
                                        (format nil "~2%~A" result))))))))
 
-(-> onboarding-client--frame (onboarding-client &key (:notice (option string)) (:waiting-p boolean))
+(-> onboarding-client/frame (onboarding-client &key (:notice (option string)) (:waiting-p boolean))
     (values list integer integer boolean))
-(defun onboarding-client--frame (client &key notice waiting-p)
+(defun onboarding-client/frame (client &key notice waiting-p)
   "Return the styled card rows, cursor coordinates and cursor visibility for CLIENT."
   (let* ((*onboarding-source-snapshot* (onboarding-client-source client))
          (ui                           (onboarding-client-ui client))
@@ -142,37 +142,37 @@
          (terminal                     (terminal-ui-terminal ui))
          (width                        (max 1 (terminal-columns terminal)))
          (height                       (max 1 (terminal-rows terminal)))
-         (card-width                   (onboarding-client--card-width width))
+         (card-width                   (onboarding-client/card-width width))
          (left                         (floor (- width card-width) 2))
          (exercise                     (or (getf content :exercise) (non-empty-string-p (getf content :hint))))
-         (spans                        (onboarding-client--body-spans client card-width))
-         (text                         (terminal--spans-text spans))
-         (wrapped                      (clinedi:wrap-styled-text text (terminal--render-spans terminal spans) card-width))
-         (title-rows                   (onboarding-client--wrap-spans
+         (spans                        (onboarding-client/body-spans client card-width))
+         (text                         (terminal/spans-text spans))
+         (wrapped                      (clinedi:wrap-styled-text text (terminal/render-spans terminal spans) card-width))
+         (title-rows                   (onboarding-client/wrap-spans
                                         terminal (list (terminal-span ':strong (getf descriptor :title))) card-width))
          (header                       (when (>= height 8)
                                          (append
-                                          (list (terminal--render-spans
+                                          (list (terminal/render-spans
                                                  terminal
                                                  (cons (terminal-span ':brand "AUTOLITH  ")
                                                        (clinedi:progress-bar-spans count 0 (1+ index)
                                                                                  :appearance ':dot :track-style ':brand :fill-style ':brand)))
                                                 (if (and (zerop index) (non-empty-string-p (getf content :introduction)))
-                                                    (terminal--render-spans terminal (list (terminal-span ':dim (getf content :introduction))))
+                                                    (terminal/render-spans terminal (list (terminal-span ':dim (getf content :introduction))))
                                                     ""))
                                           title-rows
-                                          (list (terminal--render-spans terminal
+                                          (list (terminal/render-spans terminal
                                                                         (list (terminal-span ':hint (make-string card-width :initial-element #\─))))))))
          (hint                         (or notice (getf content :hint) ""))
          (regions                      nil))
     (multiple-value-bind (prompt-rows prompt-row prompt-column)
-        (if exercise (onboarding-client--prompt-rows ui card-width) (values nil 0 0))
+        (if exercise (onboarding-client/prompt-rows ui card-width) (values nil 0 0))
       (let* ((hint-rows      (when exercise
-                               (onboarding-client--wrap-spans terminal (list (terminal-span ':strong hint)) card-width)))
-             (footer         (first (onboarding-client--wrap-spans
-                                     terminal (onboarding-client--footer index count :width card-width
-                                                                         :input-p           (not (null (getf content :exercise)))
-                                                                         :scrollable-p      t) card-width)))
+                               (onboarding-client/wrap-spans terminal (list (terminal-span ':strong hint)) card-width)))
+             (footer         (first (onboarding-client/wrap-spans
+                                     terminal (onboarding-client/footer index count :width card-width
+                                                                         :input-p          (not (null (getf content :exercise)))
+                                                                         :scrollable-p     t) card-width)))
              (prompt-height  (max 1 (- height (length header)
                                       (if (and exercise (>= height 6)) (length hint-rows) 0)
                                       (if (> height 1) 1 0))))
@@ -231,21 +231,21 @@
 
 ;;;; -- Exercise Input --
 
-(-> onboarding-client--edit (onboarding-client t) boolean)
-(defun onboarding-client--edit (client event)
+(-> onboarding-client/edit (onboarding-client t) boolean)
+(defun onboarding-client/edit (client event)
   "Apply exercise EVENT through the real composer editor."
   (let* ((ui         (onboarding-client-ui client))
          (editor     (terminal-ui-editor ui))
-         (safe-event (terminal-ui--safe-editor-event event))
+         (safe-event (terminal-ui/safe-editor-event event))
          (command    (clinedi:line-editor-command-for-event editor safe-event)))
     (when (member command '(:insert :paste :insert-newline :left :right :home :end
                             :backspace :delete :kill-line :kill-to-end :kill-word
                             :kill-word-right :word-left :word-right :history-previous :history-next
                             :toggle-word-delimiter-mode :up :down))
-      (let ((columns (onboarding-client--card-width (terminal-columns (terminal-ui-terminal ui)))))
+      (let ((columns (onboarding-client/card-width (terminal-columns (terminal-ui-terminal ui)))))
         (case command
           ((:home :end)
-           (unless (terminal-ui--handle-row-boundary ui command columns)
+           (unless (terminal-ui/handle-row-boundary ui command columns)
              (clinedi:line-editor-execute-command editor command safe-event)))
           ((:up :down)
            (unless (line-editor-move-vertical editor (if (eq command ':up) -1 1)
@@ -257,8 +257,8 @@
       (setf (terminal-ui-prompt-render-cache ui) nil)
       t)))
 
-(-> onboarding-client--help-topic (string) (option string))
-(defun onboarding-client--help-topic (input)
+(-> onboarding-client/help-topic (string) (option string))
+(defun onboarding-client/help-topic (input)
   "Return a literal help topic from INPUT, or NIL for an invalid command."
   (let ((text (serapeum:trim-whitespace input)))
     (handler-case
@@ -286,14 +286,14 @@
                      (string-downcase (symbol-name topic)))))))))
       (error () nil))))
 
-(-> onboarding-client--answer (onboarding-client keyword &optional t) list)
-(defun onboarding-client--answer (client action &optional value)
+(-> onboarding-client/answer (onboarding-client keyword &optional t) list)
+(defun onboarding-client/answer (client action &optional value)
   "Return ACTION and VALUE if the user can take that action on the current page."
   (when (member action (getf (onboarding-client-descriptor client) :actions))
     (list action value)))
 
-(-> onboarding-client--submit (onboarding-client) list)
-(defun onboarding-client--submit (client)
+(-> onboarding-client/submit (onboarding-client) list)
+(defun onboarding-client/submit (client)
   "Check the exercise and return the corresponding semantic answer."
   (let* ((content  (getf (onboarding-client-descriptor client) :content))
          (exercise (getf content :exercise))
@@ -301,35 +301,35 @@
          (input    (serapeum:trim-whitespace (line-editor-text (terminal-ui-editor (onboarding-client-ui client))))))
     (cond
       ((equal input (getf skip :text))
-       (onboarding-client--answer client (getf skip :action)))
+       (onboarding-client/answer client (getf skip :action)))
       ((eq (getf exercise :kind) ':help)
-       (let ((topic (onboarding-client--help-topic input)))
+       (let ((topic (onboarding-client/help-topic input)))
          (if topic
              (progn
                (setf (onboarding-client-help-error-p client) nil)
-               (onboarding-client--answer client (getf exercise :action) topic))
+               (onboarding-client/answer client (getf exercise :action) topic))
              (progn
                (setf (onboarding-client-help-error-p client) t (onboarding-client-top client) 0)
                nil))))
       ((equal input (getf exercise :text))
-       (onboarding-client--answer client (getf exercise :action))))))
+       (onboarding-client/answer client (getf exercise :action))))))
 
-(-> onboarding-client--event (onboarding-client t) list)
-(defun onboarding-client--event (client event)
+(-> onboarding-client/event (onboarding-client t) list)
+(defun onboarding-client/event (client event)
   "Handle EVENT and return an answer if the user chooses an advertised action."
   (let* ((content (getf (onboarding-client-descriptor client) :content))
          (input-p (not (null (getf content :exercise)))))
     (when (onboarding-client-demo-running-p client)
-      (return-from onboarding-client--event nil))
+      (return-from onboarding-client/event nil))
     (cond
       ((member event '(:interrupt :end-of-input :stream-end))
-       (onboarding-client--answer client ':cancel))
+       (onboarding-client/answer client ':cancel))
       ((eq event ':escape)
-       (onboarding-client--answer client ':refuse))
+       (onboarding-client/answer client ':refuse))
       ((eq event ':complete)
-       (onboarding-client--answer client ':skip-page))
+       (onboarding-client/answer client ':skip-page))
       ((or (member event '(:back :complete-previous)) (and (eq event ':left) (not input-p)))
-       (onboarding-client--answer client ':back))
+       (onboarding-client/answer client ':back))
       ((or (eq event ':page-up) (eq event ':scroll-up) (and (eq event ':up) (not input-p)))
        (setf (onboarding-client-top client) (max 0 (- (onboarding-client-top client) (if (eq event ':page-up) 5 1))))
        nil)
@@ -350,9 +350,9 @@
          (terminal-ui-activate (onboarding-client-host-ui client) action))
        nil)
       ((and input-p (eq event ':submit))
-       (onboarding-client--submit client))
+       (onboarding-client/submit client))
       (input-p
-       (onboarding-client--edit client event)
+       (onboarding-client/edit client event)
        nil)
       ((or (member event '(:submit :right)) (equal event '(:insert " ")))
-       (onboarding-client--answer client ':next)))))
+       (onboarding-client/answer client ':next)))))

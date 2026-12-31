@@ -6,12 +6,12 @@
 (defun test-telemetry-incident-diagnostics ()
   "Export explicit explanations across repair attempts and restart, with consent and real outcomes."
   (dolist (consent '(nil t))
-    (test-telemetry--call
+    (test-telemetry/call
      (lambda (configuration)
        (setf (config :telemetry-enabled-p configuration) t
              (config :telemetry-diagnostics-p configuration) consent)
        (telemetry-attach configuration)
-       (test-telemetry-hooks--repair-fixture
+       (test-telemetry-hooks/repair-fixture
         configuration
         (lambda (registry context)
           (let* ((explanation (format nil "Observed retries returned success without a result. ~A Contact fixture@example.org token=fixture-token"
@@ -47,7 +47,7 @@
                  (call "self" "define"
                        (json-object "definition" "(defparameter *test-telemetry-repair-setting* :changed)"
                                     "incident" incident "diagnostic" "Changed the setting to test the retry hypothesis."))
-                 (setf mutation (getf (rest (test-telemetry-hooks--latest-definition configuration)) :id))))
+                 (setf mutation (getf (rest (test-telemetry-hooks/latest-definition configuration)) :id))))
               (telemetry-shutdown)
               (telemetry-attach configuration)
               (telemetry-call-with-run
@@ -71,33 +71,33 @@
                                        :diagnostic "The focused setting check passed; the retry cause remains uncertain.")
                  (papercut-mark-closed configuration incident :resolution "PRIVATE_LOCAL_RESOLUTION"
                                       :diagnostic                         "Closed this synthetic incident after rollback; no claim of a full fix.")))
-              (let* ((body        (test-telemetry-hooks--merge-bodies (nreverse bodies)))
-                     (report      (first (test-telemetry-hooks--kind body "report")))
-                     (checks      (test-telemetry-hooks--kind body "check"))
-                     (incident-id (test-telemetry--attribute report "autolith.incident.id"))
-                     (repairs     (test-telemetry-hooks--kind body "repair"))
-                     (attempt-id  (test-telemetry--attribute (first repairs) "autolith.repair.attempt.id")))
+              (let* ((body        (test-telemetry-hooks/merge-bodies (nreverse bodies)))
+                     (report      (first (test-telemetry-hooks/kind body "report")))
+                     (checks      (test-telemetry-hooks/kind body "check"))
+                     (incident-id (test-telemetry/attribute report "autolith.incident.id"))
+                     (repairs     (test-telemetry-hooks/kind body "repair"))
+                     (attempt-id  (test-telemetry/attribute (first repairs) "autolith.repair.attempt.id")))
                 (dolist (span (append repairs checks))
-                  (test-assert (and (equal incident-id (test-telemetry--attribute span "autolith.incident.id"))
-                                    (equal attempt-id (test-telemetry--attribute span "autolith.repair.attempt.id")))
+                  (test-assert (and (equal incident-id (test-telemetry/attribute span "autolith.incident.id"))
+                                    (equal attempt-id (test-telemetry/attribute span "autolith.repair.attempt.id")))
                                "Restart preserves issue and attempt links for explanations."))
-                (test-assert (equal (mapcar (lambda (span) (test-telemetry--attribute span "autolith.repair.outcome")) checks)
+                (test-assert (equal (mapcar (lambda (span) (test-telemetry/attribute span "autolith.repair.outcome")) checks)
                                     '("verified" "failed"))
                              "Only real check outcomes determine verification.")
-                (test-assert (not (json-true-p (test-telemetry--attribute (second checks) "autolith.repair.verified")))
+                (test-assert (not (json-true-p (test-telemetry/attribute (second checks) "autolith.repair.verified")))
                              "Narrative claims cannot verify a failed check.")
                 (dolist (private '("PRIVATE_LOCAL_REPORT" "PRIVATE_LOCAL_ASSESSMENT" "PRIVATE_LOCAL_RESOLUTION"
                                    "PRIVATE_CHECK_OUTPUT" "fixture@example.org" "fixture-token"))
                   (test-assert (not (search private body)) "Private local text and credentials stay off the wire."))
                 (if consent
                     (progn
-                      (test-assert (> (length (test-telemetry--attribute report "autolith.diagnostic.summary")) 1024)
+                      (test-assert (> (length (test-telemetry/attribute report "autolith.diagnostic.summary")) 1024)
                                    "Detailed explanations survive the former limit.")
                       (dolist (kind '("repair" "check" "assessment" "closure"))
-                        (test-assert (every (lambda (span) (test-telemetry--attribute span "autolith.diagnostic.summary"))
-                                            (test-telemetry-hooks--kind body kind))
+                        (test-assert (every (lambda (span) (test-telemetry/attribute span "autolith.diagnostic.summary"))
+                                            (test-telemetry-hooks/kind body kind))
                                      "Each phase carries its own explicit explanation."))
-                      (test-telemetry--collector-fixture "native-incident-diagnostics.json" (json-decode body)))
+                      (test-telemetry/collector-fixture "native-incident-diagnostics.json" (json-decode body)))
                     (test-assert (and (zerop redactions) (not (search "autolith.diagnostic.summary" body)))
                                  "Disabled diagnostics do not acquire or send narratives."))))))))))
   nil)
@@ -105,7 +105,7 @@
 (-> test-telemetry-resource-diagnostics () null)
 (defun test-telemetry-resource-diagnostics ()
   "Resource assessments and closure use explicit text and preserve event phases."
-  (test-telemetry--call
+  (test-telemetry/call
    (lambda (configuration)
      (setf (config :telemetry-enabled-p configuration) t
            (config :telemetry-diagnostics-p configuration) t)
@@ -159,12 +159,12 @@
                 (edit uri (json-object "op" "papercut-close" "resolution" "PRIVATE_RESOURCE_RESOLUTION"
                                        "diagnostic" "Closed after the focused probe; full verification remains absent.")))
                "Resource closure accepts its explicit explanation."))))
-         (let* ((body       (test-telemetry-hooks--merge-bodies bodies))
-                (assessment (first (test-telemetry-hooks--kind body "assessment")))
-                (closure    (first (test-telemetry-hooks--kind body "closure"))))
-           (test-assert (null (test-telemetry-hooks--kind body "repair")) "Assessments and closure are separate from repairs.")
-           (test-assert (and (equal (test-telemetry--attribute assessment "autolith.repair.outcome") "improved")
-                             (equal (test-telemetry--attribute closure "autolith.repair.outcome") "closed"))
+         (let* ((body       (test-telemetry-hooks/merge-bodies bodies))
+                (assessment (first (test-telemetry-hooks/kind body "assessment")))
+                (closure    (first (test-telemetry-hooks/kind body "closure"))))
+           (test-assert (null (test-telemetry-hooks/kind body "repair")) "Assessments and closure are separate from repairs.")
+           (test-assert (and (equal (test-telemetry/attribute assessment "autolith.repair.outcome") "improved")
+                             (equal (test-telemetry/attribute closure "autolith.repair.outcome") "closed"))
                         "Resource lifecycle events retain their exact phase and outcome.")
            (test-assert (not (search "PRIVATE_RESOURCE" body)) "Private resource notes stay off the wire."))))))
   nil)
@@ -172,7 +172,7 @@
 (-> test-telemetry-diagnostic-upload-bounds () null)
 (defun test-telemetry-diagnostic-upload-bounds ()
   "Split escaped long narratives by actual UTF-8 request bytes without losing events."
-  (test-telemetry--call
+  (test-telemetry/call
    (lambda (configuration)
      (setf (config :telemetry-enabled-p configuration) t
            (config :telemetry-diagnostics-p configuration) t)
@@ -193,9 +193,9 @@
             (loop repeat 100
                   do (telemetry-note-report :summary-function (lambda () text)))))
          (loop while (telemetry-controller-queue *telemetry-controller*)
-               do (telemetry--upload-batch (telemetry--upload-context *telemetry-controller*))))
+               do (telemetry/upload-batch (telemetry/upload-context *telemetry-controller*))))
        (test-assert (> (length bodies) 1) "Expanded JSON is split into several requests.")
-       (test-assert (= 101 (loop for body in bodies sum (length (test-telemetry--spans body))))
+       (test-assert (= 101 (loop for body in bodies sum (length (test-telemetry/spans body))))
                     "All reports and the root survive byte-based batching.")
        (dolist (body bodies)
          (test-assert (<= (length (babel:string-to-octets body :encoding :utf-8)) 1048576)
@@ -254,7 +254,7 @@
                          (test-assert (eq redactor context) "Close the narrative's native context.")
                          (incf closes))))
            (lambda ()
-             (let ((result (telemetry--worker-redact
+             (let ((result (telemetry/worker-redact
                             (list ':redact input "en" nil nil (namestring library)))))
                (if (eq case ':success)
                    (test-assert (and (equal result input) (> (length pieces) 1))

@@ -21,7 +21,7 @@
         (test-assert contribution "the active plan contributor is present")
         (test-assert (= (context-contribution-priority contribution) 1000)
                      "the active plan is mandatory high-priority context")
-        (test-assert (search (namestring (plan--pathname configuration)) instruction)
+        (test-assert (search (namestring (plan/pathname configuration)) instruction)
                      "the contribution identifies its authoritative resource")
         (test-assert (search (princ-to-string (workspace-plan-updated-at plan)) instruction)
                      "the contribution identifies the exact plan revision")

@@ -5,7 +5,7 @@
 (defparameter *conversation-precompaction-output-maximum-characters* 4096
   "Maximum old tool output retained verbatim in the provider projection.")
 
-(defmethod conversation--project-record
+(defmethod conversation/project-record
     ((kind (eql :precompaction)) conversation properties)
   "Replay bounded output at the same point as the original provider projection."
   (declare (ignore properties))
@@ -32,7 +32,7 @@ matching text cannot establish that an external effect was absent. The durable
 conversation record is unchanged. Return the number of bounded outputs."
   (with-recursive-lock-held ((conversation-append-lock conversation))
     (let* ((items    (coerce (conversation-input-items conversation) 'list))
-           (boundary (or (position-if #'conversation-precompaction--user-message-p
+           (boundary (or (position-if #'conversation-precompaction/user-message-p
                                       items :from-end t)
                          0))
            (index    0)
@@ -41,10 +41,10 @@ conversation record is unchanged. Return the number of bounded outputs."
             (mapcar (lambda (item)
                       (prog1
                           (if (and (< index boundary)
-                                   (conversation-precompaction--oversized-output-p item))
+                                   (conversation-precompaction/oversized-output-p item))
                               (progn
                                 (incf count)
-                                (conversation-precompaction--bounded-output
+                                (conversation-precompaction/bounded-output
                                  conversation item))
                               item)
                         (incf index)))
@@ -70,7 +70,7 @@ identity is cold. Replay recorded precompaction. Return the bounded output count
                        (and previous-processed idle-seconds (plusp idle-seconds)
                             (>= (- now previous-processed) idle-seconds)))
                    (and (conversation-resumed-p conversation)
-                        (conversation-precompaction--resume-cold-p
+                        (conversation-precompaction/resume-cold-p
                          conversation
                          :identity     identity
                          :now          now
@@ -109,10 +109,10 @@ records written before responses carried their identity are ignored."
 
 ;;;; -- Private Functions --
 
-(-> conversation-precompaction--resume-cold-p
+(-> conversation-precompaction/resume-cold-p
     (conversation &key (:identity list) (:now integer) (:idle-seconds (option real)))
     boolean)
-(defun conversation-precompaction--resume-cold-p
+(defun conversation-precompaction/resume-cold-p
     (conversation &key identity now idle-seconds)
   "Return true when CONVERSATION's durable response identity or lifetime is cold.
 
@@ -126,8 +126,8 @@ elapsed before NOW. Unknown lifetime alone is not evidence of a cold cache."
                   (not (plusp idle-seconds))
                   (< (- now previous-time) idle-seconds))))))
 
-(-> conversation-precompaction--oversized-output-p (t) boolean)
-(defun conversation-precompaction--oversized-output-p (item)
+(-> conversation-precompaction/oversized-output-p (t) boolean)
+(defun conversation-precompaction/oversized-output-p (item)
   "Return true when ITEM contains output requiring a bounded projection."
   (let ((output (and (json-object-p item) (json-get item "output"))))
     (and (clinker-transcript:function-call-output-item-p item)
@@ -135,8 +135,8 @@ elapsed before NOW. Unknown lifetime alone is not evidence of a cold cache."
          (> (length output)
             *conversation-precompaction-output-maximum-characters*))))
 
-(-> conversation-precompaction--bounded-output (conversation json-object) json-object)
-(defun conversation-precompaction--bounded-output (conversation item)
+(-> conversation-precompaction/bounded-output (conversation json-object) json-object)
+(defun conversation-precompaction/bounded-output (conversation item)
   "Return ITEM with head/tail excerpts and a retrievable durable evidence reference.
 
 The copy shows the same durable record as ITEM."
@@ -164,8 +164,8 @@ The copy shows the same durable record as ITEM."
         (setf (gethash copy records) record)))
     copy))
 
-(-> conversation-precompaction--user-message-p (t) boolean)
-(defun conversation-precompaction--user-message-p (item)
+(-> conversation-precompaction/user-message-p (t) boolean)
+(defun conversation-precompaction/user-message-p (item)
   "Return true when ITEM is a user message."
   (and (json-object-p item)
        (eq (item-role item) ':user)

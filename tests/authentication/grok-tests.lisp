@@ -38,8 +38,8 @@
            (json-encode (json-object "sub" subject))
            :uri t)))
 
-(-> grok-authentication-tests--test-rfc3339 () null)
-(defun grok-authentication-tests--test-rfc3339 ()
+(-> grok-authentication-tests/test-rfc3339 () null)
+(defun grok-authentication-tests/test-rfc3339 ()
   "Test RFC 3339 parsing over valid and malformed timestamps."
   (loop for (text . expected)
           in (list
@@ -64,8 +64,8 @@
      "RFC 3339 parsing rejects a malformed timestamp"))
   nil)
 
-(-> grok-authentication-tests--test-bootstrap (configuration) null)
-(defun grok-authentication-tests--test-bootstrap (configuration)
+(-> grok-authentication-tests/test-bootstrap (configuration) null)
+(defun grok-authentication-tests/test-bootstrap (configuration)
   "Test one-way Grok Build bootstrap import and its rejection rules."
   (let* ((bootstrap-pathname
            (config :grok-bootstrap-auth-path configuration))
@@ -124,8 +124,8 @@
      "the Grok Build bootstrap store rejects writes"))
   nil)
 
-(-> grok-authentication-tests--test-refresh (configuration) null)
-(defun grok-authentication-tests--test-refresh (configuration)
+(-> grok-authentication-tests/test-refresh (configuration) null)
+(defun grok-authentication-tests/test-refresh (configuration)
   "Test Grok refresh response validation and account continuity."
   (let* ((manager        (grok-credential-manager-create configuration))
          (primary-source (credential-manager-primary-source manager))
@@ -223,7 +223,7 @@
 (-> test-grok-authentication () null)
 (defun test-grok-authentication ()
   "Test Grok credential storage, bootstrap import, and refresh handling."
-  (grok-authentication-tests--test-rfc3339)
+  (grok-authentication-tests/test-rfc3339)
   (test-assert
    (string= (jwt-subject (test-subject-jwt "user-a")) "user-a")
    "JWT subject extraction reads the sub claim")
@@ -239,7 +239,7 @@
                    (merge-pathnames "grok-auth.sexp"
                                     (config :state-root configuration)))
             "private Grok credentials live under the state root")
-           (grok-authentication-tests--test-bootstrap configuration)
-           (grok-authentication-tests--test-refresh configuration))
+           (grok-authentication-tests/test-bootstrap configuration)
+           (grok-authentication-tests/test-refresh configuration))
       (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore)))
   nil)

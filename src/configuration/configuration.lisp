@@ -60,7 +60,7 @@
   (when value
     (let ((pathname (uiop:ensure-directory-pathname
                      (if (stringp value) (parse-namestring value) value))))
-      (configuration--resolve-site-config-root pathname))))
+      (configuration/resolve-site-config-root pathname))))
 
 (defmethod setting-coerce ((setting working-directory-setting) value configuration)
   "Resolve user-supplied text to an existing directory; store pathnames as given.
@@ -71,13 +71,13 @@ program's choice, such as a child agent's or test's workspace that may not
 exist yet, and is only put in directory form."
   (declare (ignore setting))
   (if (stringp value)
-      (configuration--resolve-working-directory configuration value)
+      (configuration/resolve-working-directory configuration value)
       (uiop:ensure-directory-pathname value)))
 
 (defmethod setting-coerce ((setting absolute-file-setting) value configuration)
   "Anchor relative file pathnames to the process directory."
   (declare (ignore setting configuration))
-  (configuration--absolute-file-pathname
+  (configuration/absolute-file-pathname
    (if (stringp value) (parse-namestring value) value)))
 
 (defmethod setting-coerce ((setting optional-directory-setting) value configuration)
@@ -91,7 +91,7 @@ exist yet, and is only put in directory form."
   "Anchor a relative file pathname to the process directory, reading empty text as none."
   (declare (ignore setting configuration))
   (unless (or (null value) (equal value ""))
-    (configuration--absolute-file-pathname
+    (configuration/absolute-file-pathname
      (if (stringp value) (parse-namestring value) value))))
 
 (defmethod setting-coerce ((setting reasoning-effort-setting) value configuration)
@@ -214,7 +214,7 @@ exist yet, and is only put in directory form."
   :visible-p                              nil
   :default                                (lambda (configuration)
                                             (declare (ignore configuration))
-                                            (configuration--default-grok-bootstrap-path)))
+                                            (configuration/default-grok-bootstrap-path)))
 
 (define-setting :model-selection-override-p (boolean-setting)
   :label                                    "Launch model override"
@@ -240,7 +240,7 @@ exist yet, and is only put in directory form."
   :visible-p                    nil
   :environment                  "AUTOLITH_MODEL_PROVIDER"
   :deferrable-p                 t
-  :validator                    'configuration--model-provider-problem
+  :validator                    'configuration/model-provider-problem
   :default                      "")
 
 (define-setting :model (choice-setting)
@@ -255,7 +255,7 @@ exist yet, and is only put in directory form."
                          (declare (ignore configuration))
                          (when (fboundp 'provider-model-identifiers)
                            (provider-model-identifiers)))
-  :validator           'configuration--model-problem
+  :validator           'configuration/model-problem
   :default             (lambda (configuration)
                          (declare (ignore configuration))
                          *default-model*))
@@ -267,7 +267,7 @@ exist yet, and is only put in directory form."
   :scope                          :durable
   :environment                    "AUTOLITH_CLASSIFIER_MODEL"
   :deferrable-p                   t
-  :validator                      'configuration--purpose-model-problem
+  :validator                      'configuration/purpose-model-problem
   :default                        "")
 
 (define-setting :annealing-model (string-setting)
@@ -277,7 +277,7 @@ exist yet, and is only put in directory form."
   :scope                         :durable
   :environment                   "AUTOLITH_ANNEALING_MODEL"
   :deferrable-p                  t
-  :validator                     'configuration--purpose-model-problem
+  :validator                     'configuration/purpose-model-problem
   :default                       "")
 
 (define-setting :reasoning-effort (reasoning-effort-setting)
@@ -291,9 +291,9 @@ exist yet, and is only put in directory form."
   ;; The provider is installed before the model when selecting a pair.
   :depends-on                     '(:model)
   :options                        (lambda (configuration)
-                                    (configuration--reasoning-efforts-for
+                                    (configuration/reasoning-efforts-for
                                      (config :model configuration) (config :model-provider configuration)))
-  :validator                      'configuration--reasoning-effort-problem
+  :validator                      'configuration/reasoning-effort-problem
   :default                        (lambda (configuration)
                                     (declare (ignore configuration))
                                     *default-reasoning-effort*))
@@ -304,7 +304,7 @@ exist yet, and is only put in directory form."
   :documentation                             "OpenRouter provider preferences as a JSON object keyed by wire model name, with an optional wildcard entry for other models."
   :scope                                     :durable
   :environment                               "AUTOLITH_OPENROUTER_PROVIDER_ROUTING"
-  :validator                                 'configuration--openrouter-provider-routing-problem
+  :validator                                 'configuration/openrouter-provider-routing-problem
   :default                                   "")
 
 (define-setting :model-prices (string-setting)
@@ -312,7 +312,7 @@ exist yet, and is only put in directory form."
   :group                      :model
   :documentation              "Token prices in US dollars per million tokens as a JSON object keyed by model name, each with input and output rates and optional cache_read and cache_write rates. They override built-in prices."
   :scope                      :durable
-  :validator                  'configuration--model-prices-problem
+  :validator                  'configuration/model-prices-problem
   :default                    "")
 
 (define-setting :codex-fast-mode-p (boolean-setting)
@@ -347,7 +347,7 @@ exist yet, and is only put in directory form."
   :documentation                "The provider context window in tokens for the model."
   :type                         '(integer 1)
   :function                     (lambda (configuration)
-                                  (configuration--context-window-for
+                                  (configuration/context-window-for
                                    (config :model configuration) (config :model-provider configuration)
                                    configuration)))
 
@@ -411,7 +411,7 @@ exist yet, and is only put in directory form."
   :type                            '(option non-empty-string)
   :visible-p                       nil
   :function                        (lambda (configuration)
-                                     (configuration--provider-endpoint-for
+                                     (configuration/provider-endpoint-for
                                        (config :model configuration)
                                        (config :model-provider configuration)
                                        configuration)))
@@ -635,7 +635,7 @@ PROVIDER-VALIDATION-P defaults to the original value; NIL defers model checks.
 Change listeners are not copied."
   (setinka:configuration-copy
    configuration
-   :overrides             (configuration--overrides overrides '(:provider-validation-p) configuration)
+   :overrides             (configuration/overrides overrides '(:provider-validation-p) configuration)
    :validation-deferred-p (not provider-validation-p)))
 
 (-> configuration-create (&rest t) configuration)
@@ -650,12 +650,12 @@ than applied. DEFER-PROVIDER-VALIDATION-P leaves model checks to
 CONFIGURATION-VALIDATE-DEFERRED once executable user initialization has
 registered providers. DURABLE-P NIL skips the preferences file."
   (setinka:configuration-load
-   :overrides             (configuration--overrides overrides '(:defer-provider-validation-p :durable-p))
+   :overrides             (configuration/overrides overrides '(:defer-provider-validation-p :durable-p))
    :validation-deferred-p defer-provider-validation-p
    :durable-p             durable-p))
 
-(-> configuration--overrides (list list &optional (option configuration)) list)
-(defun configuration--overrides (arguments options &optional configuration)
+(-> configuration/overrides (list list &optional (option configuration)) list)
+(defun configuration/overrides (arguments options &optional configuration)
   "Remove constructor OPTIONS and resolve model overrides to canonical pairs.
 
 A copy naming its existing bare model retains its provider. A different model
@@ -709,17 +709,17 @@ selects its own registration, rather than inheriting the previous provider."
             (config :compaction-threshold-percent configuration))
          100))
 
-(-> configuration--absolute-file-pathname (pathname) pathname)
-(defun configuration--absolute-file-pathname (pathname)
+(-> configuration/absolute-file-pathname (pathname) pathname)
+(defun configuration/absolute-file-pathname (pathname)
   "Anchor PATHNAME to the process directory captured during configuration."
   (if (uiop:absolute-pathname-p pathname)
       pathname
       (merge-pathnames pathname (uiop:getcwd))))
 
-(-> configuration--expanded-working-directory
+(-> configuration/expanded-working-directory
     ((or pathname string))
     (or pathname string))
-(defun configuration--expanded-working-directory (location)
+(defun configuration/expanded-working-directory (location)
   "Expand a leading ~/ in LOCATION while leaving other paths unchanged."
   (if (stringp location)
       (cond
@@ -731,17 +731,17 @@ selects its own registration, rather than inheriting the previous provider."
          location))
       location))
 
-(-> configuration--resolve-working-directory
+(-> configuration/resolve-working-directory
     (configuration (or pathname string))
     pathname)
-(defun configuration--resolve-working-directory (configuration location)
+(defun configuration/resolve-working-directory (configuration location)
   "Resolve LOCATION against CONFIGURATION and return its existing directory truename."
   (let ((previous (config :working-directory configuration)))
     (handler-case
         (let* ((candidate
                  (uiop:ensure-pathname
                   (platform-pathname
-                   (configuration--expanded-working-directory location))
+                   (configuration/expanded-working-directory location))
                   :defaults         previous
                   :ensure-absolute  t
                   :ensure-directory t
@@ -987,8 +987,8 @@ namespace while opaque protocol identifiers continue using MAKE-IDENTIFIER."
                        :namespace  namespace
                        :occupied-p occupied-p))
 
-(-> configuration--resolve-site-config-root ((option pathname)) (option pathname))
-(defun configuration--resolve-site-config-root (site-config-root)
+(-> configuration/resolve-site-config-root ((option pathname)) (option pathname))
+(defun configuration/resolve-site-config-root (site-config-root)
   "Return SITE-CONFIG-ROOT as an existing canonical absolute directory."
   (when site-config-root
     (unless (uiop:absolute-pathname-p site-config-root)

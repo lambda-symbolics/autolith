@@ -44,7 +44,7 @@
 (-> test-telemetry-context-window-streams () null)
 (defun test-telemetry-context-window-streams ()
   "Keep observed terminal context-window reasons when the real parsers signal failure."
-  (test-telemetry--call
+  (test-telemetry/call
    (lambda (configuration)
      (dolist (case '((telemetry-test-anthropic-stream "model_context_window_exceeded"
                       "{\"type\":\"message_start\",\"message\":{\"id\":\"fixture\",\"role\":\"assistant\",\"content\":[],\"usage\":{\"input_tokens\":1,\"output_tokens\":0,\"cache_creation_input_tokens\":37}}}"
@@ -55,23 +55,23 @@
        (let* ((provider (make-instance (first case) :configuration configuration
                                       :data                        (format nil "~{data: ~A~%~%~}" (rest (rest case)))))
               (caught   nil)
-              (bodies   (test-telemetry-hooks--capture
+              (bodies   (test-telemetry-hooks/capture
                          configuration
                          (lambda ()
                            (handler-case
                                (provider-stream-turn provider nil :event-callback #'identity)
                              (cl-llm-provider-api:provider-error (condition) (setf caught condition))))))
-              (model    (first (test-telemetry-hooks--kind (first bodies) "model"))))
+              (model    (first (test-telemetry-hooks/kind (first bodies) "model"))))
          (test-assert caught "The provider's terminal failure still reaches its caller.")
-         (test-assert (equal (test-telemetry--attribute model "autolith.model.outcome") "error")
+         (test-assert (equal (test-telemetry/attribute model "autolith.model.outcome") "error")
                       "A context-window terminal event exports a failed attempt.")
-         (test-assert (equal (test-telemetry--attribute model "gen_ai.response.finish_reason")
+         (test-assert (equal (test-telemetry/attribute model "gen_ai.response.finish_reason")
                              (string-downcase (second case)))
                       "The observed terminal reason survives export.")
          (when (eq (first case) 'telemetry-test-anthropic-stream)
-           (test-assert (equal (test-telemetry--attribute model "autolith.usage.cache_write_tokens") "37")
+           (test-assert (equal (test-telemetry/attribute model "autolith.usage.cache_write_tokens") "37")
                         "Observed cache writes survive a failed stream without a final result."))
-         (test-telemetry--collector-fixture
+         (test-telemetry/collector-fixture
           (if (eq (first case) 'telemetry-test-anthropic-stream)
               "native-terminal-anthropic.json" "native-terminal-gemini.json")
           (json-object "finish_reason" (string-downcase (second case))
@@ -81,21 +81,21 @@
 (-> test-telemetry-returned-model-hook () null)
 (defun test-telemetry-returned-model-hook ()
   "Read wire metadata, project aliases and public snapshots, and clear absent models."
-  (test-telemetry--call
+  (test-telemetry/call
    (lambda (configuration)
      (setf (config :telemetry-enabled-p configuration) t)
      (let ((*model-catalog-fetch-function*
              (lambda (run source)
                (declare (ignore run source))
-               (test-model-catalog--fixture '("gpt-5.4-2026-03-05")))))
+               (test-model-catalog/fixture '("gpt-5.4-2026-03-05")))))
        (telemetry-attach configuration)
-       (test-model-catalog--await *telemetry-controller*))
+       (test-model-catalog/await *telemetry-controller*))
      (setf (config :telemetry-model-aliases configuration)
            '(("private-response-model" . "model-b")))
      (let ((provider (make-instance 'telemetry-test-stream-provider
                                     :configuration configuration
                                     :data          (format nil "data: {\"type\":\"response.completed\",~%data: \"response\":{\"id\":\"private-response-id\",\"model\":\"private-response-model\",\"usage\":{\"input_tokens\":100,\"input_tokens_details\":{\"cached_tokens\":20,\"cache_write_tokens\":30}}}}~%~%"))))
-       (let* ((bodies (test-telemetry-hooks--capture
+       (let* ((bodies (test-telemetry-hooks/capture
                        configuration
                        (lambda ()
                          (provider-stream-turn provider nil :event-callback #'identity)
@@ -105,10 +105,10 @@
                          (setf (telemetry-test-stream-data provider)
                                (format nil "data: {\"type\":\"response.completed\",\"response\":{\"id\":\"third\",\"usage\":{}}}~%~%"))
                          (provider-stream-turn provider nil :event-callback #'identity))))
-              (first  (first (test-telemetry-hooks--kind (first bodies) "model")))
-              (second (first (test-telemetry-hooks--kind (second bodies) "model")))
-              (third  (first (test-telemetry-hooks--kind (third bodies) "model"))))
-         (test-telemetry-hooks--assert-attributes
+              (first  (first (test-telemetry-hooks/kind (first bodies) "model")))
+              (second (first (test-telemetry-hooks/kind (second bodies) "model")))
+              (third  (first (test-telemetry-hooks/kind (third bodies) "model"))))
+         (test-telemetry-hooks/assert-attributes
           first
           '((aliased-model "gen_ai.response.model" "model-b"
              "Returned model metadata uses the configured public alias.")
@@ -120,11 +120,11 @@
              "The Responses terminal status reaches export.")
             (successful-error-omission "error.type" nil
              "Successful requests have no error category.")))
-         (test-telemetry-hooks--assert-attributes
+         (test-telemetry-hooks/assert-attributes
           second
           '((public-snapshot "gen_ai.response.model" "gpt-5.4-2026-03-05"
              "A verified public response snapshot exports without an explicit alias.")))
-         (test-telemetry-hooks--assert-attributes
+         (test-telemetry-hooks/assert-attributes
           third
           '((absent-model "gen_ai.response.model" nil
              "An absent model is omitted instead of inheriting a previous response model.")
@@ -138,7 +138,7 @@
 (-> test-telemetry-cache-write-usage () null)
 (defun test-telemetry-cache-write-usage ()
   "Read cache creation through real streaming parsers, preserving reported zero and omission."
-  (test-telemetry--call
+  (test-telemetry/call
    (lambda (configuration)
      (let ((fixtures nil))
        (dolist (protocol '(telemetry-test-stream-provider telemetry-test-chat-stream telemetry-test-anthropic-stream))
@@ -177,26 +177,26 @@
                                                                                 (format nil "~{data: ~A~%~%~}" (mapcar #'json-encode events))
                                                                                 (if (eq protocol 'telemetry-test-chat-stream)
                                                                                     (format nil "data: [DONE]~%~%") ""))))
-                  (body     (first (test-telemetry-hooks--capture
+                  (body     (first (test-telemetry-hooks/capture
                                     configuration (lambda () (provider-stream-turn provider nil :event-callback #'identity)))))
-                  (span     (first (test-telemetry-hooks--kind body "model"))))
-             (test-assert (equal (test-telemetry--attribute span "autolith.usage.cache_write_tokens")
+                  (span     (first (test-telemetry-hooks/kind body "model"))))
+             (test-assert (equal (test-telemetry/attribute span "autolith.usage.cache_write_tokens")
                                  (when writes (write-to-string writes)))
                           "Wire counters survive parsing; absent counters stay absent.")
              (push (json-object "write_tokens" (or writes ':null) "envelope" (json-decode body)) fixtures))))
-       (test-telemetry--collector-fixture "native-cache-usage.json" (coerce (nreverse fixtures) 'vector)))))
+       (test-telemetry/collector-fixture "native-cache-usage.json" (coerce (nreverse fixtures) 'vector)))))
   nil)
 
 (-> test-telemetry-unlisted-provider-model () null)
 (defun test-telemetry-unlisted-provider-model ()
   "Resolve an unlisted custom model and export its real missing-credential failure."
-  (test-telemetry--call
+  (test-telemetry/call
    (lambda (configuration)
-     (let ((snapshot (provider--registry-snapshot))
+     (let ((snapshot (provider/registry-snapshot))
            (model    "gpt-e2e-unlisted-9"))
        (unwind-protect
             (progn
-              (test-assert (configuration--model-problem model configuration)
+              (test-assert (configuration/model-problem model configuration)
                            "An unregistered model fails validation before agent execution.")
               (register-openai-compatible-provider
                :name "telemetry-e2e" :family ':openai :models (list model)
@@ -205,7 +205,7 @@
                     (config :model configuration)          model)
               (let* ((provider (provider-create configuration))
                      (caught   nil)
-                     (body     (first (test-telemetry-hooks--capture
+                     (body     (first (test-telemetry-hooks/capture
                                        configuration
                                        (lambda ()
                                          (handler-case
@@ -214,21 +214,21 @@
                                            (authentication-error () (setf caught t))))))))
                 (test-assert caught "The real custom provider fails without credentials before network I/O.")
                 (dolist (kind '("run" "model"))
-                  (let ((span (first (test-telemetry-hooks--kind body kind))))
-                    (test-assert (equal (test-telemetry--attribute span "gen_ai.request.model") "custom")
+                  (let ((span (first (test-telemetry-hooks/kind body kind))))
+                    (test-assert (equal (test-telemetry/attribute span "gen_ai.request.model") "custom")
                                  "Local custom models export the private-model category.")
-                    (test-assert (not (json-true-p (test-telemetry--attribute span "autolith.model.known")))
+                    (test-assert (not (json-true-p (test-telemetry/attribute span "autolith.model.known")))
                                  "Local registration does not imply public catalog membership.")
-                    (test-assert (equal (test-telemetry--attribute span "error.type") "authentication")
+                    (test-assert (equal (test-telemetry/attribute span "error.type") "authentication")
                                  "The failure category survives run and model export.")))
-                (test-telemetry--collector-fixture "native-unlisted-model.json" (json-decode body))))
-         (provider--registry-restore snapshot)))))
+                (test-telemetry/collector-fixture "native-unlisted-model.json" (json-decode body))))
+         (provider/registry-restore snapshot)))))
   nil)
 
 (-> test-telemetry-chatgpt-cache-write-usage () null)
 (defun test-telemetry-chatgpt-cache-write-usage ()
   "Preserve unknown cache writes through the real ChatGPT Responses request path."
-  (test-telemetry--call
+  (test-telemetry/call
    (lambda (configuration)
      (setf (config :model configuration) "gpt-6.1-sol")
      (let* ((provider     (provider-create configuration))
@@ -236,7 +236,7 @@
             (usage        nil))
        (credential-source-save
         (credential-manager-primary-source (provider-credential-manager provider))
-        (provider-tests--credentials configuration))
+        (provider-tests/credentials configuration))
        (test-call-with-function-replacements
         (list (list 'provider-open-response-stream
                     (lambda (active-provider request &key credentials conversation)
@@ -264,20 +264,20 @@
               (when writes
                 (setf (gethash "prompt_tokens_details" usage)
                       (json-object "cache_write_tokens" writes)))
-              (let* ((body   (first (test-telemetry-hooks--capture
+              (let* ((body   (first (test-telemetry-hooks/capture
                                      configuration
                                      (lambda ()
                                        (provider-stream-turn provider conversation
                                                              :tool-namespaces #() :event-callback #'identity)))))
-                     (models (test-telemetry-hooks--kind body "model"))
+                     (models (test-telemetry-hooks/kind body "model"))
                      (model  (first models)))
                 (test-assert (= (length models) 1)
                              (format nil "~A: Each real Responses request exports one model row." case-name))
-                (test-assert (equal (test-telemetry--attribute model "gen_ai.provider.name") "openai")
+                (test-assert (equal (test-telemetry/attribute model "gen_ai.provider.name") "openai")
                              (format nil "~A: ChatGPT authentication exports the OpenAI provider." case-name))
-                (test-assert (equal (test-telemetry--attribute model "autolith.usage.cache_read_tokens") "20")
+                (test-assert (equal (test-telemetry/attribute model "autolith.usage.cache_read_tokens") "20")
                              (format nil "~A: An omitted write counter does not lose reported cache reads." case-name))
-                (test-assert (equal (test-telemetry--attribute model "autolith.usage.cache_write_tokens")
+                (test-assert (equal (test-telemetry/attribute model "autolith.usage.cache_write_tokens")
                                     (when (and writes (plusp writes)) (write-to-string writes)))
                              (format nil "~A: Positive reported writes survive; omitted or unsupported writes stay unknown." case-name))))))))))
   nil)
@@ -285,7 +285,7 @@
 (-> test-telemetry-compaction-roles () null)
 (defun test-telemetry-compaction-roles ()
   "Classify the checkpoint request at the actual compaction entry point."
-  (test-telemetry--call
+  (test-telemetry/call
    (lambda (configuration)
      (let* ((conversation (conversation-create configuration))
             (provider     (make-instance 'scripted-provider
@@ -296,24 +296,24 @@
             (agent        (agent-create :configuration configuration :conversation conversation
                                         :provider provider :tool-registry (agent-test-registry) :worker nil)))
        (conversation-append-user-message conversation "Fixture summary context")
-       (let* ((bodies (test-telemetry-hooks--capture
+       (let* ((bodies (test-telemetry-hooks/capture
                        configuration
                        (lambda ()
                          (telemetry-call-with-run
                           configuration
                           (lambda () (agent-compact-conversation agent (make-instance 'agent-observer)))))))
-              (models (test-telemetry-hooks--kind (first bodies) "model")))
+              (models (test-telemetry-hooks/kind (first bodies) "model")))
          (test-assert (= (length models) 1) "The checkpoint request exports one attempt.")
-         (test-assert (equal (test-telemetry--attribute (first models) "autolith.request.role")
+         (test-assert (equal (test-telemetry/attribute (first models) "autolith.request.role")
                              "compaction")
                       "The checkpoint request has the compaction purpose.")
-         (test-telemetry--collector-fixture "native-compaction.json" (json-decode (first bodies)))))))
+         (test-telemetry/collector-fixture "native-compaction.json" (json-decode (first bodies)))))))
   nil)
 
 (-> test-telemetry-request-roles () null)
 (defun test-telemetry-request-roles ()
   "Distinguish real permission, inference, title, and ordinary provider requests."
-  (test-telemetry--call
+  (test-telemetry/call
    (lambda (configuration)
      (let* ((provider     (make-instance
                            'rlm-inference-test-provider
@@ -324,7 +324,7 @@
             (application  (make-instance 'application :configuration configuration
                                           :conversation conversation :provider provider))
             (bodies
-              (test-telemetry-hooks--capture
+              (test-telemetry-hooks/capture
                configuration
                (lambda ()
                  (telemetry-call-with-run
@@ -334,15 +334,15 @@
                                                         :provider provider :configuration configuration)
                     (infer "Fixture inference" :provider provider :configuration configuration)
                     (conversation-append-user-message conversation "Fixture title context")
-                    (application--conversation-title-generate application)
+                    (application/conversation-title-generate application)
                     (agent-run-user-turn
                      (agent-create :configuration configuration :conversation conversation
                                    :provider provider :tool-registry (agent-test-registry) :worker nil)
                      "Fixture agent request")))))))
        (test-assert
-        (equal (mapcar (lambda (span) (test-telemetry--attribute span "autolith.request.role"))
-                       (test-telemetry-hooks--kind (first bodies) "model"))
+        (equal (mapcar (lambda (span) (test-telemetry/attribute span "autolith.request.role"))
+                       (test-telemetry-hooks/kind (first bodies) "model"))
                '("permission_classifier" "inference" "title_generation" "agent"))
         "Public roles follow entry points and dynamic bindings restore after each request.")
-       (test-telemetry--collector-fixture "native-roles.json" (json-decode (first bodies))))))
+       (test-telemetry/collector-fixture "native-roles.json" (json-decode (first bodies))))))
   nil)

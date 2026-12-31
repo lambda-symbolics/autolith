@@ -2,18 +2,18 @@
 
 ;;;; -- Catalogue and Sidebar Freshness Tests --
 
-(-> world-sidebar-tests--await (world-sidebar function) boolean)
-(defun world-sidebar-tests--await (sidebar predicate)
+(-> world-sidebar-tests/await (world-sidebar function) boolean)
+(defun world-sidebar-tests/await (sidebar predicate)
   "Apply staged observations until PREDICATE recognizes the desired presentation."
-  (not (null (task-tests--wait-until (lambda () (screen-panel-refresh sidebar) (funcall predicate)) 5))))
+  (not (null (task-tests/wait-until (lambda () (screen-panel-refresh sidebar) (funcall predicate)) 5))))
 
 (-> test-world-sidebar-freshness () null)
 (defun test-world-sidebar-freshness ()
   "Test that the sidebar marks rows stale after a malformed page and retries once.
 Test that the sidebar recovers when shown again."
   (with-test-configuration (configuration)
-    (world-tests--persisted-conversation configuration "bfirst1" 1000)
-    (world-server--reconcile configuration)
+    (world-tests/persisted-conversation configuration "bfirst1" 1000)
+    (world-server/reconcile configuration)
     (let* ((clock     0)
            (requests  0)
            (retry     (sb-thread:make-semaphore))
@@ -38,16 +38,16 @@ Test that the sidebar recovers when shown again."
       (unwind-protect
            (progn
              (world-sidebar-invalidate sidebar nil)
-             (test-assert (world-sidebar-tests--await
-                           sidebar (lambda () (world-sidebar-tests--entry sidebar "bfirst1")))
+             (test-assert (world-sidebar-tests/await
+                           sidebar (lambda () (world-sidebar-tests/entry sidebar "bfirst1")))
                           "A successful full read exposes a durable channel.")
-             (let* ((position (position "bfirst1" (world-sidebar-tests--keys sidebar) :test #'equal))
+             (let* ((position (position "bfirst1" (world-sidebar-tests/keys sidebar) :test #'equal))
                     (topology (sidebar-index-topology (world-sidebar-index sidebar))))
                (setf (world-sidebar-selected sidebar) position)
                (world-sidebar-invalidate sidebar '(:status))
-               (test-assert (world-sidebar-tests--await sidebar (lambda () (world-sidebar-failure sidebar)))
+               (test-assert (world-sidebar-tests/await sidebar (lambda () (world-sidebar-failure sidebar)))
                             "The sidebar reports a failure if the reply contains a non-string workspace name.")
-               (let ((row (world-sidebar-tests--entry sidebar "bfirst1")))
+               (let ((row (world-sidebar-tests/entry sidebar "bfirst1")))
                  (test-assert (and (eq (sidebar-channel-state row) ':unknown)
                                    (not (sidebar-channel-attached-p row))
                                    (= position (world-sidebar-selected sidebar))
@@ -56,7 +56,7 @@ Test that the sidebar recovers when shown again."
                               "Stale rows keep their selection without claiming live attachment or exposing error payloads."))
                (let ((first-failure (world-sidebar-failure sidebar)))
                  (sb-thread:signal-semaphore retry)
-                 (test-assert (world-sidebar-tests--await
+                 (test-assert (world-sidebar-tests/await
                                sidebar (lambda () (let ((failure (world-sidebar-failure sidebar)))
                                                     (and failure (not (equal failure first-failure))))))
                               "One automatic retry failed and published its own stale observation."))
@@ -65,17 +65,17 @@ Test that the sidebar recovers when shown again."
                (world-catalogue-invalidate catalogue '(:status))
                (screen-panel-set-visible sidebar nil)
                (screen-panel-set-visible sidebar t)
-               (test-assert (world-sidebar-tests--await
+               (test-assert (world-sidebar-tests/await
                              sidebar (lambda () (eql clock (world-sidebar-last-success-at sidebar))))
                             "Showing the stale sidebar recovers without a new client invalidation.")
                (test-assert (and (not (world-sidebar-failure sidebar))
-                                 (sidebar-channel-attached-p (world-sidebar-tests--entry sidebar "bfirst1"))
+                                 (sidebar-channel-attached-p (world-sidebar-tests/entry sidebar "bfirst1"))
                                  (eq topology (sidebar-index-topology (world-sidebar-index sidebar))))
                             "A status update restores runtime observations using the existing topology.")
                (world-sidebar-disconnected sidebar)
-               (test-assert (world-sidebar-tests--await
+               (test-assert (world-sidebar-tests/await
                              sidebar (lambda () (eq (sidebar-channel-state
-                                                     (world-sidebar-tests--entry sidebar "bfirst1")) ':unknown)))
+                                                     (world-sidebar-tests/entry sidebar "bfirst1")) ':unknown)))
                             "Disconnection marks existing rows unknown without contacting the server.")))
         (sb-thread:signal-semaphore retry)
         (world-sidebar-stop sidebar))))
@@ -91,7 +91,7 @@ Test that the sidebar recovers when shown again."
     (unwind-protect
          (progn
            (world-sidebar-invalidate sidebar nil)
-           (test-assert (and (world-sidebar-tests--await sidebar (lambda () (world-sidebar-failure sidebar)))
+           (test-assert (and (world-sidebar-tests/await sidebar (lambda () (world-sidebar-failure sidebar)))
                              (zerop (length (world-sidebar-result sidebar)))
                              (null (world-sidebar-last-success-at sidebar)))
                         "The first failure appears without successful rows or timestamp."))
@@ -129,19 +129,19 @@ Test that the sidebar recovers when shown again."
            (test-assert (zerop (length (world-sidebar-result sidebar)))
                         "A pending RPC does not block or expose an incomplete snapshot.")
            (sb-thread:signal-semaphore resume)
-           (test-assert (world-sidebar-tests--await sidebar (lambda () (world-sidebar-tests--entry sidebar "current")))
+           (test-assert (world-sidebar-tests/await sidebar (lambda () (world-sidebar-tests/entry sidebar "current")))
                         "The fresh complete catalogue replaces the expired partial pages.")
            (test-assert (and (equal (mapcar (lambda (arguments) (getf arguments :offset)) trace) '(0 1 0))
                              (null (getf (first trace) :revision))
                              (null (getf (first trace) :status-only-p))
-                             (equal (world-sidebar-tests--keys sidebar) '("current")))
+                             (equal (world-sidebar-tests/keys sidebar) '("current")))
                         "The restart is unconditional and excludes the expired row."))
       (sb-thread:signal-semaphore resume)
       (world-sidebar-stop sidebar)))
   nil)
 
-(-> world-sidebar-tests--catalogue-progress (configuration) null)
-(defun world-sidebar-tests--catalogue-progress (configuration)
+(-> world-sidebar-tests/catalogue-progress (configuration) null)
+(defun world-sidebar-tests/catalogue-progress (configuration)
   "Test that retained pages and current topology are available during a status build."
   (let* ((workspace       (channel-workspace (world-ensure-inbox configuration)))
          (identifier      (copy-seq "bhosted"))
@@ -188,31 +188,31 @@ Test that the sidebar recovers when shown again."
                    "An invalidation during a gather takes effect on the next request.")))
   nil)
 
-(-> world-sidebar-tests--catalogue-status (list string) list)
-(defun world-sidebar-tests--catalogue-status (page identifier)
+(-> world-sidebar-tests/catalogue-status (list string) list)
+(defun world-sidebar-tests/catalogue-status (page identifier)
   "Find the status entry for IDENTIFIER on PAGE."
   (find-if (lambda (record)
              (and (eq (getf record :kind) ':status) (equal (getf record :channel-id) identifier)))
            (getf page :records)))
 
-(-> world-sidebar-tests--catalogue-activity () null)
-(defun world-sidebar-tests--catalogue-activity ()
+(-> world-sidebar-tests/catalogue-activity () null)
+(defun world-sidebar-tests/catalogue-activity ()
   "Test that messages count as new even if the channel opens and closes between sidebar reads."
-  (world-server-tests--call
+  (world-server-tests/call
    (lambda (server configuration root)
      (declare (ignore root))
      (let ((identifier "bwatched"))
-       (world-tests--persisted-conversation configuration identifier 1000)
+       (world-tests/persisted-conversation configuration identifier 1000)
        (flet ((activity ()
                 "Return the counts of messages and mentions and whether the channel is open."
                 (let* ((page   (world-catalogue-page (world-server-catalogue server)))
-                       (status (world-sidebar-tests--catalogue-status page identifier)))
+                       (status (world-sidebar-tests/catalogue-status page identifier)))
                   (list (getf status :message-count) (getf status :mention-count) (not (null (getf status :state))))))
 
               (resume ()
                 "Open the channel and return the host."
                 (world-server-open server (list :channel identifier))
-                (world-server--find-host server identifier)))
+                (world-server/find-host server identifier)))
          (test-assert (equal '(0 0 nil) (activity)) "The message saved before the first open is excluded.")
          (let* ((host        (resume))
                 (application (world-host-application host))
@@ -261,25 +261,25 @@ Test that the sidebar recovers when shown again."
                  (setf (getf (second statuses) :state) state)
                  (world-catalogue-invalidate catalogue '(:status) :channel-id target)
                  (let* ((page    (world-catalogue-page catalogue))
-                        (status  (world-sidebar-tests--catalogue-status page channel))
+                        (status  (world-sidebar-tests/catalogue-status page channel))
                         (sidebar (world-sidebar-create (constantly nil))))
                    (test-assert (and (eq (getf status :state) ':idle)
                                      (eql (getf status :waiting-for-agents-p) expected))
                                 "Only direct active or working peers imply an agent wait.")
-                   (world-sidebar--take
+                   (world-sidebar/take
                     sidebar (list :topology (remove ':status (getf page :records) :key (lambda (row) (getf row :kind)))
                                   :statuses (remove-if-not (lambda (row) (eq (getf row :kind) ':status))
                                                            (getf page :records))))
                    (test-assert (eql expected (sidebar-channel-waiting-for-agents-p
-                                               (world-sidebar-tests--entry sidebar channel)))
+                                               (world-sidebar-tests/entry sidebar channel)))
                                 "The projected idle sidebar entry includes the separate agent-wait flag."))))
              (setf (getf (second statuses) :state) ':active)
              (world-participant-unsubscribe configuration (participant-identifier waiter) target)
-             (test-assert (not (getf (world-sidebar-tests--catalogue-status (world-catalogue-page catalogue) channel)
+             (test-assert (not (getf (world-sidebar-tests/catalogue-status (world-catalogue-page catalogue) channel)
                                      :waiting-for-agents-p))
                           "Unsubscription invalidates the cached topology and removes the wait.")
              (world-participant-subscribe configuration (participant-identifier waiter) target)
-             (test-assert (getf (world-sidebar-tests--catalogue-status (world-catalogue-page catalogue) channel)
+             (test-assert (getf (world-sidebar-tests/catalogue-status (world-catalogue-page catalogue) channel)
                                :waiting-for-agents-p)
                           "Subscription invalidates the cached topology and restores the wait.")
              (let* ((server (make-instance 'world-server :configuration configuration))
@@ -287,12 +287,12 @@ Test that the sidebar recovers when shown again."
                                   collect (make-instance 'world-host :application
                                                          (make-instance 'application :configuration configuration
                                                                         :conversation
-                                                                        (world-tests--persisted-conversation
+                                                                        (world-tests/persisted-conversation
                                                                          configuration identifier 1000 :register-p nil))))))
                (setf (world-server-catalogue server) catalogue
                      (world-server-hosts server) hosts)
                (test-call-with-function-replacements
-                (list (list 'world-server--channel-snapshots
+                (list (list 'world-server/channel-snapshots
                             (lambda (queried-server selected)
                               (test-assert (and (eq queried-server server) (equal selected (list (second hosts))))
                                            "The yield snapshot samples only subscribed peers outside the current channel.")
@@ -306,14 +306,14 @@ Test that the sidebar recovers when shown again."
 (-> test-world-catalogue-pages () null)
 (defun test-world-catalogue-pages ()
   "Test that bounded pages retain one revision across live status changes."
-  (world-sidebar-tests--catalogue-activity)
+  (world-sidebar-tests/catalogue-activity)
   (with-test-configuration (configuration)
-    (world-sidebar-tests--catalogue-progress configuration)
+    (world-sidebar-tests/catalogue-progress configuration)
     (test-call-with-function-replacements
      (list (list 'clockfree:make-snapshot-cell (lambda (value)
                                                 (declare (ignore value))
                                                 (error 'clockfree:unsupported-backend :info nil))))
-     (lambda () (world-sidebar-tests--catalogue-progress configuration)))
+     (lambda () (world-sidebar-tests/catalogue-progress configuration)))
     (let* ((home      (world-ensure-inbox configuration))
            (workspace (channel-workspace home))
            (title     (make-string 4096 :initial-element #\λ))
@@ -337,7 +337,7 @@ Test that the sidebar recovers when shown again."
         (loop for page = first then (world-catalogue-page catalogue :offset offset :revision revision
                                                                    :topology-revision topology :details-p t)
               for offset = (getf page :next-offset)
-              do (test-assert (and (<= (world-catalogue--record-bytes page) *world-catalogue-page-bytes*)
+              do (test-assert (and (<= (world-catalogue/record-bytes page) *world-catalogue-page-bytes*)
                                    (<= (length (getf page :records)) *world-catalogue-page-limit*))
                               "Each page fits both limits.")
                  (let ((reply (list ':reply :id 1 :result page)))
@@ -358,7 +358,7 @@ Test that the sidebar recovers when shown again."
                           (find ':participant seen :key (lambda (record) (getf record :kind))))
                      "Continuations retain the original hosted state while changes arrive."))
       (test-call-with-function-replacements
-       (list (list 'world-catalogue--topology (lambda (&rest arguments)
+       (list (list 'world-catalogue/topology (lambda (&rest arguments)
                                                (declare (ignore arguments))
                                                (error "A status refresh rebuilt topology."))))
        (lambda ()
@@ -379,8 +379,8 @@ Test that the sidebar recovers when shown again."
                                                      :offset (getf first :next-offset))))
         (test-assert (and (getf expired :stale-p) (not (eql revision (getf expired :revision))))
                      "A continuation expires once enough later snapshots have been read.")))
-    (let* ((first     (world-tests--persisted-conversation configuration "bfirst1" 1000))
-           (second    (world-tests--persisted-conversation configuration "bsecnd2" 1000))
+    (let* ((first     (world-tests/persisted-conversation configuration "bfirst1" 1000))
+           (second    (world-tests/persisted-conversation configuration "bsecnd2" 1000))
            (workspace (channel-workspace (world-ensure-inbox configuration)))
            (gathers   0)
            (catalogue (world-catalogue-create configuration :statuses-function
@@ -398,7 +398,7 @@ Test that the sidebar recovers when shown again."
                            (= 1 gathers))
                       "Both channel lookups require a single status query.")
          (setf initial (world-catalogue-page catalogue))
-         (test-assert (eql 0 (getf (world-sidebar-tests--catalogue-status initial "bfirst1") :message-count))
+         (test-assert (eql 0 (getf (world-sidebar-tests/catalogue-status initial "bfirst1") :message-count))
                       "The initial count of new messages is zero for a dormant channel.")
          (conversation-append-user-message first "one more message")
          (dolist (identifier '("bfirst1" nil))
@@ -406,8 +406,8 @@ Test that the sidebar recovers when shown again."
            (let ((page (world-catalogue-page catalogue :topology-revision (getf initial :topology-revision)
                                                        :status-only-p     t)))
              (test-assert (and (eq (getf page :kind) ':status)
-                               (eql 0 (getf (world-sidebar-tests--catalogue-status page "bfirst1") :message-count))
-                               (eql 0 (getf (world-sidebar-tests--catalogue-status page "bsecnd2") :message-count)))
+                               (eql 0 (getf (world-sidebar-tests/catalogue-status page "bfirst1") :message-count))
+                               (eql 0 (getf (world-sidebar-tests/catalogue-status page "bsecnd2") :message-count)))
                           "After history invalidation both dormant channels have zero new messages.")))))
       (let* ((offset        (position-if (lambda (record)
                                           (and (eq (getf record :kind) ':channel)

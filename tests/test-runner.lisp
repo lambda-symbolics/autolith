@@ -24,19 +24,19 @@
   (if *test-case-running-p*
       (funcall function)
       (progn
-        (task-tests--require-cleanup)
-        (task-tests--close-orchestrators)
-        (task-tests--require-cleanup)
+        (task-tests/require-cleanup)
+        (task-tests/close-orchestrators)
+        (task-tests/require-cleanup)
         (identifier-clear-reservations)
         (let ((*test-case-running-p* t)
               (returned-p            nil))
           (unwind-protect
                (multiple-value-prog1 (funcall function)
                  (setf returned-p t))
-            (if (task-tests--close-orchestrators)
+            (if (task-tests/close-orchestrators)
                 (identifier-clear-reservations)
                 (when returned-p
-                  (task-tests--require-cleanup))))))))
+                  (task-tests/require-cleanup))))))))
 
 (defmacro define-test-suite (name &body cases)
   "Register NAME and CASES in FiveAM and the command-line catalog.

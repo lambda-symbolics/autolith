@@ -2,7 +2,7 @@
 
 ;;;; -- Connection Pool and Discovery State --
 
-(defstruct (mcp-discovery (:constructor mcp-discovery--create (pool key)))
+(defstruct (mcp-discovery (:constructor mcp-discovery/create (pool key)))
   "Discovery bookkeeping. Never hold LOCK during network operations."
   (pool nil :type mcp-manager-pool)
   (key nil :type list)
@@ -16,7 +16,7 @@
   (leases 0 :type (integer 0))
   (stopped-p nil :type boolean))
 
-(defstruct (mcp-discovery-entry (:constructor mcp-discovery-entry--create (runtime)))
+(defstruct (mcp-discovery-entry (:constructor mcp-discovery-entry/create (runtime)))
   "One runtime, its last completed observation, and its pending work."
   runtime
   (lock (make-lock "MCP discovery operation"))
@@ -25,8 +25,8 @@
   client
   (pending-p nil :type (member nil t :running)))
 
-(-> mcp-manager--discovery-observations (mcp-manager) list)
-(defun mcp-manager--discovery-observations (manager)
+(-> mcp-manager/discovery-observations (mcp-manager) list)
+(defun mcp-manager/discovery-observations (manager)
   "Copy published (RUNTIME SNAPSHOT INSTRUCTIONS CLIENT) tuples without waiting for I/O."
   (let ((discovery (mcp-manager-discovery manager)))
     (with-lock-held ((mcp-discovery-lock discovery))
@@ -37,17 +37,17 @@
                   (mcp-discovery-entry-instructions entry)
                   (mcp-discovery-entry-client entry))))))
 
-(-> mcp-discovery--entry (mcp-discovery mcp-server-runtime) mcp-discovery-entry)
-(defun mcp-discovery--entry (discovery runtime)
+(-> mcp-discovery/entry (mcp-discovery mcp-server-runtime) mcp-discovery-entry)
+(defun mcp-discovery/entry (discovery runtime)
   "Return DISCOVERY's immutable entry identity for RUNTIME."
   (or (find runtime (mcp-discovery-entries discovery) :key #'mcp-discovery-entry-runtime)
       (mcparen:mcp-managed-error runtime nil "Missing discovery entry for an MCP runtime.")))
 
-(-> mcp-discovery--publish (mcp-discovery mcp-discovery-entry) null)
-(defun mcp-discovery--publish (discovery entry)
+(-> mcp-discovery/publish (mcp-discovery mcp-discovery-entry) null)
+(defun mcp-discovery/publish (discovery entry)
   "Publish one completed observation. The caller owns ENTRY's operation lock."
   (multiple-value-bind (snapshot client)
-      (mcp-tools--runtime-observation (mcp-discovery-entry-runtime entry))
+      (mcp-tools/runtime-observation (mcp-discovery-entry-runtime entry))
     (let ((instructions (and (eq (mcparen:mcp-discovery-snapshot-state snapshot) ':ready)
                              (mcp-client-instructions client))))
       (with-lock-held ((mcp-discovery-lock discovery))
@@ -57,8 +57,8 @@
                 (mcp-discovery-entry-client entry) client)))))
   nil)
 
-(-> mcp-discovery--connect (mcp-discovery mcp-discovery-entry &key (:signal-p boolean)) null)
-(defun mcp-discovery--connect (discovery entry &key signal-p)
+(-> mcp-discovery/connect (mcp-discovery mcp-discovery-entry &key (:signal-p boolean)) null)
+(defun mcp-discovery/connect (discovery entry &key signal-p)
   "Connect only ENTRY, sharing its attempt with explicit users of that server."
   (with-lock-held ((mcp-discovery-entry-lock entry))
     (let ((runtime (mcp-discovery-entry-runtime entry)))
@@ -73,23 +73,23 @@
                  (mcparen:mcp-server-runtime--connect runtime))
              (mcparen:mcp-managed-server-error (condition)
                (when signal-p (error condition))))
-        (mcp-discovery--publish discovery entry))))
+        (mcp-discovery/publish discovery entry))))
   nil)
 
-(-> mcp-manager--start-required (mcp-manager) null)
-(defun mcp-manager--start-required (manager)
+(-> mcp-manager/start-required (mcp-manager) null)
+(defun mcp-manager/start-required (manager)
   "Synchronously discover required servers once before exposing MANAGER."
   (let ((discovery (mcp-manager-discovery manager)))
     (with-lock-held ((mcp-discovery-startup-lock discovery))
       (unless (mcp-discovery-required-ready-p discovery)
         (dolist (entry (mcp-discovery-entries discovery))
           (when (mcparen:mcp-managed-required-p (mcp-discovery-entry-runtime entry))
-            (mcp-discovery--connect discovery entry :signal-p t)))
+            (mcp-discovery/connect discovery entry :signal-p t)))
         (setf (mcp-discovery-required-ready-p discovery) t))))
   nil)
 
-(-> mcp-discovery--worker (mcp-discovery) null)
-(defun mcp-discovery--worker (discovery)
+(-> mcp-discovery/worker (mcp-discovery) null)
+(defun mcp-discovery/worker (discovery)
   "Discover queued entries until no work is available or the manager retires."
   (loop for entry = (with-lock-held ((mcp-discovery-lock discovery))
                       (let ((next (unless (or (mcp-discovery-stopped-p discovery)
@@ -102,14 +102,14 @@
                         next))
         while entry
         do (unwind-protect
-               (handler-case (mcp-discovery--connect discovery entry)
+               (handler-case (mcp-discovery/connect discovery entry)
                  (serious-condition () nil))
              (with-lock-held ((mcp-discovery-lock discovery))
                (setf (mcp-discovery-entry-pending-p entry) nil))))
   nil)
 
-(-> mcp-manager--schedule-discovery (mcp-manager) null)
-(defun mcp-manager--schedule-discovery (manager)
+(-> mcp-manager/schedule-discovery (mcp-manager) null)
+(defun mcp-manager/schedule-discovery (manager)
   "Queue optional untouched or notification-dirty entries without taking a runtime lock."
   (let ((discovery (mcp-manager-discovery manager)))
     (with-lock-held ((mcp-discovery-lock discovery))
@@ -128,14 +128,14 @@
           (dotimes (index (min (- 4 (mcp-discovery-worker-count discovery))
                               (count t (mcp-discovery-entries discovery)
                                      :key #'mcp-discovery-entry-pending-p)))
-            (push (make-thread (lambda () (mcp-discovery--worker discovery))
+            (push (make-thread (lambda () (mcp-discovery/worker discovery))
                                :name "MCP discovery")
                   (mcp-discovery-workers discovery))
             (incf (mcp-discovery-worker-count discovery)))))))
   nil)
 
-(-> mcp-manager--stop-discovery (mcp-manager) null)
-(defun mcp-manager--stop-discovery (manager)
+(-> mcp-manager/stop-discovery (mcp-manager) null)
+(defun mcp-manager/stop-discovery (manager)
   "Stop queued work, wait for bounded in-flight exchanges, then close clients."
   (let* ((discovery (mcp-manager-discovery manager))
          (workers   (with-lock-held ((mcp-discovery-lock discovery))
@@ -156,14 +156,14 @@
                 (mcp-discovery-entry-client entry) nil)))))
   nil)
 
-(-> mcp-manager-pool--retire (mcp-manager-pool mcp-manager) null)
-(defun mcp-manager-pool--retire (pool manager)
+(-> mcp-manager-pool/retire (mcp-manager-pool mcp-manager) null)
+(defun mcp-manager-pool/retire (pool manager)
   "Mark MANAGER retired and enqueue bounded close without network under POOL's lock."
   (let ((discovery (mcp-manager-discovery manager)))
     (with-lock-held ((mcp-discovery-lock discovery))
       (setf (mcp-discovery-stopped-p discovery) t))
     (push (make-thread (lambda ()
-                         (handler-case (mcp-manager--stop-discovery manager)
+                         (handler-case (mcp-manager/stop-discovery manager)
                             (serious-condition (condition) condition)))
                        :name "MCP connection cleanup")
           (mcp-manager-pool-retired pool)))
@@ -192,13 +192,13 @@
       (setf (mcp-manager-pool-closed-p pool) t)
       (maphash (lambda (key manager)
                  (declare (ignore key))
-                 (mcp-manager-pool--retire pool manager))
+                 (mcp-manager-pool/retire pool manager))
                (mcp-manager-pool-managers pool))
       (clrhash (mcp-manager-pool-managers pool))))
   (mcp-manager-pool-drain pool))
 
-(-> mcp-manager-pool--release (mcp-manager) null)
-(defun mcp-manager-pool--release (manager)
+(-> mcp-manager-pool/release (mcp-manager) null)
+(defun mcp-manager-pool/release (manager)
   "Release one lease and retire MANAGER on the final release."
   (let* ((discovery (mcp-manager-discovery manager))
          (pool      (mcp-discovery-pool discovery)))
@@ -210,55 +210,55 @@
               (remove-if (lambda (thread)
                            (and (not (thread-alive-p thread)) (null (join-thread thread))))
                          (mcp-manager-pool-retired pool)))
-        (mcp-manager-pool--retire pool manager))))
+        (mcp-manager-pool/retire pool manager))))
   nil)
 
-(-> mcp-tools--call-runtime (mcp-server-runtime function) t)
-(defun mcp-tools--call-runtime (runtime function)
+(-> mcp-tools/call-runtime (mcp-server-runtime function) t)
+(defun mcp-tools/call-runtime (runtime function)
   "Connect only RUNTIME and call FUNCTION with the client."
   (let ((discovery (mcp-manager-discovery (mcp-server-runtime-manager runtime))))
     (mcparen:mcp-managed-call-with-scope
      runtime (lambda ()
-               (mcp-discovery--connect discovery (mcp-discovery--entry discovery runtime)
+               (mcp-discovery/connect discovery (mcp-discovery/entry discovery runtime)
                                        :signal-p t)
                (funcall function (mcp-server-runtime-client runtime))))))
 
 
 ;;;; -- Registry Leases and Publication --
 
-(-> mcp-tools--environment-binding-key (list) list)
-(defun mcp-tools--environment-binding-key (bindings)
+(-> mcp-tools/environment-binding-key (list) list)
+(defun mcp-tools/environment-binding-key (bindings)
   "Compare credential references, never resolved credentials."
   (mapcar (lambda (binding)
             (list (mcp-environment-binding-target binding)
                   (mcp-environment-binding-source binding)))
           bindings))
 
-(-> mcp-tools--transport-key (mcp-transport-configuration) list)
-(defun mcp-tools--transport-key (transport)
+(-> mcp-tools/transport-key (mcp-transport-configuration) list)
+(defun mcp-tools/transport-key (transport)
   "Compare native transport policy structurally; unknown subclasses compare by identity."
   (case (type-of transport)
     (mcp-stdio-transport-configuration
      (list ':stdio (mcp-stdio-configuration-command transport)
            (mcp-stdio-configuration-arguments transport)
            (mcp-stdio-configuration-directory transport)
-           (mcp-tools--environment-binding-key (mcp-stdio-configuration-environment-bindings transport))))
+           (mcp-tools/environment-binding-key (mcp-stdio-configuration-environment-bindings transport))))
     (mcp-http-transport-configuration
      (list ':http (mcp-http-configuration-url transport)
            (mcp-http-configuration-connect-timeout-seconds transport)
-           (mcp-tools--environment-binding-key (mcp-http-configuration-header-bindings transport))))
+           (mcp-tools/environment-binding-key (mcp-http-configuration-header-bindings transport))))
     (otherwise
      (list transport))))
 
-(-> mcp-manager--pool-key (configuration list) list)
-(defun mcp-manager--pool-key (configuration registrations)
+(-> mcp-manager/pool-key (configuration list) list)
+(defun mcp-manager/pool-key (configuration registrations)
   "Compare the workspace and its ordered effective server policies."
   (cons (config :working-directory configuration)
         (mapcar (lambda (registration)
                   (let ((server (mcp-server-registration-configuration registration)))
                     (list (mcp-server-registration-source registration)
                           (mcp-server-configuration-name server)
-                          (mcp-tools--transport-key (mcp-server-configuration-transport server))
+                          (mcp-tools/transport-key (mcp-server-configuration-transport server))
                           (mcp-server-configuration-required-p server)
                           (mcp-server-configuration-startup-timeout-seconds server)
                           (mcp-server-configuration-tool-timeout-seconds server)
@@ -266,21 +266,21 @@
                           (mcp-server-configuration-trusted-read-only-tools server))))
                 registrations)))
 
-(-> mcp-manager--create
+(-> mcp-manager/create
     (configuration mcp-manager-pool &key (:runtimes list) (:key list)) mcp-manager)
-(defun mcp-manager--create (configuration pool &key runtimes key)
+(defun mcp-manager/create (configuration pool &key runtimes key)
   "Return a new manager of RUNTIMES that is identified by KEY in POOL."
-  (let ((discovery (mcp-discovery--create pool key)))
-    (setf (mcp-discovery-entries discovery) (mapcar #'mcp-discovery-entry--create runtimes))
+  (let ((discovery (mcp-discovery/create pool key)))
+    (setf (mcp-discovery-entries discovery) (mapcar #'mcp-discovery-entry/create runtimes))
     (make-instance 'mcp-manager
                    :configuration        configuration
                    :discovery            discovery
                    :runtimes             runtimes
                    :maximum-schema-bytes most-positive-fixnum)))
 
-(-> mcp-manager-pool--acquire
+(-> mcp-manager-pool/acquire
     (mcp-manager-pool configuration &key (:registrations list) (:key list)) mcp-manager)
-(defun mcp-manager-pool--acquire (pool configuration &key registrations key)
+(defun mcp-manager-pool/acquire (pool configuration &key registrations key)
   "Publish one lazy manager under POOL's lock, then satisfy the required barrier."
   (let ((manager
           (with-lock-held ((mcp-manager-pool-lock pool))
@@ -289,30 +289,30 @@
             (let ((manager (gethash key (mcp-manager-pool-managers pool))))
               (unless manager
                 (setf manager
-                      (mcp-manager--create
+                      (mcp-manager/create
                        configuration pool
                        :key      key
-                       :runtimes (mapcar #'funcall (mcp-manager--server-factories configuration registrations)))
+                       :runtimes (mapcar #'funcall (mcp-manager/server-factories configuration registrations)))
                       (gethash key (mcp-manager-pool-managers pool)) manager))
               (incf (mcp-discovery-leases (mcp-manager-discovery manager)))
               manager))))
     (let ((completed-p nil))
       (unwind-protect
-           (progn (mcp-manager--start-required manager)
+           (progn (mcp-manager/start-required manager)
                   (setf completed-p t)
                   manager)
-        (unless completed-p (mcp-manager-pool--release manager))))))
+        (unless completed-p (mcp-manager-pool/release manager))))))
 
 (-> mcp-registry-binding-release (mcp-registry-binding) null)
 (defun mcp-registry-binding-release (binding)
   "Release this registry's lease once, even if both quiesce and close run."
   (when (mcp-registry-binding-lease-active-p binding)
     (setf (mcp-registry-binding-lease-active-p binding) nil)
-    (mcp-manager-pool--release (mcp-registry-binding-manager binding)))
+    (mcp-manager-pool/release (mcp-registry-binding-manager binding)))
   nil)
 
-(-> mcp-tool-registry--install-lease (tool-registry mcp-manager) tool-registry)
-(defun mcp-tool-registry--install-lease (registry manager)
+(-> mcp-tool-registry/install-lease (tool-registry mcp-manager) tool-registry)
+(defun mcp-tool-registry/install-lease (registry manager)
   "Transfer the acquired lease to REGISTRY or release it on failed installation."
   (let ((binding nil) (completed-p nil))
     (unwind-protect
@@ -320,14 +320,14 @@
            (setf binding (mcp-tool-registry-bind-manager registry manager)
                  (mcp-registry-binding-lease-active-p binding) t)
            (mcp-tool-registry-register-manager registry manager binding)
-           (mcp-manager--schedule-discovery manager)
+           (mcp-manager/schedule-discovery manager)
            (setf completed-p t)
            registry)
       (unless completed-p
-        (if binding (mcp-registry-binding-release binding) (mcp-manager-pool--release manager))))))
+        (if binding (mcp-registry-binding-release binding) (mcp-manager-pool/release manager))))))
 
-(-> mcp-tool-registry--resume-lease (tool-registry) null)
-(defun mcp-tool-registry--resume-lease (registry)
+(-> mcp-tool-registry/resume-lease (tool-registry) null)
+(defun mcp-tool-registry/resume-lease (registry)
   "Restore a quiesced registry's exact registration snapshot, not ambient globals."
   (let* ((binding   (mcp-tool-registry-binding registry))
          (old       (mcp-registry-binding-manager binding))
@@ -339,55 +339,55 @@
                                         :configuration (mcp-server-runtime-configuration runtime)
                                         :source        (mcp-server-runtime-registration-source runtime)))
                        (mcp-manager-runtimes old)))
-             (manager (mcp-manager-pool--acquire (mcp-discovery-pool discovery)
+             (manager (mcp-manager-pool/acquire (mcp-discovery-pool discovery)
                                                 (mcp-manager-configuration old)
                                                 :registrations registrations
                                                 :key           (mcp-discovery-key discovery))))
         (unwind-protect
-             (mcp-tool-registry--replace-dynamic-tools registry old nil)
-          (mcp-tool-registry--install-lease registry manager)))))
+             (mcp-tool-registry/replace-dynamic-tools registry old nil)
+          (mcp-tool-registry/install-lease registry manager)))))
   nil)
 
-(-> mcp-manager--instruction-observations (mcp-manager) list)
-(defun mcp-manager--instruction-observations (manager)
+(-> mcp-manager/instruction-observations (mcp-manager) list)
+(defun mcp-manager/instruction-observations (manager)
   "Read instructions without waiting for background discovery."
-  (loop for (runtime snapshot instructions) in (mcp-manager--discovery-observations manager)
+  (loop for (runtime snapshot instructions) in (mcp-manager/discovery-observations manager)
         when snapshot collect (list runtime instructions)))
 
-(-> mcp-tool-registry--reconcile-published (tool-registry mcp-registry-binding) boolean)
-(defun mcp-tool-registry--reconcile-published (registry binding)
+(-> mcp-tool-registry/reconcile-published (tool-registry mcp-registry-binding) boolean)
+(defun mcp-tool-registry/reconcile-published (registry binding)
   "Update REGISTRY on its owning thread from completed, immutable observations."
   (let* ((manager      (mcp-registry-binding-manager binding))
-         (observations (mcp-manager--discovery-observations manager))
+         (observations (mcp-manager/discovery-observations manager))
          (revisions    (mapcar (lambda (observation)
                                  (when-let ((snapshot (second observation)))
                                    (mcparen:mcp-discovery-snapshot-revision snapshot)))
                                observations)))
     (unless (equal revisions (mcp-registry-binding-reconciled-revisions binding))
-      (mcp-tool-registry--replace-dynamic-tools
+      (mcp-tool-registry/replace-dynamic-tools
        registry manager
        (loop for (runtime snapshot nil client) in observations
-             append (mcp-tools--project-runtime-tools runtime manager snapshot :client client :binding binding)))
+             append (mcp-tools/project-runtime-tools runtime manager snapshot :client client :binding binding)))
       (setf (mcp-registry-binding-reconciled-revisions binding) revisions)
       t)))
 
-(-> mcp-discovery--refresh-ordered (mcp-manager mcp-discovery list) null)
-(defun mcp-discovery--refresh-ordered (manager discovery entries)
+(-> mcp-discovery/refresh-ordered (mcp-manager mcp-discovery list) null)
+(defun mcp-discovery/refresh-ordered (manager discovery entries)
   "Hold the operation lock of each entry while McParen connects the required servers first."
   (if entries
       (with-lock-held ((mcp-discovery-entry-lock (first entries)))
-        (mcp-discovery--refresh-ordered manager discovery (rest entries)))
+        (mcp-discovery/refresh-ordered manager discovery (rest entries)))
       (unwind-protect
            (with-lock-held ((mcp-manager-lock manager))
              (dolist (entry (mcp-discovery-entries discovery))
                (mcp-server-runtime-request-tool-refresh (mcp-discovery-entry-runtime entry)))
              (mcp-manager--connect-runtimes manager))
         (dolist (entry (mcp-discovery-entries discovery))
-          (mcp-discovery--publish discovery entry))))
+          (mcp-discovery/publish discovery entry))))
   nil)
 
-(-> mcp-manager--refresh (mcp-manager) null)
-(defun mcp-manager--refresh (manager)
+(-> mcp-manager/refresh (mcp-manager) null)
+(defun mcp-manager/refresh (manager)
   "Run explicit rediscovery without overlap with the background queue."
   (let ((discovery (mcp-manager-discovery manager)))
     (with-lock-held ((mcp-discovery-startup-lock discovery))
@@ -398,15 +398,15 @@
              (progn
                (dolist (worker workers) (join-thread worker))
                (unless (mcp-discovery-stopped-p discovery)
-                 (mcp-discovery--refresh-ordered manager discovery (mcp-discovery-entries discovery))))
+                 (mcp-discovery/refresh-ordered manager discovery (mcp-discovery-entries discovery))))
           (with-lock-held ((mcp-discovery-lock discovery))
             (dolist (entry (mcp-discovery-entries discovery))
               (setf (mcp-discovery-entry-pending-p entry) nil))
             (setf (mcp-discovery-refreshing-p discovery) nil))))))
   nil)
 
-(-> mcp-manager--required-refresh-p (mcp-manager) boolean)
-(defun mcp-manager--required-refresh-p (manager)
+(-> mcp-manager/required-refresh-p (mcp-manager) boolean)
+(defun mcp-manager/required-refresh-p (manager)
   "Signal cached required failures and detect required runtimes needing rediscovery."
   (let ((refresh-p nil))
     (dolist (entry (mcp-discovery-entries (mcp-manager-discovery manager)))
@@ -422,19 +422,19 @@
                  (setf refresh-p t))))))))
     refresh-p))
 
-(-> mcp-tools--collect (mcp-manager &key (:server-name (option string)) (:list-function function))
+(-> mcp-tools/collect (mcp-manager &key (:server-name (option string)) (:list-function function))
     (values list list))
-(defun mcp-tools--collect (manager &key server-name list-function)
+(defun mcp-tools/collect (manager &key server-name list-function)
   "List metadata through the explicitly selected servers, without unrelated discovery."
   (let ((selected  (if server-name
-                       (list (mcp-manager--runtime-required manager server-name))
+                       (list (mcp-manager/runtime-required manager server-name))
                        (mcp-manager-runtimes manager)))
         (successes nil)
         (failures  nil))
     (dolist (runtime selected)
       (handler-case
           (push (cons runtime
-                      (mcp-tools--call-runtime
+                      (mcp-tools/call-runtime
                        runtime (lambda (client)
                                  (mcparen:mcp-managed-project-result runtime
                                                                      (funcall list-function client)))))

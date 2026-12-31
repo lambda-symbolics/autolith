@@ -1,11 +1,11 @@
 (in-package #:autolith)
 
-(-> test-world-startup--write-ticket (configuration) pathname)
-(defun test-world-startup--write-ticket (configuration)
+(-> test-world-startup/write-ticket (configuration) pathname)
+(defun test-world-startup/write-ticket (configuration)
   "Publish a pending detached-launch ticket for CONFIGURATION."
   (let* ((identifier (make-identifier))
-         (pathname   (world-startup--pathname configuration identifier)))
-    (world-startup--write-record
+         (pathname   (world-startup/pathname configuration identifier)))
+    (world-startup/write-record
      pathname (list :world-startup :version *world-startup-version*
                     :launch-id     identifier
                     :created-at (get-universal-time) :state ':pending
@@ -17,19 +17,19 @@
   "Test that cancellation reaps a replacement and invalidates pending and claimed tickets."
   (with-test-configuration (configuration)
     (configuration-ensure-directories configuration)
-    (let* ((pathname (test-world-startup--write-ticket configuration))
+    (let* ((pathname (test-world-startup/write-ticket configuration))
            (record   (world-startup-selection configuration (namestring pathname)))
            (process  nil))
       (unwind-protect
            (progn
              (setf process
-                   (world-startup--launch-supervised
+                   (world-startup/launch-supervised
                     :arguments        (list (namestring sb-ext:*runtime-pathname*)
                                             "--noinform" "--non-interactive" "--eval" "(sleep 30)")
                     :handoff-pathname pathname
                     :directory        (config :working-directory configuration)
                     :output           (make-broadcast-stream)))
-             (test-assert (world-startup--stop-replacement process pathname)
+             (test-assert (world-startup/stop-replacement process pathname)
                           "Cancellation reaps the supervised process.")
              (test-assert (not (platform-process-object-alive-p *platform* process))
                           "The replacement process has exited.")
@@ -46,13 +46,13 @@
           (platform-terminate-process-object *platform* process :force t)
           (platform-wait-process *platform* process))
         (image-daemon:handoff-ticket-delete pathname)))
-    (let* ((pathname               (test-world-startup--write-ticket configuration))
+    (let* ((pathname               (test-world-startup/write-ticket configuration))
            (record                 (world-startup-selection configuration (namestring pathname)))
            (*world-startup-record* record)
            (*world-startup-setsid-function*
              (lambda ()
                (world-startup-assert-startup-active)
-               (world-startup--cancel pathname)
+               (world-startup/cancel pathname)
                0)))
       (unwind-protect
            (progn

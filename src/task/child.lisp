@@ -54,7 +54,7 @@ If the model lacks the child default, prefer the parent effort over the first su
   (let* ((model   (or (find-if (partial #'provider-registry-for-model *provider-registry*)
                                (getf item :models))
                       (config :model parent-configuration)))
-         (efforts (configuration--reasoning-efforts-for
+         (efforts (configuration/reasoning-efforts-for
                    model (config :model-provider parent-configuration)))
          (effort  (or (getf item :reasoning-effort)
                       (find *task-default-reasoning-effort* efforts :test #'string=)
@@ -87,11 +87,11 @@ boundary cannot fit within that budget."
                     (floor (config :context-window configuration)
                            *task-inherited-reference-context-divisor*)))))
     (and (>= limit
-             (conversation--inherited-reference-wire-byte-length nil))
+             (conversation/inherited-reference-wire-byte-length nil))
          limit)))
 
-(-> task--result-grammar () source-grammar)
-(defun task--result-grammar ()
+(-> task/result-grammar () source-grammar)
+(defun task/result-grammar ()
   "Return the grammar of the data files that tasks write."
   (make-source-grammar
    :label                                     "Child result artifact"
@@ -105,8 +105,8 @@ boundary cannot fit within that budget."
      (or (null value) (eq value t) (keywordp value) (stringp value)
          (cl-llm-provider-api:output-json-number-p value)))))
 
-(-> task--result-fields () list)
-(defun task--result-fields ()
+(-> task/result-fields () list)
+(defun task/result-fields ()
   "Describe the terminal child result fields consumed by job inspection."
   (append
    (list (list :indicator ':status :required t
@@ -118,7 +118,7 @@ boundary cannot fit within that budget."
                :validate  (lambda (value) (typep value '(integer 0))))
          (list :indicator ':usage
                :validate  (lambda (value)
-                            (or (null value) (task-progress--usage-object-p value)))))
+                            (or (null value) (task-progress/usage-object-p value)))))
    (mapcar (lambda (key)
              (list :indicator key
                    :validate  (lambda (value) (or (null value) (stringp value)))))
@@ -127,13 +127,13 @@ boundary cannot fit within that budget."
              (list :indicator key :validate (lambda (value) (typep value 'boolean))))
            '(:detached))))
 
-(-> task--read-result-artifact ((or pathname string)) list)
-(defun task--read-result-artifact (pathname)
+(-> task/read-result-artifact ((or pathname string)) list)
+(defun task/read-result-artifact (pathname)
   "Return the child result that is stored at PATHNAME after a check of the fields."
   (sexp-store:snapshot-read-record
    pathname
-   :grammar        (task--result-grammar)
+   :grammar        (task/result-grammar)
    :properties-p   t
    :keyword-keys-p t
    :maximum-length 128
-   :fields         (task--result-fields)))
+   :fields         (task/result-fields)))

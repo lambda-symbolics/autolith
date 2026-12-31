@@ -2,8 +2,8 @@
 
 ;;;; -- Usage Display Tests --
 
-(-> test-usage-display--report (&key (:resident-bytes t) (:partial-p boolean) (:path string)) usage-report)
-(defun test-usage-display--report (&key (resident-bytes 4096) (partial-p nil)
+(-> test-usage-display/report (&key (:resident-bytes t) (:partial-p boolean) (:path string)) usage-report)
+(defun test-usage-display/report (&key (resident-bytes 4096) (partial-p nil)
                                        (path "/data/autolith"))
   "Build a representative usage report for display tests."
   (make-usage-report
@@ -21,7 +21,7 @@
 (defun test-usage-display-visible-sections ()
   "Verify the report exposes its sections and qualifications."
   (let ((output (with-output-to-string (stream)
-                  (usage-print-report (test-usage-display--report)
+                  (usage-print-report (test-usage-display/report)
                                       :stream stream :styled-p nil :columns 80))))
     (dolist (text '("Autolith usage" "Stored data" "Disk" "RAM" "Live channels"
                     "World owners and descendants" "shared pages" "Reporter RSS"
@@ -34,10 +34,10 @@
   "Verify unavailable and partial measurements differ from measured zero."
   (let ((output (with-output-to-string (stream)
                   (usage-print-report
-                   (test-usage-display--report :resident-bytes nil :partial-p t)
+                   (test-usage-display/report :resident-bytes nil :partial-p t)
                    :stream stream :styled-p nil :columns 80)))
         (zero   (with-output-to-string (stream)
-                  (usage-print-report (test-usage-display--report :resident-bytes 0)
+                  (usage-print-report (test-usage-display/report :resident-bytes 0)
                                       :stream stream :styled-p nil :columns 80))))
     (test-assert (search "unavailable" output) "unavailable is shown")
     (test-assert (search "partial" output) "partial observations are shown")
@@ -50,7 +50,7 @@
   (let ((path (format nil "/tmp/x~C~Csecret" #\Newline #\Escape)))
     (dolist (width '(1 2 8 16 24 40 52 80 104 240))
       (let ((output (with-output-to-string (stream)
-                      (usage-print-report (test-usage-display--report :path path)
+                      (usage-print-report (test-usage-display/report :path path)
                                           :stream stream :styled-p nil :columns width))))
         (test-assert (not (search (string #\Escape) output)) "no escape in path")
         (dolist (line (uiop:split-string output :separator (string #\Newline)))
@@ -60,7 +60,7 @@
 (-> test-usage-display-compact-columns () null)
 (defun test-usage-display-compact-columns ()
   "Verify adjacent metrics share rows and wide screens do not pull them apart."
-  (let* ((report (test-usage-display--report))
+  (let* ((report (test-usage-display/report))
          (render (lambda (width)
                    (with-output-to-string (stream)
                      (usage-print-report report :stream stream :styled-p nil :columns width)))))
@@ -83,7 +83,7 @@
 (-> test-usage-display-root-comparisons () null)
 (defun test-usage-display-root-comparisons ()
   "Verify bars compare independent roots and handle empty storage."
-  (let ((report (test-usage-display--report)))
+  (let ((report (test-usage-display/report)))
     (setf (usage-report-disk-bytes report) 4096
           (usage-report-storage report)
           (loop for (name bytes) in '(("Empty" 0) ("Half" 2048) ("Full" 4096))
@@ -112,13 +112,13 @@
 (defun test-usage-display-styling-gate ()
   "Verify plain output has no ANSI controls and styled output has styles."
   (let ((plain   (with-output-to-string (stream)
-                   (usage-print-report (test-usage-display--report)
+                   (usage-print-report (test-usage-display/report)
                                        :stream stream :styled-p nil :columns 80)))
         (styled  (with-output-to-string (stream)
-                   (usage-print-report (test-usage-display--report :partial-p t)
+                   (usage-print-report (test-usage-display/report :partial-p t)
                                        :stream stream :styled-p t :columns 80)))
         (default (with-output-to-string (stream)
-                   (usage-print-report (test-usage-display--report)
+                   (usage-print-report (test-usage-display/report)
                                        :stream stream :columns 80))))
     (test-assert (not (search (string #\Escape) plain)) "plain output")
     (test-assert (not (search (string #\Escape) default)) "default noninteractive output")
@@ -141,12 +141,12 @@
            (list 'usage-collect
                  (lambda (configuration)
                    (setf collected configuration)
-                   (test-usage-display--report)))
+                   (test-usage-display/report)))
            (list 'usage-print-report
                  (lambda (report &key &allow-other-keys)
                    (setf printed (usage-report-p report)))))
      (lambda ()
-       (let* ((command (main--usage-command))
+       (let* ((command (main/usage-command))
               (handler (slot-value command 'clingon.command::handler)))
          (funcall handler command)
          (test-assert deferred "provider validation deferred")

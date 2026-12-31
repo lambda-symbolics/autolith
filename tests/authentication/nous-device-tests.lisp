@@ -2,8 +2,8 @@
 
 ;;;; -- Nous Device Authentication Test Support --
 
-(-> nous-device-test--login (nous-device-authentication-client &rest t) t)
-(defun nous-device-test--login (client &rest arguments)
+(-> nous-device-test/login (nous-device-authentication-client &rest t) t)
+(defun nous-device-test/login (client &rest arguments)
   "Log in with a recording source and a temporary OAuth lock directory."
   (test-call-with-temporary-root
    (lambda (root)
@@ -21,26 +21,26 @@
          (error "Unexpected Nous refresh request in a device-flow test.")))
       arguments))))
 
-(-> nous-device-test--token-response
+(-> nous-device-test/token-response
     (&key (:subject string) (:scope t) (:refresh-token string))
     string)
-(defun nous-device-test--token-response
+(defun nous-device-test/token-response
     (&key (subject "nous-user-1")
           (scope *nous-oauth-scope*)
           (refresh-token "nous-refresh-test"))
   "Return a successful Nous token response body."
   (json-encode
    (json-object
-    "access_token" (nous-test--jwt :subject subject :scope scope)
+    "access_token" (nous-test/jwt :subject subject :scope scope)
     "refresh_token" refresh-token
     "expires_in" 900
     "scope" scope
     "token_type" "Bearer")))
 
-(-> nous-device-test--request-code-response
+(-> nous-device-test/request-code-response
     (&key (:user-code string) (:verification-url string))
     string)
-(defun nous-device-test--request-code-response
+(defun nous-device-test/request-code-response
     (&key (user-code "NOUS-CODE")
           (verification-url "https://portal.test/device"))
   "Return a Nous device authorization response body."
@@ -56,8 +56,8 @@
 
 ;;;; -- Nous Device Authentication Tests --
 
-(-> nous-device-test--complete-flow () null)
-(defun nous-device-test--complete-flow ()
+(-> nous-device-test/complete-flow () null)
+(defun nous-device-test/complete-flow ()
   "Exercise the Nous device request, display, and locked credential publication."
   (let ((requests                                       nil)
         (poll-count                                     0)
@@ -74,7 +74,7 @@
                  url
                  "/api/oauth/device/code")
                 (values
-                 (nous-device-test--request-code-response
+                 (nous-device-test/request-code-response
                   :verification-url
                   "https://portal.test/device?user_code=NOUS-CODE")
                  200
@@ -95,7 +95,7 @@
                     400
                     nil))
                   (t
-                   (values (nous-device-test--token-response) 200 nil))))
+                   (values (nous-device-test/token-response) 200 nil))))
                (t
                 (error "Unexpected Nous device test URL."))))
 
@@ -113,7 +113,7 @@
                               :browser-function (constantly t)))
              (output (make-string-output-stream))
              (result
-               (nous-device-test--login
+               (nous-device-test/login
                 client
                 :stream output)))
         (test-assert (eq result t)
@@ -134,7 +134,7 @@
                 (not (search "nous-device-code-1" displayed)))
            "the Nous display includes only the public URL and one-time code"))
         (let ((code-request
-                (device-authentication-test--request
+                (device-authentication-test/request
                  requests
                  "/api/oauth/device/code")))
           (test-assert
@@ -146,8 +146,8 @@
            "the Nous device request carries the public client and inference scope")))))
   nil)
 
-(-> nous-device-test--rejections () null)
-(defun nous-device-test--rejections ()
+(-> nous-device-test/rejections () null)
+(defun nous-device-test/rejections ()
   "Reject malformed Nous credential data and tokens without inference scope."
   (labels ((client-for (responder)
              (let ((clock 0))
@@ -168,22 +168,22 @@
                (if (uiop:string-suffix-p
                     url
                     "/api/oauth/device/code")
-                   (values (nous-device-test--request-code-response) 200 nil)
+                   (values (nous-device-test/request-code-response) 200 nil)
                    (values body status nil))))
 
            (login (responder)
-             (nous-device-test--login
+             (nous-device-test/login
               (client-for responder)
               :stream         (make-string-output-stream)
               :open-browser-p nil)))
-    (device-authentication-test--signals
+    (device-authentication-test/signals
      (lambda ()
        (login
         (poll-responder
-         (nous-device-test--token-response :scope "profile")
+         (nous-device-test/token-response :scope "profile")
          200)))
      ':credentials)
-    (device-authentication-test--signals
+    (device-authentication-test/signals
      (lambda ()
        (login
         (poll-responder
@@ -195,12 +195,12 @@
      ':credentials)
    nil))
 
-(-> nous-device-test--secret-redaction () null)
-(defun nous-device-test--secret-redaction ()
+(-> nous-device-test/secret-redaction () null)
+(defun nous-device-test/secret-redaction ()
   "Test that a malicious poll error cannot retain the secret device code."
   (let ((signaled-p nil))
     (handler-case
-        (nous-device-test--login
+        (nous-device-test/login
          (make-instance 'nous-device-authentication-client
                         :issuer           "https://portal.test"
                         :request-function
@@ -209,7 +209,7 @@
                           (if (uiop:string-suffix-p
                                url
                                "/api/oauth/device/code")
-                              (values (nous-device-test--request-code-response) 200 nil)
+                              (values (nous-device-test/request-code-response) 200 nil)
                               (values
                                (json-encode
                                 (json-object

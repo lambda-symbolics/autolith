@@ -31,8 +31,8 @@
              :message "emacs.eval was not authorized."))
     (tool-success "The Emacs evaluation fixture was not executed.")))
 
-(-> telemetry-test--emacs-registry () tool-registry)
-(defun telemetry-test--emacs-registry ()
+(-> telemetry-test/emacs-registry () tool-registry)
+(defun telemetry-test/emacs-registry ()
   "Return a default registry with one command-authorized Emacs fixture."
   (let ((registry (make-default-tool-registry)))
     (tool-registry-register
@@ -50,7 +50,7 @@
 (-> test-telemetry-tool-denial-hooks () null)
 (defun test-telemetry-tool-denial-hooks ()
   "An explicit authorization decision is distinguishable from an ordinary failure string."
-  (test-telemetry--call
+  (test-telemetry/call
    (lambda (configuration)
      (let* ((conversation (conversation-create configuration :identifier "telemetry-denial"))
             (tool         (make-instance 'telemetry-test-authorized-tool
@@ -70,21 +70,21 @@
             (observer     (callback-agent-observer-create
                            :tool-authorization-callback
                            (lambda (tool arguments) (declare (ignore tool arguments)) :deny)))
-            (bodies       (test-telemetry-hooks--capture
+            (bodies       (test-telemetry-hooks/capture
                            configuration (lambda () (agent-run-user-turn agent "deny" :observer observer))))
-            (spans        (test-telemetry-hooks--kind (first bodies) "tool")))
+            (spans        (test-telemetry-hooks/kind (first bodies) "tool")))
        (test-assert (= (length spans) 1) "Denied execution is one completed attempt.")
-       (test-assert (equal (test-telemetry--attribute (first spans) "error.type") "permission")
+       (test-assert (equal (test-telemetry/attribute (first spans) "error.type") "permission")
                     "Authorization failures export a permission category.")
-       (test-assert (equal (test-telemetry--attribute (first spans) "autolith.tool.error_code")
+       (test-assert (equal (test-telemetry/attribute (first spans) "autolith.tool.error_code")
                            "permission-denied") "Failure codes survive actual agent execution.")
-       (test-assert (equal (test-telemetry--attribute (first spans) "autolith.tool.outcome")
+       (test-assert (equal (test-telemetry/attribute (first spans) "autolith.tool.outcome")
                            "permission_denied") "The terminal denial reaches export.")
        (test-assert (= (length (agent-test-tool-outputs conversation)) 1)
                     "Denied execution still records its provider-visible result.")
        (test-assert (not (search "private-value" (first bodies))) "Raw arguments never enter the envelope."))))
   (dolist (decision '(:deny :unavailable))
-    (test-telemetry--call
+    (test-telemetry/call
      (lambda (configuration)
        (let* ((observer
                 (callback-agent-observer-create
@@ -94,13 +94,13 @@
                        (error 'command-authorization-unavailable :command command :directory directory
                                                                 :message "No interactive approval.")
                        decision))))
-              (spans (test-telemetry-hooks--tool-attempts
+              (spans (test-telemetry-hooks/tool-attempts
                       configuration
                       (list (agent-test-call :call-id "shell-denial" :namespace "shell" :name "run"
                                              :arguments "{\"command\":\"printf forbidden\"}"))
                       :observer observer)))
          (test-assert (= 1 (length spans)) "The shell refusal produces one terminal result.")
-         (test-telemetry-hooks--assert-failure (first spans) "permission_denied" "tool-failure")))))
+         (test-telemetry-hooks/assert-failure (first spans) "permission_denied" "tool-failure")))))
   nil)
 
 (defclass telemetry-test-recovering-tool (agent-test-echo-tool) ()
@@ -128,7 +128,7 @@
 (-> test-telemetry-recovered-denial-hook () null)
 (defun test-telemetry-recovered-denial-hook ()
   "Terminal success, ordinary failure, OS failure and cancellation win over a denied probe."
-  (test-telemetry--call
+  (test-telemetry/call
    (lambda (configuration)
      (let ((registry (make-instance 'tool-registry)))
        (tool-registry-register
@@ -159,32 +159,32 @@
                   (agent        (agent-create :configuration configuration :conversation conversation
                                               :provider provider :tool-registry registry :worker ':unused))
                   (cancelled-p  nil)
-                  (bodies       (test-telemetry-hooks--capture
+                  (bodies       (test-telemetry-hooks/capture
                                  configuration
                                  (lambda ()
                                    (handler-case (agent-run-user-turn agent "Probe then fall back." :observer observer)
                                      (application-turn-cancelled () (setf cancelled-p t))))))
-                  (spans        (test-telemetry-hooks--kind (first bodies) "tool")))
+                  (spans        (test-telemetry-hooks/kind (first bodies) "tool")))
              (test-assert (= 1 (length spans)) "The recovered attempt is exported.")
              (test-assert (eq cancelled-p (equal (first case) "cancelled")) "Cancellation retains its control condition.")
-             (test-assert (equal (second case) (test-telemetry--attribute (first spans) "autolith.tool.outcome"))
+             (test-assert (equal (second case) (test-telemetry/attribute (first spans) "autolith.tool.outcome"))
                           "The terminal outcome wins over the earlier denial probe.")
-             (test-assert (equal (third case) (test-telemetry--attribute (first spans) "autolith.tool.error_code"))
+             (test-assert (equal (third case) (test-telemetry/attribute (first spans) "autolith.tool.error_code"))
                           "The terminal result retains its own failure code.")
-             (test-assert (equal (fourth case) (test-telemetry--attribute (first spans) "error.type"))
+             (test-assert (equal (fourth case) (test-telemetry/attribute (first spans) "error.type"))
                           "Only the terminal failure determines the exported error category.")))))))
   nil)
 
 (-> test-telemetry-mcp-policy-denial-hook () null)
 (defun test-telemetry-mcp-policy-denial-hook ()
   "Test that the provider can distinguish MCP refusals in a real agent turn."
-  (test-telemetry--call
+  (test-telemetry/call
    (lambda (configuration)
      (loop for (policy denial attribution) in '((:deny nil "server policy")
                                                 (:prompt (:denial-source :user) "user denied")
                                                 (:prompt nil "approval was not granted"))
            do (let ((registry (make-instance 'tool-registry))
-                    (manager  (test-mcp--manager configuration :approval policy))
+                    (manager  (test-mcp/manager configuration :approval policy))
                     (observer (callback-agent-observer-create
                                :tool-authorization-callback
                                (lambda (tool arguments)
@@ -192,7 +192,7 @@
                                  (values ':deny denial)))))
                 (unwind-protect
                      (progn
-                       (test-mcp--lease registry manager)
+                       (test-mcp/lease registry manager)
                        (let* ((target
                                 (find "mutate" (mcp-tool-registry-discovered-tools registry)
                                       :test #'string=
@@ -203,12 +203,12 @@
                                              (json-encode (json-object "name" (tool-canonical-name target)
                                                                        "arguments" (json-object))))))
                          (multiple-value-bind (spans outputs)
-                             (test-telemetry-hooks--tool-attempts configuration (list denied-call)
+                             (test-telemetry-hooks/tool-attempts configuration (list denied-call)
                                                                   :registry registry :observer observer)
                            (test-assert (= (length spans) 1) "The denied call produces a tool span.")
                            (test-assert (search attribution (first outputs))
                                         (format nil "The provider receives the MCP refusal: ~A." attribution))
-                           (test-telemetry-hooks--assert-failure (first spans) "permission_denied" "permission-denied"))))
+                           (test-telemetry-hooks/assert-failure (first spans) "permission_denied" "permission-denied"))))
                   (mcp-manager-close manager))))))
   nil)
 
@@ -250,7 +250,7 @@
 (-> test-telemetry-managed-denial-hook () null)
 (defun test-telemetry-managed-denial-hook ()
   "Keep real shell denials through job retention, reconstruction and agent export."
-  (test-telemetry--call
+  (test-telemetry/call
    (lambda (configuration)
      (let* ((registry                                (task-augment-tool-registry (make-default-tool-registry)))
             (orchestrator                            (task-orchestrator-tool-orchestrator
@@ -270,7 +270,7 @@
                                                                   (json-object "kind" (tool-string-property "Result policy."))
                                                                   '("kind"))))
               (multiple-value-bind (spans outputs body)
-                  (test-telemetry-hooks--tool-attempts
+                  (test-telemetry-hooks/tool-attempts
                    configuration
                    (loop for kind in '("plain" "details" "shell")
                          collect (agent-test-call :call-id kind :namespace "test" :name "managed-denial"
@@ -278,7 +278,7 @@
                    :registry registry :observer observer)
                 (test-assert (= 3 (length spans)) "Every managed result policy completes one attempt.")
                 (dolist (span spans)
-                  (test-telemetry-hooks--assert-failure span "permission_denied" "tool-failure"))
+                  (test-telemetry-hooks/assert-failure span "permission_denied" "tool-failure"))
                 (test-assert (every (lambda (output) (search "user denied" output)) outputs)
                              "Reconstructed denials reach the model.")
                 (test-assert (not (search "private-denial-command" body)) "The refused command stays off the wire.")))
@@ -289,7 +289,7 @@
 (defun test-telemetry-outside-path-denial-hooks ()
   "Refused, sandbox-only and unavailable approvals deny paths without changing replies."
   (dolist (decision '(:deny :sandboxed :unavailable))
-    (test-telemetry--call
+    (test-telemetry/call
      (lambda (configuration)
        (let* ((root      (test-configuration-root configuration))
               (workspace (merge-pathnames "workspace/" root))
@@ -321,17 +321,17 @@
          (setf (config :working-directory configuration) workspace)
          (test-write-text (merge-pathnames "allowed.txt" workspace) "allowed content")
          (multiple-value-bind (spans outputs body)
-             (test-telemetry-hooks--tool-attempts
+             (test-telemetry-hooks/tool-attempts
               configuration calls
               :observer observer
-              :registry (telemetry-test--emacs-registry))
+              :registry (telemetry-test/emacs-registry))
           (test-assert (= (length spans) 5) "Every denied call and the following allowed call is exported.")
           (loop for span in (subseq spans 0 4)
                 for code in '("permission-denied" "permission-denied" "invalid-arguments" "invalid-arguments")
                 do (test-assert
-                    (and (equal (test-telemetry--attribute span "autolith.tool.outcome") "permission_denied")
-                         (equal (test-telemetry--attribute span "autolith.tool.error_code") code)
-                         (equal (test-telemetry--attribute span "error.type") "permission"))
+                    (and (equal (test-telemetry/attribute span "autolith.tool.outcome") "permission_denied")
+                         (equal (test-telemetry/attribute span "autolith.tool.error_code") code)
+                         (equal (test-telemetry/attribute span "error.type") "permission"))
                     "All rejected authority decisions retain codes and export permission_denied."))
           (test-assert
            (and (= (length outputs) 5)
@@ -339,7 +339,7 @@
                 (search "emacs.eval was not authorized" (fourth outputs))
                 (search "allowed content" (fifth outputs)))
            "Denials keep their original model-visible replies and do not perform the operation.")
-          (test-assert (equal (test-telemetry--attribute (fifth spans) "autolith.tool.outcome") "success")
+          (test-assert (equal (test-telemetry/attribute (fifth spans) "autolith.tool.outcome") "success")
                        "A denial does not leak into the next call.")
           (test-assert (not (search "outside-missing" body)) "Denied paths stay out of telemetry."))))))
   nil)
@@ -349,7 +349,7 @@
   "Actual scheme and ownership policy failures retain access-denied and count as denials."
   (dolist (case '((restricted-scheme t "fact:relevant")
                   (unregistered-personal nil "fact:personal")))
-    (test-telemetry--call
+    (test-telemetry/call
      (lambda (configuration)
        (let* ((restricted-p (second case))
               (uri          (third case))
@@ -361,14 +361,14 @@
                           (agent-test-direct-call :call-id "edit" :namespace "resource" :name "edit" :arguments edit))
                     (list (agent-test-call :call-id "read" :namespace "resource" :name "read" :arguments read)))))
          (multiple-value-bind (spans outputs)
-             (test-telemetry-hooks--tool-attempts configuration calls :restricted-p restricted-p)
+             (test-telemetry-hooks/tool-attempts configuration calls :restricted-p restricted-p)
            (test-assert (= (length spans) (length calls))
                         (format nil "~A: Every policy failure is exported." (first case)))
            (dolist (span spans)
              (test-assert
-              (and (equal (test-telemetry--attribute span "autolith.tool.outcome") "permission_denied")
-                   (equal (test-telemetry--attribute span "autolith.tool.error_code") "access-denied")
-                   (equal (test-telemetry--attribute span "error.type") "permission"))
+              (and (equal (test-telemetry/attribute span "autolith.tool.outcome") "permission_denied")
+                   (equal (test-telemetry/attribute span "autolith.tool.error_code") "access-denied")
+                   (equal (test-telemetry/attribute span "error.type") "permission"))
               (format nil "~A: Resource authority failures are permission denials with the existing code." (first case))))
            (test-assert (and (= (length outputs) (length calls))
                              (every (lambda (output) (search uri output)) outputs))

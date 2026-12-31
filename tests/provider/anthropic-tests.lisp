@@ -2,14 +2,14 @@
 
 ;;;; -- Anthropic Product Integration Tests --
 
-(-> anthropic-provider-test--configuration () configuration)
-(defun anthropic-provider-test--configuration ()
+(-> anthropic-provider-test/configuration () configuration)
+(defun anthropic-provider-test/configuration ()
   "Return an isolated configuration selecting the Anthropic model."
   (configuration-copy (test-configuration) :model
                             "claude-haiku-4-5-20251001"))
 
-(-> anthropic-provider-test--selection () null)
-(defun anthropic-provider-test--selection ()
+(-> anthropic-provider-test/selection () null)
+(defun anthropic-provider-test/selection ()
   "Test Anthropic model family resolution and endpoint selection."
   (test-assert (eq (model-family "claude-haiku-4-5-20251001") ':anthropic)
                "Claude identifiers resolve to the Anthropic family")
@@ -23,7 +23,7 @@
             (equal (provider-model-reasoning-efforts-for model :provider "anthropic")
                    '("low" "medium" "high" "xhigh" "max")))
        "current direct Claude models resolve with their context and supported efforts")))
-  (let* ((configuration (anthropic-provider-test--configuration))
+  (let* ((configuration (anthropic-provider-test/configuration))
          (provider      (anthropic-provider-create configuration)))
     (test-assert
      (string= (config :provider-endpoint configuration)
@@ -40,11 +40,11 @@
               (= (provider-error-status error) 529)))
           (not (provider-retryable-status-p provider 528 nil)))
      "Anthropic treats its overload status as retryable"))
-  (anthropic-provider-test--effort-controls)
+  (anthropic-provider-test/effort-controls)
   nil)
 
-(-> anthropic-provider-test--tool-schemas () null)
-(defun anthropic-provider-test--tool-schemas ()
+(-> anthropic-provider-test/tool-schemas () null)
+(defun anthropic-provider-test/tool-schemas ()
   "Test that Messages accepts the search schema and Autolith validates its arguments locally."
   (with-test-configuration (configuration)
     (setf (config :model-provider configuration) "anthropic"
@@ -88,8 +88,8 @@
                        "dispatch rejects neither or both search inputs after wire projection")))))
   nil)
 
-(-> anthropic-provider-test--thinking-continuation () null)
-(defun anthropic-provider-test--thinking-continuation ()
+(-> anthropic-provider-test/thinking-continuation () null)
+(defun anthropic-provider-test/thinking-continuation ()
   "Replay signed thinking after durable conversation reload and a user follow-up."
   (with-test-configuration (configuration)
     (setf (config :model-provider configuration) "anthropic"
@@ -127,14 +127,14 @@
                 (equalp redacted (aref content 1))
                 (json-string= (json-get (aref content 2) "type") "text"))
            "signed and opaque thinking replay unchanged before the assistant text")))))
-  (anthropic-provider-test--tool-prefix)
-  (anthropic-provider-test--binding-recovery)
+  (anthropic-provider-test/tool-prefix)
+  (anthropic-provider-test/binding-recovery)
   nil)
 
-(-> anthropic-provider-test--credential-source () null)
-(defun anthropic-provider-test--credential-source ()
+(-> anthropic-provider-test/credential-source () null)
+(defun anthropic-provider-test/credential-source ()
   "Test Anthropic credential precedence at the provider boundary."
-  (let* ((configuration (anthropic-provider-test--configuration))
+  (let* ((configuration (anthropic-provider-test/configuration))
          (manager       (anthropic-credential-manager-create configuration))
          (saved         (uiop:getenv "ANTHROPIC_API_KEY")))
     (unwind-protect
@@ -156,10 +156,10 @@
           (platform-unsetenv "ANTHROPIC_API_KEY"))))
   nil)
 
-(-> anthropic-provider-test--ephemeral-cache-boundary () null)
-(defun anthropic-provider-test--ephemeral-cache-boundary ()
+(-> anthropic-provider-test/ephemeral-cache-boundary () null)
+(defun anthropic-provider-test/ephemeral-cache-boundary ()
   "Test volatile input follows the explicit durable-history cache breakpoint."
-  (let* ((configuration (anthropic-provider-test--configuration))
+  (let* ((configuration (anthropic-provider-test/configuration))
          (root          (test-configuration-root configuration))
          (provider      (anthropic-provider-create configuration))
          (conversation
@@ -213,10 +213,10 @@
       (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore)))
   nil)
 
-(-> anthropic-provider-test--inherited-reference-order () null)
-(defun anthropic-provider-test--inherited-reference-order ()
+(-> anthropic-provider-test/inherited-reference-order () null)
+(defun anthropic-provider-test/inherited-reference-order ()
   "Test that a child-reference boundary retains its transcript position."
-  (let* ((configuration (anthropic-provider-test--configuration))
+  (let* ((configuration (anthropic-provider-test/configuration))
          (provider      (anthropic-provider-create configuration))
          (conversation  (conversation-create configuration)))
     (conversation-append-inherited-reference
@@ -272,8 +272,8 @@
          "positional developer content is not hoisted into system"))))
   nil)
 
-(-> anthropic-provider-test--compaction-request () null)
-(defun anthropic-provider-test--compaction-request ()
+(-> anthropic-provider-test/compaction-request () null)
+(defun anthropic-provider-test/compaction-request ()
   "Keep compaction compatible with thinking and the ordinary cached prefix."
   (with-test-configuration (configuration)
     (dolist (model '("claude-haiku-4-5-20251001" "claude-fable-5-2" "claude-opus-5-5"
@@ -316,8 +316,8 @@
                "compaction instructions follow the history, and the goal context stays out")))))))
   nil)
 
-(-> anthropic-provider-test--forced-submission () null)
-(defun anthropic-provider-test--forced-submission ()
+(-> anthropic-provider-test/forced-submission () null)
+(defun anthropic-provider-test/forced-submission ()
   "Test that a forced submission sets the named choice without adaptive thinking."
   (with-test-configuration (configuration)
     (setf (config :model-provider configuration)   "anthropic"
@@ -326,7 +326,7 @@
     (let* ((provider     (anthropic-provider-create configuration))
            (conversation (conversation-create configuration))
            (tool         '("annealing" "submit"))
-           (tools        (rlm--submission-namespaces tool *annealing-review-contract*)))
+           (tools        (rlm/submission-namespaces tool *annealing-review-contract*)))
       (conversation-append-user-message conversation "Review the episode.")
       (let* ((ordinary               (provider-request-object provider conversation tools))
              (*provider-tool-choice* tool)
@@ -342,10 +342,10 @@
          "the named choice omits incompatible thinking and retains the configured model"))))
   nil)
 
-(-> anthropic-provider-test--transport () null)
-(defun anthropic-provider-test--transport ()
+(-> anthropic-provider-test/transport () null)
+(defun anthropic-provider-test/transport ()
   "Test Anthropic transport endpoints, headers, and UTF-8 request bodies."
-  (let* ((configuration    (anthropic-provider-test--configuration))
+  (let* ((configuration    (anthropic-provider-test/configuration))
          (provider         (anthropic-provider-create configuration))
          (conversation     (conversation-create configuration))
          (credentials
@@ -419,8 +419,8 @@
        "API-key validation probes the models endpoint with Anthropic headers")))
   nil)
 
-(-> anthropic-provider-test--binding-recovery () null)
-(defun anthropic-provider-test--binding-recovery ()
+(-> anthropic-provider-test/binding-recovery () null)
+(defun anthropic-provider-test/binding-recovery ()
   "Exercise signature-scoped binding recovery at the request transport boundary."
   (with-test-configuration (configuration)
     (setf (config :model-provider configuration)   "anthropic"
@@ -458,7 +458,7 @@
                           (null (response-header (second captured-headers) "anthropic-beta"))
                           (equal (response-header (first captured-headers) "anthropic-beta")
                                  "thinking-binding-controls-2026-08-01")
-                          (= (length (anthropic--request-signatures request)) 1))
+                          (= (length (anthropic/request-signatures request)) 1))
                      "one recognized binding rejection retries with the required beta and signed block")
         (let* ((loaded  (conversation-load (conversation-pathname conversation)))
                (resumed (provider-request-object provider loaded #())))
@@ -469,7 +469,7 @@
           (dolist (mode '("disabled" "between_tools"))
             (let ((probe (json-object "messages" (json-get resumed "messages")
                                       "thinking" (json-object "type" mode))))
-              (anthropic--apply-binding-policy probe loaded)
+              (anthropic/apply-binding-policy probe loaded)
               (test-assert (null (json-get (json-get probe "thinking") "block_binding"))
                            "unsupported thinking modes omit binding controls")))
           (let* ((next-signed (json-object "type" "thinking" "thinking" "next"
@@ -478,7 +478,7 @@
                                            "messages" (json-array
                                                        (json-object "role" "assistant"
                                                                     "content" (json-array next-signed))))))
-            (anthropic--apply-binding-policy next loaded)
+            (anthropic/apply-binding-policy next loaded)
             (test-assert (and (null (json-get (json-get next "thinking") "block_binding"))
                               (equalp next-signed
                                       (aref (json-get (aref (json-get next "messages") 0)
@@ -486,7 +486,7 @@
                          "the next valid signed continuation has no generic override")))
         (dolist (failure (list (make-condition 'provider-error :status 400 :message "Invalid signature")
                               (make-condition 'provider-error :status 500 :message message)))
-          (test-assert (null (anthropic--binding-rejected-signature failure request))
+          (test-assert (null (anthropic/binding-rejected-signature failure request))
                        "unrelated statuses and signature failures are not binding recovery"))
         (setf attempts 0)
         (test-call-with-function-replacements
@@ -504,11 +504,11 @@
             "a rejected recovery attempt propagates")))
         (test-assert (= attempts 1) "an already recovered request never retries again")
         (let ((digest (first (conversation-anthropic-rejected-thinking conversation))))
-          (anthropic--note-binding-rejection conversation digest)
+          (anthropic/note-binding-rejection conversation digest)
           (test-assert (= 1 (length (conversation-anthropic-rejected-thinking conversation)))
                        "repeated rejected identities are deduplicated"))
         (dotimes (index 33)
-          (anthropic--note-binding-rejection
+          (anthropic/note-binding-rejection
            conversation (fact-source-text-digest (format nil "rejection-~D" index))))
         (let ((loaded (conversation-load (conversation-pathname conversation))))
           (test-assert (and (= 32 (length (conversation-anthropic-rejected-thinking loaded)))
@@ -517,8 +517,8 @@
                        "replay retains only the newest bounded rejection set")))))
   nil)
 
-(-> anthropic-provider-test--effort-controls () null)
-(defun anthropic-provider-test--effort-controls ()
+(-> anthropic-provider-test/effort-controls () null)
+(defun anthropic-provider-test/effort-controls ()
   "Check configured effort and effective default thinking at the wire boundary."
   (with-test-configuration (configuration)
     (dolist (model '("claude-fable-5-2" "claude-opus-5-5" "claude-sonnet-5-5" "claude-haiku-5-5"))
@@ -533,25 +533,25 @@
                        "each current model sends its configured supported effort")))
       (dolist (effort '(nil "" "none" "disabled" "between_tools" "ultra"))
         (let ((request (json-object "model" model)))
-          (anthropic--configure-effort request effort)
+          (anthropic/configure-effort request effort)
           (test-assert (and (null (json-get request "thinking"))
                             (null (json-get request "output_config"))
-                            (anthropic--binding-supported-p request))
+                            (anthropic/binding-supported-p request))
                        "absent or unsupported effort does not override default adaptive thinking")))
       (dolist (mode '("disabled" "between_tools"))
         (let ((request (json-object "model" model "thinking" (json-object "type" mode))))
-          (anthropic--configure-effort request "high")
+          (anthropic/configure-effort request "high")
           (test-assert (and (equal (json-get (json-get request "thinking") "type") mode)
                             (null (json-get request "output_config"))
-                            (not (anthropic--binding-supported-p request)))
+                            (not (anthropic/binding-supported-p request)))
                        "explicit off modes are preserved and reject binding controls"))))
     (let ((legacy (json-object "model" "claude-haiku-4-5")))
-      (anthropic--configure-effort legacy "high")
+      (anthropic/configure-effort legacy "high")
       (test-assert (null (json-get legacy "thinking")) "legacy effort behavior is unchanged")))
   nil)
 
-(-> anthropic-provider-test--tool-prefix () null)
-(defun anthropic-provider-test--tool-prefix ()
+(-> anthropic-provider-test/tool-prefix () null)
+(defun anthropic-provider-test/tool-prefix ()
   "Dispatch current context after canonical history across tool rounds, replacement and expiry."
   (dolist (signed-p '(nil t))
     (let ((*context-contributors*        nil)

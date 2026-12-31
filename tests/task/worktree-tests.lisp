@@ -2,60 +2,60 @@
 
 ;;;; -- Isolated Task Worktree Tests --
 
-(-> task-worktree-tests--authorize (string pathname) keyword)
-(defun task-worktree-tests--authorize (command directory)
+(-> task-worktree-tests/authorize (string pathname) keyword)
+(defun task-worktree-tests/authorize (command directory)
   "Grant direct execution only to this disposable fixture's injected runner."
   (declare (ignore command directory))
   ':full-access)
 
-(-> task-worktree-tests--sandboxed (string pathname) keyword)
-(defun task-worktree-tests--sandboxed (command directory)
+(-> task-worktree-tests/sandboxed (string pathname) keyword)
+(defun task-worktree-tests/sandboxed (command directory)
   "Authorize only the normal isolated-command sandbox for this fixture."
   (declare (ignore command directory))
   ':sandboxed)
 
-(-> task-worktree-tests--git
+(-> task-worktree-tests/git
     (configuration pathname list &key (:authorize function) (:writable-roots list)) string)
-(defun task-worktree-tests--git (configuration directory arguments
-                                 &key (authorize #'task-worktree-tests--authorize)
+(defun task-worktree-tests/git (configuration directory arguments
+                                 &key (authorize #'task-worktree-tests/authorize)
                                    writable-roots)
   "Run real Git through the product runner and require success."
   (multiple-value-bind (output error-output status)
-      (funcall (task-worktree--runner configuration authorize
+      (funcall (task-worktree/runner configuration authorize
                                        :writable-roots writable-roots)
                (cons "git" arguments) :directory directory)
     (test-assert (zerop status) (format nil "Git ~S: ~A" arguments error-output))
     output))
 
-(-> task-worktree-tests--fixture (function) t)
-(defun task-worktree-tests--fixture (function)
+(-> task-worktree-tests/fixture (function) t)
+(defun task-worktree-tests/fixture (function)
   "Call FUNCTION with a real repository and an exact parent channel."
   (with-test-configuration (initial root)
     (let* ((source        (merge-pathnames "source/" root))
            (configuration (configuration-copy initial :working-directory source))
            (registry      (task-worktree-register-tool (make-instance 'tool-registry)))
-           (parent        (task-tests--primary-agent configuration "Par2134" registry))
+           (parent        (task-tests/primary-agent configuration "Par2134" registry))
            (context       (make-instance 'tool-context :configuration configuration :worker nil
                                                       :agent parent :conversation (agent-conversation parent)
-                                                      :command-authorization-function #'task-worktree-tests--authorize)))
+                                                      :command-authorization-function #'task-worktree-tests/authorize)))
       (ensure-directories-exist source)
       (conversation-append-user-message (agent-conversation parent) "Prepare the isolated worktree.")
-      (task-worktree-tests--git configuration source '("init"))
-      (task-worktree-tests--git configuration source '("config" "user.name" "Fixture"))
-      (task-worktree-tests--git configuration source '("config" "user.email" "fixture@example.invalid"))
+      (task-worktree-tests/git configuration source '("init"))
+      (task-worktree-tests/git configuration source '("config" "user.name" "Fixture"))
+      (task-worktree-tests/git configuration source '("config" "user.email" "fixture@example.invalid"))
       (test-write-text (merge-pathnames "file" source) "baseline")
-      (task-worktree-tests--git configuration source '("add" "file"))
-      (task-worktree-tests--git configuration source '("commit" "-m" "baseline"))
+      (task-worktree-tests/git configuration source '("add" "file"))
+      (task-worktree-tests/git configuration source '("commit" "-m" "baseline"))
       (funcall function configuration source parent "Chi2134"
                (tool-registry-find registry "child" "worktree") context))))
 
-(-> task-worktree-tests--prepare
+(-> task-worktree-tests/prepare
     (configuration agent string &key (:options hash-table) (:authorize function)
                                 (:register-p boolean))
     (values configuration list))
-(defun task-worktree-tests--prepare (configuration parent identifier
+(defun task-worktree-tests/prepare (configuration parent identifier
                                      &key (options (json-object))
-                                      (authorize #'task-worktree-tests--authorize) (register-p t))
+                                      (authorize #'task-worktree-tests/authorize) (register-p t))
   "Prepare a checkout and optionally register its idle child without sending work."
   (multiple-value-bind (child metadata)
       (task-worktree-configuration (conversation-identifier (agent-conversation parent))
@@ -66,24 +66,24 @@
       (world-child-create parent :identifier identifier :configuration child))
     (values child metadata)))
 
-(-> task-worktree-tests--call (task-worktree-tool tool-context hash-table) list)
-(defun task-worktree-tests--call (tool context arguments)
+(-> task-worktree-tests/call (task-worktree-tool tool-context hash-table) list)
+(defun task-worktree-tests/call (tool context arguments)
   "Invoke the actual parent operation and return its structured result."
   (task-tool-result-details (tool-execute tool context arguments)))
 
 (-> test-convert-worktrees () null)
 (defun test-convert-worktrees ()
   "Test that conversion preserves a dirty checkout and its saved patch across retries."
-  (task-worktree-tests--fixture
+  (task-worktree-tests/fixture
    (lambda (configuration source parent identifier tool context)
      (declare (ignore source tool context))
      (multiple-value-bind (child metadata)
-         (task-worktree-tests--prepare configuration parent identifier)
+         (task-worktree-tests/prepare configuration parent identifier)
        (let* ((file    (merge-pathnames "file" (config :working-directory child)))
               (current (pathname (getf metadata :metadata-path)))
               (old     (merge-pathnames "tasks/Par2134/Chi2134/worktree.sexp" (config :data-root configuration)))
               (legacy  (copy-list metadata))
-              (manager (task-worktree--manager configuration #'task-worktree-tests--authorize)))
+              (manager (task-worktree/manager configuration #'task-worktree-tests/authorize)))
          (test-write-text file "uncommitted")
          (delete-file current)
          (setf (getf legacy :metadata-path) (namestring old)
@@ -94,15 +94,15 @@
                       "The owner must match the original task directory.")
          (setf (getf legacy :owner) (getf metadata :owner))
          (snapshot-write old legacy)
-         (task-worktree--write-artifact (merge-pathnames "worktree-artifact.sexp" old)
-                                        (task-worktree--extract manager legacy))
+         (task-worktree/write-artifact (merge-pathnames "worktree-artifact.sexp" old)
+                                       (task-worktree/extract manager legacy))
          (convert-worktrees configuration)
          (snapshot-write old legacy)
          (convert-worktrees configuration)
-         (let ((saved (task-worktree--read-metadata configuration "Par2134" identifier)))
+         (let ((saved (task-worktree/read-metadata configuration "Par2134" identifier)))
            (test-assert (and (equal saved metadata) (not (probe-file old))
-                             (task-worktree--read-artifact saved)
-                             (task-worktree--find-handle manager saved)
+                             (task-worktree/read-artifact saved)
+                             (task-worktree/find-handle manager saved)
                              (equal "uncommitted" (uiop:read-file-string file)))
                         "The child must recover its identity, patch and edits after a retry."))))))
   nil)
@@ -130,16 +130,16 @@
        (format nil "[user]~%name = Default Identity~%"))
       (with-test-environment (("HOME" (uiop:native-namestring home))
                               ("XDG_CONFIG_HOME" (uiop:native-namestring xdg)))
-        (task-worktree-tests--git configuration source '("init"))
-        (let ((authorizers (list #'task-worktree-tests--authorize)))
-          (if (application--command-sandbox-available-p)
-              (push #'task-worktree-tests--sandboxed authorizers)
+        (task-worktree-tests/git configuration source '("init"))
+        (let ((authorizers (list #'task-worktree-tests/authorize)))
+          (if (application/command-sandbox-available-p)
+              (push #'task-worktree-tests/sandboxed authorizers)
               (test-withheld ':command-sandbox "sandboxed XDG Git configuration"))
           (dolist (authorize authorizers)
             (flet ((git (&rest arguments)
                      "Read Git output through one authorization policy."
                      (string-trim '(#\Return #\Newline)
-                                  (task-worktree-tests--git
+                                  (task-worktree-tests/git
                                    configuration source arguments :authorize authorize))))
               (test-assert (string= "XDG Identity" (git "config" "--global" "--get" "user.name"))
                            "Git reads global identity from the custom XDG config root")
@@ -150,9 +150,9 @@
               (test-assert (string= "sample.fixture: fixture-attribute: xdg"
                                    (git "check-attr" "fixture-attribute" "--" "sample.fixture"))
                            "Git reads the default global XDG attributes file")))
-          (when (member #'task-worktree-tests--sandboxed authorizers)
+          (when (member #'task-worktree-tests/sandboxed authorizers)
             (multiple-value-bind (output error-output status)
-                (funcall (task-worktree--runner configuration #'task-worktree-tests--sandboxed)
+                (funcall (task-worktree/runner configuration #'task-worktree-tests/sandboxed)
                          (list "git" "config" "--file"
                                (uiop:native-namestring (merge-pathnames "config" git-root))
                                "user.name" "Forbidden")
@@ -163,7 +163,7 @@
             (test-assert
              (string= "XDG Identity"
                       (string-trim '(#\Return #\Newline)
-                                   (task-worktree-tests--git
+                                   (task-worktree-tests/git
                                     configuration source '("config" "--global" "--get" "user.name"))))
              "The sandbox cannot change the host Git identity")))
         (dolist (value '(nil "" "relative" "relative["))
@@ -171,7 +171,7 @@
             (test-assert
              (string= "Default Identity"
                       (string-trim '(#\Return #\Newline)
-                                   (task-worktree-tests--git
+                                   (task-worktree-tests/git
                                     configuration source '("config" "--global" "--get" "user.name"))))
              "Invalid XDG config roots are omitted so Git uses the home default"))))))
   nil)
@@ -197,26 +197,26 @@
 (-> test-task-worktree-isolation () null)
 (defun test-task-worktree-isolation ()
   "Check dirty policy, durable channel ownership and unpublished-child cleanup."
-  (task-worktree-tests--fixture
+  (task-worktree-tests/fixture
    (lambda (configuration source parent id tool context)
      (test-write-text (merge-pathnames "file" source) "parent dirty")
      (test-assert (handler-case
-                      (progn (task-worktree-tests--prepare configuration parent id :register-p nil) nil)
+                      (progn (task-worktree-tests/prepare configuration parent id :register-p nil) nil)
                     (cl-worktree:dirty-workspace () t))
                   "Default dirty policy refuses checkout without mutation.")
      (multiple-value-bind (child metadata)
-         (task-worktree-tests--prepare configuration parent id :register-p nil
-                                             :options                      (json-object "dirtyPolicy" "ignore"))
+         (task-worktree-tests/prepare configuration parent id :register-p nil
+                                             :options                     (json-object "dirtyPolicy" "ignore"))
        (let ((parent-id (conversation-identifier (agent-conversation parent)))
              (path      (config :working-directory child)))
          (test-assert (not (equal path source)) "Child has a distinct workspace.")
-         (test-assert (equal metadata (task-worktree--read-metadata configuration parent-id id))
+         (test-assert (equal metadata (task-worktree/read-metadata configuration parent-id id))
                       "The exact parent and child identify the durable sidecar.")
          (test-assert (handler-case
-                          (null (task-worktree--read-metadata configuration "Par2135" id))
+                          (null (task-worktree/read-metadata configuration "Par2135" id))
                         (task-worktree-error () t))
                       "A different parent cannot read the sidecar.")
-         (test-assert (= 1 (length (getf (task-worktree-tests--call
+         (test-assert (= 1 (length (getf (task-worktree-tests/call
                                           tool context (json-object "action" "discover" "source" (namestring source)))
                                          :active)))
                       "Discovery returns the caller's checkout.")
@@ -249,25 +249,25 @@
 (-> test-task-worktree-artifacts () null)
 (defun test-task-worktree-artifacts ()
   "Extract, check, apply and retain an explicitly secured patch."
-  (task-worktree-tests--fixture
+  (task-worktree-tests/fixture
    (lambda (configuration source parent id tool context)
-     (multiple-value-bind (child metadata) (task-worktree-tests--prepare configuration parent id)
+     (multiple-value-bind (child metadata) (task-worktree-tests/prepare configuration parent id)
        (let ((path (config :working-directory child)))
          (test-write-text (merge-pathnames "file" path) "child edits")
-         (task-worktree-tests--call tool context (json-object "action" "extract" "id" id))
+         (task-worktree-tests/call tool context (json-object "action" "extract" "id" id))
          (test-assert (handler-case
-                          (progn (task-worktree-tests--call tool context (json-object "action" "cleanup" "id" id)) nil)
+                          (progn (task-worktree-tests/call tool context (json-object "action" "cleanup" "id" id)) nil)
                         (cl-worktree:dirty-workspace () t))
                       "Cleanup refuses uncommitted child edits.")
-         (task-worktree-tests--call tool context (json-object "action" "check" "id" id "target" (namestring source)))
+         (task-worktree-tests/call tool context (json-object "action" "check" "id" id "target" (namestring source)))
          (test-assert (equal "baseline" (uiop:read-file-string (merge-pathnames "file" source)))
                       "Extraction and applicability checks do not modify the parent.")
-         (task-worktree-tests--call tool context (json-object "action" "apply" "id" id "target" (namestring source)))
+         (task-worktree-tests/call tool context (json-object "action" "apply" "id" id "target" (namestring source)))
          (test-assert (equal "child edits" (uiop:read-file-string (merge-pathnames "file" source)))
                       "Explicit integration applies the durable patch.")
-         (task-worktree-tests--call tool context (json-object "action" "cleanup" "id" id "discardDirty" t))
+         (task-worktree-tests/call tool context (json-object "action" "cleanup" "id" id "discardDirty" t))
          (test-assert (not (probe-file path)) "Cleanup releases the owned checkout.")
-         (test-assert (equal '("file") (cl-worktree:artifact-paths (task-worktree--read-artifact metadata)))
+         (test-assert (equal '("file") (cl-worktree:artifact-paths (task-worktree/read-artifact metadata)))
                       "The secured patch is usable after checkout removal.")
          (test-assert (= 1 (channel-remove configuration (list id))) "Channel removal finishes after explicit cleanup.")
          (test-assert (not (probe-file (getf metadata :metadata-path))) "Channel removal retires its worktree sidecar.")))))
@@ -276,10 +276,10 @@
 (-> test-task-worktree-authority () null)
 (defun test-task-worktree-authority ()
   "Exercise denied Git creation, selector sanitation and exact child ownership."
-  (task-worktree-tests--fixture
+  (task-worktree-tests/fixture
    (lambda (configuration source parent id tool context)
      (test-assert (handler-case
-                      (progn (task-worktree-tests--prepare configuration parent id
+                      (progn (task-worktree-tests/prepare configuration parent id
                                                           :authorize (constantly ':deny)) nil)
                     (cl-worktree:worktree-error () t)
                     (task-worktree-error () t))
@@ -294,9 +294,9 @@
                              ("GIT_CONFIG_PARAMETERS" "malformed")
                              ("GIT_CONFIG_COUNT" "1") ("GIT_CONFIG_KEY_0" "core.bare")
                              ("GIT_CONFIG_VALUE_0" "true"))
-       (multiple-value-bind (child metadata) (task-worktree-tests--prepare configuration parent id)
+       (multiple-value-bind (child metadata) (task-worktree-tests/prepare configuration parent id)
          (let* ((path    (config :working-directory child))
-                (manager (task-worktree--manager configuration #'task-worktree-tests--authorize))
+                (manager (task-worktree/manager configuration #'task-worktree-tests/authorize))
                 (other   (cl-worktree:create-worktree
                           manager :source source :baseline "HEAD" :owner "other-conversation/task"
                                   :path (merge-pathnames "unrelated/" (test-configuration-root configuration)))))
@@ -305,7 +305,7 @@
                         "Runner sanitation does not alter the process environment.")
            (dolist (worktree-id (list (getf metadata :id) (cl-worktree:worktree-id other)))
              (test-assert (handler-case
-                              (progn (task-worktree-tests--call
+                              (progn (task-worktree-tests/call
                                       tool context (json-object "action" "cleanup-orphan" "source" (namestring source)
                                                                  "id" worktree-id "discardDirty" t)) nil)
                             (task-worktree-error () t))
@@ -313,44 +313,44 @@
            (let ((lease (conversation-lease-acquire configuration id)))
              (unwind-protect
                   (test-assert (handler-case
-                                   (progn (task-worktree-tests--call tool context (json-object "action" "cleanup" "id" id)) nil)
+                                   (progn (task-worktree-tests/call tool context (json-object "action" "cleanup" "id" id)) nil)
                                  (task-error () t))
                                "Cleanup cannot race the child's active lease.")
                (conversation-lease-release lease)))
            (test-assert (and (probe-file path) (probe-file (cl-worktree:worktree-path other)))
                         "Refused cleanup preserves both checkouts.")
-           (task-worktree-tests--call tool context (json-object "action" "cleanup" "id" id))
+           (task-worktree-tests/call tool context (json-object "action" "cleanup" "id" id))
            (cl-worktree:cleanup-worktree manager other :owner "other-conversation/task"))))))
   nil)
 
 (-> test-task-worktree-interruption () null)
 (defun test-task-worktree-interruption ()
   "Test that interrupted extraction preserves edits and cleanup rejects the shared root."
-  (task-worktree-tests--fixture
+  (task-worktree-tests/fixture
    (lambda (configuration source parent id tool context)
      (declare (ignore source))
-     (multiple-value-bind (child metadata) (task-worktree-tests--prepare configuration parent id)
+     (multiple-value-bind (child metadata) (task-worktree-tests/prepare configuration parent id)
        (let ((path (config :working-directory child)))
          (test-assert (handler-case
-                          (progn (task-worktree--cleanup-root configuration
+                          (progn (task-worktree/cleanup-root configuration
                                   (merge-pathnames "task-worktrees/checkouts/" (config :data-root configuration))) nil)
                         (task-worktree-error () t))
                       "The shared checkouts root cannot become a deletion scope.")
          (test-write-text (merge-pathnames "untracked" path) "new file")
          (test-assert (handler-case
-                          (progn (task-worktree-tests--call tool context (json-object "action" "extract" "id" id)) nil)
+                          (progn (task-worktree-tests/call tool context (json-object "action" "extract" "id" id)) nil)
                         (cl-worktree:worktree-error () t))
                       "Extraction refuses an incomplete patch.")
          (test-assert (probe-file (merge-pathnames "untracked" path)) "Failed extraction preserves child work.")
-         (task-worktree-tests--git configuration path '("add" "untracked"))
-         (task-worktree-tests--call tool context (json-object "action" "extract" "id" id))
-         (test-assert (equal '("untracked") (cl-worktree:artifact-paths (task-worktree--read-artifact metadata)))
+         (task-worktree-tests/git configuration path '("add" "untracked"))
+         (task-worktree-tests/call tool context (json-object "action" "extract" "id" id))
+         (test-assert (equal '("untracked") (cl-worktree:artifact-paths (task-worktree/read-artifact metadata)))
                       "The parent can extract again after staging the change.")
-         (task-worktree-tests--call tool context (json-object "action" "cleanup" "id" id "discardDirty" t))))))
+         (task-worktree-tests/call tool context (json-object "action" "cleanup" "id" id "discardDirty" t))))))
   (with-test-configuration (configuration root)
-    (dolist (authorize (list #'task-worktree-tests--authorize #'task-worktree-tests--sandboxed))
+    (dolist (authorize (list #'task-worktree-tests/authorize #'task-worktree-tests/sandboxed))
       (let* ((start  (get-internal-real-time))
-             (runner (task-worktree--runner
+             (runner (task-worktree/runner
                       configuration authorize
                       :cancel-function (lambda ()
                                          (> (/ (- (get-internal-real-time) start)
@@ -369,33 +369,33 @@
 (-> test-task-worktree-conflicts () null)
 (defun test-task-worktree-conflicts ()
   "Test durable commit-range integration, conflict inspection and explicit abort."
-  (task-worktree-tests--fixture
+  (task-worktree-tests/fixture
    (lambda (configuration source parent id tool context)
      (multiple-value-bind (child metadata)
-         (task-worktree-tests--prepare configuration parent id :options (json-object "artifactKind" "commit-range"))
+         (task-worktree-tests/prepare configuration parent id :options (json-object "artifactKind" "commit-range"))
        (let ((path (config :working-directory child)))
          (test-write-text (merge-pathnames "file" path) "child commit")
-         (task-worktree-tests--git configuration path '("add" "file"))
-         (task-worktree-tests--git configuration path '("commit" "-m" "child"))
-         (let ((result (task-worktree-tests--call tool context (json-object "action" "extract" "id" id))))
+         (task-worktree-tests/git configuration path '("add" "file"))
+         (task-worktree-tests/git configuration path '("commit" "-m" "child"))
+         (let ((result (task-worktree-tests/call tool context (json-object "action" "extract" "id" id))))
            (test-assert (getf result :artifact-path) "Commit-range extraction succeeds."))
-         (test-assert (eq ':commit-range (cl-worktree:artifact-kind (task-worktree--read-artifact metadata)))
+         (test-assert (eq ':commit-range (cl-worktree:artifact-kind (task-worktree/read-artifact metadata)))
                       "Selected artifact retains committed engineering changes.")
          (test-write-text (merge-pathnames "file" source) "parent commit")
-         (task-worktree-tests--git configuration source '("add" "file"))
-         (task-worktree-tests--git configuration source '("commit" "-m" "parent"))
-         (let ((tip (task-worktree-tests--git configuration source '("rev-parse" "HEAD"))))
+         (task-worktree-tests/git configuration source '("add" "file"))
+         (task-worktree-tests/git configuration source '("commit" "-m" "parent"))
+         (let ((tip (task-worktree-tests/git configuration source '("rev-parse" "HEAD"))))
            (test-assert (handler-case
-                           (progn (task-worktree-tests--call
+                           (progn (task-worktree-tests/call
                                    tool context (json-object "action" "commits" "id" id "target" (namestring source))) nil)
                          (cl-worktree:integration-conflict () t)) "Conflicting commit range is reported.")
-           (test-assert (equal '("file") (getf (task-worktree-tests--call
+           (test-assert (equal '("file") (getf (task-worktree-tests/call
                                                 tool context (json-object "action" "conflicts" "target" (namestring source)))
                                              :conflicts)) "Conflict paths are available for inspection.")
-           (task-worktree-tests--call tool context (json-object "action" "abort" "target" (namestring source)))
-           (test-assert (equal tip (task-worktree-tests--git configuration source '("rev-parse" "HEAD")))
+           (task-worktree-tests/call tool context (json-object "action" "abort" "target" (namestring source)))
+           (test-assert (equal tip (task-worktree-tests/git configuration source '("rev-parse" "HEAD")))
                         "Explicit abort restores pre-integration parent tip."))
-         (task-worktree-tests--call tool context (json-object "action" "cleanup" "id" id))
+         (task-worktree-tests/call tool context (json-object "action" "cleanup" "id" id))
          (test-assert (equal "parent commit" (uiop:read-file-string (merge-pathnames "file" source)))
                       "Owned cleanup preserves the parent conflict resolution baseline.")))))
   nil)
@@ -403,25 +403,25 @@
 (-> test-task-worktree-sandboxed-authorization () null)
 (defun test-task-worktree-sandboxed-authorization ()
   "Run the complete authorized lifecycle from ordinary and linked repositories."
-  (unless (application--command-sandbox-available-p)
+  (unless (application/command-sandbox-available-p)
     (test-withheld ':command-sandbox "sandboxed isolated worktree authorization")
     (return-from test-task-worktree-sandboxed-authorization nil))
   (dolist (linked-p '(nil t))
-    (task-worktree-tests--fixture
+    (task-worktree-tests/fixture
      (lambda (configuration source parent id tool context)
        (declare (ignore context))
        (when linked-p
          (let ((linked (merge-pathnames "../linked/" source)))
-           (task-worktree-tests--git configuration source
+           (task-worktree-tests/git configuration source
                                      (list "worktree" "add" "--detach"
                                            (namestring linked)))
            (setf source (platform-truename *platform* linked)
                  configuration
                    (configuration-copy configuration :working-directory source)
                  (agent-configuration parent) configuration)))
-       (let* ((child        (task-worktree-tests--prepare configuration parent id
+       (let* ((child        (task-worktree-tests/prepare configuration parent id
                                                          :options   (json-object "artifactKind" "commit-range")
-                                                         :authorize #'task-worktree-tests--sandboxed))
+                                                         :authorize #'task-worktree-tests/sandboxed))
               (path         (config :working-directory child))
               (conversation (conversation-load-by-id child id))
               (agent        (agent-create :configuration child :conversation conversation
@@ -430,12 +430,12 @@
               (child-context
                (make-instance 'tool-context :configuration child :worker nil :agent agent
                               :conversation conversation :command-authorization-function
-                              #'task-worktree-tests--sandboxed))
+                              #'task-worktree-tests/sandboxed))
               (parent-context
                (make-instance 'tool-context :configuration configuration :worker nil
                               :agent parent :conversation (agent-conversation parent)
                               :command-authorization-function
-                              #'task-worktree-tests--sandboxed))
+                              #'task-worktree-tests/sandboxed))
               (shell
                (make-instance 'shell-run-tool :namespace "shell" :name "run" :description
                               "Run the sandbox fixture."))
@@ -467,7 +467,7 @@
           (handler-case
            (progn
             (funcall
-             (task-worktree--runner child
+             (task-worktree/runner child
                                     (lambda (command directory)
                                       (declare (ignore command directory))
                                       ':deny))
@@ -475,16 +475,16 @@
             nil)
            (task-worktree-error nil t))
           "Denied authorization prevents the Git operation.")
-         (let ((result (task-worktree-tests--call tool parent-context (json-object "action" "extract" "id" id))))
+         (let ((result (task-worktree-tests/call tool parent-context (json-object "action" "extract" "id" id))))
            (test-assert (getf result :artifact-path) "Sandboxed extraction retains the commit artifact.")
-           (task-worktree-tests--call tool parent-context
+           (task-worktree-tests/call tool parent-context
                                       (json-object "action" "commits" "id" id
                                                    "target" (namestring source)))
            (test-assert
             (equal "isolated commit"
                    (uiop/stream:read-file-string (merge-pathnames "file" source)))
             "Sandboxed integration applies the isolated commit to the authorized target.")
-           (task-worktree-tests--call tool parent-context
+           (task-worktree-tests/call tool parent-context
                                       (json-object "action" "cleanup" "id" id))
            (test-assert (not (probe-file path))
                         "Sandboxed cleanup removes only the owned checkout."))))))
@@ -494,7 +494,7 @@
 (defun test-task-worktree-native-cleanup-ownership ()
   "Refuse worktree recovery while native or capture cleanup still owns Git."
   (dolist (mode '(:native :retry :readers))
-    (task-worktree-tests--fixture
+    (task-worktree-tests/fixture
      (lambda (configuration source parent id tool context)
        (declare (ignore tool context))
        (let* ((release   (sb-thread:make-semaphore))
@@ -520,10 +520,10 @@
                                    (error condition))))))
                  (lambda ()
                    (test-assert (handler-case
-                                    (progn (task-worktree-tests--prepare configuration parent id :register-p nil) nil)
+                                    (progn (task-worktree-tests/prepare configuration parent id :register-p nil) nil)
                                   (cl-worktree:worktree-error () t))
                                 "Git reports incomplete cleanup after checkout creation.")))
-                (let* ((metadata (task-worktree--read-metadata configuration parent-id id))
+                (let* ((metadata (task-worktree/read-metadata configuration parent-id id))
                        (path     (getf metadata :path)))
                   (test-assert (task-worktree-cleanup-snapshot :source source)
                                "Cleanup retains the outstanding Git owner.")

@@ -123,10 +123,10 @@ LABEL and the optional NOTE are inline texts."
 Each block starts a new line. Fields become LABEL: VALUE lines. Table rows and
 list items become one line each. Unknown blocks are left out."
   (format nil "~{~A~^~%~}"
-          (remove nil (mapcar #'document--block-text (getf document :blocks)))))
+          (remove nil (mapcar #'document/block-text (getf document :blocks)))))
 
-(-> document--block-text (list) (option string))
-(defun document--block-text (block)
+(-> document/block-text (list) (option string))
+(defun document/block-text (block)
   "Return the plain text of BLOCK, or NIL if the block type is unknown."
   (flet ((line (text)
            (document-inline-text text)))

@@ -87,8 +87,8 @@
 
 ;;;; -- Tool Bridging --
 
-(-> lode--tool-parameter-property (keyword string) json-object)
-(defun lode--tool-parameter-property (type description)
+(-> lode/tool-parameter-property (keyword string) json-object)
+(defun lode/tool-parameter-property (type description)
   "Return the JSON schema of one declared tool parameter."
   (ecase type
     (:string
@@ -98,27 +98,27 @@
     (:boolean
      (tool-boolean-property description))))
 
-(-> lode--tool-parameters (autolith-asdf:tool-definition) json-object)
-(defun lode--tool-parameters (definition)
+(-> lode/tool-parameters (autolith-asdf:tool-definition) json-object)
+(defun lode/tool-parameters (definition)
   "Return the JSON schema of DEFINITION's declared parameters."
   (let ((properties (json-object))
         (required   nil))
     (dolist (parameter (autolith-asdf:tool-definition-parameters definition))
       (destructuring-bind (name type description required-p) parameter
         (setf (gethash name properties)
-              (lode--tool-parameter-property type description))
+              (lode/tool-parameter-property type description))
         (when required-p
           (push name required))))
     (tool-object-schema properties (nreverse required))))
 
-(-> lode--tool-from-definition (autolith-asdf:tool-definition string) lode-tool)
-(defun lode--tool-from-definition (definition system)
+(-> lode/tool-from-definition (autolith-asdf:tool-definition string) lode-tool)
+(defun lode/tool-from-definition (definition system)
   "Return the model-visible tool that DEFINITION describes."
   (make-instance 'lode-tool
                  :namespace   system
                  :name        (autolith-asdf:definition-name definition)
                  :description (autolith-asdf:definition-description definition)
-                 :parameters  (lode--tool-parameters definition)
+                 :parameters  (lode/tool-parameters definition)
                  :handler     (autolith-asdf:tool-handler definition)
                  :usage       (autolith-asdf:tool-usage definition)))
 
@@ -137,8 +137,8 @@
   "Return the interned registration source that owns SYSTEM's contributions."
   (plugin-registration-source (format nil "lode:~A" (string-downcase system))))
 
-(-> lode--remove-installed-skills (lode-installation) null)
-(defun lode--remove-installed-skills (installation)
+(-> lode/remove-installed-skills (lode-installation) null)
+(defun lode/remove-installed-skills (installation)
   "Remove the skill rows INSTALLATION contributed."
   (dolist (definition (lode-installation-skills installation))
     (remhash (autolith-asdf:definition-name definition) *lode-skill-registry*))
@@ -160,9 +160,9 @@ Use LODE-APPLY-INSTALLATIONS to install the recorded tools in a future registry.
                        (typep definition 'autolith-asdf:skill-definition))
                      definitions))
         (previous   (gethash source *lode-installations*))
-        (registries (adjoin registry (tool-registry--live-list) :test #'eq)))
+        (registries (adjoin registry (tool-registry/live-list) :test #'eq)))
     (when previous
-      (lode--remove-installed-skills previous))
+      (lode/remove-installed-skills previous))
     (dolist (target registries)
       (when target
         (when previous
@@ -173,7 +173,7 @@ Use LODE-APPLY-INSTALLATIONS to install the recorded tools in a future registry.
         (let ((*tool-registry-installing-source* source))
           (dolist (definition tools)
             (tool-registry-register target
-                                    (lode--tool-from-definition definition system)
+                                    (lode/tool-from-definition definition system)
                                     :source source)))))
     (dolist (definition skills)
       (setf (gethash (autolith-asdf:definition-name definition) *lode-skill-registry*)
@@ -196,14 +196,14 @@ Use LODE-APPLY-INSTALLATIONS to install the recorded tools in a future registry.
 (-> lode-apply-installations (tool-registry &optional (option configuration)) tool-registry)
 (defun lode-apply-installations (registry &optional configuration)
   "Install the active lode definitions in a newly created REGISTRY."
-  (tool-registry--track
+  (tool-registry/track
    registry configuration
    (lambda ()
      (maphash (lambda (source installation)
                 (dolist (definition (lode-installation-tools installation))
                   (tool-registry-register
                    registry
-                   (lode--tool-from-definition definition (lode-installation-system installation))
+                   (lode/tool-from-definition definition (lode-installation-system installation))
                    :source source)))
               *lode-installations*))))
 
@@ -215,12 +215,12 @@ Use LODE-APPLY-INSTALLATIONS to install the recorded tools in a future registry.
   (with-extension-registry-transaction
     (let ((installation (gethash source *lode-installations*)))
       (when installation
-        (lode--remove-installed-skills installation)
+        (lode/remove-installed-skills installation)
         (remhash source *lode-installations*)))
     (dolist (lifecycle *extension-registry-lifecycles*)
       (registry-remove-source lifecycle source))
-    (nconc (tool-registry--detach-source source registry)
-           (world-ready--detach-source source))))
+    (nconc (tool-registry/detach-source source registry)
+           (world-ready/detach-source source))))
 
 (-> lode-installation-for (registration-source) (option lode-installation))
 (defun lode-installation-for (source)
@@ -249,8 +249,8 @@ Use LODE-APPLY-INSTALLATIONS to install the recorded tools in a future registry.
     :documentation "The installed lode skill this metadata describes."))
   (:documentation "Catalog metadata for one skill that an active lode installed."))
 
-(-> lode-skill--description (string) string)
-(defun lode-skill--description (description)
+(-> lode-skill/description (string) string)
+(defun lode-skill/description (description)
   "Return DESCRIPTION with whitespace runs collapsed for catalog display."
   (let ((collapsed
           (string-trim
@@ -269,14 +269,14 @@ Use LODE-APPLY-INSTALLATIONS to install the recorded tools in a future registry.
         collapsed
         (subseq collapsed 0 cl-skills:*skill-description-character-limit*))))
 
-(-> lode-skill--metadata (lode-installed-skill) lode-skill-metadata)
-(defun lode-skill--metadata (skill)
+(-> lode-skill/metadata (lode-installed-skill) lode-skill-metadata)
+(defun lode-skill/metadata (skill)
   "Return the catalog metadata of one installed lode SKILL."
   (let* ((pathname (lode-installed-skill-pathname skill))
          (root     (uiop:pathname-directory-pathname pathname)))
     (make-instance 'lode-skill-metadata
                    :name               (lode-installed-skill-name skill)
-                   :description        (lode-skill--description
+                   :description        (lode-skill/description
                                         (lode-installed-skill-description skill))
                    :pathname           pathname
                    :canonical-pathname (platform-truename *platform* pathname)
@@ -287,7 +287,7 @@ Use LODE-APPLY-INSTALLATIONS to install the recorded tools in a future registry.
                    :cache-root         nil
                    :skill              skill)))
 
-(defmethod skill--lode-catalog ((catalog skill-catalog))
+(defmethod skill/lode-catalog ((catalog skill-catalog))
   "Return CATALOG extended with the skills that active lodes installed."
   (let* ((discovered (skill-catalog-skills catalog))
          (names      (mapcar #'skill-metadata-name discovered))
@@ -301,18 +301,18 @@ Use LODE-APPLY-INSTALLATIONS to install the recorded tools in a future registry.
         catalog
         (make-instance 'cl-skills:skill-catalog
                        :skills      (append discovered
-                                            (mapcar #'lode-skill--metadata installed))
+                                            (mapcar #'lode-skill/metadata installed))
                        :diagnostics (cl-skills:skill-catalog-diagnostics catalog)))))
 
-(defmethod skill--metadata-instructions ((metadata lode-skill-metadata))
+(defmethod skill/metadata-instructions ((metadata lode-skill-metadata))
   "Return the instruction body that the lode installed."
   (lode-installed-skill-instructions (lode-skill-metadata-skill metadata)))
 
 
 ;;;; -- Help --
 
-(-> lode-help--summary (string) string)
-(defun lode-help--summary (description)
+(-> lode-help/summary (string) string)
+(defun lode-help/summary (description)
   "Return the first line of DESCRIPTION, cut to 120 characters."
   (let* ((end  (or (position #\Newline description) (length description)))
          (line (string-trim '(#\Space #\Tab #\Return) (subseq description 0 end))))
@@ -334,7 +334,7 @@ Use LODE-APPLY-INSTALLATIONS to install the recorded tools in a future registry.
             (format stream "- `~A.~A` · ~A~%"
                     system
                     (autolith-asdf:definition-name definition)
-                    (lode-help--summary
+                    (lode-help/summary
                      (autolith-asdf:definition-description definition))))
           (format stream "- None.~%"))
       (format stream "~%Skills:~%")
@@ -342,7 +342,7 @@ Use LODE-APPLY-INSTALLATIONS to install the recorded tools in a future registry.
           (dolist (definition skills)
             (format stream "- `~A` · ~A~%"
                     (autolith-asdf:definition-name definition)
-                    (lode-help--summary
+                    (lode-help/summary
                      (autolith-asdf:definition-description definition))))
           (format stream "- None.~%")))))
 

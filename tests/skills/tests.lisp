@@ -2,15 +2,15 @@
 
 ;;;; -- Skill Test Support --
 
-(-> skill-tests--write (pathname string string) pathname)
-(defun skill-tests--write (root relative content)
+(-> skill-tests/write (pathname string string) pathname)
+(defun skill-tests/write (root relative content)
   "Write CONTENT beneath ROOT at RELATIVE and return the resulting pathname."
   (test-write-text (merge-pathnames relative root) content))
 
-(-> skill-tests--definition
+(-> skill-tests/definition
     (string string string &key (:version t))
     string)
-(defun skill-tests--definition
+(defun skill-tests/definition
     (name description instructions &key (version 1))
   "Return one native skill definition string."
   (let ((*print-pretty*   nil)
@@ -23,8 +23,8 @@
             description
             instructions)))
 
-(-> skill-tests--agent-definition (string string string) string)
-(defun skill-tests--agent-definition (name description instructions)
+(-> skill-tests/agent-definition (string string string) string)
+(defun skill-tests/agent-definition (name description instructions)
   "Return one standard Agent Skill definition string."
   (format nil
           "---~%name: ~S~%description: ~S~%---~%~A"
@@ -32,8 +32,8 @@
           description
           instructions))
 
-(-> skill-tests--delete-root (pathname) null)
-(defun skill-tests--delete-root (root)
+(-> skill-tests/delete-root (pathname) null)
+(defun skill-tests/delete-root (root)
   "Delete temporary test ROOT when it exists."
   (when (probe-file root)
     (platform-delete-directory-tree *platform* root
@@ -44,8 +44,8 @@
 
 ;;;; -- Root and Catalog Tests --
 
-(-> skill-tests--roots-and-rendering () null)
-(defun skill-tests--roots-and-rendering ()
+(-> skill-tests/roots-and-rendering () null)
+(defun skill-tests/roots-and-rendering ()
   "Test effective roots, root precedence, and bounded catalog rendering."
   (let* ((site-root
            (uiop:ensure-directory-pathname
@@ -105,24 +105,24 @@
                 "skills/"
                 (config :source-root configuration)))
               "the optional bundled root has lowest precedence"))
-           (skill-tests--write
+           (skill-tests/write
             project-skills
             "winner/SKILL.sexp"
-            (skill-tests--definition
+            (skill-tests/definition
              "winner"
              "Project definition."
              "Project instructions."))
-           (skill-tests--write
+           (skill-tests/write
             user-skills
             "winner/SKILL.sexp"
-            (skill-tests--definition
+            (skill-tests/definition
              "winner"
              "User definition."
              "User instructions."))
-           (skill-tests--write
+           (skill-tests/write
             user-skills
             "standard/SKILL.md"
-            (skill-tests--agent-definition
+            (skill-tests/agent-definition
              "standard"
              "Standard Skill integration."
              "Standard instructions."))
@@ -146,12 +146,12 @@
              (test-assert
               (search "call `skill.load`" (skill-catalog-render catalog))
               "Autolith adapts the provider-neutral catalog to skill.load")))
-      (skill-tests--delete-root root)
-      (skill-tests--delete-root site-root)))
+      (skill-tests/delete-root root)
+      (skill-tests/delete-root site-root)))
   nil)
 
-(-> skill-tests--extra-root-setting () null)
-(defun skill-tests--extra-root-setting ()
+(-> skill-tests/extra-root-setting () null)
+(defun skill-tests/extra-root-setting ()
   "Test the public extra-root setting, persistence, validation and user init."
   (with-test-configuration (configuration root)
     (let* ((roots       (list (namestring (merge-pathnames "extra/" root))
@@ -171,7 +171,7 @@
        "the public settings operation accepts native root lists")
       (test-assert
        (and (equal (config :extra-skill-roots configuration) roots)
-            (equal (config :extra-skill-roots (preferences-tests--create configuration)) roots))
+            (equal (config :extra-skill-roots (preferences-tests/create configuration)) roots))
        "string and pathname roots survive preference persistence")
       (let ((saved (uiop:read-file-string (configuration-preferences-path configuration))))
         (dolist (invalid (list 42 "not-a-list" '(nil) '("") '("valid/" 42)
@@ -188,7 +188,7 @@
               (string= saved
                        (uiop:read-file-string (configuration-preferences-path configuration))))
          "invalid root lists do not change configuration or preferences"))
-      (skill-tests--write
+      (skill-tests/write
        (config :config-root configuration) "init.lisp"
        "(setf (config :extra-skill-roots) '(\"~/init-skills/\"))")
       (user-init-load configuration)
@@ -197,12 +197,12 @@
       (application-operation-call application 'settings ':extra-skill-roots nil)
       (test-assert
        (and (null (config :extra-skill-roots configuration))
-            (null (config :extra-skill-roots (preferences-tests--create configuration))))
+            (null (config :extra-skill-roots (preferences-tests/create configuration))))
        "NIL clears the additional roots durably")))
   nil)
 
-(-> skill-tests--extra-root-discovery () null)
-(defun skill-tests--extra-root-discovery ()
+(-> skill-tests/extra-root-discovery () null)
+(defun skill-tests/extra-root-discovery ()
   "Test extra-root order, duplicate directories and string home expansion."
   (with-test-configuration (base root)
     (let* ((home          (merge-pathnames "home/" root))
@@ -216,8 +216,8 @@
                              (list extra-a "bundled-over-extra" "Extra instructions.")
                              (list extra-a "extra-only" "External instructions.")))
         (destructuring-bind (directory name instructions) fixture
-          (skill-tests--write directory (format nil "~A/SKILL.sexp" name)
-                              (skill-tests--definition name "Extra-root fixture." instructions))))
+          (skill-tests/write directory (format nil "~A/SKILL.sexp" name)
+                              (skill-tests/definition name "Extra-root fixture." instructions))))
       (with-test-environment (("HOME" (namestring home)))
         (let ((standard-roots (skill-roots configuration)))
           (setf (config :extra-skill-roots configuration)
@@ -244,11 +244,11 @@
 
 ;;;; -- Ephemeral Selection Tests --
 
-(-> skill-tests--lode-skill-catalog () null)
-(defun skill-tests--lode-skill-catalog ()
+(-> skill-tests/lode-skill-catalog () null)
+(defun skill-tests/lode-skill-catalog ()
   "Test that the catalog serves the skills that active lodes installed."
   (with-test-configuration (configuration root)
-    (let* ((source                (skill-tests--write root "lode/source.lisp" ";;; A lode source.\n"))
+    (let* ((source                (skill-tests/write root "lode/source.lisp" ";;; A lode source.\n"))
            (registry              (make-hash-table :test #'equal))
            (*lode-skill-registry* registry))
       (flet ((install (name description instructions)
@@ -272,7 +272,7 @@
           (test-assert found "an installed lode skill joins the catalog")
           (test-assert (string= (skill-metadata-description found) "Lode skill.")
                        "the catalog uses the lode description")
-          (test-assert (string= (skill--metadata-instructions found) "Lode instructions.")
+          (test-assert (string= (skill/metadata-instructions found) "Lode instructions.")
                        "selection reads the installed lode instructions")
           (test-assert (eq (skill-metadata-source-format found) ':native)
                        "lode metadata is a native skill")
@@ -288,7 +288,7 @@
                                           :confinement-roots  (list root)
                                           :root-index         0
                                           :source-format      ':native))
-               (merged     (skill--lode-catalog
+               (merged     (skill/lode-catalog
                             (make-instance 'cl-skills:skill-catalog
                                            :skills      (list file-skill)
                                            :diagnostics nil))))

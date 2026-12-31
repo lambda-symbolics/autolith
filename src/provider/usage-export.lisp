@@ -5,23 +5,23 @@
 (defparameter *llm-usage-events-file* nil
   "Override the JSONL destination; NIL uses ANALYTICS_EVENTS_FILE at request time.")
 
-(-> llm-usage--destination () (or null pathname string))
-(defun llm-usage--destination ()
+(-> llm-usage/destination () (or null pathname string))
+(defun llm-usage/destination ()
   "Return the configured destination, or NIL when export is disabled."
   (let ((target (or *llm-usage-events-file* (uiop:getenv "ANALYTICS_EVENTS_FILE"))))
     (when (or (pathnamep target) (non-empty-string-p target))
       target)))
 
-(-> llm-usage--iso-utc (&optional integer) string)
-(defun llm-usage--iso-utc (&optional (timestamp (get-universal-time)))
+(-> llm-usage/iso-utc (&optional integer) string)
+(defun llm-usage/iso-utc (&optional (timestamp (get-universal-time)))
   "Format TIMESTAMP in UTC."
   (format-utc-timestamp timestamp))
 
-(-> llm-usage--event (conversation provider-result real) json-object)
-(defun llm-usage--event (conversation result wall-seconds)
+(-> llm-usage/event (conversation provider-result real) json-object)
+(defun llm-usage/event (conversation result wall-seconds)
   "Build one schema-v1 event, omitting unavailable or invalid token counts."
   (let ((event (json-object
-                "ts" (llm-usage--iso-utc) "schema_v" 1
+                "ts" (llm-usage/iso-utc) "schema_v" 1
                 "source" "autolith" "kind" "llm-usage"
                 "actor" (or (uiop:getenv "ANALYTICS_ACTOR")
                             (uiop:getenv "USER") (uiop:getenv "USERNAME") "unknown")
@@ -37,15 +37,15 @@
             (setf (gethash (first field) event) value)))))
     event))
 
-(-> llm-usage--export
+(-> llm-usage/export
     (conversation provider-result &key (:wall-seconds real) (:destination (or pathname string)))
     null)
-(defun llm-usage--export (conversation result &key wall-seconds destination)
+(defun llm-usage/export (conversation result &key wall-seconds destination)
   "Append a UTF-8 event under a shared file lock, ignoring export errors."
   (handler-case
       (let* ((path      (pathname destination))
              (lock-path (pathname (concatenate 'string (namestring path) ".lock")))
-             (line      (json-encode (llm-usage--event conversation result wall-seconds))))
+             (line      (json-encode (llm-usage/event conversation result wall-seconds))))
         (ensure-directories-exist path)
         (call-with-file-lock
          lock-path
@@ -61,12 +61,12 @@
     ((provider t) (conversation conversation) &key &allow-other-keys)
   "Check the cost limit, then record and optionally export successful requests."
   (provider-cost-check provider)
-  (let* ((destination (llm-usage--destination))
+  (let* ((destination (llm-usage/destination))
          (started     (get-internal-real-time))
          (results     (multiple-value-list (call-next-method))))
     (provider-cost-record provider (provider-result-usage (first results)))
     (when destination
-      (llm-usage--export
+      (llm-usage/export
        conversation (first results) :destination destination
        :wall-seconds                             (max 0 (/ (- (get-internal-real-time) started)
                                                           (float internal-time-units-per-second 1d0)))))

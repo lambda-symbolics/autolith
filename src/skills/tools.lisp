@@ -6,8 +6,8 @@
   ()
   (:documentation "Read the current instructions of a discovered skill."))
 
-(-> skill-load-tool--name (json-object) string)
-(defun skill-load-tool--name (arguments)
+(-> skill-load-tool/name (json-object) string)
+(defun skill-load-tool/name (arguments)
   "Return the exact skill name supplied in ARGUMENTS."
   (let ((name (tool-argument arguments "name" :required t)))
     (unless (and (stringp name) (plusp (length name)))
@@ -19,12 +19,12 @@
     ((tool skill-load-tool) (context tool-context) (arguments hash-table))
   "Return the instructions as a normal tool result in the conversation."
   (declare (ignore tool))
-  (let* ((name     (skill-load-tool--name arguments))
+  (let* ((name     (skill-load-tool/name arguments))
          (catalog  (skill-catalog-for-configuration (tool-context-configuration context)))
          (metadata (skill-catalog-find catalog name)))
     (if metadata
         (handler-case
-            (let ((body (skill--metadata-instructions metadata)))
+            (let ((body (skill/metadata-instructions metadata)))
               (tool-success body :limit (max 1 (length body))))
           (skill-read-error (condition)
             (tool-failure (princ-to-string condition) :code ':skill-read-error)))

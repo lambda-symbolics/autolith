@@ -16,8 +16,8 @@
   "CONTEXT-DELIVERY-EVIDENCE-MUST-NOT-BE-RETAINED"
   "An evidence sentinel that retained diagnostics must discard.")
 
-(-> context-tests--next-request (request-context) (option context-contribution))
-(defun context-tests--next-request (context)
+(-> context-tests/next-request (request-context) (option context-contribution))
+(defun context-tests/next-request (context)
   "Return one edge-triggered contribution while its fixture is active."
   (declare (ignore context))
   (when *context-test-next-request-p*
@@ -26,14 +26,14 @@
      :instruction "This appears on the next completed request only."
      :lifetime    ':next-request)))
 
-(-> context-tests--failure (request-context) null)
-(defun context-tests--failure (context)
+(-> context-tests/failure (request-context) null)
+(defun context-tests/failure (context)
   "Signal the deterministic contributor failure used by diagnostics tests."
   (declare (ignore context))
   (error "broken contributor"))
 
-(-> context-tests--conversation-advice (request-context) context-contribution)
-(defun context-tests--conversation-advice (context)
+(-> context-tests/conversation-advice (request-context) context-contribution)
+(defun context-tests/conversation-advice (context)
   "Return advice identifying CONTEXT's conversation for diagnostic selection."
   (let ((identifier
           (conversation-identifier (request-context-conversation context))))
@@ -41,8 +41,8 @@
      :identifier  "conversation-advice"
      :instruction (format nil "Advice for conversation ~A." identifier))))
 
-(-> context-tests--serialized (request-context) context-contribution)
-(defun context-tests--serialized (context)
+(-> context-tests/serialized (request-context) context-contribution)
+(defun context-tests/serialized (context)
   "Record one invocation for the contributor serialization test."
   (declare (ignore context))
   (incf (first *context-test-invocation-state*))
@@ -50,8 +50,8 @@
    :identifier  "serialized"
    :instruction "Serialized contributor invocation."))
 
-(-> context-tests--sensitive (request-context) context-contribution)
-(defun context-tests--sensitive (context)
+(-> context-tests/sensitive (request-context) context-contribution)
+(defun context-tests/sensitive (context)
   "Return a contribution whose payload must not enter retained diagnostics."
   (declare (ignore context))
   (make-context-contribution
@@ -61,24 +61,24 @@
    :priority    42
    :class       ':mandatory))
 
-(-> context-tests--defining-form () null)
-(defun context-tests--defining-form ()
+(-> context-tests/defining-form () null)
+(defun context-tests/defining-form ()
   "Test durable contributor definition installation and exact undo."
-  (let* ((name       'context-tests--defined)
+  (let* ((name       'context-tests/defined)
          (source
-           "(define-context-contributor context-tests--defined (context) (declare (ignore context)) (make-context-contribution :identifier \"defined-advice\" :instruction \"Defined advice.\"))")
+           "(define-context-contributor context-tests/defined (context) (declare (ignore context)) (make-context-contribution :identifier \"defined-advice\" :instruction \"Defined advice.\"))")
          (definition (self-read-form source))
-         (identifier (context--definition-identifier name)))
+         (identifier (context/definition-identifier name)))
     (when (fboundp name)
       (fmakunbound name))
     (unregister-context-contributor identifier)
-    (let ((undo (self--definition-undo-action
+    (let ((undo (self/definition-undo-action
                  definition nil (find-package '#:autolith))))
       (unwind-protect
            (progn
              (test-assert (definition-form-p definition)
                           "self.define accepts context contributor definitions")
-             (self--install-definition definition source)
+             (self/install-definition definition source)
              (test-assert
               (and (fboundp name)
                    (test-context-registration identifier))
@@ -91,10 +91,10 @@
      "discard restores both contributor function and registration state"))
   nil)
 
-(-> context-tests--serialized-invocation
+(-> context-tests/serialized-invocation
     (configuration conversation)
     null)
-(defun context-tests--serialized-invocation (configuration conversation)
+(defun context-tests/serialized-invocation (configuration conversation)
   "Test that a concurrent request cannot invoke contributors through the lock."
   (let* ((*context-contributors*          nil)
          (*context-resolver*              (cl-llm-provider-api:make-context-resolver))
@@ -107,7 +107,7 @@
          (ready-p                         nil)
          (thread                          nil)
          (thread-error                    nil))
-    (register-context-contributor "serialized" 'context-tests--serialized)
+    (register-context-contributor "serialized" 'context-tests/serialized)
     (let ((registrations  *context-contributors*)
           (receipts       *context-resolver*)
           (deliveries     *context-last-deliveries*)
@@ -196,7 +196,7 @@
             (handler-case
                 (progn
                   (register-context-contributor
-                   "session-state" 'context-tests--sensitive
+                   "session-state" 'context-tests/sensitive
                    :source ':built-in)
                   nil)
               (configuration-error ()
@@ -211,7 +211,7 @@
 (-> test-request-local-context () null)
 (defun test-request-local-context ()
   "Test contributor registration, product diagnostics, and request projection."
-  (context-tests--defining-form)
+  (context-tests/defining-form)
   (let* ((configuration                 (test-configuration))
          (root                          (test-configuration-root configuration))
          (conversation                  (conversation-create configuration
@@ -225,7 +225,7 @@
          (progn
            (conversation-append-user-message conversation "inspect this request")
            (setf *context-contributors* nil)
-           (register-context-contributor "failure" 'context-tests--failure)
+           (register-context-contributor "failure" 'context-tests/failure)
            (let ((delivery
                    (context-resolve-request configuration conversation #())))
              (test-assert (string= (first (first
@@ -237,7 +237,7 @@
            (setf *context-contributors* nil)
            (register-context-contributor
             "sensitive"
-            'context-tests--sensitive
+            'context-tests/sensitive
             :source ':built-in)
            (let* ((delivery
                     (context-resolve-request configuration conversation #()))
@@ -298,7 +298,7 @@
            (setf *context-contributors* nil)
            (register-context-contributor
             "conversation-advice"
-            'context-tests--conversation-advice)
+            'context-tests/conversation-advice)
            (let ((other-conversation
                    (conversation-create configuration
                                         :identifier "context-diagnostic-other")))
@@ -346,7 +346,7 @@
                           *context-last-deliveries*))
             "context diagnostics evict the oldest conversation first")
            (setf *context-contributors* nil)
-           (register-context-contributor "next" 'context-tests--next-request)
+           (register-context-contributor "next" 'context-tests/next-request)
            (let* ((provider (provider-create configuration))
                   (before   (copy-list
                              (conversation-input-items conversation)))
@@ -359,7 +359,7 @@
               "request-local context appends one developer input")
              (test-assert
               (search "Temporary context"
-                      (context--message-text
+                      (context/message-text
                        (aref input (1- (length input)))))
               "request-local context follows durable provider input")
              (test-assert
@@ -382,7 +382,7 @@
               (string= (request-context-latest-user-text request)
                        "inspect this request")
               "contributors receive the latest durable user text"))
-           (context-tests--serialized-invocation configuration conversation))
+           (context-tests/serialized-invocation configuration conversation))
       (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore)))
   nil)
 
@@ -475,13 +475,13 @@
          (test-assert (= session-calls 5) "a new request samples mutable session inputs")
          (setf (conversation-last-total-tokens conversation) 1234)
          (application-set-activity application "reported usage")
-         (test-assert (and (not (getf (application-client--usage application nil) :context-measured-p))
+         (test-assert (and (not (getf (application-client/usage application nil) :context-measured-p))
                            (= prompt-calls 5))
                       "unverified historical totals do not replace current input accounting")
          (setf (conversation-last-total-tokens conversation) 0)
          (let ((before   (application-context-usage application))
                (sequence (conversation-next-sequence conversation)))
-           (conversation--append-ephemeral-input-item
+           (conversation/append-ephemeral-input-item
             conversation
             (json-object "role" "user"
                          "content" (json-array
@@ -489,12 +489,12 @@
                                                  "text" (make-string 800 :initial-element #\e)))))
            (application-set-activity application "ephemeral input")
            (test-assert (and (= sequence (conversation-next-sequence conversation))
-                             (> (getf (application-client--usage application nil) :context-used) before)
+                             (> (getf (application-client/usage application nil) :context-used) before)
                              (= prompt-calls 6))
                         "ephemeral input invalidates without requiring a durable append")
            (conversation-clear-ephemeral-input-items conversation)
            (application-set-activity application "ephemeral input removed")
-           (test-assert (and (= (getf (application-client--usage application nil) :context-used) before)
+           (test-assert (and (= (getf (application-client/usage application nil) :context-used) before)
                              (= prompt-calls 7))
                         "clearing ephemeral input refreshes the estimate"))
          (dotimes (index 2)

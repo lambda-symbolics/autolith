@@ -103,8 +103,8 @@
         :key  #'lode-operation-name
         :test #'string=))
 
-(-> lode-operation--parameters (list) list)
-(defun lode-operation--parameters (specifications)
+(-> lode-operation/parameters (list) list)
+(defun lode-operation/parameters (specifications)
   "Return parameter objects for SPECIFICATIONS of (NAME DESCRIPTION REQUIRED-P)."
   (loop for (name description required-p) in specifications
         collect (make-instance 'lode-operation-parameter
@@ -150,6 +150,6 @@ returns the result text and signals LODE-OPERATION-ERROR on failure."
                        :group            ',group
                        :read-only-p      ,(and read-only-p t)
                        :tool-description ,tool-description
-                       :parameters       (lode-operation--parameters ',parameters)
+                       :parameters       (lode-operation/parameters ',parameters)
                        :handler          (lambda (context arguments)
                                            ,@body))))))

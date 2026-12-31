@@ -2,8 +2,8 @@
 
 ;;;; -- Org Onboarding Sources --
 
-(-> onboarding-source-test--body-text (list) string)
-(defun onboarding-source-test--body-text (body)
+(-> onboarding-source-test/body-text (list) string)
+(defun onboarding-source-test/body-text (body)
   "Return the plain text of the semantic spans in BODY."
   (application-spans-text body))
 
@@ -31,12 +31,12 @@
     (declare (ignore root))
     (let ((pages (onboarding-pages configuration)))
       (let* ((settings (find "settings" pages :test #'string= :key (lambda (page) (getf page :id))))
-             (text     (onboarding-source-test--body-text (getf settings :body))))
+             (text     (onboarding-source-test/body-text (getf settings :body))))
         (test-assert (and (search (namestring (config :config-root configuration)) text)
                           (search (namestring (config :state-root configuration)) text))
                      "actual configured roots are visible in the settings lesson"))
       (let* ((mcp  (find "mcp" pages :test #'string= :key (lambda (page) (getf page :id))))
-             (text (onboarding-source-test--body-text (getf mcp :body))))
+             (text (onboarding-source-test/body-text (getf mcp :body))))
         (test-assert (search (namestring (config :config-root configuration)) text)
                      "the MCP lesson identifies the actual configuration root"))))
   nil)
@@ -56,9 +56,9 @@
                    (incf reads)
                    source)))
      (lambda ()
-       (let ((*onboarding-source-snapshot* (onboarding-source--read)))
+       (let ((*onboarding-source-snapshot* (onboarding-source/read)))
          (setf source (format nil "#+name: fixture~%#+begin_onboarding_text~%Updated~%#+end_onboarding_text~%"))
-         (test-assert (string= original (onboarding-source--read))
+         (test-assert (string= original (onboarding-source/read))
                       "lesson reads use the open tour snapshot")
          (test-assert (string= "Practice" (onboarding-source-text "fixture" variables))
                       "UI copy uses that same snapshot with per-call interpolation"))

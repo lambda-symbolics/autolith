@@ -13,13 +13,13 @@
 
 (defmethod model-catalog-context-fetch ((context model-catalog-test-context) source)
   "Use the real bounded HTTP reader without telemetry's consent adapter."
-  (model-catalog--http-fetch source))
+  (model-catalog/http-fetch source))
 
-(-> test-model-catalog--http-fixture
+(-> test-model-catalog/http-fixture
     (keyword (option string) function
      &key (:port (integer 0 65535)) (:on-request (option function)))
     t)
-(defun test-model-catalog--http-fixture (mode body function &key (port 0) on-request)
+(defun test-model-catalog/http-fixture (mode body function &key (port 0) on-request)
   "Call FUNCTION with a local HTTP source and port. Return the values of FUNCTION.
 Call ON-REQUEST after reading the request headers, if supplied."
   (let* ((listener (usocket:socket-listen "127.0.0.1" port :reuse-address     t
@@ -97,26 +97,26 @@ Call ON-REQUEST after reading the request headers, if supplied."
                (saved      nil)
                (fetched-at nil))
           (when warm-p
-            (test-model-catalog--http-fixture
-             ':ready (test-model-catalog--fixture '("fixture-new-model"))
+            (test-model-catalog/http-fixture
+             ':ready (test-model-catalog/fixture '("fixture-new-model"))
              (lambda (source source-port)
                (let ((*model-catalog-sources* (list source)))
                  (setf port source-port)
-                 (model-catalog--refresh catalog context nil)
+                 (model-catalog/refresh catalog context nil)
                  (test-assert (model-catalog-known-p catalog "fixture-new-model")
                               "A new model from an actual models.dev-shaped HTTP response is known.")
-                 (setf saved (uiop:read-file-string (model-catalog--path catalog))
+                 (setf saved (uiop:read-file-string (model-catalog/path catalog))
                        fetched-at (model-catalog-fetched-at catalog)
                        catalog (model-catalog-create :cache-root root))
-                 (model-catalog--load catalog)
+                 (model-catalog/load catalog)
                  (test-assert (model-catalog-known-p catalog "fixture-new-model")
                               "A separate standalone owner reloads last-good disk membership.")))))
-          (test-model-catalog--http-fixture
+          (test-model-catalog/http-fixture
            mode nil
            (lambda (source source-port)
              (declare (ignore source-port))
              (let ((*model-catalog-sources* (list source)))
-               (model-catalog--refresh catalog context nil)
+               (model-catalog/refresh catalog context nil)
               (test-assert (eq (model-catalog-known-p catalog "fixture-new-model") warm-p)
                            "Warm failures use cache; cold failures do not invent membership.")
               (test-assert (not (model-catalog-known-p catalog "fixture-unlisted-model"))
@@ -124,27 +124,27 @@ Call ON-REQUEST after reading the request headers, if supplied."
               (test-assert (eql (model-catalog-fetched-at catalog) fetched-at)
                            "Failure does not renew freshness.")
               (test-assert (if warm-p
-                               (equal saved (uiop:read-file-string (model-catalog--path catalog)))
-                               (not (probe-file (model-catalog--path catalog))))
+                               (equal saved (uiop:read-file-string (model-catalog/path catalog)))
+                               (not (probe-file (model-catalog/path catalog))))
                            "Failures preserve last-good cache and leave cold starts without one.")))
            :port port)))))
   (let ((contacted-p nil))
-    (test-model-catalog--http-fixture
-     ':ready (test-model-catalog--fixture '("redirect-target-model"))
+    (test-model-catalog/http-fixture
+     ':ready (test-model-catalog/fixture '("redirect-target-model"))
      (lambda (target target-port)
        (declare (ignore target-port))
-       (test-model-catalog--http-fixture
+       (test-model-catalog/http-fixture
         ':redirect target
         (lambda (source port)
           (declare (ignore port))
-          (test-assert (null (model-catalog--http-fetch source))
+          (test-assert (null (model-catalog/http-fetch source))
                        "A redirect is rejected before fetching its target."))))
      :on-request (lambda () (setf contacted-p t)))
     (test-assert (not contacted-p) "Redirect targets receive no request."))
   nil)
 
-(-> test-model-catalog--fixture (list) string)
-(defun test-model-catalog--fixture (identifiers)
+(-> test-model-catalog/fixture (list) string)
+(defun test-model-catalog/fixture (identifiers)
   "Return a small public models.dev fixture without access to any provider endpoint."
   (let ((models (make-hash-table :test #'equal)))
     (dolist (identifier identifiers)
@@ -162,7 +162,7 @@ Call ON-REQUEST after reading the request headers, if supplied."
     (dolist (identifier '("native/v1-private" "upper" "tenant/native/v1" "native/v1 "))
       (test-assert (null (gethash identifier catalog)) "No prefix or case normalization.")))
   (dolist (identifier '("Claude Haiku 5.5" "lab/model name"))
-    (test-assert (gethash identifier (model-catalog-parse (test-model-catalog--fixture (list identifier))))
+    (test-assert (gethash identifier (model-catalog-parse (test-model-catalog/fixture (list identifier))))
                  "Public IDs with internal spaces preserve their exact spelling."))
   (dolist (text '("" "{" "[]" "{}" "{\"p\":[]}" "{\"p\":{}}"
                   "{\"p\":{\"models\":[]}}" "{\"p\":{\"models\":{}}}"
@@ -177,7 +177,7 @@ Call ON-REQUEST after reading the request headers, if supplied."
   (dolist (identifier (list "" (make-string 257 :initial-element #\a) "non ascii é"
                             (format nil "control~C" #\Newline)))
     (test-assert
-     (handler-case (progn (model-catalog-parse (test-model-catalog--fixture
+     (handler-case (progn (model-catalog-parse (test-model-catalog/fixture
                                                    (list identifier))) nil)
        (error () t)) "IDs have a printable ASCII size bound."))
   (let ((*model-catalog-maximum-bytes* 32))
@@ -186,8 +186,8 @@ Call ON-REQUEST after reading the request headers, if supplied."
                   (model-catalog-invalid () t)) "Raw input has a hard byte limit."))
   nil)
 
-(-> test-model-catalog--wait-for-input (t) t)
-(defun test-model-catalog--wait-for-input (listener)
+(-> test-model-catalog/wait-for-input (t) t)
+(defun test-model-catalog/wait-for-input (listener)
   "Wait up to five seconds, resuming interruptions with their remaining budget."
   (loop with timeout = 5
         do (multiple-value-bind (ready remaining)
@@ -212,7 +212,7 @@ Call ON-REQUEST after reading the request headers, if supplied."
                    (bt:make-thread
                     (lambda ()
                       (handler-case
-                          (when (test-model-catalog--wait-for-input listener)
+                          (when (test-model-catalog/wait-for-input listener)
                             (let* ((connection (usocket:socket-accept listener))
                                    (stream     (usocket:socket-stream connection))
                                    (text       (flexi-streams:make-flexi-stream stream :external-format :utf-8))
@@ -236,10 +236,10 @@ Call ON-REQUEST after reading the request headers, if supplied."
                     (*model-catalog-maximum-bytes* (if oversized (1- (length bytes)) (length bytes))))
                (if oversized
                    (test-assert
-                    (handler-case (progn (model-catalog--http-fetch source) nil)
+                    (handler-case (progn (model-catalog/http-fetch source) nil)
                       (model-catalog-invalid () t))
                     "The real HTTP stream enforces the byte limit.")
-                   (test-assert (equal (model-catalog--http-fetch source) body)
+                   (test-assert (equal (model-catalog/http-fetch source) body)
                                 "JSON content type does not change the binary stream contract.")))
              (bt:join-thread server)
              (test-assert (null server-error) "The local HTTP fixture completes without an error."))
@@ -258,23 +258,23 @@ Call ON-REQUEST after reading the request headers, if supplied."
     (let* ((root    (config :cache-root configuration))
            (catalog (model-catalog-create :cache-root root))
            (context (make-instance 'model-catalog-test-context)))
-      (test-model-catalog--http-fixture
+      (test-model-catalog/http-fixture
        ':unreachable nil
        (lambda (dead-source dead-port)
          (declare (ignore dead-port))
-         (test-model-catalog--http-fixture
-          ':ready (test-model-catalog--fixture '("fallback-model"))
+         (test-model-catalog/http-fixture
+          ':ready (test-model-catalog/fixture '("fallback-model"))
           (lambda (source source-port)
             (declare (ignore source-port))
             (let ((*model-catalog-sources* (list dead-source source)))
-              (model-catalog--refresh catalog context nil)
+              (model-catalog/refresh catalog context nil)
               (test-assert (model-catalog-known-p catalog "fallback-model")
                            "An unreachable first source falls back to the next valid source.")
-              (let ((cache (json-decode (uiop:read-file-string (model-catalog--path catalog)))))
+              (let ((cache (json-decode (uiop:read-file-string (model-catalog/path catalog)))))
                 (test-assert (equal (gethash "source" cache) source)
                              "Published cache records the source that succeeded."))
               (let ((reloaded (model-catalog-create :cache-root root)))
-                (model-catalog--load reloaded)
+                (model-catalog/load reloaded)
                 (test-assert (model-catalog-known-p reloaded "fallback-model")
                              "A cache published from the fallback source reloads cleanly.")))))))))
   ;; Invalid JSON or schema-invalid response from primary falls back to secondary.
@@ -283,16 +283,16 @@ Call ON-REQUEST after reading the request headers, if supplied."
       (let* ((root    (config :cache-root configuration))
              (catalog (model-catalog-create :cache-root root))
              (context (make-instance 'model-catalog-test-context)))
-        (test-model-catalog--http-fixture
+        (test-model-catalog/http-fixture
          ':ready invalid
          (lambda (bad-source bad-port)
            (declare (ignore bad-port))
-           (test-model-catalog--http-fixture
-            ':ready (test-model-catalog--fixture '("valid-fallback-model"))
+           (test-model-catalog/http-fixture
+            ':ready (test-model-catalog/fixture '("valid-fallback-model"))
             (lambda (good-source good-port)
               (declare (ignore good-port))
               (let ((*model-catalog-sources* (list bad-source good-source)))
-                (model-catalog--refresh catalog context nil)
+                (model-catalog/refresh catalog context nil)
                 (test-assert (model-catalog-known-p catalog "valid-fallback-model")
                              "Invalid data from the first source falls back to the next valid source.")))))))))
   ;; A valid primary response short-circuits without contacting secondary.
@@ -300,12 +300,12 @@ Call ON-REQUEST after reading the request headers, if supplied."
     (let ((catalog   (model-catalog-create :cache-root (config :cache-root configuration)))
           (context   (make-instance 'model-catalog-test-context))
           (requested nil))
-      (model-catalog--refresh
+      (model-catalog/refresh
        catalog context
        (lambda (active-context source)
          (declare (ignore active-context))
          (push source requested)
-         (test-model-catalog--fixture '("primary-model"))))
+         (test-model-catalog/fixture '("primary-model"))))
       (test-assert (equal requested (list (first *model-catalog-sources*)))
                    "A valid primary response stops before requesting fallback sources.")
       (test-assert (model-catalog-known-p catalog "primary-model")
@@ -314,15 +314,15 @@ Call ON-REQUEST after reading the request headers, if supplied."
   (dolist (source *model-catalog-sources*)
     (with-test-configuration (configuration)
       (let* ((catalog (model-catalog-create :cache-root (config :cache-root configuration)))
-             (path    (model-catalog--path catalog))
-             (body    (test-model-catalog--fixture '("cached-source-model"))))
+             (path    (model-catalog/path catalog))
+             (body    (test-model-catalog/fixture '("cached-source-model"))))
         (ensure-directories-exist path)
         (with-open-file (stream path :direction ':output :if-exists ':supersede
                                      :external-format ':utf-8)
           (write-string (json-encode (json-object "version" 1 "source" source
                                                   "fetched_at" (get-universal-time) "body" body))
                         stream))
-        (model-catalog--load catalog)
+        (model-catalog/load catalog)
         (test-assert (model-catalog-known-p catalog "cached-source-model")
                      "A cached catalog from any configured public source reloads cleanly."))))
   ;; Revoking the context after the first source fails stops before trying fallback sources.
@@ -337,7 +337,7 @@ Call ON-REQUEST after reading the request headers, if supplied."
                      (declare (ignore candidate))
                      active-p)))
        (lambda ()
-         (model-catalog--refresh
+         (model-catalog/refresh
           catalog context
           (lambda (active-context source)
             (declare (ignore active-context))

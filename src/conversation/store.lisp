@@ -43,8 +43,8 @@
 (defparameter *conversation-turn-aborted-condition-type-maximum-characters* 160
   "The maximum condition-type characters retained by one aborted turn.")
 
-(-> conversation-title--collapse-whitespace (string) string)
-(defun conversation-title--collapse-whitespace (text)
+(-> conversation-title/collapse-whitespace (string) string)
+(defun conversation-title/collapse-whitespace (text)
   "Return TEXT with control characters removed and whitespace collapsed."
   (serapeum:trim-whitespace
    (serapeum:collapse-whitespace
@@ -53,8 +53,8 @@
                          (serapeum:whitespacep character)))
                    text))))
 
-(-> conversation-title--truncate (non-empty-string) non-empty-string)
-(defun conversation-title--truncate (title)
+(-> conversation-title/truncate (non-empty-string) non-empty-string)
+(defun conversation-title/truncate (title)
   "Return TITLE bounded to the configured title length at a word boundary."
   (if (<= (length title) *conversation-title-maximum-characters*)
       title
@@ -68,7 +68,7 @@
 (-> conversation-title-normalize (string) (option non-empty-string))
 (defun conversation-title-normalize (text)
   "Return display-safe bounded session title TEXT, or NIL when it is empty."
-  (let* ((collapsed (conversation-title--collapse-whitespace text))
+  (let* ((collapsed (conversation-title/collapse-whitespace text))
          (trimmed
            (string-trim '(#\Space #\" #\' #\`)
                         collapsed))
@@ -86,7 +86,7 @@
             (string-left-trim '(#\Space #\# #\* #\_ #\> #\-)
                               without-label))))
     (when (plusp (length clean))
-      (let ((title (copy-seq (conversation-title--truncate clean))))
+      (let ((title (copy-seq (conversation-title/truncate clean))))
         (when (lower-case-p (char title 0))
           (setf (char title 0) (char-upcase (char title 0))))
         title))))
@@ -94,7 +94,7 @@
 (-> conversation-title-generated-normalize (string) (option non-empty-string))
 (defun conversation-title-generated-normalize (text)
   "Return TEXT as a valid generated title, or NIL when its shape is unsuitable."
-  (let* ((collapsed  (conversation-title--collapse-whitespace text))
+  (let* ((collapsed  (conversation-title/collapse-whitespace text))
          (lowercase  (string-downcase collapsed))
          (normalized (conversation-title-normalize text))
          (words      (serapeum:tokens collapsed)))
@@ -118,7 +118,7 @@
 (-> conversation-title-derive (string) (option non-empty-string))
 (defun conversation-title-derive (prompt)
   "Derive an immediate session title from the leading sentence of PROMPT."
-  (let* ((collapsed (conversation-title--collapse-whitespace prompt))
+  (let* ((collapsed (conversation-title/collapse-whitespace prompt))
          (boundary
            (position-if
             (lambda (character)
@@ -340,13 +340,13 @@
     (clinker-transcript:projection-replace (conversation-projection conversation) items))
   items)
 
-(-> conversation--note-prompt-cache-usage (conversation list) null)
-(defun conversation--note-prompt-cache-usage (conversation record)
+(-> conversation/note-prompt-cache-usage (conversation list) null)
+(defun conversation/note-prompt-cache-usage (conversation record)
   "Retain the newest valid numeric provider usage for startup without history scans."
   (when (eq (first record) ':provider)
     (let* ((usage         (getf (getf (rest record) :metadata) :usage))
-           (prompt-tokens (conversation--usage-field usage "input_tokens"))
-           (cached-tokens (conversation--usage-field usage "cached_input_tokens")))
+           (prompt-tokens (conversation/usage-field usage "input_tokens"))
+           (cached-tokens (conversation/usage-field usage "cached_input_tokens")))
       (when (typep prompt-tokens '(integer 0))
         (setf (conversation-prompt-cache-usage conversation)
               (list (list "input_tokens" prompt-tokens)
@@ -361,11 +361,11 @@
                     (getf (getf (rest record) :metadata) :usage))))
     (if (and usage (listp usage))
         (flet ((field (key)
-                 (let ((value (conversation--usage-field usage key)))
+                 (let ((value (conversation/usage-field usage key)))
                    (if (typep value '(integer 0)) value 0)))
 
                (present-p (key)
-                 (typep (conversation--usage-field usage key) '(integer 0))))
+                 (typep (conversation/usage-field usage key) '(integer 0))))
           (destructuring-bind (input output total cached created seen-p) totals
             (list (+ input (field "input_tokens"))
                   (+ output (field "output_tokens"))
@@ -377,8 +377,8 @@
                       (present-p "cache_creation_input_tokens")))))
         totals)))
 
-(-> conversation--note-usage-totals (conversation list) null)
-(defun conversation--note-usage-totals (conversation record)
+(-> conversation/note-usage-totals (conversation list) null)
+(defun conversation/note-usage-totals (conversation record)
   "Add the provider usage in RECORD to the totals of CONVERSATION if they are known."
   (when (conversation-usage-totals conversation)
     (setf (conversation-usage-totals conversation)
@@ -386,8 +386,8 @@
            (conversation-usage-totals conversation) record)))
   nil)
 
-(-> conversation--usage-totals-p (t) boolean)
-(defun conversation--usage-totals-p (totals)
+(-> conversation/usage-totals-p (t) boolean)
+(defun conversation/usage-totals-p (totals)
   "Recognize nonnegative portable usage totals in a header."
   (handler-case
       (and (listp totals)
@@ -403,8 +403,8 @@
   (with-recursive-lock-held ((conversation-append-lock conversation))
     (copy-list (conversation-usage-totals conversation))))
 
-(-> conversation--prompt-cache-usage-p (t) boolean)
-(defun conversation--prompt-cache-usage-p (usage)
+(-> conversation/prompt-cache-usage-p (t) boolean)
+(defun conversation/prompt-cache-usage-p (usage)
   "Recognize the bounded portable numeric usage stored in a chunk header."
   (handler-case
       (and (listp usage)
@@ -500,14 +500,14 @@ compaction checkpoint cites records by these."
     :documentation "The normalized conversation identifier held by this lease.")
    (lock-lease
     :initarg       :lock-lease
-    :reader        conversation-lease--lock-lease
+    :reader        conversation-lease/lock-lease
     :type          ls-flock:lease
     :documentation "The process-shared exclusive lock lease."))
   (:documentation
    "A process-lifetime exclusive lease on one primary conversation."))
 
-(-> conversation--lease-pathname (configuration string) pathname)
-(defun conversation--lease-pathname (configuration identifier)
+(-> conversation/lease-pathname (configuration string) pathname)
+(defun conversation/lease-pathname (configuration identifier)
   "Return the process-shared lease pathname for normalized IDENTIFIER."
   (merge-pathnames
    (make-pathname :name identifier :type "lock")
@@ -515,18 +515,18 @@ compaction checkpoint cites records by these."
     "conversation-leases/"
     (config :data-root configuration))))
 
-(-> conversation--lease-guard-pathname (configuration) pathname)
-(defun conversation--lease-guard-pathname (configuration)
+(-> conversation/lease-guard-pathname (configuration) pathname)
+(defun conversation/lease-guard-pathname (configuration)
   "Return the shared lock serializing conversation lease-file lifecycle."
   (merge-pathnames "conversation-leases.lock"
                    (config :data-root configuration)))
 
-(declaim (inline conversation--lease-in-use))
+(declaim (inline conversation/lease-in-use))
 
-(-> conversation--lease-in-use
+(-> conversation/lease-in-use
     (string pathname pathname &key (:state-root (option pathname)) (:owner-pid (option (integer 1))))
     null)
-(defun conversation--lease-in-use
+(defun conversation/lease-in-use
     (identifier conversation-pathname lease-pathname &key state-root owner-pid)
   "Signal that normalized IDENTIFIER already has a live primary owner."
   (error
@@ -546,7 +546,7 @@ compaction checkpoint cites records by these."
 (-> conversation-lease-held-p (conversation-lease) boolean)
 (defun conversation-lease-held-p (lease)
   "Return true when LEASE still owns an open lock descriptor."
-  (lease-held-p (conversation-lease--lock-lease lease)))
+  (lease-held-p (conversation-lease/lock-lease lease)))
 
 (-> conversation-lease-matches-p (conversation-lease string) boolean)
 (defun conversation-lease-matches-p (lease identifier)
@@ -559,7 +559,7 @@ compaction checkpoint cites records by these."
   "Return true when a lease in this process or another holds conversation IDENTIFIER."
   (handler-case
       (progn
-        (conversation--lease-claim configuration identifier :probe-p t)
+        (conversation/lease-claim configuration identifier :probe-p t)
         nil)
     (conversation-in-use ()
       t)))
@@ -570,26 +570,26 @@ compaction checkpoint cites records by these."
 
 The kernel lock is authoritative. Normal release removes its empty per-ID file;
 a crash may leave one that a later lease acquisition can reuse safely."
-  (conversation--lease-claim configuration identifier :pathname pathname))
+  (conversation/lease-claim configuration identifier :pathname pathname))
 
-(-> conversation--lease-claim
+(-> conversation/lease-claim
     (configuration string &key (:pathname (option pathname)) (:probe-p boolean)) (option conversation-lease))
-(defun conversation--lease-claim (configuration identifier &key pathname probe-p)
+(defun conversation/lease-claim (configuration identifier &key pathname probe-p)
   "Claim IDENTIFIER, or probe and release it before dropping the lifecycle guard."
   (let* ((normalized
            (conversation-identifier-storage-component identifier))
          (conversation-pathname
            (or pathname (conversation-pathname-for-id configuration normalized)))
          (lease-pathname
-           (conversation--lease-pathname configuration normalized))
+           (conversation/lease-pathname configuration normalized))
          (guard-pathname
-           (conversation--lease-guard-pathname configuration)))
+           (conversation/lease-guard-pathname configuration)))
     (handler-case
         (if probe-p
             (multiple-value-bind (busy-p owner-pid)
                 (ls-flock:file-lock-busy-p lease-pathname :guard-pathname guard-pathname)
               (when busy-p
-                (conversation--lease-in-use
+                (conversation/lease-in-use
                  normalized conversation-pathname lease-pathname
                  :state-root (config :state-root configuration)
                  :owner-pid  owner-pid))
@@ -598,7 +598,7 @@ a crash may leave one that a later lease acquisition can reuse safely."
                            :identifier normalized
                            :lock-lease (lease-acquire lease-pathname :guard-pathname guard-pathname)))
       (file-lock-busy (condition)
-        (conversation--lease-in-use
+        (conversation/lease-in-use
          normalized conversation-pathname lease-pathname
          :state-root (config :state-root configuration)
          :owner-pid  (and (equal lease-pathname (ls-flock:file-lock-error-pathname condition))
@@ -619,13 +619,13 @@ a crash may leave one that a later lease acquisition can reuse safely."
 (-> conversation-lease-release (conversation-lease) null)
 (defun conversation-lease-release (lease)
   "Release LEASE and let its guarded lock remove the per-ID file."
-  (lease-release (conversation-lease--lock-lease lease)))
+  (lease-release (conversation-lease/lock-lease lease)))
 
 
 ;;;; -- Durable Projection --
 
-(-> conversation--record-activity (list) cons)
-(defun conversation--record-activity (record)
+(-> conversation/record-activity (list) cons)
+(defun conversation/record-activity (record)
   "Return the activity kind and timestamp without retaining RECORD's payload."
   (let ((properties (rest record)))
     (cond
@@ -637,12 +637,12 @@ a crash may leave one that a later lease acquisition can reuse safely."
       (t
        (cons :work (getf properties :time))))))
 
-(-> conversation--activity-after-event
+(-> conversation/activity-after-event
     (cons &key (:working-seconds (integer 0))
                (:user-turn-count (integer 0))
                (:last-activity-at (option timestamp)))
     (values (integer 0) (integer 0) (option timestamp)))
-(defun conversation--activity-after-event
+(defun conversation/activity-after-event
     (event &key (working-seconds 0) (user-turn-count 0) last-activity-at)
   "Return working seconds, user turns and last activity after one chronological EVENT."
   (let ((time (rest event)))
@@ -654,8 +654,8 @@ a crash may leave one that a later lease acquisition can reuse safely."
       (incf user-turn-count))
     (values working-seconds user-turn-count last-activity-at)))
 
-(-> conversation--record-preview (list) (option string))
-(defun conversation--record-preview (record)
+(-> conversation/record-preview (list) (option string))
+(defun conversation/record-preview (record)
   "Return the user or assistant text represented by durable RECORD."
   (case (first record)
       (:message
@@ -681,18 +681,18 @@ a crash may leave one that a later lease acquisition can reuse safely."
            (error ()
              nil)))))))
 
-(-> conversation--note-pending-input-identifier (conversation list) null)
-(defun conversation--note-pending-input-identifier (conversation record)
+(-> conversation/note-pending-input-identifier (conversation list) null)
+(defun conversation/note-pending-input-identifier (conversation record)
   "Retain RECORD's durable pending-input identifier once, when present."
   (let ((identifier
           (and (eq (first record) ':message)
                (getf (rest record) :pending-input-identifier))))
     (when (non-empty-string-p identifier)
-      (conversation--remember-pending-input-identifier conversation identifier)))
+      (conversation/remember-pending-input-identifier conversation identifier)))
   nil)
 
-(-> conversation--remember-pending-input-identifier (conversation string) null)
-(defun conversation--remember-pending-input-identifier (conversation identifier)
+(-> conversation/remember-pending-input-identifier (conversation string) null)
+(defun conversation/remember-pending-input-identifier (conversation identifier)
   "Add IDENTIFIER to CONVERSATION's durable pending-input identifiers unless present."
   (let ((index (conversation-pending-input-identifier-index conversation)))
     (unless (gethash identifier index)
@@ -701,17 +701,17 @@ a crash may leave one that a later lease acquisition can reuse safely."
         (setf (gethash copy index) t))))
   nil)
 
-(-> conversation--restore-pending-input-identifiers (conversation list) null)
-(defun conversation--restore-pending-input-identifiers (conversation identifiers)
+(-> conversation/restore-pending-input-identifiers (conversation list) null)
+(defun conversation/restore-pending-input-identifiers (conversation identifiers)
   "Replace CONVERSATION's pending-input identifiers with chronological IDENTIFIERS."
   (setf (conversation-durable-pending-input-identifiers conversation) nil)
   (clrhash (conversation-pending-input-identifier-index conversation))
   (dolist (identifier identifiers)
-    (conversation--remember-pending-input-identifier conversation identifier))
+    (conversation/remember-pending-input-identifier conversation identifier))
   nil)
 
-(-> conversation--note-messages (conversation list) null)
-(defun conversation--note-messages (conversation record)
+(-> conversation/note-messages (conversation list) null)
+(defun conversation/note-messages (conversation record)
   "Count RECORD in CONVERSATION's messages and channel mentions when it is one.
 
 User input, channel deliveries and assistant replies are messages; tool
@@ -731,28 +731,28 @@ the participants it mentions."
         (incf (gethash mention (conversation-channel-mention-counts conversation) 0)))))
   nil)
 
-(-> conversation--note-activity (conversation list) null)
-(defun conversation--note-activity (conversation record)
+(-> conversation/note-activity (conversation list) null)
+(defun conversation/note-activity (conversation record)
   "Project RECORD's activity and startup metadata into CONVERSATION."
   (multiple-value-bind (working-seconds user-turn-count last-activity-at)
-      (conversation--activity-after-event
-       (conversation--record-activity record)
+      (conversation/activity-after-event
+       (conversation/record-activity record)
        :working-seconds  (conversation-working-seconds conversation)
        :user-turn-count  (conversation-user-turn-count conversation)
        :last-activity-at (conversation-last-activity-at conversation))
     (setf (conversation-working-seconds conversation) working-seconds
           (conversation-user-turn-count conversation) user-turn-count
           (conversation-last-activity-at conversation) last-activity-at))
-  (conversation--note-messages conversation record)
-  (conversation--note-input-history conversation record)
-  (conversation--note-prompt-cache-usage conversation record)
-  (conversation--note-usage-totals conversation record)
+  (conversation/note-messages conversation record)
+  (conversation/note-input-history conversation record)
+  (conversation/note-prompt-cache-usage conversation record)
+  (conversation/note-usage-totals conversation record)
   nil)
 
-(-> conversation--header-record
+(-> conversation/header-record
     (conversation &key (:chunk-start-sequence (integer 1)))
     list)
-(defun conversation--header-record (conversation &key (chunk-start-sequence 1))
+(defun conversation/header-record (conversation &key (chunk-start-sequence 1))
   "Return a self-contained portable chunk header for CONVERSATION.
 
 Only a child agent's conversation names its parent and itself, and only the
@@ -794,31 +794,31 @@ person's inbox says it is one."
                      (conversation-agent-name conversation)))
           (and (conversation-inbox-p conversation) (list :inbox-p t)))))
 
-(-> conversation--publication-header
+(-> conversation/publication-header
     (conversation list &key (:chunk-start-sequence (integer 1))) list)
-(defun conversation--publication-header (conversation record &key (chunk-start-sequence 1))
+(defun conversation/publication-header (conversation record &key (chunk-start-sequence 1))
   "Return the header for RECORD, including a title committed with a summary."
-  (let ((header (conversation--header-record conversation :chunk-start-sequence chunk-start-sequence)))
+  (let ((header (conversation/header-record conversation :chunk-start-sequence chunk-start-sequence)))
     (when-let ((title (and (eq (first record) ':summary) (getf (rest record) :title))))
       (setf (getf (rest header) :title) title
             (getf (rest header) :title-source) ':generated))
     header))
 
-(-> conversation--initial-publication-lock-pathname (conversation) pathname)
-(defun conversation--initial-publication-lock-pathname (conversation)
+(-> conversation/initial-publication-lock-pathname (conversation) pathname)
+(defun conversation/initial-publication-lock-pathname (conversation)
   "Return the shared lock serializing first publication in one storage root."
   (merge-pathnames
    ".conversation-publication.lock"
    (uiop:pathname-directory-pathname (conversation-pathname conversation))))
 
-(-> conversation--write-initial-record (conversation list) null)
-(defun conversation--write-initial-record (conversation record)
+(-> conversation/write-initial-record (conversation list) null)
+(defun conversation/write-initial-record (conversation record)
   "Publish the first chunk before adopting its durable state."
   (sexp-store:segment-publish
    (conversation-log-pathname conversation)
-   (conversation--publication-header conversation record :chunk-start-sequence 1)
+   (conversation/publication-header conversation record :chunk-start-sequence 1)
    record
-   :lock-pathname (conversation--initial-publication-lock-pathname conversation)
+   :lock-pathname (conversation/initial-publication-lock-pathname conversation)
    :occupied-p    (lambda ()
                     (conversation-storage-occupied-p
                      (conversation-pathname conversation))))
@@ -826,20 +826,20 @@ person's inbox says it is one."
         (conversation-incomplete-tail-p conversation) nil)
   nil)
 
-(-> conversation--compaction-record-p (list) boolean)
-(defun conversation--compaction-record-p (record)
+(-> conversation/compaction-record-p (list) boolean)
+(defun conversation/compaction-record-p (record)
   "Return true when RECORD begins a new durable compaction chunk."
   (not (null (member (first record) '(:summary :native-compaction)))))
 
-(-> conversation--write-rotated-record (conversation list) null)
-(defun conversation--write-rotated-record (conversation record)
+(-> conversation/write-rotated-record (conversation list) null)
+(defun conversation/write-rotated-record (conversation record)
   "Publish a compaction checkpoint before adopting its active chunk."
   (let* ((sequence (getf (rest record) :seq))
          (pathname (conversation-chunk-pathname
                     (conversation-pathname conversation) sequence)))
     (sexp-store:segment-publish
      pathname
-     (conversation--publication-header conversation record :chunk-start-sequence sequence)
+     (conversation/publication-header conversation record :chunk-start-sequence sequence)
      record)
     (setf (conversation-log-pathname conversation) pathname
           (conversation-incomplete-tail-p conversation) nil)
@@ -849,9 +849,9 @@ person's inbox says it is one."
 
 ;;;; -- Conversation Picker Metadata --
 
-(-> conversation--file-identity (pathname)
+(-> conversation/file-identity (pathname)
     (values non-empty-string (integer 0) (integer 0)))
-(defun conversation--file-identity (pathname)
+(defun conversation/file-identity (pathname)
   "Return the active segment's pathname, byte size and write date."
   (sexp-store:file-revision
    (or (conversation-storage-active-pathname pathname) pathname)))
@@ -874,7 +874,7 @@ person's inbox says it is one."
 (defun conversation-picker-metadata-from-record (record)
   "Return validated picker metadata represented by RECORD, or NIL."
   (handler-case
-      (when (and (conversation--record-form-p record)
+      (when (and (conversation/record-form-p record)
                  (eq (first record) :conversation-picker-metadata)
                  (= (or (getf (rest record) :version) 0) 3))
         (let ((source-segment    (getf (rest record) :source-segment))
@@ -909,7 +909,7 @@ person's inbox says it is one."
 (-> conversation-picker-metadata-source-token (pathname) list)
 (defun conversation-picker-metadata-source-token (pathname)
   "Return the pathname, size and write date of the active segment."
-  (multiple-value-list (conversation--file-identity pathname)))
+  (multiple-value-list (conversation/file-identity pathname)))
 
 (-> conversation-picker-metadata-token (conversation-picker-metadata) list)
 (defun conversation-picker-metadata-token (metadata)
@@ -936,7 +936,7 @@ person's inbox says it is one."
   ; mallet:suppress no-ignore-errors -- the picker cache is best-effort and must never fail a durable append
   (ignore-errors
     (multiple-value-bind (segment size write-date)
-        (conversation--file-identity (conversation-pathname conversation))
+        (conversation/file-identity (conversation-pathname conversation))
       (conversation-picker-metadata-write
        (conversation-pathname conversation)
        (make-instance 'conversation-picker-metadata
@@ -993,8 +993,8 @@ it began in."
                                    :reasoning-effort (config :reasoning-effort configuration)
                                    :next-sequence 1 :input-items nil)))
 
-(-> conversation--repair-incomplete-tail (conversation) null)
-(defun conversation--repair-incomplete-tail (conversation)
+(-> conversation/repair-incomplete-tail (conversation) null)
+(defun conversation/repair-incomplete-tail (conversation)
   "Repair the active torn tail while interrupts remain enabled."
   (handler-case
       (progn
@@ -1009,20 +1009,20 @@ it began in."
              :sequence (conversation-next-sequence conversation))))
   nil)
 
-(-> conversation--transcript-record-weight (list integer) (option integer))
-(defun conversation--transcript-record-weight (record limit)
+(-> conversation/transcript-record-weight (list integer) (option integer))
+(defun conversation/transcript-record-weight (record limit)
   "Estimate the size of RECORD, or return NIL if the estimate exceeds LIMIT."
   (let ((remaining limit))
     (labels ((charge (octets)
                "Subtract OCTETS from the remaining budget."
                (decf remaining octets)
                (when (minusp remaining)
-                 (return-from conversation--transcript-record-weight nil)))
+                 (return-from conversation/transcript-record-weight nil)))
 
              (walk (value depth)
                "Charge for the strings and container nodes in VALUE."
                (when (> depth 128)
-                 (return-from conversation--transcript-record-weight nil))
+                 (return-from conversation/transcript-record-weight nil))
                (typecase value
                  (cons
                   (loop for tail = value then (rest tail)
@@ -1040,18 +1040,18 @@ it began in."
       (walk record 0))
     (- limit remaining)))
 
-(-> conversation--note-transcript-record (conversation list) null)
-(defun conversation--note-transcript-record (conversation record)
+(-> conversation/note-transcript-record (conversation list) null)
+(defun conversation/note-transcript-record (conversation record)
   "Keep RECORD at the end of the bounded durable transcript suffix if it fits."
   (let* ((tail     (conversation-transcript-tail conversation))
          (sequence (getf (rest record) :seq))
          (limit    *conversation-transcript-tail-octet-limit*)
-         (weight   (conversation--transcript-record-weight record limit)))
+         (weight   (conversation/transcript-record-weight record limit)))
     (when (plusp (deque-count tail))
       (let* ((previous (first (deque-ref tail (1- (deque-count tail)))))
              (last     (getf (rest previous) :seq)))
         (when (= last sequence)
-          (return-from conversation--note-transcript-record nil))
+          (return-from conversation/note-transcript-record nil))
         (unless (= (1+ last) sequence)
           (deque-clear tail)
           (setf (conversation-transcript-tail-octets conversation) 0))))
@@ -1093,17 +1093,17 @@ Run before post-publication adapters; callbacks must perform only local bookkeep
              :sequence (conversation-next-sequence conversation)))
     (when (and (conversation-persisted-p conversation)
                (conversation-incomplete-tail-p conversation))
-      (conversation--repair-incomplete-tail conversation))
+      (conversation/repair-incomplete-tail conversation))
     (let* ((sequence  (conversation-next-sequence conversation))
            (sequenced (list* (first record)
                              :seq  sequence
                              :time (get-universal-time)
                              (rest record)))
-           (preview   (conversation--record-preview sequenced)))
-      (when (conversation--compaction-record-p sequenced)
+           (preview   (conversation/record-preview sequenced)))
+      (when (conversation/compaction-record-p sequenced)
         ;; Retired source segments remain authoritative if the cache is unavailable.
         ; mallet:suppress no-ignore-errors -- pre-warming input history must not prevent durable compaction
-        (ignore-errors (conversation-input-history--ensure-current conversation)))
+        (ignore-errors (conversation-input-history/ensure-current conversation)))
       (sb-sys:without-interrupts
         (handler-case
             (if (conversation-persisted-p conversation)
@@ -1113,12 +1113,12 @@ Run before post-publication adapters; callbacks must perform only local bookkeep
                            :message  "The active persisted conversation log is missing."
                            :pathname pathname
                            :sequence sequence))
-                  (if (conversation--compaction-record-p sequenced)
-                      (conversation--write-rotated-record conversation sequenced)
+                  (if (conversation/compaction-record-p sequenced)
+                      (conversation/write-rotated-record conversation sequenced)
                       (progn
                         (log-append pathname sequenced :repair-tail-p nil)
                         (setf (conversation-incomplete-tail-p conversation) nil))))
-                (conversation--write-initial-record conversation sequenced))
+                (conversation/write-initial-record conversation sequenced))
           (error (condition)
             (when (and (not (conversation-persisted-p conversation))
                        (not (conversation-storage-occupied-p
@@ -1135,24 +1135,24 @@ Run before post-publication adapters; callbacks must perform only local bookkeep
                    :pathname (conversation-pathname conversation)
                    :sequence sequence)))
         (incf (conversation-next-sequence conversation))
-        (conversation--note-transcript-record conversation sequenced)
-        (conversation--note-image-record conversation sequenced)
+        (conversation/note-transcript-record conversation sequenced)
+        (conversation/note-image-record conversation sequenced)
         (when *conversation-append-publication-function*
           (funcall *conversation-append-publication-function* conversation record))
-        (conversation--note-activity conversation sequenced)
-        (conversation--note-pending-input-identifier conversation sequenced)
+        (conversation/note-activity conversation sequenced)
+        (conversation/note-pending-input-identifier conversation sequenced)
         (when preview
           (setf (conversation-picker-preview conversation) preview))
         (when (eq (first sequenced) :goal)
           (setf (conversation-latest-goal-record conversation) sequenced)))
-      (conversation-input-history--publish conversation sequenced)
+      (conversation-input-history/publish conversation sequenced)
       (conversation-picker-metadata-publish conversation)
       (when-let ((listener (conversation-record-listener conversation)))
         (funcall listener sequenced))
       sequenced)))
 
-(-> conversation--bounded-turn-abort-text (t string integer) non-empty-string)
-(defun conversation--bounded-turn-abort-text (value field maximum-characters)
+(-> conversation/bounded-turn-abort-text (t string integer) non-empty-string)
+(defun conversation/bounded-turn-abort-text (value field maximum-characters)
   "Return bounded nonempty string VALUE for aborted-turn FIELD."
   (unless (non-empty-string-p value)
     (error 'conversation-invariant-error
@@ -1202,12 +1202,12 @@ Run before post-publication adapters; callbacks must perform only local bookkeep
                      :last-complete-seq last-complete-sequence
                      :reason            reason
                      :condition-type
-                     (conversation--bounded-turn-abort-text
+                     (conversation/bounded-turn-abort-text
                       condition-type
                       "condition type"
                       *conversation-turn-aborted-condition-type-maximum-characters*)
                      :message
-                     (conversation--bounded-turn-abort-text
+                     (conversation/bounded-turn-abort-text
                       message
                       "message"
                       *conversation-turn-aborted-message-maximum-characters*)
@@ -1243,10 +1243,10 @@ Run before post-publication adapters; callbacks must perform only local bookkeep
     (setf (conversation-title-refresh-in-progress-p conversation) nil))
   nil)
 
-(-> conversation--published-title-record
+(-> conversation/published-title-record
     (conversation &key (:sequence (integer 1)) (:title non-empty-string) (:source keyword))
     (option list))
-(defun conversation--published-title-record
+(defun conversation/published-title-record
     (conversation &key sequence title source)
   "Return the expected final title record when it was durably published."
   (handler-case
@@ -1263,8 +1263,8 @@ Run before post-publication adapters; callbacks must perform only local bookkeep
     (error ()
       nil)))
 
-(-> conversation--title-transition-valid-p (t keyword) boolean)
-(defun conversation--title-transition-valid-p (current-source next-source)
+(-> conversation/title-transition-valid-p (t keyword) boolean)
+(defun conversation/title-transition-valid-p (current-source next-source)
   "Return true if NEXT-SOURCE may durably follow CURRENT-SOURCE."
   (or (and (null current-source)
            (member next-source '(:initial :generated))
@@ -1298,7 +1298,7 @@ Run before post-publication adapters; callbacks must perform only local bookkeep
         (when (and (string= normalized (or current-title ""))
                    (eq source current-source))
           (return-from conversation-set-title normalized))
-        (unless (conversation--title-transition-valid-p current-source source)
+        (unless (conversation/title-transition-valid-p current-source source)
           (error 'conversation-invariant-error
                  :message  "A conversation title has an invalid source transition."
                  :pathname (conversation-pathname conversation)
@@ -1312,15 +1312,15 @@ Run before post-publication adapters; callbacks must perform only local bookkeep
                (list :title :value normalized :source source))
             (error (condition)
               (if-let ((published-record
-                         (conversation--published-title-record conversation
+                         (conversation/published-title-record conversation
                                                                :sequence sequence
                                                                :title    normalized
                                                                :source   source)))
                   (progn
                     (setf (conversation-next-sequence conversation) (1+ sequence)
                           (conversation-incomplete-tail-p conversation) nil)
-                    (conversation--note-transcript-record conversation published-record)
-                    (conversation--note-activity conversation published-record)
+                    (conversation/note-transcript-record conversation published-record)
+                    (conversation/note-activity conversation published-record)
                     ; mallet:suppress no-ignore-errors -- the picker cache refresh is best-effort once the title is durable
                     (ignore-errors
                       (call-with-file-lock
@@ -1333,8 +1333,8 @@ Run before post-publication adapters; callbacks must perform only local bookkeep
                     (error condition))))))))
     normalized))
 
-(-> conversation--append-input-item (conversation json-object) json-object)
-(defun conversation--append-input-item (conversation item)
+(-> conversation/append-input-item (conversation json-object) json-object)
+(defun conversation/append-input-item (conversation item)
   "Append ITEM and attribute it to CONVERSATION's current model family."
   (with-recursive-lock-held ((conversation-append-lock conversation))
     (let ((model (conversation-model conversation)))
@@ -1357,14 +1357,14 @@ Run before post-publication adapters; callbacks must perform only local bookkeep
     (:neutral
      ':none)))
 
-(-> conversation--append-record-item (conversation json-object list) json-object)
-(defun conversation--append-record-item (conversation item record)
+(-> conversation/append-record-item (conversation json-object list) json-object)
+(defun conversation/append-record-item (conversation item record)
   "Append ITEM, the provider item of RECORD, and remember which record it shows.
 
 Only a sequenced user message or tool result is remembered."
   (destructuring-bind (kind &key seq role tool category &allow-other-keys) record
     (with-recursive-lock-held ((conversation-append-lock conversation))
-      (conversation--append-input-item conversation item)
+      (conversation/append-input-item conversation item)
       (when (and (typep seq '(integer 1))
                  (or (eq kind ':tool-result) (eq role ':user)))
         (setf (gethash item (conversation-item-records conversation))
@@ -1387,10 +1387,10 @@ lasts one response from its entry."
       (not (null (or (eq status ':error)
                      (getf entry :failed-p)))))))
 
-(-> conversation--append-ephemeral-input-item
+(-> conversation/append-ephemeral-input-item
     (conversation json-object &key (:attachments list) (:failed-p boolean))
     json-object)
-(defun conversation--append-ephemeral-input-item
+(defun conversation/append-ephemeral-input-item
     (conversation item &key attachments failed-p)
   "Append request-local ITEM and record any owned ATTACHMENTS for cleanup.
 
@@ -1402,7 +1402,7 @@ FAILED-P records that ITEM is the result of a failed tool call."
     ;; Publish ownership before mutating the provider projection. An interrupt
     ;; after the projection append can then never leave an untagged item.
     (setf (conversation-ephemeral-input-entries conversation) entries)
-    (conversation--append-input-item conversation item))
+    (conversation/append-input-item conversation item))
   item)
 
 (-> conversation-input-items-for-request
@@ -1487,8 +1487,8 @@ already owns its metadata and is installed without an additional remap."
      "then follow the child instructions and the user assignment that follows.")
   "The developer boundary separating inherited parent history from child work.")
 
-(-> conversation--inherited-reference-text-part (t) (option json-object))
-(defun conversation--inherited-reference-text-part (part)
+(-> conversation/inherited-reference-text-part (t) (option json-object))
+(defun conversation/inherited-reference-text-part (part)
   "Return a detached portable text PART, or NIL for non-text content."
   (when (json-object-p part)
     (let ((type (json-get part "type"))
@@ -1499,8 +1499,8 @@ already owns its metadata and is installed without an additional remap."
                  (stringp text))
         (json-object "type" type "text" text)))))
 
-(-> conversation--inherited-reference-message (t) (option json-object))
-(defun conversation--inherited-reference-message (item)
+(-> conversation/inherited-reference-message (t) (option json-object))
+(defun conversation/inherited-reference-message (item)
   "Return ITEM's safe user or final-assistant reference message, or NIL."
   (when (message-item-p item)
     (let ((role    (item-role item))
@@ -1513,14 +1513,14 @@ already owns its metadata and is installed without an additional remap."
                  (vectorp content))
         (when-let ((parts
                      (loop for part across content
-                           for copy = (conversation--inherited-reference-text-part part)
+                           for copy = (conversation/inherited-reference-text-part part)
                            when copy collect copy)))
           (json-object "type" "message"
                        "role" (json-get item "role")
                        "content" (coerce parts 'vector)))))))
 
-(-> conversation--inherited-reference-boundary-item () json-object)
-(defun conversation--inherited-reference-boundary-item ()
+(-> conversation/inherited-reference-boundary-item () json-object)
+(defun conversation/inherited-reference-boundary-item ()
   "Return the durable developer boundary following inherited parent history."
   (json-object
    "type" "message"
@@ -1529,15 +1529,15 @@ already owns its metadata and is installed without an additional remap."
    (json-array
     (clinker-transcript:input-text-item *conversation-inherited-reference-boundary*))))
 
-(-> conversation--inherited-reference-wire-byte-length (list) (integer 0))
-(defun conversation--inherited-reference-wire-byte-length (messages)
+(-> conversation/inherited-reference-wire-byte-length (list) (integer 0))
+(defun conversation/inherited-reference-wire-byte-length (messages)
   "Return the UTF-8 wire bytes for MESSAGES and their developer boundary."
   (length
    (utf8-string-to-octets
     (json-encode
      (coerce
       (append messages
-              (list (conversation--inherited-reference-boundary-item)))
+              (list (conversation/inherited-reference-boundary-item)))
       'vector)))))
 
 (-> conversation-inherited-reference-snapshot
@@ -1558,14 +1558,14 @@ copied."
           (ephemeral-items (make-hash-table :test #'eq))
           (selected        nil)
           (wire-bytes
-            (conversation--inherited-reference-wire-byte-length nil)))
+            (conversation/inherited-reference-wire-byte-length nil)))
       (dolist (entry (conversation-ephemeral-input-entries conversation))
         (setf (gethash (getf entry :item) ephemeral-items) t))
       (loop for index downfrom (1- (length items)) to 0
             for item = (aref items index)
             unless (gethash item ephemeral-items)
               do (when-let ((message
-                              (conversation--inherited-reference-message item)))
+                              (conversation/inherited-reference-message item)))
                    (let ((candidate-bytes
                            (+ wire-bytes
                               1
@@ -1586,11 +1586,11 @@ copied."
   "Persist and project spawn-time parent reference ITEMS into CONVERSATION."
   (let* ((messages
            (loop for item in items
-                 for message = (conversation--inherited-reference-message item)
+                 for message = (conversation/inherited-reference-message item)
                  when message collect message))
          (projection
            (append messages
-                   (list (conversation--inherited-reference-boundary-item))))
+                   (list (conversation/inherited-reference-boundary-item))))
          (record
            (conversation-append-record
             conversation
@@ -1598,7 +1598,7 @@ copied."
                   :source-conversation-id source-conversation-identifier
                   :wire-json (json-encode (coerce projection 'vector))))))
     (dolist (item projection)
-      (conversation--append-input-item conversation item))
+      (conversation/append-input-item conversation item))
     record))
 
 (-> conversation-clear-ephemeral-input-items (conversation) null)
@@ -1634,16 +1634,16 @@ copied."
              (conversation-identifier conversation))
      data-root)))
 
-(-> conversation--note-image-record (conversation list) null)
-(defun conversation--note-image-record (conversation record)
+(-> conversation/note-image-record (conversation list) null)
+(defun conversation/note-image-record (conversation record)
   "Release the images in CONVERSATION that the durable RECORD now references."
-  (dolist (descriptor (conversation--record-image-descriptors record))
-    (image-input--release-publication-root
+  (dolist (descriptor (conversation/record-image-descriptors record))
+    (image-input/release-publication-root
      (merge-pathnames (getf descriptor :artifact) (conversation-image-artifact-root conversation))))
   nil)
 
-(-> conversation--record-image-descriptors (list) list)
-(defun conversation--record-image-descriptors (record)
+(-> conversation/record-image-descriptors (list) list)
+(defun conversation/record-image-descriptors (record)
   "Return user and tool image descriptors carried by durable RECORD."
   (append (getf (rest record) :images)
           (loop for block in (getf (rest record) :content-blocks)
@@ -1659,8 +1659,8 @@ copied."
          for label-number from 1
          append (image-input-content-items attachment label-number))))
 
-(-> conversation--prepare-images (conversation list) list)
-(defun conversation--prepare-images (conversation image-pathnames)
+(-> conversation/prepare-images (conversation list) list)
+(defun conversation/prepare-images (conversation image-pathnames)
   "Prepare IMAGE-PATHNAMES transactionally for CONVERSATION."
   (let ((attachments nil))
     (handler-case
@@ -1672,11 +1672,11 @@ copied."
                   attachments))
           (nreverse attachments))
       (error (condition)
-        (conversation--delete-image-attachments attachments)
+        (conversation/delete-image-attachments attachments)
         (error condition)))))
 
-(-> conversation--delete-image-attachments (list) null)
-(defun conversation--delete-image-attachments (attachments)
+(-> conversation/delete-image-attachments (list) null)
+(defun conversation/delete-image-attachments (attachments)
   "Discard still-unpublished ATTACHMENTS, including failed append preparation."
   (with-recursive-lock-held (*image-input-publication-lock*)
     (dolist (attachment attachments)
@@ -1701,19 +1701,19 @@ copied."
 
 JOB-COMPLETION and OPERATION-REQUEST are portable metadata that let the
 transcript show automatic INPUT as a short notice."
-  (conversation--append-user-message-if
+  (conversation/append-user-message-if
    conversation input nil
    :pending-input-identifier pending-input-identifier :automatic-p automatic-p
    :job-completion job-completion :operation-request operation-request))
 
-(-> conversation--append-user-message-if
+(-> conversation/append-user-message-if
     (conversation (or string user-message-input) (option function)
      &key (:pending-input-identifier (option non-empty-string))
           (:automatic-p boolean)
           (:job-completion (option list))
           (:operation-request (option list)))
     (values (option json-object) (option list)))
-(defun conversation--append-user-message-if
+(defun conversation/append-user-message-if
     (conversation input admit-function
      &key pending-input-identifier automatic-p job-completion operation-request)
   "Prepare INPUT outside the append lock, then check ADMIT-FUNCTION and append atomically.
@@ -1724,7 +1724,7 @@ A false admission result returns NIL without appending. NIL admits unconditional
     (error 'configuration-error
            :message "A user submission requires text or an image."))
   (let* ((content     (user-message-input-text input))
-         (attachments (conversation--prepare-images conversation (user-message-input-image-pathnames input)))
+         (attachments (conversation/prepare-images conversation (user-message-input-image-pathnames input)))
          (item        (user-message-item content attachments))
          (raw         (append
                        (list :message :role ':user :content content)
@@ -1756,11 +1756,11 @@ A false admission result returns NIL without appending. NIL admits unconditional
              (when (or (null admit-function) (funcall admit-function))
                (setf record (conversation-append-record conversation raw))
                (setf durable-p t)
-               (values (conversation--append-record-item conversation item record) record))
+               (values (conversation/append-record-item conversation item record) record))
           (unless durable-p
             (setf (conversation-title conversation) previous-title
                   (conversation-title-source conversation) previous-title-source)
-            (conversation--delete-image-attachments attachments)))))))
+            (conversation/delete-image-attachments attachments)))))))
 
 (-> provider-item-call-identifier (json-object) (option string))
 (defun provider-item-call-identifier (item)
@@ -1768,8 +1768,8 @@ A false admission result returns NIL without appending. NIL admits unconditional
   (when (json-object-p item)
     (json-get item "call_id")))
 
-(-> conversation--call-entry (conversation string) (values t t))
-(defun conversation--call-entry (conversation call-id)
+(-> conversation/call-entry (conversation string) (values t t))
+(defun conversation/call-entry (conversation call-id)
   "Return the durable and request-local call items CONVERSATION names by CALL-ID."
   (values
    (loop for candidate in (conversation-input-items-for-request
@@ -1795,10 +1795,10 @@ an equal hash table containing the last replacement for each rewritten identifie
          items
          :occupied-p         (lambda (identifier)
                                (multiple-value-bind (durable ephemeral)
-                                   (conversation--call-entry conversation identifier)
+                                   (conversation/call-entry conversation identifier)
                                  (or durable ephemeral)))
          :conflicting-call-p (lambda (item)
-                               (eq (conversation--call-status conversation item) ':conflict)))
+                               (eq (conversation/call-status conversation item) ':conflict)))
       (clinker-transcript:reconciliation-error (condition)
         (error 'conversation-invariant-error
                :message  (case (clinker-transcript:projection-error-reason condition)
@@ -1811,8 +1811,8 @@ an equal hash table containing the last replacement for each rewritten identifie
                :pathname (conversation-pathname conversation)
                :sequence (conversation-next-sequence conversation))))))
 
-(-> conversation--call-status (conversation json-object) symbol)
-(defun conversation--call-status (conversation item)
+(-> conversation/call-status (conversation json-object) symbol)
+(defun conversation/call-status (conversation item)
   "Return :NEW, :PROMOTE or :CONFLICT for the call ITEM names.
 
 Two calls are the same when their namespace, name and arguments agree.  Status,
@@ -1832,7 +1832,7 @@ longer named."
               (not (non-empty-string-p call-id)))
           ':new
           (multiple-value-bind (durable ephemeral)
-              (conversation--call-entry conversation call-id)
+              (conversation/call-entry conversation call-id)
             (cond
               (durable
                ':conflict)
@@ -1843,8 +1843,8 @@ longer named."
               (t
                ':new)))))))
 
-(-> conversation--promote-ephemeral-call (conversation json-object) null)
-(defun conversation--promote-ephemeral-call (conversation item)
+(-> conversation/promote-ephemeral-call (conversation json-object) null)
+(defun conversation/promote-ephemeral-call (conversation item)
   "Replace ITEM's request-local call with its authoritative durable object."
   (let* ((call-id (json-get item "call_id"))
          (entries (conversation-ephemeral-input-entries conversation))
@@ -1871,8 +1871,8 @@ longer named."
                      entries)))
   nil)
 
-(-> conversation--validate-provider-item (conversation json-object) json-object)
-(defun conversation--validate-provider-item (conversation item)
+(-> conversation/validate-provider-item (conversation json-object) json-object)
+(defun conversation/validate-provider-item (conversation item)
   "Return ITEM after rejecting provider calls that would poison durable replay."
   (when (function-call-item-p item)
     (handler-case
@@ -1909,8 +1909,8 @@ same name and arguments, would execute the call again and append a second
 output for one identifier, so it fails instead of poisoning replay."
   (ecase persistence
     (:next-response
-     (conversation--validate-provider-item conversation item)
-     (conversation--append-ephemeral-input-item conversation item))
+     (conversation/validate-provider-item conversation item)
+     (conversation/append-ephemeral-input-item conversation item))
     (:durable
      (let ((record (append (list :provider-item :wire-json (json-encode item))
                            (when edited-lines
@@ -1919,15 +1919,15 @@ output for one identifier, so it fails instead of poisoning replay."
          (let ((call-id (json-get item "call_id")))
            (flet ((record-item ()
                     (conversation-append-record conversation record)))
-             (case (conversation--call-status conversation item)
+             (case (conversation/call-status conversation item)
                (:new
-                (conversation--validate-provider-item conversation item)
+                (conversation/validate-provider-item conversation item)
                 (record-item)
-                (conversation--append-input-item conversation item)
+                (conversation/append-input-item conversation item)
                 item)
                (:promote
                 (record-item)
-                (conversation--promote-ephemeral-call conversation item)
+                (conversation/promote-ephemeral-call conversation item)
                 item)
                (:conflict
                 (error 'provider-call-conflict
@@ -1936,8 +1936,8 @@ output for one identifier, so it fails instead of poisoning replay."
                        :pathname (conversation-pathname conversation)
                        :sequence (conversation-next-sequence conversation)))))))))))
 
-(-> conversation--tool-content-output (list) vector)
-(defun conversation--tool-content-output (blocks)
+(-> conversation/tool-content-output (list) vector)
+(defun conversation/tool-content-output (blocks)
   "Return ordered string and image BLOCKS as native tool-output content."
   (coerce
    (mapcar
@@ -1950,8 +1950,8 @@ output for one identifier, so it fails instead of poisoning replay."
     blocks)
    'vector))
 
-(-> conversation--tool-content-block-record (t) list)
-(defun conversation--tool-content-block-record (block)
+(-> conversation/tool-content-block-record (t) list)
+(defun conversation/tool-content-block-record (block)
   "Return one portable durable descriptor for provider content BLOCK."
   (etypecase block
     (string
@@ -1959,8 +1959,8 @@ output for one identifier, so it fails instead of poisoning replay."
     (image-attachment
      (list :image (image-attachment-record block)))))
 
-(-> conversation--tool-content-images (list) list)
-(defun conversation--tool-content-images (blocks)
+(-> conversation/tool-content-images (list) list)
+(defun conversation/tool-content-images (blocks)
   "Return every image attachment in ordered provider BLOCKS."
   (remove-if-not
    (lambda (block)
@@ -1974,8 +1974,8 @@ output for one identifier, so it fails instead of poisoning replay."
 (defparameter *conversation-tool-details-maximum-octets* (* 64 1024)
   "Maximum portable structured tool metadata retained in one durable result.")
 
-(-> conversation--bounded-tool-details (t) t)
-(defun conversation--bounded-tool-details (details)
+(-> conversation/bounded-tool-details (t) t)
+(defun conversation/bounded-tool-details (details)
   "Return portable bounded DETAILS or a truthful omission descriptor."
   (handler-case
       (progn
@@ -1999,8 +1999,8 @@ output for one identifier, so it fails instead of poisoning replay."
     ((or sexp-config-error print-not-readable) ()
       (list :omitted-p t :reason ':metadata-not-portable))))
 
-(-> conversation--shell-wire-output ((option string) string t &key (:success-p boolean)) string)
-(defun conversation--shell-wire-output (tool-name output details &key success-p)
+(-> conversation/shell-wire-output ((option string) string t &key (:success-p boolean)) string)
+(defun conversation/shell-wire-output (tool-name output details &key success-p)
   "Append serialized shell metadata to the text sent to the provider."
   (let ((metadata
           (cond
@@ -2011,7 +2011,7 @@ output for one identifier, so it fails instead of poisoning replay."
              (list :shell-calls         (getf details :shell-calls)
                    :shell-calls-omitted (getf details :shell-calls-omitted))))))
     (if (and metadata (stringp output))
-        (let* ((suffix (format nil "~%~%Shell result metadata: ~A" (task--write-readable-sexp metadata)))
+        (let* ((suffix (format nil "~%~%Shell result metadata: ~A" (task/write-readable-sexp metadata)))
                (limit  (- 8000 (length suffix))))
           (if (plusp limit)
               (concatenate 'string (subseq output 0 (min (length output) limit)) suffix)
@@ -2050,7 +2050,7 @@ output for one identifier, so it fails instead of poisoning replay."
                   (when (non-empty-string-p output)
                     (list output))
                   image-attachments))))
-         (attachments (conversation--tool-content-images blocks))
+         (attachments (conversation/tool-content-images blocks))
          (retained-p  nil))
     (unwind-protect
          (progn
@@ -2079,8 +2079,8 @@ output for one identifier, so it fails instead of poisoning replay."
                     :sequence (conversation-next-sequence conversation)))
            (let* ((wire-output
                     (if attachments
-                        (conversation--tool-content-output blocks)
-                        (conversation--shell-wire-output tool-name output details :success-p success-p)))
+                        (conversation/tool-content-output blocks)
+                        (conversation/shell-wire-output tool-name output details :success-p success-p)))
                   (item (function-call-output-item call-id wire-output)))
              (ecase persistence
                (:durable
@@ -2092,12 +2092,12 @@ output for one identifier, so it fails instead of poisoning replay."
                                  :call-id call-id
                                  :tool     tool-name
                                  :category category
-                                 :details  (conversation--bounded-tool-details details)
+                                 :details  (conversation/bounded-tool-details details)
                                  :output   output)
                           (when attachments
                             (list
                              :content-blocks
-                             (mapcar #'conversation--tool-content-block-record blocks)))
+                             (mapcar #'conversation/tool-content-block-record blocks)))
                           (when cpu-microseconds
                             (list :cpu-microseconds  cpu-microseconds
                                   :real-microseconds real-microseconds))
@@ -2106,9 +2106,9 @@ output for one identifier, so it fails instead of poisoning replay."
                   (setf retained-p t)
                   (when (eq (conversation-tool-result-status category) ':error)
                     (conversation-note-failed-call conversation call-id))
-                  (conversation--append-record-item conversation item record)))
+                  (conversation/append-record-item conversation item record)))
                (:next-response
-                (conversation--append-ephemeral-input-item
+                (conversation/append-ephemeral-input-item
                  conversation
                  item
                  :attachments attachments
@@ -2116,10 +2116,10 @@ output for one identifier, so it fails instead of poisoning replay."
                 (setf retained-p t)))
              item))
       (unless retained-p
-        (conversation--delete-image-attachments attachments)))))
+        (conversation/delete-image-attachments attachments)))))
 
-(-> conversation--tool-call-name (json-object) string)
-(defun conversation--tool-call-name (item)
+(-> conversation/tool-call-name (json-object) string)
+(defun conversation/tool-call-name (item)
   "Return a readable canonical name for function call ITEM."
   (let ((namespace (json-get item "namespace"))
         (name      (json-get item "name")))
@@ -2133,8 +2133,8 @@ output for one identifier, so it fails instead of poisoning replay."
       (t
        "unknown"))))
 
-(-> conversation--repair-incomplete-tool-calls (conversation) null)
-(defun conversation--repair-incomplete-tool-calls (conversation)
+(-> conversation/repair-incomplete-tool-calls (conversation) null)
+(defun conversation/repair-incomplete-tool-calls (conversation)
   "Publish missing-output repairs before installing the reconciled projection."
   (with-recursive-lock-held ((conversation-append-lock conversation))
     (handler-case
@@ -2156,7 +2156,7 @@ output for one identifier, so it fails instead of poisoning replay."
                     conversation
                     (clinker-transcript:missing-output-repair-call-id intent)
                     :tool-name
-                    (conversation--tool-call-name
+                    (conversation/tool-call-name
                      (clinker-transcript:missing-output-repair-call intent))
                     :output    *conversation-interrupted-tool-output*
                     :success-p nil)))))
@@ -2170,8 +2170,8 @@ output for one identifier, so it fails instead of poisoning replay."
                :sequence nil))))
   nil)
 
-(-> conversation--usage-field (t string) (option integer))
-(defun conversation--usage-field (usage name)
+(-> conversation/usage-field (t string) (option integer))
+(defun conversation/usage-field (usage name)
   "Return a nonnegative integer counter NAME, or NIL for malformed USAGE data."
   (handler-case
       (let ((value (cond
@@ -2182,15 +2182,15 @@ output for one identifier, so it fails instead of poisoning replay."
         (and (typep value '(integer 0)) value))
     (type-error () nil)))
 
-(-> conversation--usage-total (t) (option integer))
-(defun conversation--usage-total (usage)
+(-> conversation/usage-total (t) (option integer))
+(defun conversation/usage-total (usage)
   "Return the total token count carried by portable or wire USAGE data."
-  (conversation--usage-field usage "total_tokens"))
+  (conversation/usage-field usage "total_tokens"))
 
 (-> conversation-append-provider-metadata (conversation list) list)
 (defun conversation-append-provider-metadata (conversation metadata)
   "Persist portable provider METADATA that is not part of request history."
-  (when-let ((total (conversation--usage-total (getf metadata :usage))))
+  (when-let ((total (conversation/usage-total (getf metadata :usage))))
     (setf (conversation-last-total-tokens conversation) total))
   (let ((record (conversation-append-record
                  conversation
@@ -2198,18 +2198,18 @@ output for one identifier, so it fails instead of poisoning replay."
     (conversation-note-response-record conversation (rest record))
     record))
 
-(-> conversation--model-selection-p (t t &optional (option string)) boolean)
-(defun conversation--model-selection-p (model reasoning-effort &optional provider)
+(-> conversation/model-selection-p (t t &optional (option string)) boolean)
+(defun conversation/model-selection-p (model reasoning-effort &optional provider)
   "Return true if MODEL and REASONING-EFFORT are restorable for PROVIDER."
   (and (non-empty-string-p model)
        (non-empty-string-p reasoning-effort)
        (not (null (or (member reasoning-effort *supported-reasoning-efforts* :test #'string=)
                       (member reasoning-effort
-                              (configuration--reasoning-efforts-for model provider)
+                              (configuration/reasoning-efforts-for model provider)
                               :test #'string=))))))
 
-(-> conversation--persisted-model-selection-p (t t) boolean)
-(defun conversation--persisted-model-selection-p (model reasoning-effort)
+(-> conversation/persisted-model-selection-p (t t) boolean)
+(defun conversation/persisted-model-selection-p (model reasoning-effort)
   "Return true if MODEL and REASONING-EFFORT are a possible stored selection.
 
 A stored selection can have no model. Such a selection can also have no reasoning effort."
@@ -2222,7 +2222,7 @@ A stored selection can have no model. Such a selection can also have no reasonin
 (defun conversation-set-model-selection (conversation model reasoning-effort &key provider)
   "Remember MODEL, PROVIDER and effort without persisting an empty conversation."
   (unless (and (or (null provider) (non-empty-string-p provider))
-               (conversation--model-selection-p model reasoning-effort provider))
+               (conversation/model-selection-p model reasoning-effort provider))
     (error 'conversation-invariant-error
            :message  "A conversation model selection is invalid."
            :pathname (conversation-pathname conversation)
@@ -2261,8 +2261,8 @@ A stored selection can have no model. Such a selection can also have no reasonin
 
 ;;;; -- Conversation Loading --
 
-(-> conversation--call-with-record-mapper (function function) (values &rest t))
-(defun conversation--call-with-record-mapper (function mapper)
+(-> conversation/call-with-record-mapper (function function) (values &rest t))
+(defun conversation/call-with-record-mapper (function mapper)
   "Call MAPPER with guarded FUNCTION and return all mapping values.
 
 Translate storage failures into conversation corruption conditions without
@@ -2285,73 +2285,73 @@ translating a condition signaled by the record visitor."
                    :sequence (when (typep condition 'sexp-store:segment-error)
                                (sexp-store:segment-error-sequence condition))))))))
 
-(-> conversation--segment-options (pathname) list)
-(defun conversation--segment-options (identity)
+(-> conversation/segment-options (pathname) list)
+(defun conversation/segment-options (identity)
   "Supply the conversation header schema and checkpoint policy to segmented logs."
   (list :header-function
         (lambda (pathname header)
-          (conversation-next-sequence (conversation--from-header identity pathname header)))
+          (conversation-next-sequence (conversation/from-header identity pathname header)))
         :record-sequence       (lambda (record) (getf (rest record) :seq))
         :validate-record
         (lambda (pathname record)
-          (unless (conversation--record-form-p record)
+          (unless (conversation/record-form-p record)
             (error 'conversation-invariant-error
                    :message "A conversation segment record is malformed."
                    :pathname pathname :sequence nil)))
-        :validate-first-record #'conversation--validate-segment-first-record))
+        :validate-first-record #'conversation/validate-segment-first-record))
 
-(-> conversation--map-segment-records
+(-> conversation/map-segment-records
     (pathname pathname function
      &key (:expected-start-sequence (option (integer 1))))
     (values integer boolean integer (integer 1) (integer 1)))
-(defun conversation--map-segment-records
+(defun conversation/map-segment-records
     (identity segment function &key expected-start-sequence)
   "Map one validated segment, retaining conversation corruption conditions."
-  (conversation--call-with-record-mapper
+  (conversation/call-with-record-mapper
    function
    (lambda (visit)
      (apply #'sexp-store:segment-map visit segment
             :expected-start-sequence expected-start-sequence
-            (conversation--segment-options identity)))))
+            (conversation/segment-options identity)))))
 
-(-> conversation--segments-after (pathname (integer 0)) list)
-(defun conversation--segments-after (identity sequence)
+(-> conversation/segments-after (pathname (integer 0)) list)
+(defun conversation/segments-after (identity sequence)
   "Return the segments of IDENTITY that can contain records after SEQUENCE, oldest first."
   (loop for segments on (conversation-storage-pathnames identity)
         for next = (second segments)
         when (or (null next) (> (conversation-chunk-start-sequence next) (1+ sequence)))
           return segments))
 
-(-> conversation--map-storage-records
+(-> conversation/map-storage-records
     (pathname function &key (:after (integer 0)))
     (values boolean integer))
-(defun conversation--map-storage-records (pathname function &key (after 0))
+(defun conversation/map-storage-records (pathname function &key (after 0))
   "Map the validated records in the order of the conversation.
 
 Only read the segments that can contain records after the sequence AFTER. The
 first segment can also contain older records."
   (let ((identity (conversation-storage-identity-pathname pathname)))
-    (conversation--call-with-record-mapper
+    (conversation/call-with-record-mapper
      function
      (lambda (visit)
        (multiple-value-bind (incomplete-p count next)
            (apply #'sexp-store:segments-map visit
-                  (conversation--segments-after identity after)
-                  (conversation--segment-options identity))
+                  (conversation/segments-after identity after)
+                  (conversation/segment-options identity))
          (declare (ignore next))
          (values incomplete-p count))))))
 
-(-> conversation--map-storage-records-reverse
+(-> conversation/map-storage-records-reverse
     (pathname function &key (:segment (option pathname)) (:source-locked-p boolean))
     (values boolean integer))
-(defun conversation--map-storage-records-reverse (pathname function &key segment source-locked-p)
+(defun conversation/map-storage-records-reverse (pathname function &key segment source-locked-p)
   "Visit validated records newest first. Supply SEGMENT to read only that file.
 With SOURCE-LOCKED-P the caller holds the writer lock, so stream directly."
   (let ((identity (conversation-storage-identity-pathname pathname)))
-    (conversation--call-with-record-mapper
+    (conversation/call-with-record-mapper
      function
      (lambda (visit)
-       (let ((options      (conversation--segment-options identity))
+       (let ((options      (conversation/segment-options identity))
              (segments     nil)
              (boundary     nil)
              (incomplete-p nil)
@@ -2388,7 +2388,7 @@ With SOURCE-LOCKED-P the caller holds the writer lock, so stream directly."
 Release the source lock before calling FUNCTION or opening sealed segments.
 A nonlocal exit leaves older segments unread. Return the active segment's
 incomplete-tail flag and the number of records visited."
-  (conversation--map-storage-records-reverse (conversation-pathname conversation) function))
+  (conversation/map-storage-records-reverse (conversation-pathname conversation) function))
 
 
 ;;;; -- Transcript Windows --
@@ -2399,8 +2399,8 @@ incomplete-tail flag and the number of records visited."
 (defvar *conversation-window-cursors* nil
   "The sixteen most recent segments, their file status and their physical offsets.")
 
-(-> conversation--window-cursor (pathname) sexp-store:log-reverse-cursor)
-(defun conversation--window-cursor (pathname)
+(-> conversation/window-cursor (pathname) sexp-store:log-reverse-cursor)
+(defun conversation/window-cursor (pathname)
   "Return the offsets of the complete forms in PATHNAME under the source lock."
   (let* ((status (platform-path-status *platform* pathname :follow-links-p t))
          (entry  (with-lock-held (*conversation-window-lock*)
@@ -2430,26 +2430,26 @@ incomplete-tail flag and the number of records visited."
                           finally (return kept)))))
       cursor)))
 
-(-> conversation--window-sequence (pathname t &optional (option integer)) (integer 1))
-(defun conversation--window-sequence (pathname record &optional expected)
+(-> conversation/window-sequence (pathname t &optional (option integer)) (integer 1))
+(defun conversation/window-sequence (pathname record &optional expected)
   "Check the shape and sequence of RECORD in PATHNAME. Return the sequence."
-  (let ((sequence (and (conversation--record-form-p record) (getf (rest record) :seq))))
+  (let ((sequence (and (conversation/record-form-p record) (getf (rest record) :seq))))
     (unless (and (typep sequence '(integer 1)) (or (null expected) (= sequence expected)))
       (error 'conversation-invariant-error :message  "Invalid record or gap in conversation history."
                                            :pathname pathname :sequence expected))
     sequence))
 
-(-> conversation--map-window-segment
+(-> conversation/map-window-segment
     (pathname pathname function &key (:forward-p boolean) (:low integer) (:high (option integer))
                                      (:next (option integer))) integer)
-(defun conversation--map-window-segment (identity pathname visit &key forward-p low high next)
+(defun conversation/map-window-segment (identity pathname visit &key forward-p low high next)
   "Read the records from LOW through HIGH in PATHNAME. Return the last sequence in the range.
 Check the end of the segment against the start of the NEXT segment if available."
-  (let* ((cursor  (conversation--window-cursor pathname))
+  (let* ((cursor  (conversation/window-cursor pathname))
          (offsets (sexp-store:log-reverse-cursor-offsets cursor))
          (end     (1- (length offsets)))
-         (header  (conversation--peek-segment-header pathname))
-         (start   (conversation-next-sequence (conversation--from-header identity pathname header))))
+         (header  (conversation/peek-segment-header pathname))
+         (start   (conversation-next-sequence (conversation/from-header identity pathname header))))
     (labels ((read-back (begin limit function)
                (sexp-store:log-map-reverse function pathname
                                            :cursor         cursor
@@ -2459,7 +2459,7 @@ Check the end of the segment against the start of the NEXT segment if available.
              (last-sequence (index)
                (read-back index (1+ index)
                           (lambda (record)
-                            (return-from last-sequence (conversation--window-sequence pathname record))))
+                            (return-from last-sequence (conversation/window-sequence pathname record))))
                (error 'conversation-invariant-error :message  "Empty batch in conversation history."
                                                     :pathname pathname :sequence nil))
 
@@ -2484,12 +2484,12 @@ Check the end of the segment against the start of the NEXT segment if available.
           (error 'conversation-invariant-error :message  "Invalid conversation segment boundaries."
                                                :pathname pathname :sequence last))
         (let ((first (sexp-store:log-first pathname :start-position (aref offsets 1))))
-          (conversation--window-sequence pathname first start)
-          (conversation--validate-segment-first-record pathname header first))
+          (conversation/window-sequence pathname first start)
+          (conversation/validate-segment-first-record pathname header first))
         (when (<= lower upper)
           (let ((expected (if forward-p lower upper)))
             (flet ((deliver (record)
-                     (let ((sequence (conversation--window-sequence pathname record)))
+                     (let ((sequence (conversation/window-sequence pathname record)))
                        (when (<= lower sequence upper)
                          (unless (= sequence expected)
                            (error 'conversation-invariant-error :message  "Gap in conversation history."
@@ -2514,17 +2514,17 @@ Check the end of the segment against the start of the NEXT segment if available.
                                                    :pathname pathname :sequence expected))))
         upper))))
 
-(-> conversation--map-record-window
+(-> conversation/map-record-window
     (conversation function &key (:forward-p boolean) (:low (integer 1)) (:high (option (integer 0))))
     (integer 0))
-(defun conversation--map-record-window (conversation function &key forward-p (low 1) high)
+(defun conversation/map-record-window (conversation function &key forward-p (low 1) high)
   "Visit records from LOW through HIGH. Return the highest raw sequence through HIGH.
 Start at the newest segment. For forward pages, seek back to the segment that contains LOW."
   (let ((identity (conversation-storage-identity-pathname (conversation-pathname conversation))))
     (call-with-file-lock
      (conversation-picker-source-lock-pathname identity)
      (lambda ()
-       (conversation--call-with-record-mapper
+       (conversation/call-with-record-mapper
         function
         (lambda (visit)
           (let ((segments nil)
@@ -2539,7 +2539,7 @@ Start at the newest segment. For forward pages, seek back to the segment that co
                      (setf next start))
             (dolist (segment (if forward-p segments (nreverse segments)))
               (setf through
-                    (max through (conversation--map-window-segment
+                    (max through (conversation/map-window-segment
                                   identity (first segment) visit :forward-p forward-p
                                                                  :low       low
                                                                  :high      high
@@ -2563,29 +2563,29 @@ test one."
   "Return true when CONVERSATION durably records pending-input IDENTIFIER."
   (and (gethash identifier (conversation-pending-input-identifier-index conversation)) t))
 
-(-> conversation--record-source-pathname (pathname) pathname)
-(defun conversation--record-source-pathname (pathname)
+(-> conversation/record-source-pathname (pathname) pathname)
+(defun conversation/record-source-pathname (pathname)
   "Return the physical segment read when PATHNAME denotes a conversation."
   (if (conversation-chunk-start-sequence pathname)
       pathname
       (or (conversation-storage-active-pathname pathname)
           pathname)))
 
-(-> conversation--record-error (conversation list string) null)
-(defun conversation--record-error (conversation properties message)
+(-> conversation/record-error (conversation list string) null)
+(defun conversation/record-error (conversation properties message)
   "Signal persisted record invariant failure MESSAGE for CONVERSATION."
   (error 'conversation-invariant-error
          :message  message
          :pathname (conversation-pathname conversation)
          :sequence (getf properties :seq)))
 
-(-> conversation--record-form-p (t) boolean)
-(defun conversation--record-form-p (value)
+(-> conversation/record-form-p (t) boolean)
+(defun conversation/record-form-p (value)
   "Validate finite keyword records using the conversation's first-key policy."
   (sexp-store:record-shape-p value :duplicate-keys ':first))
 
-(-> conversation--tool-content-block-from-record (conversation list list) t)
-(defun conversation--tool-content-block-from-record
+(-> conversation/tool-content-block-from-record (conversation list list) t)
+(defun conversation/tool-content-block-from-record
     (conversation descriptor properties)
   "Restore one durable tool content DESCRIPTOR for CONVERSATION."
   (cond
@@ -2600,11 +2600,11 @@ test one."
       (getf descriptor :image)
       (conversation-image-artifact-root conversation)))
     (t
-     (conversation--record-error
+     (conversation/record-error
       conversation properties "A persisted tool content block is invalid."))))
 
-(-> conversation--record-images (conversation list) list)
-(defun conversation--record-images (conversation descriptors)
+(-> conversation/record-images (conversation list) list)
+(defun conversation/record-images (conversation descriptors)
   "Return the image attachments of CONVERSATION described by DESCRIPTORS."
   (mapcar
    (lambda (descriptor)
@@ -2612,13 +2612,13 @@ test one."
       descriptor (conversation-image-artifact-root conversation)))
    descriptors))
 
-(defgeneric conversation--project-record (kind conversation properties)
+(defgeneric conversation/project-record (kind conversation properties)
   (:documentation "Project KIND-specific record PROPERTIES into CONVERSATION.")
   (:method ((kind t) conversation properties)
     nil))
 
-(-> conversation--invalidate-context-usage (conversation keyword) null)
-(defun conversation--invalidate-context-usage (conversation kind)
+(-> conversation/invalidate-context-usage (conversation keyword) null)
+(defun conversation/invalidate-context-usage (conversation kind)
   "Discard measured context evidence when KIND replaces its coverage.
 
 Keep evidence across configuration changes; consumers check which policy and
@@ -2629,24 +2629,24 @@ history it covers. Compaction replaces the measured history."
 
 (defmethod conversation-append-record :after ((conversation conversation) (record list))
   "Invalidate measured coverage consistently for live appends and durable replay."
-  (conversation--invalidate-context-usage conversation (first record)))
+  (conversation/invalidate-context-usage conversation (first record)))
 
-(defmethod conversation--project-record :before (kind conversation properties)
+(defmethod conversation/project-record :before (kind conversation properties)
   "Invalidate earlier measured coverage before projecting a durable change."
   (declare (ignore properties))
-  (conversation--invalidate-context-usage conversation kind)
+  (conversation/invalidate-context-usage conversation kind)
   nil)
 
-(-> conversation--context-fingerprint-p (t) boolean)
-(defun conversation--context-fingerprint-p (value)
+(-> conversation/context-fingerprint-p (t) boolean)
+(defun conversation/context-fingerprint-p (value)
   "Recognize a portable SHA-256 digest and serialized character count."
   (and (typep value '(cons string (cons (integer 0) null)))
        (= 64 (length (first value)))
        (every (lambda (character) (digit-char-p character 16)) (first value))
        t))
 
-(-> conversation--context-header-text-p (t list list) boolean)
-(defun conversation--context-header-text-p (value prompt-fingerprint tool-fingerprint)
+(-> conversation/context-header-text-p (t list list) boolean)
+(defun conversation/context-header-text-p (value prompt-fingerprint tool-fingerprint)
   "Validate VALUE's raw prompt and canonical tool text against their fingerprints."
   (flet ((matches-p (text fingerprint)
            (and (= (length text) (second fingerprint))
@@ -2675,25 +2675,25 @@ history it covers. Compaction replaces the measured history."
               '(:format :soft-header :policy :prompt :tool-header
                 :history-count :history-digest :wire-fields :encoder-fields
                 :wire-count :wire-digest :tokens :temporary-characters))
-       (every #'conversation--context-fingerprint-p
+       (every #'conversation/context-fingerprint-p
               (list (getf sample :policy) (getf sample :prompt)
                     (getf sample :tool-header)))
        (or (not (plist-key-present-p sample :header-text))
-           (conversation--context-header-text-p
+           (conversation/context-header-text-p
             (getf sample :header-text)
             (getf sample :prompt) (getf sample :tool-header)))
        (typep (getf sample :temporary-characters 0) '(integer 0))
        (typep (getf sample :tokens) '(integer 1))
        (typep (getf sample :history-count) '(integer 0))
        (typep (getf sample :wire-count) '(integer 0))
-       (every #'conversation--context-fingerprint-p
+       (every #'conversation/context-fingerprint-p
               (list (getf sample :soft-header) (getf sample :history-digest)
                     (getf sample :wire-digest)))
        (every (lambda (fields)
                 (and (proper-list-p fields)
                      (every (lambda (field)
                               (and (consp field) (stringp (first field))
-                                   (conversation--context-fingerprint-p (rest field))))
+                                   (conversation/context-fingerprint-p (rest field))))
                             fields)))
               (list (getf sample :wire-fields) (getf sample :encoder-fields)))
        t))
@@ -2713,19 +2713,19 @@ malformed current evidence returns NIL."
         (append sample (list :header-text (copy-list (getf previous :header-text))))
         sample)))
 
-(defmethod conversation--project-record
+(defmethod conversation/project-record
     ((kind (eql :context-usage)) conversation properties)
   "Restore validated evidence, retaining matching header text from earlier samples."
   (setf (conversation-context-usage-sample conversation)
         (conversation-context-usage-resolve
          (getf properties :sample) (conversation-context-usage-sample conversation))))
 
-(defmethod conversation--project-record
+(defmethod conversation/project-record
     ((kind (eql :message)) conversation properties)
   "Derive the initial title from the first user message and project its image attachments."
   (when-let ((submission (getf properties :submission)))
     (unless (user-message-submission-p submission)
-      (conversation--record-error conversation properties "Invalid submission provenance.")))
+      (conversation/record-error conversation properties "Invalid submission provenance.")))
   (let ((content (getf properties :content))
         (images  (getf properties :images)))
     (when (and (null (conversation-title conversation))
@@ -2737,15 +2737,15 @@ malformed current evidence returns NIL."
         (setf (conversation-title conversation) title
               (conversation-title-source conversation) ':initial)))
     (when images
-      (let ((attachments (conversation--record-images conversation images)))
+      (let ((attachments (conversation/record-images conversation images)))
         (unless (stringp content)
-          (conversation--record-error
+          (conversation/record-error
            conversation properties
            "A persisted image message has invalid text content."))
-        (conversation--append-record-item
+        (conversation/append-record-item
          conversation (user-message-item content attachments) (cons kind properties))))))
 
-(defmethod conversation--project-record
+(defmethod conversation/project-record
     ((kind (eql :title)) conversation properties)
   "Validate and apply one durable title transition."
   (let* ((title  (getf properties :value))
@@ -2755,84 +2755,84 @@ malformed current evidence returns NIL."
          (source (getf properties :source)))
     (unless (and normalized-title
                  (member source '(:initial :generated))
-                 (conversation--title-transition-valid-p
+                 (conversation/title-transition-valid-p
                   (conversation-title-source conversation) source))
-      (conversation--record-error
+      (conversation/record-error
        conversation properties "A persisted conversation title is invalid."))
     (setf (conversation-title conversation) (copy-seq normalized-title)
           (conversation-title-source conversation) source)))
 
-(defmethod conversation--project-record
+(defmethod conversation/project-record
     ((kind (eql :tool-result)) conversation properties)
   "Project the ordered content blocks of a tool result into provider input."
   (when (plist-key-present-p properties :content-blocks)
     (let ((call-id     (getf properties :call-id))
           (descriptors (getf properties :content-blocks)))
       (unless (consp descriptors)
-        (conversation--record-error
+        (conversation/record-error
          conversation properties "A persisted multimodal tool result has no content blocks."))
       (unless (non-empty-string-p call-id)
-        (conversation--record-error
+        (conversation/record-error
          conversation properties "A persisted multimodal tool result has no call identifier."))
-      (conversation--append-record-item
+      (conversation/append-record-item
        conversation
        (function-call-output-item
         call-id
-        (conversation--tool-content-output
+        (conversation/tool-content-output
          (mapcar (lambda (descriptor)
-                   (conversation--tool-content-block-from-record conversation descriptor properties))
+                   (conversation/tool-content-block-from-record conversation descriptor properties))
                  descriptors)))
        (cons kind properties)))))
 
-(defmethod conversation--project-record
+(defmethod conversation/project-record
     ((kind (eql :inherited-reference)) conversation properties)
   "Project the inherited user and assistant messages followed by the current boundary item."
   (let ((wire-json (getf properties :wire-json)))
     (unless (and (non-empty-string-p
                   (getf properties :source-conversation-id))
                  (stringp wire-json))
-      (conversation--record-error
+      (conversation/record-error
        conversation properties
        "A persisted inherited reference has invalid metadata."))
     (let ((items
             (handler-case
                 (json-decode wire-json)
               (error ()
-                (conversation--record-error
+                (conversation/record-error
                  conversation properties
                  "A persisted inherited reference contains invalid JSON.")))))
       (loop for item across items
-            for message = (conversation--inherited-reference-message item)
+            for message = (conversation/inherited-reference-message item)
             when message
-              do (conversation--append-input-item conversation message))
-      (conversation--append-input-item
+              do (conversation/append-input-item conversation message))
+      (conversation/append-input-item
        conversation
-       (conversation--inherited-reference-boundary-item)))))
+       (conversation/inherited-reference-boundary-item)))))
 
-(defmethod conversation--project-record
+(defmethod conversation/project-record
     ((kind (eql :provider)) conversation properties)
   "Remember the latest provider usage total and completed response."
-  (when-let ((total (conversation--usage-total
+  (when-let ((total (conversation/usage-total
                      (getf (getf properties :metadata) :usage))))
     (setf (conversation-last-total-tokens conversation) total))
   (conversation-note-response-record conversation properties))
 
-(defmethod conversation--project-record
+(defmethod conversation/project-record
     ((kind (eql :configuration)) conversation properties)
   "Validate and apply one durable model selection."
   (let ((model            (getf properties :model))
         (provider         (getf properties :model-provider))
         (reasoning-effort (getf properties :reasoning-effort)))
-    (unless (and (conversation--persisted-model-selection-p model reasoning-effort)
+    (unless (and (conversation/persisted-model-selection-p model reasoning-effort)
                  (or (null provider) (non-empty-string-p provider)))
-      (conversation--record-error
+      (conversation/record-error
        conversation properties
        "A persisted conversation model selection is invalid."))
     (setf (conversation-model conversation) model
           (conversation-model-provider conversation) provider
           (conversation-reasoning-effort conversation) reasoning-effort)))
 
-(defmethod conversation--project-record
+(defmethod conversation/project-record
     ((kind (eql :turn-aborted)) conversation properties)
   "Validate and project one durable aborted-turn boundary."
   (let ((sequence               (getf properties :seq))
@@ -2856,20 +2856,20 @@ malformed current evidence returns NIL."
                      *conversation-turn-aborted-message-maximum-characters*)
                  (or (null request-number)
                      (typep request-number '(integer 1))))
-      (conversation--record-error
+      (conversation/record-error
        conversation properties "A persisted turn-aborted record is invalid."))
     (when (eql turn-start-sequence
                (conversation-last-aborted-turn-start-sequence conversation))
-      (conversation--record-error
+      (conversation/record-error
        conversation properties "A persisted turn is marked aborted more than once."))
     (setf (conversation-last-aborted-turn-start-sequence conversation)
           turn-start-sequence)))
 
-(-> conversation--apply-record (conversation list) null)
-(defun conversation--apply-record (conversation record)
+(-> conversation/apply-record (conversation list) null)
+(defun conversation/apply-record (conversation record)
   "Project one persisted RECORD into CONVERSATION's in-memory state."
-  (unless (conversation--record-form-p record)
-    (conversation--record-error
+  (unless (conversation/record-form-p record)
+    (conversation/record-error
      conversation nil "A persisted conversation record is not a keyword property list."))
   (let* ((kind             (first record))
          (properties       (rest record))
@@ -2878,18 +2878,18 @@ malformed current evidence returns NIL."
          (content-blocks-p (plist-key-present-p properties :content-blocks))
          (images-p         (and (eq kind :message) (plist-key-present-p properties :images)))
          (wire-json-p      (plist-key-present-p properties :wire-json))
-         (preview          (conversation--record-preview record)))
+         (preview          (conversation/record-preview record)))
     (when (eq kind :tool-result)
       (unless (member (getf properties :category) '(:success :failure :neutral :mechanics))
-        (conversation--record-error conversation properties "Invalid tool result category."))
+        (conversation/record-error conversation properties "Invalid tool result category."))
       (when (and content-blocks-p wire-json-p)
-        (conversation--record-error conversation properties "Invalid tool result projection."))
+        (conversation/record-error conversation properties "Invalid tool result projection."))
       (when (and content-blocks-p (not (eq (getf properties :category) ':success)))
-        (conversation--record-error
+        (conversation/record-error
          conversation properties
          "A failed persisted tool result cannot contain image output.")))
-    (conversation--note-activity conversation record)
-    (conversation--note-pending-input-identifier conversation record)
+    (conversation/note-activity conversation record)
+    (conversation/note-pending-input-identifier conversation record)
     (when preview
       (setf (conversation-picker-preview conversation) preview))
     (when (eq kind :goal)
@@ -2900,26 +2900,26 @@ malformed current evidence returns NIL."
     (when (integerp sequence)
       (setf (conversation-next-sequence conversation)
             (max (conversation-next-sequence conversation) (1+ sequence))))
-    (conversation--project-record kind conversation properties)
+    (conversation/project-record kind conversation properties)
     (when (and (member kind '(:message :provider-item :tool-result))
                (stringp wire-json)
                (not images-p)
                (not content-blocks-p))
       (let ((item (json-decode wire-json)))
         (unless (json-object-p item)
-          (conversation--record-error
+          (conversation/record-error
            conversation properties
            "A persisted provider item is not a JSON object."))
-        (conversation--append-record-item conversation item record)))
-    (conversation--note-transcript-record conversation record)
+        (conversation/append-record-item conversation item record)))
+    (conversation/note-transcript-record conversation record)
     nil))
 
-(-> conversation--peek-segment-header (pathname) (option list))
-(defun conversation--peek-segment-header (pathname)
+(-> conversation/peek-segment-header (pathname) (option list))
+(defun conversation/peek-segment-header (pathname)
   "Return exact physical PATHNAME's leading conversation header, or NIL."
   (handler-case
       (let ((form (sexp-store:log-first pathname :physical-forms-p t)))
-        (and (conversation--record-form-p form)
+        (and (conversation/record-form-p form)
              (eq (first form) :conversation)
              form))
     (error ()
@@ -2928,11 +2928,11 @@ malformed current evidence returns NIL."
 (-> conversation-peek-header (pathname) (option list))
 (defun conversation-peek-header (pathname)
   "Return PATHNAME's active leading conversation header, or NIL when unreadable."
-  (conversation--peek-segment-header
-   (conversation--record-source-pathname pathname)))
+  (conversation/peek-segment-header
+   (conversation/record-source-pathname pathname)))
 
-(-> conversation--header-string-list-p (t) boolean)
-(defun conversation--header-string-list-p (value)
+(-> conversation/header-string-list-p (t) boolean)
+(defun conversation/header-string-list-p (value)
   "Return true when VALUE is a finite proper list of unique nonempty strings."
   (and (proper-list-p value)
        (let ((seen (make-hash-table :test #'equal)))
@@ -2942,27 +2942,27 @@ malformed current evidence returns NIL."
                        (setf (gethash identifier seen) t)))
                 value))))
 
-(-> conversation--header-record-list-p (t keyword) boolean)
-(defun conversation--header-record-list-p (value kind)
+(-> conversation/header-record-list-p (t keyword) boolean)
+(defun conversation/header-record-list-p (value kind)
   "Return true when VALUE is a finite proper list of KIND records."
   (handler-case
       (and (proper-list-p value)
            (every (lambda (record)
-                    (and (conversation--record-form-p record)
+                    (and (conversation/record-form-p record)
                          (eq (first record) kind)))
                   value)
            t)
     (error ()
       nil)))
 
-(-> conversation--from-header (pathname pathname list) conversation)
-(defun conversation--from-header (identity log-pathname header)
+(-> conversation/from-header (pathname pathname list) conversation)
+(defun conversation/from-header (identity log-pathname header)
   "Validate HEADER and return its empty resumable conversation projection."
   (flet ((invalid (message)
            (error 'conversation-invariant-error :message message :pathname identity
                   :sequence nil)))
     (unless
-        (and (conversation--record-form-p header) (eq (first header) :conversation)
+        (and (conversation/record-form-p header) (eq (first header) :conversation)
              (eql (getf (rest header) :version) 2)
              (non-empty-string-p (getf (rest header) :id))
              (typep (getf (rest header) :created-at) 'timestamp))
@@ -3000,7 +3000,7 @@ malformed current evidence returns NIL."
          "The conversation header identifier disagrees with its storage identity."))
       (unless
           (and (or (null model-provider) (non-empty-string-p model-provider))
-               (conversation--persisted-model-selection-p model reasoning-effort))
+               (conversation/persisted-model-selection-p model reasoning-effort))
         (invalid "The conversation header has an invalid model selection."))
       (when (and prompt-cache-key (not (non-empty-string-p prompt-cache-key)))
         (invalid "The conversation header has an invalid prompt cache key."))
@@ -3012,18 +3012,18 @@ malformed current evidence returns NIL."
                (typep user-turn-count '(integer 0))
                (or (null last-activity-at) (typep last-activity-at 'timestamp))
                (or (null preview) (stringp preview))
-               (conversation--header-string-list-p pending-identifiers)
-               (conversation--header-record-list-p user-operation-records
+               (conversation/header-string-list-p pending-identifiers)
+               (conversation/header-record-list-p user-operation-records
                                                    ':user-operation)
-               (conversation--header-record-list-p pending-async-lisp-events
+               (conversation/header-record-list-p pending-async-lisp-events
                                                    ':async-lisp-event)
                (typep input-history-last-sequence '(integer 0))
                (< input-history-last-sequence chunk-start-sequence)
                (or (null prompt-cache-usage)
-                   (conversation--prompt-cache-usage-p prompt-cache-usage))
-               (or (null usage-totals) (conversation--usage-totals-p usage-totals))
+                   (conversation/prompt-cache-usage-p prompt-cache-usage))
+               (or (null usage-totals) (conversation/usage-totals-p usage-totals))
                (or (null latest-goal-record)
-                   (and (conversation--record-form-p latest-goal-record)
+                   (and (conversation/record-form-p latest-goal-record)
                         (eq (first latest-goal-record) :goal))))
         (invalid "The conversation chunk header contains invalid resumable state."))
       (let ((conversation
@@ -3054,23 +3054,23 @@ malformed current evidence returns NIL."
               (and preview (copy-seq preview))
               (conversation-latest-goal-record conversation)
               (copy-tree latest-goal-record))
-        (conversation--restore-pending-input-identifiers conversation
+        (conversation/restore-pending-input-identifiers conversation
                                                          pending-identifiers)
         (setf (conversation-prompt-cache-usage conversation)
               (copy-tree prompt-cache-usage)
               (conversation-input-history-last-sequence conversation)
               input-history-last-sequence)
         (dolist (record user-operation-records)
-          (conversation--project-record ':user-operation conversation (rest record)))
+          (conversation/project-record ':user-operation conversation (rest record)))
         (dolist (record pending-async-lisp-events)
-          (conversation--project-record ':async-lisp-event conversation
+          (conversation/project-record ':async-lisp-event conversation
                                         (rest record)))
         conversation))))
 
-(-> conversation--validate-segment-first-record (pathname list list) null)
-(defun conversation--validate-segment-first-record (pathname header record)
+(-> conversation/validate-segment-first-record (pathname list list) null)
+(defun conversation/validate-segment-first-record (pathname header record)
   "Validate RECORD as PATHNAME's deterministic first durable record."
-  (unless (conversation--record-form-p record)
+  (unless (conversation/record-form-p record)
     (error 'conversation-invariant-error
            :message  "A conversation chunk begins with a malformed record."
            :pathname pathname
@@ -3078,7 +3078,7 @@ malformed current evidence returns NIL."
   (let* ((properties     (rest record))
          (start-sequence (getf (rest header) :chunk-start-sequence))
          (sequence       (getf properties :seq))
-         (compaction-p   (conversation--compaction-record-p record)))
+         (compaction-p   (conversation/compaction-record-p record)))
     (unless (and (typep sequence '(integer 1))
                  (= sequence start-sequence))
       (error 'conversation-invariant-error
@@ -3110,23 +3110,23 @@ malformed current evidence returns NIL."
                :sequence sequence))))
   nil)
 
-(-> conversation--load-active-segment (pathname pathname boolean) conversation)
-(defun conversation--load-active-segment (identity pathname resume-p)
+(-> conversation/load-active-segment (pathname pathname boolean) conversation)
+(defun conversation/load-active-segment (identity pathname resume-p)
   "Load the active chunk at PATHNAME for IDENTITY. If RESUME-P, mark prior work for resumption."
-  (let* ((header (conversation--peek-segment-header pathname))
+  (let* ((header (conversation/peek-segment-header pathname))
          (conversation
-           (conversation--from-header identity pathname header)))
+           (conversation/from-header identity pathname header)))
     (multiple-value-bind
         (position incomplete-tail-p record-count start-sequence next-sequence)
-        (conversation--map-segment-records
+        (conversation/map-segment-records
          identity
          pathname
          (lambda (record)
-           (conversation--apply-record conversation record)
+           (conversation/apply-record conversation record)
            ;; A new child already has configuration and may have parent references.
            (when (and resume-p
                       (or (member (first record) '(:message :provider-item :tool-result))
-                          (conversation--compaction-record-p record)))
+                          (conversation/compaction-record-p record)))
              (setf (conversation-resumed-p conversation) t))))
       (declare (ignore position start-sequence next-sequence))
       (unless (plusp record-count)
@@ -3138,8 +3138,8 @@ malformed current evidence returns NIL."
             (conversation-resume-notice-pending-p conversation) (conversation-resumed-p conversation))
       conversation)))
 
-(-> conversation--load-from-disk (pathname boolean) conversation)
-(defun conversation--load-from-disk (pathname resume-p)
+(-> conversation/load-from-disk (pathname boolean) conversation)
+(defun conversation/load-from-disk (pathname resume-p)
   "Read the active chunk of PATHNAME for resumption if RESUME-P or for inspection otherwise."
   (let* ((identity (conversation-storage-identity-pathname pathname))
          (active   (conversation-storage-active-pathname identity)))
@@ -3148,18 +3148,18 @@ malformed current evidence returns NIL."
              :message  "The conversation does not contain a durable segment."
              :pathname identity
              :sequence nil))
-    (conversation--load-active-segment identity active resume-p)))
+    (conversation/load-active-segment identity active resume-p)))
 
 (-> conversation-load-snapshot (pathname) conversation)
 (defun conversation-load-snapshot (pathname)
   "Replay PATHNAME from its newest self-contained chunk without writing repairs."
-  (conversation--load-from-disk pathname nil))
+  (conversation/load-from-disk pathname nil))
 
 (-> conversation-load (pathname) conversation)
 (defun conversation-load (pathname)
   "Load PATHNAME for resumption and persist repairs for interrupted tool calls."
-  (let ((conversation (conversation--load-from-disk pathname t)))
-    (conversation--repair-incomplete-tool-calls conversation)
+  (let ((conversation (conversation/load-from-disk pathname t)))
+    (conversation/repair-incomplete-tool-calls conversation)
     conversation))
 
 (-> conversation-pathname-for-id (configuration string) pathname)
@@ -3213,7 +3213,7 @@ The caller holds IDENTIFIER's lease and has deleted, or is deleting, its history
     (handler-case
         (dolist (root (list (merge-pathnames (format nil "conversation-images/~A/" normalized)
                                              (config :data-root configuration))
-                            (task--artifact-group-root configuration normalized)))
+                            (task/artifact-group-root configuration normalized)))
           (when (probe-file root)
             (funcall *conversation-delete-directory-tree-function*
                      root

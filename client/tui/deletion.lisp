@@ -3,7 +3,7 @@
 (-> terminal-delete-invocation (string) (values boolean (option string)))
 (defun terminal-delete-invocation (text)
   "Return true and the optional target for a literal Delete invocation in TEXT."
-  (let ((form (application-client--read-invocation text)))
+  (let ((form (application-client/read-invocation text)))
     (if (eq (first form) 'delete)
         (progn
           (unless (or (null (rest form)) (and (= (length form) 2) (non-empty-string-p (second form))))

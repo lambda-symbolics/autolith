@@ -80,8 +80,8 @@ Words compare exactly. Only whitespace separates them, even across deltas."
       (funcall *reasoning-repeat-projection* conversation (lambda () (call-next-method)))
       (call-next-method)))
 
-(-> reasoning-repeat--retry-request (hash-table string) hash-table)
-(defun reasoning-repeat--retry-request (request instruction)
+(-> reasoning-repeat/retry-request (hash-table string) hash-table)
+(defun reasoning-repeat/retry-request (request instruction)
   "Copy REQUEST and append INSTRUCTION after all temporary context."
   (let ((copy (alexandria:copy-hash-table request)))
     (setf (gethash "messages" copy)
@@ -153,6 +153,6 @@ once when the provider or the local detector interrupts a looping generation."
             (incf request-number)
             (setf retry-p t
                   attempt 0
-                  request (reasoning-repeat--retry-request request (funcall retry-instruction)))
+                  request (reasoning-repeat/retry-request request (funcall retry-instruction)))
             (let ((*provider-maximum-transient-retries* 0))
               (generate))))))))

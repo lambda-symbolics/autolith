@@ -2,17 +2,17 @@
 
 ;;;; -- Interaction Data --
 
-(-> application-interaction--preview (string) string)
-(defun application-interaction--preview (text)
+(-> application-interaction/preview (string) string)
+(defun application-interaction/preview (text)
   "Return the explanatory preview of TEXT used in tool argument fields."
   (bounded-string text :limit 2000))
 
-(-> application-interaction--public-fields (list) list)
-(defun application-interaction--public-fields (fields)
+(-> application-interaction/public-fields (list) list)
+(defun application-interaction/public-fields (fields)
   "Return previews of the names and values of FIELDS."
   (loop for field in fields
-        collect (list :name  (application-interaction--preview (getf field :name))
-                      :value (application-interaction--preview (getf field :value)))))
+        collect (list :name  (application-interaction/preview (getf field :name))
+                      :value (application-interaction/preview (getf field :value)))))
 
 (-> application-interaction-public-descriptor (list) list)
 (defun application-interaction-public-descriptor (descriptor)
@@ -21,33 +21,33 @@
       (let* ((copy      (copy-list descriptor))
              (content   (copy-list (getf descriptor :content)))
              (condition (copy-list (getf content :condition))))
-        (setf (getf copy :title) (application-interaction--preview (getf descriptor :title)))
+        (setf (getf copy :title) (application-interaction/preview (getf descriptor :title)))
         (dolist (field '(:entry :hint :tool-name :description :message))
           (when (stringp (getf content field))
-            (setf (getf content field) (application-interaction--preview (getf content field)))))
+            (setf (getf content field) (application-interaction/preview (getf content field)))))
         (setf (getf content :choices)
               (loop for choice in (getf content :choices)
                     collect (let ((row (copy-list choice)))
                               (dolist (field '(:label :name :report :description))
                                 (when (stringp (getf row field))
-                                  (setf (getf row field) (application-interaction--preview (getf row field)))))
+                                  (setf (getf row field) (application-interaction/preview (getf row field)))))
                               row)))
         (when (getf content :fields)
           (let* ((fields (getf content :fields))
-                 (public (application-interaction--public-fields fields)))
+                 (public (application-interaction/public-fields fields)))
             (setf (getf content :field-count) (length fields)
                   (getf content :fields-cut-p) (not (equal fields public))
                   (getf content :fields) public)))
         (when condition
           (dolist (field '(:type :report))
             (when (stringp (getf condition field))
-              (setf (getf condition field) (application-interaction--preview (getf condition field)))))
+              (setf (getf condition field) (application-interaction/preview (getf condition field)))))
           (setf (getf condition :field-count) (length (getf condition :fields))
-                (getf condition :fields) (application-interaction--public-fields (getf condition :fields)))
+                (getf condition :fields) (application-interaction/public-fields (getf condition :fields)))
           (when-let ((location (getf condition :location)))
             (let ((copy (copy-list location)))
               (when (getf copy :pathname)
-                (setf (getf copy :pathname) (application-interaction--preview (getf copy :pathname))))
+                (setf (getf copy :pathname) (application-interaction/preview (getf copy :pathname))))
               (setf (getf condition :location) copy)))
           (setf (getf content :condition) condition))
         (setf (getf copy :content) content
@@ -55,8 +55,8 @@
         copy)
       descriptor))
 
-(-> application-interaction--detail-text (list) string)
-(defun application-interaction--detail-text (descriptor)
+(-> application-interaction/detail-text (list) string)
+(defun application-interaction/detail-text (descriptor)
   "Return the complete plain report of the semantic prompt in DESCRIPTOR."
   (let* ((content   (getf descriptor :content))
          (condition (getf content :condition)))
@@ -99,7 +99,7 @@
                (unless (and interaction route (member route (client-hub-routes hub))
                             (member (getf descriptor :kind) '(:approval :restart))
                             (eql revision (getf descriptor :revision))
-                            (application-interaction--route-matches-p
+                            (application-interaction/route-matches-p
                              interaction route (world-mux-route-principal route)))
                  (world-mux-reject ':conflict "The interaction revision is unavailable."))
                descriptor)))
@@ -113,7 +113,7 @@
                         (or (getf (getf descriptor :content) :entry)
                             (world-mux-reject ':invalid-arguments "The interaction has no request text.")))
                        (t
-                        (application-interaction--detail-text descriptor))))
+                        (application-interaction/detail-text descriptor))))
          (length (length text)))
     (when (> offset length)
       (world-mux-reject ':invalid-arguments "The detail offset is past the end of the report."))

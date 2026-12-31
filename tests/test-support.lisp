@@ -15,8 +15,8 @@
   (equal (json-get part "image_url")
          (concatenate 'string "data:image/png;base64," *test-conversation-tiny-png*)))
 
-(-> application-transcript--notice (list) list)
-(defun application-transcript--notice (spans)
+(-> application-transcript/notice (list) list)
+(defun application-transcript/notice (spans)
   "Build a plain notice fixture with ranges and actions from SPANS."
   (let ((offset 0) (ranges nil) (links nil))
     (dolist (span (application-spans-encode spans))
@@ -37,7 +37,7 @@
                          ':url))
                       (second action)) links))
         (setf offset end)))
-    (list :format ':plain :text (terminal--spans-text spans) :level ':info
+    (list :format ':plain :text (terminal/spans-text spans) :level ':info
           :ranges (nreverse ranges) :links (nreverse links))))
 
 (-> test-fake-sbcl-version (&optional string) string)
@@ -62,13 +62,13 @@
 (defun test-define-rule (configuration &key id premises guards bindings conclusion description
                                             (scope ':workspace) source-conversation)
   "Install a rule fixture. Return its ID, version and whether a version was added."
-  (let ((workspace (knowledge--owner configuration scope))
-        (viewer    (knowledge--workspace configuration)))
+  (let ((workspace (knowledge/owner configuration scope))
+        (viewer    (knowledge/workspace configuration)))
     (values-list
      (knowledge-transact
       configuration
       (lambda (base)
-        (knowledge--plan-rule-definition
+        (knowledge/plan-rule-definition
          base (list :id id :premises premises :guards guards :bindings bindings
                     :conclusion conclusion :description description)
          :scope scope :workspace workspace :viewer viewer :source-conversation source-conversation))))))
@@ -76,7 +76,7 @@
 (-> test-entry-text ((or string list)) string)
 (defun test-entry-text (entry)
   "Return the plain text of a presented transcript ENTRY."
-  (if (stringp entry) entry (terminal--spans-text entry)))
+  (if (stringp entry) entry (terminal/spans-text entry)))
 
 (-> test-client-notices (t) list)
 (defun test-client-notices (application)
@@ -108,8 +108,8 @@
                 (test-document-spans document))
        t))
 
-(-> side-status-tests--records (conversation) list)
-(defun side-status-tests--records (conversation)
+(-> side-status-tests/records (conversation) list)
+(defun side-status-tests/records (conversation)
   "Return the display records from the fixture's durable history."
   (let ((records nil))
     (conversation-map-records-reverse
@@ -296,7 +296,7 @@ Ignore the environment and preferences file. Apply overrides in setting
 order, with the model before its reasoning effort. PROVIDER-VALIDATION-P NIL
 defers model checks until the provider registry is available."
   (setinka:make-configuration
-   :overrides             (configuration--overrides overrides '(:provider-validation-p))
+   :overrides             (configuration/overrides overrides '(:provider-validation-p))
    :validation-deferred-p (not provider-validation-p)))
 
 (-> test-configuration (&key (:site-config-root (option pathname))
@@ -626,7 +626,7 @@ The terminal's original mode is restored on every exit."))
   "Return the complete records of the active segment of the conversation at PATHNAME.
 
 The second value is true if the segment ends in an incomplete record."
-  (log-read (conversation--record-source-pathname pathname)))
+  (log-read (conversation/record-source-pathname pathname)))
 
 (-> test-conversation-inputs (conversation) list)
 (defun test-conversation-inputs (conversation)
@@ -666,24 +666,24 @@ Returns the identity pathname of the deleted conversation."
     (application-input-controller (or string user-message-input) &key (:steer-p boolean)) null)
 (defun test-input-controller-submit (controller input &key steer-p)
   "Route INPUT through CONTROLLER as an admitted submission and record the outcome."
-  (application-input-controller--call-submitted-input
+  (application-input-controller/call-submitted-input
    controller input
    (lambda ()
-     (application-input-controller--route-submission controller input :steer-p steer-p)))
+     (application-input-controller/route-submission controller input :steer-p steer-p)))
   nil)
 
 (-> test-input-controller-take-queued-work (application-input-controller) (option list))
 (defun test-input-controller-take-queued-work (controller)
   "Take the next queued work of CONTROLLER without waiting, or return NIL if none is queued."
   (let ((work (with-lock-held ((application-input-controller-lock controller))
-                (when-let ((work (application-input-controller--take-queued-work-locked controller)))
+                (when-let ((work (application-input-controller/take-queued-work-locked controller)))
                   (setf (application-input-controller-active-work-kind controller) (first work))
-                  (application-input-controller--observe-activation-locked controller)
+                  (application-input-controller/observe-activation-locked controller)
                   work))))
     (when work
-      (application-input-controller--persist-pending controller)
-      (application-input-controller--publish-turn-state controller)
-      (application-input-controller--publish-counts controller))
+      (application-input-controller/persist-pending controller)
+      (application-input-controller/publish-turn-state controller)
+      (application-input-controller/publish-counts controller))
     work))
 
 (-> test-input-controller-begin-external-work
@@ -700,11 +700,11 @@ Returns the identity pathname of the deleted conversation."
                     (application-input-controller-active-p controller) t
                     (application-input-controller-active-work-kind controller) kind
                     (application-input-controller-primary-steering-p controller) (eq kind ':message))
-              (application-input-controller--observe-activation-locked controller)
+              (application-input-controller/observe-activation-locked controller)
               (sb-thread:condition-broadcast (application-input-controller-condition-variable controller))
               t))))
     (when started-p
-      (application-input-controller--publish-turn-state controller))
+      (application-input-controller/publish-turn-state controller))
     started-p))
 
 (-> test-input-controller-finish-external-work (application-input-controller) null)
@@ -719,8 +719,8 @@ Returns the identity pathname of the deleted conversation."
               (application-input-controller-work-items controller)
               (application-input-controller-active-work controller))
              (incf (application-input-controller-steering-promotion-prefix-count controller))))
-         (application-input-controller--finish-work controller)
-         (application-input-controller--persist-pending controller :error-p t))
+         (application-input-controller/finish-work controller)
+         (application-input-controller/persist-pending controller :error-p t))
     (with-lock-held ((application-input-controller-lock controller))
       (setf (slot-value controller 'main-thread) nil)))
   nil)
@@ -742,13 +742,13 @@ Returns the identity pathname of the deleted conversation."
                  :work-items                      (list (list ':message (user-message-input-copy input)))
                  :vault-capture-identifiers       nil
                  :steering-promotion-prefix-count 0)))
-    (application-recovery-input-vault--call-with-publication-lock
+    (application-recovery-input-vault/call-with-publication-lock
      application
      (lambda ()
-       (application-recovery-input-vault--replace-capture-locked
+       (application-recovery-input-vault/replace-capture-locked
         application
         capture-identifier
-        (application-recovery-input-vault--capture-state state (get-universal-time)))))
+        (application-recovery-input-vault/capture-state state (get-universal-time)))))
     capture-identifier))
 
 
@@ -765,7 +765,7 @@ Returns the identity pathname of the deleted conversation."
 (defun knowledge-observe-file (pathname &key quote workspace (time (knowledge-now)))
   "Return fact resource evidence for PATHNAME in WORKSPACE at TIME."
   (let ((source (fact-source-observe-file pathname :quote quote :time time)))
-    (values (fact-knowledge--evidence (make-instance 'tool-context) source workspace))))
+    (values (fact-knowledge/evidence (make-instance 'tool-context) source workspace))))
 
 (-> test-knowledge-retract (configuration string &key (:reason (option string))) list)
 (defun test-knowledge-retract (configuration identifier &key reason)

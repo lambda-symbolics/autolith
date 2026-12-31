@@ -28,8 +28,8 @@
 
 ;;;; -- Session Paths --
 
-(-> lisp-scratchpad--identifier-fragment (string) string)
-(defun lisp-scratchpad--identifier-fragment (identifier)
+(-> lisp-scratchpad/identifier-fragment (string) string)
+(defun lisp-scratchpad/identifier-fragment (identifier)
   "Return a stable filesystem-safe fragment for conversation IDENTIFIER."
   (or (conversation-identifier-path-fragment identifier)
       (let ((fragment
@@ -50,7 +50,7 @@
   (let* ((configuration (tool-context-configuration context))
          (conversation  (tool-context-conversation context))
          (fragment
-           (lisp-scratchpad--identifier-fragment
+           (lisp-scratchpad/identifier-fragment
             (conversation-identifier conversation))))
     (merge-pathnames
      (format nil "scratchpads/~A/" fragment)
@@ -82,15 +82,15 @@
                  :message "Scratchpad paths must stay inside the conversation folder."))
         resolved))))
 
-(-> scratchpad-resource--canonical-uri (pathname pathname) string)
-(defun scratchpad-resource--canonical-uri (root path)
+(-> scratchpad-resource/canonical-uri (pathname pathname) string)
+(defun scratchpad-resource/canonical-uri (root path)
   "Return PATH's canonical scratchpad URI relative to ROOT."
   (format nil "scratchpad:~A"
-          (workspace-file--encode-identifier
-           (workspace-tool--relative-identifier path root))))
+          (workspace-file/encode-identifier
+           (workspace-tool/relative-identifier path root))))
 
-(-> scratchpad-resource--readable-roots (scratchpad-resource) list)
-(defun scratchpad-resource--readable-roots (resource)
+(-> scratchpad-resource/readable-roots (scratchpad-resource) list)
+(defun scratchpad-resource/readable-roots (resource)
   "Return readable roots including RESOURCE's conversation scratchpad."
   (let ((root (scratchpad-resource-root resource)))
     (cons root
@@ -102,10 +102,10 @@
     ((resource scratchpad-resource) (context tool-context))
   "Return RESOURCE's disposable scratchpad root as directly accessible."
   (declare (ignore context))
-  (scratchpad-resource--readable-roots resource))
+  (scratchpad-resource/readable-roots resource))
 
-(-> scratchpad-resource--root-p (scratchpad-resource) boolean)
-(defun scratchpad-resource--root-p (resource)
+(-> scratchpad-resource/root-p (scratchpad-resource) boolean)
+(defun scratchpad-resource/root-p (resource)
   "Return true when RESOURCE names the conversation scratchpad root itself."
   (uiop:pathname-equal (workspace-file-resource-pathname resource)
                        (scratchpad-resource-root resource)))
@@ -133,11 +133,11 @@
     ((resolver scratchpad-resolver) identifier (context tool-context))
   "Resolve IDENTIFIER beneath CONTEXT's conversation scratchpad."
   (declare (ignore resolver))
-  (let* ((root     (workspace-tool--canonical-path (lisp-scratchpad-root context)))
-         (relative (workspace-file--decode-identifier "scratchpad" identifier))
+  (let* ((root     (workspace-tool/canonical-path (lisp-scratchpad-root context)))
+         (relative (workspace-file/decode-identifier "scratchpad" identifier))
          (path     (lisp-scratchpad-path context relative)))
     (make-instance 'scratchpad-resource
-                   :uri                (scratchpad-resource--canonical-uri root path)
+                   :uri                (scratchpad-resource/canonical-uri root path)
                    :pathname           path
                    :requested-pathname (if (string= relative ".")
                                            root
@@ -148,7 +148,7 @@
     ((resource scratchpad-resource) (context tool-context))
   "Return scratchpad operations allowed by CONTEXT for RESOURCE."
   (declare (ignore context))
-  (if (eq (workspace-file--path-kind
+  (if (eq (workspace-file/path-kind
            (workspace-file-resource-pathname resource))
           ':other)
       '(:read)
@@ -158,7 +158,7 @@
     ((resource scratchpad-resource) (context tool-context))
   "Observe RESOURCE with its disposable root inside the read boundary."
   (let ((*workspace-tool-readable-roots*
-          (scratchpad-resource--readable-roots resource)))
+          (scratchpad-resource/readable-roots resource)))
     (call-next-method)))
 
 (defmethod resource-apply-operations :around
@@ -167,41 +167,41 @@
   "Edit RESOURCE with its disposable root inside the read boundary."
   (declare (ignore base-revision operations))
   (let ((*workspace-tool-readable-roots*
-          (scratchpad-resource--readable-roots resource)))
+          (scratchpad-resource/readable-roots resource)))
     (call-next-method)))
 
 
 ;;;; -- Revision-Gated Deletion --
 
-(-> scratchpad-resource--delete-operation-p (t) boolean)
-(defun scratchpad-resource--delete-operation-p (operation)
+(-> scratchpad-resource/delete-operation-p (t) boolean)
+(defun scratchpad-resource/delete-operation-p (operation)
   "Return true when OPERATION requests scratchpad deletion."
   (and (json-object-p operation)
        (let ((name (gethash "op" operation)))
          (and (stringp name)
               (string= name "scratchpad-delete")))))
 
-(-> scratchpad-resource--base-observation
+(-> scratchpad-resource/base-observation
     (scratchpad-resource tool-context non-empty-string)
     workspace-file-observation)
-(defun scratchpad-resource--base-observation (resource context base-revision)
+(defun scratchpad-resource/base-observation (resource context base-revision)
   "Return the current observation of RESOURCE if it has the revision BASE-REVISION.
 Otherwise signal RESOURCE-REVISION-STALE."
   (with-recursive-lock-held
       ((conversation-resource-observation-lock
         (tool-context-conversation context)))
-    (text-resource--check-revision
+    (text-resource/check-revision
      resource
-     (workspace-file--find-observation-state
+     (workspace-file/find-observation-state
       (tool-context-conversation context)
       (resource-uri resource)
       base-revision)
-     (workspace-file--observe-path resource context))))
+     (workspace-file/observe-path resource context))))
 
-(-> scratchpad-resource--delete
+(-> scratchpad-resource/delete
     (scratchpad-resource tool-context &key (:base-revision non-empty-string) (:operations list))
     workspace-file-observation)
-(defun scratchpad-resource--delete (resource context &key base-revision operations)
+(defun scratchpad-resource/delete (resource context &key base-revision operations)
   "Delete RESOURCE after exact BASE-REVISION validation and return its new state."
   (unless (= (length operations) 1)
     (error 'tool-error
@@ -210,7 +210,7 @@ Otherwise signal RESOURCE-REVISION-STALE."
     (unless (json-object-p operation)
       (error 'tool-error
              :message "Every resource edit operation must be a JSON object."))
-    (unless (scratchpad-resource--delete-operation-p operation)
+    (unless (scratchpad-resource/delete-operation-p operation)
       (error 'tool-error
              :message "Expected scratchpad-delete operation."))
     (when (loop for key being the hash-keys of operation
@@ -222,7 +222,7 @@ Otherwise signal RESOURCE-REVISION-STALE."
       (with-recursive-lock-held
           ((conversation-resource-observation-lock conversation))
         (let ((base-observation
-                (scratchpad-resource--base-observation resource context base-revision))
+                (scratchpad-resource/base-observation resource context base-revision))
               (path (workspace-file-resource-pathname resource)))
           (when (and (eq (workspace-file-observation-kind base-observation)
                          ':directory)
@@ -240,7 +240,7 @@ Otherwise signal RESOURCE-REVISION-STALE."
             (:missing
              (error 'tool-error
                     :message "Cannot delete a scratchpad resource observed as missing.")))
-          (let ((published (workspace-file--observe-path resource context)))
+          (let ((published (workspace-file/observe-path resource context)))
             (unless (eq (workspace-file-observation-kind published) ':missing)
               (error 'tool-error
                      :message "Scratchpad deletion did not leave the resource missing."))
@@ -250,7 +250,7 @@ Otherwise signal RESOURCE-REVISION-STALE."
                          :start 1
                          :end   1
                          :summary
-                         (if (scratchpad-resource--root-p resource)
+                         (if (scratchpad-resource/root-p resource)
                              "scratchpad-delete root"
                              "scratchpad-delete"))))))))))
 
@@ -259,23 +259,23 @@ Otherwise signal RESOURCE-REVISION-STALE."
      &key base-revision operations)
   "Apply scratchpad deletion or inherited structured file edits."
   (let ((delete-count
-          (count-if #'scratchpad-resource--delete-operation-p operations)))
+          (count-if #'scratchpad-resource/delete-operation-p operations)))
     (cond
       ((plusp delete-count)
        (unless (and (= delete-count 1) (= (length operations) 1))
          (error 'tool-error
                 :message "Operation scratchpad-delete must be the only resource edit operation."))
-       (scratchpad-resource--delete resource context
+       (scratchpad-resource/delete resource context
                                     :base-revision base-revision
                                     :operations    operations))
       (t
        (let ((base-observation
-               (scratchpad-resource--base-observation
+               (scratchpad-resource/base-observation
                 resource context base-revision)))
          (when (eq (workspace-file-observation-kind base-observation) ':directory)
            (error 'tool-error
                   :message "Scratchpad directories accept only scratchpad-delete."))
-         (when (and (scratchpad-resource--root-p resource)
+         (when (and (scratchpad-resource/root-p resource)
                     (eq (workspace-file-observation-kind base-observation) ':missing)
                     (some (lambda (operation)
                             (and (json-object-p operation)
@@ -303,7 +303,7 @@ Otherwise signal RESOURCE-REVISION-STALE."
            (format nil
                    "(load ~A :verbose nil :print nil :external-format :utf-8)"
                    (prin1-to-string path))))
-    (multiple-value-bind (tools enabled-p) (worker-host--allowlist context arguments)
+    (multiple-value-bind (tools enabled-p) (worker-host/allowlist context arguments)
       (cond
         ((uiop:directory-exists-p path)
          (tool-failure (format nil "~A is a directory." path)))

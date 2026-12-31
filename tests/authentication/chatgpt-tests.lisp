@@ -15,18 +15,18 @@
   (declare (ignore source))
   (setf *chatgpt-test-saved-credentials* credentials))
 
-(-> chatgpt-test--manager () chatgpt-credential-manager)
-(defun chatgpt-test--manager ()
+(-> chatgpt-test/manager () chatgpt-credential-manager)
+(defun chatgpt-test/manager ()
   "Return an isolated recording ChatGPT credential manager."
   (make-instance 'chatgpt-credential-manager
                  :primary-source
                  (make-instance 'chatgpt-test-credential-source
                                 :pathname #P"/tmp/chatgpt-auth.sexp")))
 
-(-> chatgpt-test--refresh-response-deadline () null)
-(defun chatgpt-test--refresh-response-deadline ()
+(-> chatgpt-test/refresh-response-deadline () null)
+(defun chatgpt-test/refresh-response-deadline ()
   "Test ChatGPT refresh uses its deadline and normalizes deadline failure."
-  (let* ((manager  (chatgpt-test--manager))
+  (let* ((manager  (chatgpt-test/manager))
          (credentials
            (make-instance 'oauth-credentials
                           :access-token  "old-access"
@@ -71,8 +71,8 @@
      "ChatGPT refresh deadlines become typed token refresh failures"))
   nil)
 
-(-> chatgpt-test--parameter (string string) (option string))
-(defun chatgpt-test--parameter (target name)
+(-> chatgpt-test/parameter (string string) (option string))
+(defun chatgpt-test/parameter (target name)
   "Return NAME from TARGET's decoded query parameters."
   (rest (assoc name (quri:url-decode-params (quri:uri-query (quri:uri target)))
                :test #'string=)))
@@ -80,20 +80,20 @@
 
 ;;;; -- ChatGPT OAuth Tests --
 
-(-> chatgpt-test--login (function) (values string string))
-(defun chatgpt-test--login (request-function)
+(-> chatgpt-test/login (function) (values string string))
+(defun chatgpt-test/login (request-function)
   "Log in to ChatGPT with a simulated browser and REQUEST-FUNCTION as the token endpoint.
 
 Return the authorization URL and the text shown to the user."
   (let ((output      (make-string-output-stream))
         (browser-url nil))
     (chatgpt-oauth-login
-     (chatgpt-test--manager)
+     (chatgpt-test/manager)
      :stream           output
      :browser-function (lambda (url) (setf browser-url url) nil)
      :callback-function
      (lambda (listener expected-state &key timeout)
-       (let* ((uri    (quri:uri (chatgpt-test--parameter browser-url "redirect_uri")))
+       (let* ((uri    (quri:uri (chatgpt-test/parameter browser-url "redirect_uri")))
               (port   (quri:uri-port uri))
               (socket (usocket:socket-connect "127.0.0.1" port :element-type '(unsigned-byte 8)))
               (stream (usocket:socket-stream socket)))
@@ -114,11 +114,11 @@ Return the authorization URL and the text shown to the user."
 (-> run-chatgpt-authentication-tests () null)
 (defun run-chatgpt-authentication-tests ()
   "Test PKCE, authorization, callback validation, exchange, and command routing."
-  (chatgpt-test--refresh-response-deadline)
+  (chatgpt-test/refresh-response-deadline)
   (let ((*chatgpt-test-saved-credentials* nil)
         (request-url                      nil))
     (multiple-value-bind (browser-url text)
-        (chatgpt-test--login
+        (chatgpt-test/login
          (lambda (&key url content)
            (declare (ignore content))
            (setf request-url url)
@@ -138,10 +138,10 @@ Return the authorization URL and the text shown to the user."
                  ("codex_cli_simplified_flow" . "true")
                  ("originator" . ,*openai-oauth-originator*)))
         (test-assert
-         (equal (chatgpt-test--parameter browser-url (first case)) (rest case))
+         (equal (chatgpt-test/parameter browser-url (first case)) (rest case))
          (format nil "ChatGPT authorization includes ~A" (first case))))
       (test-assert
-       (let ((redirect (quri:uri (chatgpt-test--parameter browser-url "redirect_uri"))))
+       (let ((redirect (quri:uri (chatgpt-test/parameter browser-url "redirect_uri"))))
          (and (string= (quri:uri-host redirect) "localhost")
               (member (quri:uri-port redirect) '(1455 1457))
               (string= (quri:uri-path redirect) "/auth/callback")
@@ -159,7 +159,7 @@ Return the authorization URL and the text shown to the user."
   (let ((condition nil)
         (secret    nil))
     (handler-case
-        (chatgpt-test--login
+        (chatgpt-test/login
          (lambda (&key url content)
            (declare (ignore url))
            (setf secret (rest (assoc "code_verifier" (quri:url-decode-params content) :test #'string=)))

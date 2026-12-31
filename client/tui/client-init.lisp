@@ -14,7 +14,7 @@
                  (:site
                   (user-init-load configuration :layers '(:site)))
                  (:terminal
-                  (terminal-init--load configuration)))
+                  (terminal-init/load configuration)))
           (unless (eq previous (config :terminal-theme configuration))
             (terminal-theme-install (config :terminal-theme configuration)))))
     (sb-sys:interactive-interrupt (condition)
@@ -37,8 +37,8 @@
   "Load the site layer of CONFIGURATION and report any failure on STREAM."
   (user-init-load-client-layer configuration ':site :stream stream))
 
-(-> terminal-init--load (configuration) (option pathname))
-(defun terminal-init--load (configuration)
+(-> terminal-init/load (configuration) (option pathname))
+(defun terminal-init/load (configuration)
   "Load the terminal initialization file of CONFIGURATION in the AUTOLITH package.
 
 Return the pathname of the file, or NIL if the file does not exist."

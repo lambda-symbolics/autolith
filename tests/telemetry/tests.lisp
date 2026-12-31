@@ -2,9 +2,9 @@
 
 ;;;; -- Consent and Schema Boundaries --
 
-(-> test-telemetry--call
+(-> test-telemetry/call
     (function &key (:telemetry-defaults-p boolean) (:background-uploads-p boolean)) t)
-(defun test-telemetry--call (function &key telemetry-defaults-p background-uploads-p)
+(defun test-telemetry/call (function &key telemetry-defaults-p background-uploads-p)
   "Run a private telemetry fixture; projection tests use deterministic upload scheduling.
 BACKGROUND-UPLOADS-P selects the real scheduler for upload lifecycle tests."
   (let ((*model-catalog-fetch-function* (lambda (run source) (declare (ignore run source)) nil)))
@@ -15,26 +15,26 @@ BACKGROUND-UPLOADS-P selects the real scheduler for upload lifecycle tests."
            (if background-uploads-p
                (funcall function configuration)
                (test-call-with-function-replacements
-                (list (list 'telemetry--schedule-upload (lambda (controller) (declare (ignore controller)) nil))
+                (list (list 'telemetry/schedule-upload (lambda (controller) (declare (ignore controller)) nil))
                       (list 'telemetry-flush
                             (lambda (&optional (run *telemetry-run*))
                               (when run
-                                (telemetry--upload-batch run))
+                                (telemetry/upload-batch run))
                               nil)))
                 (lambda () (funcall function configuration))))
         (telemetry-shutdown)
         (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore)))))
 
-(-> test-telemetry--spans (string) vector)
-(defun test-telemetry--spans (body)
+(-> test-telemetry/spans (string) vector)
+(defun test-telemetry/spans (body)
   "Decode the projected spans of a captured mock upload."
   (let* ((envelope (json-decode body))
          (resource (aref (json-get envelope "resourceSpans") 0))
          (scope    (aref (json-get resource "scopeSpans") 0)))
     (json-get scope "spans")))
 
-(-> test-telemetry--attribute (hash-table string) t)
-(defun test-telemetry--attribute (span name)
+(-> test-telemetry/attribute (hash-table string) t)
+(defun test-telemetry/attribute (span name)
   "Return a captured OTLP scalar attribute."
   (let* ((attribute (find name (json-get span "attributes")
                           :key (lambda (entry) (json-get entry "key")) :test #'string=))
@@ -43,8 +43,8 @@ BACKGROUND-UPLOADS-P selects the real scheduler for upload lifecycle tests."
       (or (json-get value "stringValue") (json-get value "intValue")
           (json-get value "boolValue")))))
 
-(-> test-telemetry--collector-fixture (string t) null)
-(defun test-telemetry--collector-fixture (name value)
+(-> test-telemetry/collector-fixture (string t) null)
+(defun test-telemetry/collector-fixture (name value)
   "Optionally emit actual native OTLP for the collector's cross-repository contract tests."
   (let ((directory (uiop:getenv "AUTOLITH_TELEMETRY_FIXTURE_DIRECTORY")))
     (when directory
@@ -55,8 +55,8 @@ BACKGROUND-UPLOADS-P selects the real scheduler for upload lifecycle tests."
           (terpri stream)))))
   nil)
 
-(-> test-telemetry--launch-stalled-child (function list pathname) t)
-(defun test-telemetry--launch-stalled-child (launch options ready-path)
+(-> test-telemetry/launch-stalled-child (function list pathname) t)
+(defun test-telemetry/launch-stalled-child (launch options ready-path)
   "Launch a stock-core child and wait boundedly for its pre-sleep readiness file.
 The caller owns termination. Keep startup stderr beside READY-PATH for failures."
   (when (probe-file ready-path)
@@ -86,8 +86,8 @@ The caller owns termination. Keep startup stderr beside READY-PATH for failures.
           do (sleep 0.005))
     process))
 
-(-> test-telemetry--stalled-child-diagnostic (t pathname) string)
-(defun test-telemetry--stalled-child-diagnostic (process ready-path)
+(-> test-telemetry/stalled-child-diagnostic (t pathname) string)
+(defun test-telemetry/stalled-child-diagnostic (process ready-path)
   "Describe a stall fixture without waiting for a live child or reading unbounded stderr."
   (let ((alive-p     (and process (uiop:process-alive-p process)))
         (stderr-path (make-pathname :type "stderr" :defaults ready-path)))
@@ -105,7 +105,7 @@ The caller owns termination. Keep startup stderr beside READY-PATH for failures.
 (-> test-telemetry-span-applicability () null)
 (defun test-telemetry-span-applicability ()
   "Keep non-applicable model, tool, role and error metadata absent on the wire."
-  (test-telemetry--call
+  (test-telemetry/call
    (lambda (configuration)
      (let ((bodies                       nil)
            (*telemetry-process-function* nil))
@@ -124,35 +124,35 @@ The caller owns termination. Keep startup stderr beside READY-PATH for failures.
             (telemetry-note-tool :tool "resource.read" :outcome "success")
             (telemetry-note-tool :tool "resource.read" :outcome "permission_denied"
                                  :error-code ':access-denied))))
-       (loop for span across (test-telemetry--spans (first bodies))
-             for kind = (test-telemetry--attribute span "autolith.event.kind")
+       (loop for span across (test-telemetry/spans (first bodies))
+             for kind = (test-telemetry/attribute span "autolith.event.kind")
              do (cond
                   ((equal kind "tool")
                    (dolist (key '("autolith.request.role" "gen_ai.request.model" "gen_ai.response.model"))
-                     (test-assert (null (test-telemetry--attribute span key))
+                     (test-assert (null (test-telemetry/attribute span key))
                                   "Tool spans omit model and request-role attributes."))
-                   (test-assert (equal (test-telemetry--attribute span "gen_ai.tool.name") "resource.read")
+                   (test-assert (equal (test-telemetry/attribute span "gen_ai.tool.name") "resource.read")
                                 "Applicable tool identity survives.")
                    (test-assert
-                    (equal (test-telemetry--attribute span "error.type")
-                           (when (equal (test-telemetry--attribute span "autolith.tool.outcome") "permission_denied")
+                    (equal (test-telemetry/attribute span "error.type")
+                           (when (equal (test-telemetry/attribute span "autolith.tool.outcome") "permission_denied")
                              "permission"))
                     "Successful tools omit error types; failed tools keep their real category."))
                   ((equal kind "model")
-                   (test-assert (null (test-telemetry--attribute span "gen_ai.tool.name"))
+                   (test-assert (null (test-telemetry/attribute span "gen_ai.tool.name"))
                                 "Model spans omit the non-applicable tool attribute.")
-                   (test-assert (equal (test-telemetry--attribute span "autolith.request.role") "agent")
+                   (test-assert (equal (test-telemetry/attribute span "autolith.request.role") "agent")
                                 "Model requests keep their applicable role.")
-                   (test-assert (equal (test-telemetry--attribute span "gen_ai.request.model") "custom")
+                   (test-assert (equal (test-telemetry/attribute span "gen_ai.request.model") "custom")
                                 "Model requests keep their projected model category.")
-                   (test-assert (equal (test-telemetry--attribute span "error.type") "authentication")
+                   (test-assert (equal (test-telemetry/attribute span "error.type") "authentication")
                                 "Failed model requests keep their applicable error type.")))))))
   nil)
 
 (-> test-telemetry-run-finalization-once () null)
 (defun test-telemetry-run-finalization-once ()
   "Claim root finalization before upload, including reentrant failure cleanup."
-  (test-telemetry--call
+  (test-telemetry/call
    (lambda (configuration)
      (setf (config :telemetry-enabled-p configuration) t)
      (telemetry-attach configuration)
@@ -165,12 +165,12 @@ The caller owns termination. Keep startup stderr beside READY-PATH for failures.
                    (setf reentered-p t)
                    (telemetry-finish-run run (telemetry-run-owner run) '(:state :completed)))
                  t)))
-         (let ((run (telemetry--begin-run configuration)))
+         (let ((run (telemetry/begin-run configuration)))
            (telemetry-finish-run run (telemetry-run-owner run) '(:state :failed :error-type :provider))
            (telemetry-finish-run run (telemetry-run-owner run) '(:state :completed))))
        (test-assert reentered-p "The upload exercises competing terminal cleanup.")
        (test-assert (= (length bodies) 1) "Finalization exports one root exactly once.")
-       (test-assert (equal (test-telemetry--attribute (aref (test-telemetry--spans (first bodies)) 0)
+       (test-assert (equal (test-telemetry/attribute (aref (test-telemetry/spans (first bodies)) 0)
                                                     "autolith.run.outcome")
                            "error")
                     "A later finalizer cannot overwrite the first terminal outcome."))))
@@ -179,14 +179,14 @@ The caller owns termination. Keep startup stderr beside READY-PATH for failures.
 (-> test-telemetry-category-projection () null)
 (defun test-telemetry-category-projection ()
   "Omit unavailable categories and normalize observed reasons at the wire boundary."
-  (test-telemetry--call
+  (test-telemetry/call
    (lambda (configuration)
      (let* ((cases  '((nil nil) ("unknown" nil) ("private reason" nil)
                       ("STOP" "stop") ("MAX_TOKENS" "max_tokens")
                       ("MODEL_CONTEXT_WINDOW_EXCEEDED" "model_context_window_exceeded")
                       ("safety" "SAFETY") ("recitation" "RECITATION")
                       ("other" "OTHER") ("malformed_function_call" "MALFORMED_FUNCTION_CALL")))
-            (bodies (test-telemetry-hooks--capture
+            (bodies (test-telemetry-hooks/capture
                      configuration
                      (lambda ()
                        (telemetry-call-with-run
@@ -206,16 +206,16 @@ The caller owns termination. Keep startup stderr beside READY-PATH for failures.
                                                  :issue-kind ':other :repair-kind ':other
                                                  :outcome ':verified :verified t))))))
             (body   (first bodies))
-            (models (test-telemetry-hooks--kind body "model"))
-            (checks (test-telemetry-hooks--kind body "check")))
+            (models (test-telemetry-hooks/kind body "model"))
+            (checks (test-telemetry-hooks/kind body "check")))
        (loop for span in models for case in cases
-             do (test-assert (equal (test-telemetry--attribute span "gen_ai.response.finish_reason")
+             do (test-assert (equal (test-telemetry/attribute span "gen_ai.response.finish_reason")
                                     (second case))
                              "Finish reasons use normalized catalog spellings."))
        (dolist (span (append models
-                            (test-telemetry-hooks--kind body "tool")
-                            (test-telemetry-hooks--kind body "report")
-                            (test-telemetry-hooks--kind body "repair")
+                            (test-telemetry-hooks/kind body "tool")
+                            (test-telemetry-hooks/kind body "report")
+                            (test-telemetry-hooks/kind body "repair")
                             (list (first checks))))
          (dolist (key '("autolith.model.outcome" "autolith.tool.outcome" "autolith.request.role"
                         "error.type" "gen_ai.provider.name" "gen_ai.request.model" "gen_ai.response.model"
@@ -229,14 +229,14 @@ The caller owns termination. Keep startup stderr beside READY-PATH for failures.
                                      ("autolith.issue.kind" "other")
                                      ("autolith.repair.kind" "other")
                                      ("autolith.repair.outcome" "verified"))
-             do (test-assert (equal (test-telemetry--attribute (second checks) key) expected)
+             do (test-assert (equal (test-telemetry/attribute (second checks) key) expected)
                              "Explicit protocol categories retain their meaning.")))))
   nil)
 
 (-> test-telemetry-verification-scope () null)
 (defun test-telemetry-verification-scope ()
   "Assert verification only for passing checks with focused or full scope."
-  (test-telemetry--call
+  (test-telemetry/call
    (lambda (configuration)
      (let* ((attempt-id "0123456789abcdef0123456789abcdef")
             (cases      '((:check nil :verified t nil)
@@ -248,7 +248,7 @@ The caller owns termination. Keep startup stderr beside READY-PATH for failures.
                           (:check :full :verified nil nil)
                           (:repair :full :verified t nil)))
             (body       (first
-                         (test-telemetry-hooks--capture
+                         (test-telemetry-hooks/capture
                           configuration
                           (lambda ()
                             (telemetry-call-with-run
@@ -260,16 +260,16 @@ The caller owns termination. Keep startup stderr beside READY-PATH for failures.
                                                                :verified verified))))))))
             (spans      (remove-if-not
                          (lambda (span)
-                           (member (test-telemetry--attribute span "autolith.event.kind")
+                           (member (test-telemetry/attribute span "autolith.event.kind")
                                    '("check" "repair") :test #'equal))
-                         (coerce (test-telemetry--spans body) 'list))))
+                         (coerce (test-telemetry/spans body) 'list))))
        (test-assert (= (length spans) (length cases)) "Every verification case exports a span.")
        (loop for span in spans
              for (kind scope nil nil expected) in cases
-             do (test-assert (eq (json-true-p (test-telemetry--attribute span "autolith.repair.verified"))
+             do (test-assert (eq (json-true-p (test-telemetry/attribute span "autolith.repair.verified"))
                                 expected)
                              "Verification requires a passing check, an explicit verdict and real scope.")
-                (test-assert (equal (test-telemetry--attribute span "autolith.verification.scope")
+                (test-assert (equal (test-telemetry/attribute span "autolith.verification.scope")
                                     (and (eq kind ':check)
                                          (case scope (:none
                                                       "none")
@@ -278,20 +278,20 @@ The caller owns termination. Keep startup stderr beside READY-PATH for failures.
                                                      (:full
                                                       "full"))))
                              "Missing and invalid scopes are omitted; explicit scopes survive.")
-                (test-assert (equal (test-telemetry--attribute span "autolith.repair.attempt.id") attempt-id)
+                (test-assert (equal (test-telemetry/attribute span "autolith.repair.attempt.id") attempt-id)
                              "Check spans carry the valid attempt linkage required by the collector."))
-       (test-telemetry--collector-fixture "native-verification-scope.json" (json-decode body)))))
+       (test-telemetry/collector-fixture "native-verification-scope.json" (json-decode body)))))
   nil)
 
 (-> test-telemetry-catalog-reload () null)
 (defun test-telemetry-catalog-reload ()
   "Export the current catalog after replacement without reloading the exporter."
-  (test-telemetry--call
+  (test-telemetry/call
    (lambda (configuration)
      (let* ((*telemetry-finish-reasons*
               '((:stop "stop" "STOP") (:catalog-reload "catalog-reload" "RELOADED")))
             (body  (first
-                    (test-telemetry-hooks--capture
+                    (test-telemetry-hooks/capture
                      configuration
                      (lambda ()
                        (telemetry-call-with-run
@@ -299,26 +299,26 @@ The caller owns termination. Keep startup stderr beside READY-PATH for failures.
                         (lambda ()
                           (dolist (reason '("stop" "catalog-reload" "completed"))
                             (telemetry-note-model :finish-reason reason))))))))
-            (spans (test-telemetry-hooks--kind body "model")))
+            (spans (test-telemetry-hooks/kind body "model")))
        (test-assert (= (length spans) 3) "All model requests reach the exporter.")
        (loop for span in spans
              for expected in '("STOP" "RELOADED" nil)
-             do (test-assert (equal (test-telemetry--attribute span "gen_ai.response.finish_reason") expected)
+             do (test-assert (equal (test-telemetry/attribute span "gen_ai.response.finish_reason") expected)
                              "Changed, added and removed categories use the current catalog.")))))
   nil)
 
 (-> test-telemetry-model-collector-contract () null)
 (defun test-telemetry-model-collector-contract ()
   "Export private model names as categories with independent public-membership flags."
-  (test-telemetry--call
+  (test-telemetry/call
    (lambda (configuration)
      (setf (config :telemetry-enabled-p configuration) t)
      (let ((*model-catalog-fetch-function*
              (lambda (run source)
                (declare (ignore run source))
-               (test-model-catalog--fixture '("gpt-4.1")))))
+               (test-model-catalog/fixture '("gpt-4.1")))))
        (telemetry-attach configuration)
-       (test-model-catalog--await *telemetry-controller*))
+       (test-model-catalog/await *telemetry-controller*))
      (let ((fixtures nil)
            (names    '("jane-doe-private-client" "client_acme/internal"
                        "john@example.com/model" "/Users/fixture/model"
@@ -346,25 +346,25 @@ The caller owns termination. Keep startup stderr beside READY-PATH for failures.
                                         "request_known" (json-boolean (not request-p))
                                         "response_known" (json-boolean request-p)
                                         "envelope" (json-decode (first bodies)))))
-               (loop for span across (test-telemetry--spans (first bodies))
+               (loop for span across (test-telemetry/spans (first bodies))
                      do (test-assert
-                         (and (equal (test-telemetry--attribute span "gen_ai.request.model")
+                         (and (equal (test-telemetry/attribute span "gen_ai.request.model")
                                      (json-get fixture "request_model"))
-                              (equal (test-telemetry--attribute span "gen_ai.response.model")
+                              (equal (test-telemetry/attribute span "gen_ai.response.model")
                                      (json-get fixture "response_model"))
-                              (eq (json-true-p (test-telemetry--attribute span "autolith.model.known"))
+                              (eq (json-true-p (test-telemetry/attribute span "autolith.model.known"))
                                   (not request-p))
-                              (eq (json-true-p (test-telemetry--attribute span "autolith.model.response_known"))
+                              (eq (json-true-p (test-telemetry/attribute span "autolith.model.response_known"))
                                   request-p))
                          "Model and run spans distinguish public IDs from private categories."))
                (push fixture fixtures)))))
-       (test-telemetry--collector-fixture "native-models.json" (coerce (nreverse fixtures) 'vector)))))
+       (test-telemetry/collector-fixture "native-models.json" (coerce (nreverse fixtures) 'vector)))))
   nil)
 
 (-> test-telemetry-public-models () null)
 (defun test-telemetry-public-models ()
   "Export exact public names, explicit aliases, and categories for unlisted IDs."
-  (test-telemetry--call
+  (test-telemetry/call
    (lambda (configuration)
      (setf (config :telemetry-enabled-p configuration) t
            (config :telemetry-model-aliases configuration)
@@ -373,11 +373,11 @@ The caller owns termination. Keep startup stderr beside READY-PATH for failures.
      (let ((*model-catalog-fetch-function*
              (lambda (run source)
                (declare (ignore run source))
-               (test-model-catalog--fixture
+               (test-model-catalog/fixture
                 '("gpt-6.1-sol" "gpt-5.4" "claude-opus-5"
                   "gemini-3.5-flash" "grok-4.7")))))
        (telemetry-attach configuration)
-       (test-model-catalog--await *telemetry-controller*))
+       (test-model-catalog/await *telemetry-controller*))
      (let ((bodies nil)
            (cases  '(("gpt-6.1-sol" "owner-public-alias" t)
                      ("gpt-5.4" "gpt-5.4" t)
@@ -407,23 +407,23 @@ The caller owns termination. Keep startup stderr beside READY-PATH for failures.
                                     :response-model (first case))))))
        (let ((models (remove-if-not
                       (lambda (span)
-                        (equal (test-telemetry--attribute span "autolith.event.kind") "model"))
-                      (coerce (test-telemetry--spans (first bodies)) 'list))))
+                        (equal (test-telemetry/attribute span "autolith.event.kind") "model"))
+                      (coerce (test-telemetry/spans (first bodies)) 'list))))
          (test-assert (= (length models) (length cases)) "Every model attempt is exported.")
          (loop for span in models
                for (name expected known-p) in cases
                do (dolist (attribute '("gen_ai.request.model" "gen_ai.response.model"))
-                    (test-assert (equal (test-telemetry--attribute span attribute) expected)
+                    (test-assert (equal (test-telemetry/attribute span attribute) expected)
                                  (format nil "Model ~S projects as ~A for ~A." name expected attribute)))
                   (dolist (attribute '("autolith.model.known" "autolith.model.response_known"))
-                    (test-assert (eq (json-true-p (test-telemetry--attribute span attribute)) known-p)
+                    (test-assert (eq (json-true-p (test-telemetry/attribute span attribute)) known-p)
                                  "Public membership and explicit aliases determine the known flags.")))))))
   nil)
 
 (-> test-telemetry-run-model-identity () null)
 (defun test-telemetry-run-model-identity ()
   "Populate root identities from agent calls while preserving mixed and missing values."
-  (test-telemetry--call
+  (test-telemetry/call
    (lambda (configuration)
      (setf (config :telemetry-model-aliases configuration)
            '(("main" . "model-a") ("alternate" . "model-b") ("helper" . "helper")))
@@ -438,7 +438,7 @@ The caller owns termination. Keep startup stderr beside READY-PATH for failures.
                       "openai" "mixed" "mixed")
                      ((("helper" "helper" "inference")) "openai" "helper" "helper")))
        (let* ((bodies
-                (test-telemetry-hooks--capture
+                (test-telemetry-hooks/capture
                  configuration
                  (lambda ()
                    (telemetry-call-with-run
@@ -447,21 +447,21 @@ The caller owns termination. Keep startup stderr beside READY-PATH for failures.
                       (dolist (attempt (first case))
                         (telemetry-note-model :provider "openai" :request-model (first attempt)
                                               :response-model (second attempt) :role (third attempt))))))))
-              (root (first (test-telemetry-hooks--kind (first bodies) "run"))))
+              (root (first (test-telemetry-hooks/kind (first bodies) "run"))))
          (loop for key in '("gen_ai.provider.name" "gen_ai.request.model" "gen_ai.response.model")
                for expected in (rest case)
-               do (test-assert (equal (test-telemetry--attribute root key) expected)
+               do (test-assert (equal (test-telemetry/attribute root key) expected)
                                "Root metadata describes primary attempts, including mixed identities."))))))
   nil)
 
 (-> test-telemetry-model-attributes-golden () null)
 (defun test-telemetry-model-attributes-golden ()
   "Pin complete typed model and run attributes, including zero and omitted usage."
-  (test-telemetry--call
+  (test-telemetry/call
    (lambda (configuration)
      (setf (config :telemetry-model-aliases configuration) '(("main" . "model-a")))
      (let* ((body     (first
-                       (test-telemetry-hooks--capture
+                       (test-telemetry-hooks/capture
                         configuration
                         (lambda ()
                           (telemetry-call-with-run
@@ -477,7 +477,7 @@ The caller owns termination. Keep startup stderr beside READY-PATH for failures.
                               :provider "openai" :request-model "main"
                               :response-model "private-response" :role "agent"
                               :outcome "error" :error-type "provider")))))))
-            (spans    (test-telemetry--spans body))
+            (spans    (test-telemetry/spans body))
             (root-id  (json-get (aref spans 2) "spanId"))
             (common   (list (list "autolith.run.span_id" "stringValue" root-id)))
             (identity '(("gen_ai.provider.name" "stringValue" "openai")
@@ -522,7 +522,7 @@ The caller owns termination. Keep startup stderr beside READY-PATH for failures.
 (-> test-telemetry-default-on () null)
 (defun test-telemetry-default-on ()
   "Default telemetry exports metadata; diagnostics and persisted opt-outs stay disabled."
-  (test-telemetry--call
+  (test-telemetry/call
    (lambda (configuration)
      (let ((uploads nil) (reads 0))
        (test-assert (eq (config :telemetry-enabled-p configuration) t) "Telemetry defaults on.")
@@ -541,24 +541,24 @@ The caller owns termination. Keep startup stderr beside READY-PATH for failures.
        (test-assert (= (length uploads) 1) "A default-enabled run uploads metadata.")
        (test-assert (zerop reads) "Diagnostics require separate opt-in.")
        (with-test-environment (("AUTOLITH_TELEMETRY" "off"))
-         (test-assert (null (config :telemetry-enabled-p (preferences-tests--create configuration)))
+         (test-assert (null (config :telemetry-enabled-p (preferences-tests/create configuration)))
                       "The process environment can opt out without a saved setting."))
        (with-test-environment (("AUTOLITH_TELEMETRY" nil))
-         (test-assert (eq (config :telemetry-enabled-p (preferences-tests--create configuration)) t)
+         (test-assert (eq (config :telemetry-enabled-p (preferences-tests/create configuration)) t)
                       "Process configuration also defaults on without a saved setting.")
          (preferences-store configuration ':telemetry-enabled-p nil)
-         (let ((loaded (preferences-tests--create configuration)))
+         (let ((loaded (preferences-tests/create configuration)))
            (test-assert (null (config :telemetry-enabled-p loaded)) "A saved opt-out overrides the default.")
            (telemetry-shutdown)
            (telemetry-attach loaded)
-           (test-assert (null (telemetry--begin-run loaded)) "A saved opt-out prevents new runs.")))))
+           (test-assert (null (telemetry/begin-run loaded)) "A saved opt-out prevents new runs.")))))
    :telemetry-defaults-p t)
   nil)
 
 (-> test-telemetry-disabled () null)
 (defun test-telemetry-disabled ()
   "An opt-out does not allocate IDs, inspect text, invoke native work or upload."
-  (test-telemetry--call
+  (test-telemetry/call
    (lambda (configuration)
      (let ((calls                        0)
            (*telemetry-process-function* (lambda (&rest arguments)
@@ -568,7 +568,7 @@ The caller owns termination. Keep startup stderr beside READY-PATH for failures.
        (test-assert (null (config :telemetry-enabled-p configuration)) "Telemetry is explicitly disabled.")
        (test-assert (null (config :telemetry-diagnostics-p configuration)) "Diagnostics default off.")
        (test-call-with-function-replacements
-        (list (list 'telemetry--id (lambda (bytes) (declare (ignore bytes))
+        (list (list 'telemetry/id (lambda (bytes) (declare (ignore bytes))
                                     (error "Unexpected identity allocation."))))
         (lambda ()
           (test-assert
@@ -588,21 +588,21 @@ The caller owns termination. Keep startup stderr beside READY-PATH for failures.
                         (setting-invalid () t)) "Consent accepts exact T or NIL."))
        (dolist (endpoint '("https://example.org/v1/traces" "http://127.0.0.1:4318/v1/traces"
                            "http://localhost:4318/v1/traces" "http://[::1]:4318/v1/traces"))
-         (test-assert (telemetry--endpoint-p endpoint) "Accepted safe endpoint."))
+         (test-assert (telemetry/endpoint-p endpoint) "Accepted safe endpoint."))
        (dolist (endpoint '("http://example.org/v1/traces" "https://u:p@example.org/v1/traces"
                            "https://example.org/v1/traces?token=fixture" "https://example.org/v1/traces#x"
                            "https://example.org/traces" "file:///v1/traces"))
-         (test-assert (not (telemetry--endpoint-p endpoint)) "Rejected unsafe endpoint.")))))
+         (test-assert (not (telemetry/endpoint-p endpoint)) "Rejected unsafe endpoint.")))))
   nil)
 
 (-> test-telemetry-do-not-track () null)
 (defun test-telemetry-do-not-track ()
   "Test that DO_NOT_TRACK=1 overrides saved consent and blocks queued uploads."
   (with-test-environment (("DO_NOT_TRACK" "0") ("AUTOLITH_TELEMETRY" "on"))
-    (test-telemetry--call
+    (test-telemetry/call
      (lambda (configuration)
        (preferences-store configuration ':telemetry-enabled-p t)
-       (let* ((loaded      (preferences-tests--create configuration))
+       (let* ((loaded      (preferences-tests/create configuration))
               (application (make-instance 'application :configuration loaded))
               (reads       0)
               (requests    nil)
@@ -610,17 +610,17 @@ The caller owns termination. Keep startup stderr beside READY-PATH for failures.
                 (lambda (run request) (declare (ignore run)) (push (first request) requests) t)))
          (setf (config :telemetry-diagnostics-p loaded) t)
          (telemetry-attach loaded)
-         (let* ((run        (telemetry--begin-run loaded))
+         (let* ((run        (telemetry/begin-run loaded))
                 (controller *telemetry-controller*)
-                (upload     (telemetry--upload-context controller)))
+                (upload     (telemetry/upload-context controller)))
            (telemetry-note-tool :run run :tool "shell.run" :outcome ':success)
            (test-assert (telemetry-controller-queue controller)
                         "DO_NOT_TRACK=0 permits a run to enqueue telemetry.")
            (with-test-environment (("DO_NOT_TRACK" "1"))
-             (test-assert (null (telemetry--begin-run loaded))
+             (test-assert (null (telemetry/begin-run loaded))
                           "DO_NOT_TRACK=1 prevents new roots even if the owner opted in.")
              (telemetry-note-report :run run :summary-function (lambda () (incf reads) "fixture"))
-             (telemetry--upload-batch upload)
+             (telemetry/upload-batch upload)
              (model-catalog-context-fetch run (first *model-catalog-sources*))
              (test-assert (and (zerop reads) (null requests))
                           "Existing contexts cannot inspect diagnostics, upload or fetch the telemetry catalog.")
@@ -632,7 +632,7 @@ The caller owns termination. Keep startup stderr beside READY-PATH for failures.
                             "Clients see telemetry as off and read-only under DO_NOT_TRACK=1."))
              (setf (config :telemetry-diagnostics-p loaded) nil
                    (config :telemetry-diagnostics-p loaded) t)
-             (test-assert (null (telemetry--begin-run loaded))
+             (test-assert (null (telemetry/begin-run loaded))
                           "A settings change cannot enable telemetry under the process override.")
              (telemetry-attach loaded)
              (test-assert (and (null *telemetry-controller*) (null (telemetry-controller-queue controller)))
@@ -640,16 +640,16 @@ The caller owns termination. Keep startup stderr beside READY-PATH for failures.
              (test-assert (member "DO_NOT_TRACK=1" (supervised-process-environment) :test #'equal)
                           "Supervised children inherit the process override."))
            (with-test-environment (("AUTOLITH_TELEMETRY" nil))
-             (let ((saved (preferences-tests--create configuration)))
+             (let ((saved (preferences-tests/create configuration)))
                (telemetry-attach saved)
-               (test-assert (telemetry--begin-run saved) "The saved opt-in applies after the override is removed."))))))
+               (test-assert (telemetry/begin-run saved) "The saved opt-in applies after the override is removed."))))))
      :telemetry-defaults-p t))
   nil)
 
 (-> test-telemetry-schema-and-runs () null)
 (defun test-telemetry-schema-and-runs ()
   "Metadata export has public aliases, exact counters, random roots and no raw payloads."
-  (test-telemetry--call
+  (test-telemetry/call
    (lambda (configuration)
      (setf (config :telemetry-enabled-p configuration) t
            (config :telemetry-model-aliases configuration) '(("private-local-model" . "model-a")))
@@ -682,37 +682,37 @@ The caller owns termination. Keep startup stderr beside READY-PATH for failures.
                                   (lambda () (telemetry-note-repair :target "self.define" :outcome "proposed"))))
        (test-assert (zerop reads) "Metadata-only consent never reads a summary.")
        (test-assert (= (length bodies) 2) "Exactly one bounded snapshot per root.")
-       (let* ((spans              (test-telemetry--spans (second bodies)))
-              (independent-repair (aref (test-telemetry--spans (first bodies)) 0))
-              (second-root        (aref (test-telemetry--spans (first bodies)) 1))
+       (let* ((spans              (test-telemetry/spans (second bodies)))
+              (independent-repair (aref (test-telemetry/spans (first bodies)) 0))
+              (second-root        (aref (test-telemetry/spans (first bodies)) 1))
               (model (aref spans 0)) (tool (aref spans 3)) (root (aref spans 6)))
          (loop for span across spans
-               when (equal (test-telemetry--attribute span "autolith.event.kind") "tool")
+               when (equal (test-telemetry/attribute span "autolith.event.kind") "tool")
                  do (loop for attribute across (json-get span "attributes")
                           for name = (json-get attribute "key")
                           do (test-assert (not (or (uiop:string-prefix-p "autolith.issue." name)
                                                   (uiop:string-prefix-p "autolith.report." name)))
                                           "Ordinary tool rows export no issue or report attributes.")))
-         (test-assert (= (length (test-telemetry--attribute independent-repair "autolith.report.id")) 32)
+         (test-assert (= (length (test-telemetry/attribute independent-repair "autolith.report.id")) 32)
                       "A repair without a preceding report has a fresh report correlation ID.")
-         (test-assert (equal (test-telemetry--attribute (aref spans 4) "autolith.report.id")
-                             (test-telemetry--attribute (aref spans 5) "autolith.report.id"))
+         (test-assert (equal (test-telemetry/attribute (aref spans 4) "autolith.report.id")
+                             (test-telemetry/attribute (aref spans 5) "autolith.report.id"))
                       "An explicit report identity links its repair.")
-         (test-assert (string= (test-telemetry--attribute model "gen_ai.request.model") "model-a")
+         (test-assert (string= (test-telemetry/attribute model "gen_ai.request.model") "model-a")
                       "Trusted aliases take precedence.")
-         (test-assert (string= (test-telemetry--attribute model "gen_ai.response.model") "custom")
+         (test-assert (string= (test-telemetry/attribute model "gen_ai.response.model") "custom")
                       "Unmapped models export the private-model category.")
-         (test-assert (not (json-true-p (test-telemetry--attribute model "autolith.model.response_known")))
+         (test-assert (not (json-true-p (test-telemetry/attribute model "autolith.model.response_known")))
                       "An unlisted returned identity is explicitly unknown to the catalog.")
-         (test-assert (null (test-telemetry--attribute (aref spans 1) "gen_ai.provider.name"))
+         (test-assert (null (test-telemetry/attribute (aref spans 1) "gen_ai.provider.name"))
                       "Unknown providers are not exposed.")
-         (test-assert (null (test-telemetry--attribute tool "gen_ai.tool.name"))
+         (test-assert (null (test-telemetry/attribute tool "gen_ai.tool.name"))
                       "Uncatalogued tool identities are omitted.")
-         (test-assert (json-true-p (test-telemetry--attribute tool "autolith.tool.same_as_previous"))
+         (test-assert (json-true-p (test-telemetry/attribute tool "autolith.tool.same_as_previous"))
                       "Consecutive local argument equality exports only a boolean.")
-         (test-assert (equal (test-telemetry--attribute root "autolith.run.model_calls") "2")
+         (test-assert (equal (test-telemetry/attribute root "autolith.run.model_calls") "2")
                       "Every actual model attempt counts.")
-         (test-assert (equal (test-telemetry--attribute root "autolith.run.tool_calls") "2")
+         (test-assert (equal (test-telemetry/attribute root "autolith.run.tool_calls") "2")
                       "Every tool attempt counts.")
          (test-assert (not (equal (json-get root "traceId") (json-get second-root "traceId")))
                       "Independent runs have independent traces.")
@@ -730,7 +730,7 @@ The caller owns termination. Keep startup stderr beside READY-PATH for failures.
 (-> test-telemetry-revocation () null)
 (defun test-telemetry-revocation ()
   "Owner revocation invalidates copied configuration, inflight results and old roots."
-  (test-telemetry--call
+  (test-telemetry/call
    (lambda (configuration)
      (setf (config :telemetry-enabled-p configuration) t
            (config :telemetry-diagnostics-p configuration) t)
@@ -786,7 +786,7 @@ The caller owns termination. Keep startup stderr beside READY-PATH for failures.
 (-> test-telemetry-redaction-failures () null)
 (defun test-telemetry-redaction-failures ()
   "Native failure drops diagnostic text without blocking event upload."
-  (test-telemetry--call
+  (test-telemetry/call
    (lambda (configuration)
      (setf (config :telemetry-enabled-p configuration) t
            (config :telemetry-diagnostics-p configuration) t)
@@ -870,7 +870,7 @@ The caller owns termination. Keep startup stderr beside READY-PATH for failures.
                 (test-assert (eq redactor context) "Close the created context.")
                 (incf closes))))
        (lambda ()
-         (test-assert (null (telemetry--worker-redact
+         (test-assert (null (telemetry/worker-redact
                              '(:redact "fixture" "nl" nil nil "relative-library")))
                       "Reject relative libraries before native setup.")
          (test-assert (zerop loads) "Invalid paths never load native code.")
@@ -884,10 +884,10 @@ The caller owns termination. Keep startup stderr beside READY-PATH for failures.
                                (list (make-string 1025 :initial-element #\Space) ':ok nil)))
              (destructuring-bind (output result expected) entry
                (setf safe output status result)
-               (test-assert (equal (telemetry--worker-redact request) expected)
+               (test-assert (equal (telemetry/worker-redact request) expected)
                             "Only bounded successful strings pass post-redaction masking.")))
            (setf signal-p t)
-           (test-assert (handler-case (progn (telemetry--worker-redact request) nil)
+           (test-assert (handler-case (progn (telemetry/worker-redact request) nil)
                           (simple-error () t))
                         "Native conditions unwind through context cleanup.")
            (test-assert (= loads closes 7) "Every created context closes on success or failure."))))))
@@ -896,8 +896,8 @@ The caller owns termination. Keep startup stderr beside READY-PATH for failures.
 
 ;;;; -- Supervision and Authentication --
 
-(-> test-telemetry--install-fixture-core (pathname list) null)
-(defun test-telemetry--install-fixture-core (core record)
+(-> test-telemetry/install-fixture-core (pathname list) null)
+(defun test-telemetry/install-fixture-core (core record)
   "Write the fixture file CORE and a manifest that contains RECORD."
   (ensure-directories-exist core)
   (with-open-file (stream core :direction ':output :if-exists ':supersede :if-does-not-exist ':create)
@@ -920,18 +920,18 @@ The caller owns termination. Keep startup stderr beside READY-PATH for failures.
                (and (member "--script" command :test #'string=)
                     (not (member "--core" command :test #'string=))
                     (string= worker (first (last command))))))
-        (multiple-value-bind (command unavailable) (telemetry--worker-command configuration)
+        (multiple-value-bind (command unavailable) (telemetry/worker-command configuration)
           (test-assert (source-fallback-p command "--telemetry-worker")
                        "A missing core starts the telemetry worker from source.")
           (test-assert (null unavailable) "The source launcher keeps the worker available."))
         (let ((stale (copy-tree record)))
           (setf (second (first (getf (rest stale) :source-files)))
                 "0000000000000000000000000000000000000000")
-          (test-telemetry--install-fixture-core core stale)
-          (test-assert (source-fallback-p (telemetry--worker-command configuration) "--telemetry-worker")
+          (test-telemetry/install-fixture-core core stale)
+          (test-assert (source-fallback-p (telemetry/worker-command configuration) "--telemetry-worker")
                        "A core built for other source or another runtime is never booted."))
-        (test-telemetry--install-fixture-core core record)
-        (test-assert (equal (rest (telemetry--worker-command configuration))
+        (test-telemetry/install-fixture-core core record)
+        (test-assert (equal (rest (telemetry/worker-command configuration))
                             (list "--noinform" "--core" (namestring core) "--end-runtime-options"
                                   (namestring source-root) "--telemetry-worker"))
                      "A matching core boots directly."))))
@@ -940,7 +940,7 @@ The caller owns termination. Keep startup stderr beside READY-PATH for failures.
 (-> test-telemetry-worker-unavailable-logged-once () null)
 (defun test-telemetry-worker-unavailable-logged-once ()
   "Test that a startup failure is logged at most once per controller."
-  (test-telemetry--call
+  (test-telemetry/call
    (lambda (configuration)
      (setf (config :telemetry-enabled-p configuration) t)
      (telemetry-attach configuration)
@@ -958,7 +958,7 @@ The caller owns termination. Keep startup stderr beside READY-PATH for failures.
                  (lambda ()
                    (let ((*telemetry-process-function* nil))
                      (dotimes (index 3)
-                       (test-assert (null (telemetry--process (telemetry--begin-run configuration) '(:ping)))
+                       (test-assert (null (telemetry/process (telemetry/begin-run configuration) '(:ping)))
                                     "An unavailable worker yields no result."))))))))
        (test-assert (= launches 3) "Every upload still attempts its own worker.")
        (test-assert (= 1 (cl-ppcre:count-matches "telemetry worker unavailable: " output))
@@ -985,7 +985,7 @@ The caller owns termination. Keep startup stderr beside READY-PATH for failures.
       (test-assert (not (find "AUTOLITH_TEST_SUPERVISED_SECRET=" environment
                              :test (lambda (prefix entry) (uiop:string-prefix-p prefix entry))))
                    "Unlisted parent environment values are not passed to children.")))
-  (test-telemetry--call
+  (test-telemetry/call
    (lambda (configuration)
      (setf (config :telemetry-enabled-p configuration) t)
      (telemetry-attach configuration)
@@ -998,11 +998,11 @@ The caller owns termination. Keep startup stderr beside READY-PATH for failures.
                     (lambda (command &rest options)
                       (if (and (listp command) (member "--telemetry-worker" command :test #'equal))
                           (setf process
-                                (test-telemetry--launch-stalled-child original options ready-path))
+                                (test-telemetry/launch-stalled-child original options ready-path))
                           (apply original command options)))))
         (lambda ()
-          (let* ((run    (telemetry--begin-run configuration))
-                 (thread (bt:make-thread (lambda () (telemetry--process run '(:redact "fixture" "en" nil nil)))
+          (let* ((run    (telemetry/begin-run configuration))
+                 (thread (bt:make-thread (lambda () (telemetry/process run '(:redact "fixture" "en" nil nil)))
                                          :name "test inflight telemetry")))
             (unwind-protect
                  (progn
@@ -1014,7 +1014,7 @@ The caller owns termination. Keep startup stderr beside READY-PATH for failures.
                    (test-assert (telemetry-controller-processes *telemetry-controller*)
                                 "Inflight child is owned by the process controller.")
                    (test-assert (and (probe-file ready-path) (uiop:process-alive-p process))
-                                (test-telemetry--stalled-child-diagnostic process ready-path))
+                                (test-telemetry/stalled-child-diagnostic process ready-path))
                    (setf (config :telemetry-enabled-p configuration) nil)
                    (test-assert (not (uiop:process-alive-p process)) "Consent revocation kills child synchronously.")
                    (test-assert (null (telemetry-controller-processes *telemetry-controller*)) "No live children after revocation."))
@@ -1022,7 +1022,7 @@ The caller owns termination. Keep startup stderr beside READY-PATH for failures.
               (bt:join-thread thread)))))
        ;; Keep the real saved-core argv and retain controlled startup failures.
        (setf (config :telemetry-enabled-p configuration) t)
-       (let ((run                          (telemetry--begin-run configuration))
+       (let ((run                          (telemetry/begin-run configuration))
              (*telemetry-process-function* nil)
              (stderr-path                  (merge-pathnames "worker-ping.stderr" (config :cache-root configuration)))
              (result                       nil))
@@ -1042,7 +1042,7 @@ The caller owns termination. Keep startup stderr beside READY-PATH for failures.
                                             (member "--telemetry-worker" command :test #'equal))
                                    (setf process child))
                                  child))))
-                 (lambda () (setf result (telemetry--process run '(:ping)))))
+                 (lambda () (setf result (telemetry/process run '(:ping)))))
                 (test-assert
                  (eq result ':ready)
                  (format nil "Real saved-core readiness: result ~S, core ~S (exists ~S), child exit ~S, stderr ~S"
@@ -1060,7 +1060,7 @@ The caller owns termination. Keep startup stderr beside READY-PATH for failures.
 (-> test-telemetry-anonymous-upload () null)
 (defun test-telemetry-anonymous-upload ()
   "Upload without credentials while preserving transport and consent boundaries."
-  (test-telemetry--call
+  (test-telemetry/call
    (lambda (configuration)
      (let ((headers nil) (uploaded nil))
        (test-call-with-function-replacements
@@ -1074,7 +1074,7 @@ The caller owns termination. Keep startup stderr beside READY-PATH for failures.
                       (setf headers (getf options :headers) uploaded (getf options :content))
                       (values (make-string-input-stream "") 200))))
         (lambda ()
-          (test-assert (telemetry--worker-upload
+          (test-assert (telemetry/worker-upload
                         (list :upload "http://127.0.0.1:4318/v1/traces" "{}")) "Anonymous upload succeeds.")))
        (test-assert (equal uploaded "{}") "Upload body is unchanged.")
        (test-assert (equal headers '(("Content-Type" . "application/json")))
@@ -1096,12 +1096,12 @@ The caller owns termination. Keep startup stderr beside READY-PATH for failures.
 (defun test-telemetry-real-redactor ()
   "Explicit opt-in actual-model test; uploads are always mocked."
   (when (equal (uiop:getenv "AUTOLITH_TEST_TELEMETRY_MODEL") "1")
-    (test-telemetry--call
+    (test-telemetry/call
      (lambda (configuration)
        (setf (config :telemetry-enabled-p configuration) t
              (config :telemetry-diagnostics-p configuration) t)
        (telemetry-attach configuration)
-       (let ((body nil) (process-function (symbol-function 'telemetry--process)))
+       (let ((body nil) (process-function (symbol-function 'telemetry/process)))
          (let ((*telemetry-process-function*
                  (lambda (run request)
                    (if (eq (first request) ':upload)
@@ -1120,8 +1120,8 @@ The caller owns termination. Keep startup stderr beside READY-PATH for failures.
                       "Explicit real model integration succeeds.")
          (test-assert (not (search "Alice Smith" body)) "Actual model removes the person's name.")
          (test-assert (search "remains incomplete" body) "Actual native redaction retains the end of a long explanation.")
-         (let ((report (find "report" (test-telemetry--spans body) :test #'equal
-                             :key                                        (lambda (span) (test-telemetry--attribute span "autolith.event.kind")))))
-           (test-assert (> (length (test-telemetry--attribute report "autolith.diagnostic.summary")) 1024)
+         (let ((report (find "report" (test-telemetry/spans body) :test #'equal
+                             :key                                       (lambda (span) (test-telemetry/attribute span "autolith.event.kind")))))
+           (test-assert (> (length (test-telemetry/attribute report "autolith.diagnostic.summary")) 1024)
                         "The actual native pipeline exports a complete long explanation."))))))
   nil)

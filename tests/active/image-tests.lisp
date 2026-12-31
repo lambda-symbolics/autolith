@@ -2,8 +2,8 @@
 
 ;;;; -- Preloaded Active Image Tests --
 
-(-> active-image-tests--git-checkout (pathname pathname) null)
-(defun active-image-tests--git-checkout (source-root checkout)
+(-> active-image-tests/git-checkout (pathname pathname) null)
+(defun active-image-tests/git-checkout (source-root checkout)
   "Copy the active-image inputs of SOURCE-ROOT into a new Git repository at CHECKOUT."
   (dolist (input (active-image-source-paths source-root))
     (let ((destination (merge-pathnames input checkout)))
@@ -61,7 +61,7 @@
     (with-test-configuration (configuration root)
       (declare (ignore configuration))
       (let ((checkout (merge-pathnames "source/" root)))
-        (active-image-tests--git-checkout source-root checkout)
+        (active-image-tests/git-checkout source-root checkout)
         (dolist (input (list "VERSION" manifest lode-source "script/roots.lisp"))
           (let ((record (active-image-build-record-create checkout)))
             (test-assert (active-image-build-record-compatible-p record checkout)
@@ -84,13 +84,13 @@
     (declare (ignore configuration))
     (let ((source-root (merge-pathnames "source/" root))
           (blocker     (merge-pathnames "blocker" root)))
-      (active-image-tests--git-checkout (asdf:system-source-directory :autolith) source-root)
+      (active-image-tests/git-checkout (asdf:system-source-directory :autolith) source-root)
       ;; A directory beneath a regular file can never be created.
       (test-write-text blocker "")
       (let ((record                     (active-image-build-record-create source-root))
             (uiop:*temporary-directory* (merge-pathnames "blocker/build/" root))
             (*active-application*       *active-application*))
-        (active-image--prepare-saver)
+        (active-image/prepare-saver)
         (test-assert (active-image-build-record-compatible-p record source-root)
                      "the source check uses the temporary directory of the running process"))))
   nil)
@@ -139,7 +139,7 @@
         (test-assert (member "--script" (command) :test #'string=)
                      "an incomplete manifest falls back to source")
         (let ((checkout (merge-pathnames "source/" root)))
-          (active-image-tests--git-checkout source-root checkout)
+          (active-image-tests/git-checkout source-root checkout)
           (install (active-image-build-record-create checkout :runtime-policy ':os-version-independent))
           (let ((configuration (configuration-copy configuration :source-root checkout)))
             (with-test-environment (("AUTOLITH_INSTALLATION_KIND" "nix")
@@ -181,14 +181,14 @@
      "a missing core class fails the battery and is named"))
   nil)
 
-(-> test-image-commit--write-probe-commit (pathname string list) pathname)
-(defun test-image-commit--write-probe-commit (script identifier entries)
+(-> test-image-commit/write-probe-commit (pathname string list) pathname)
+(defun test-image-commit/write-probe-commit (script identifier entries)
   "Write ENTRIES as commit IDENTIFIER's SCRIPT beside a manifest naming it."
   (let ((title (format nil "Multiline metadata~%(error \"Executed title.\")")))
     (image-commit-write-script script :identifier identifier :title title :entries entries)
-    (image-commit--write-form-atomically
+    (image-commit/write-form-atomically
      (merge-pathnames "manifest.sexp" (uiop:pathname-directory-pathname script))
-     (image-commit--manifest-form :identifier                    identifier
+     (image-commit/manifest-form :identifier                     identifier
                                   :title                         title
                                   :source-commit                 nil
                                   :script-pathname               script
@@ -207,7 +207,7 @@
          (script        (merge-pathnames "probe/reconstruct.lisp" root)))
     (unwind-protect
          (progn
-           (test-image-commit--write-probe-commit
+           (test-image-commit/write-probe-commit
             script identifier
             (list
              (list :kind ':definition :id "generic"
@@ -229,7 +229,7 @@
             "generated replay executes methods without evaluating multiline metadata")
            (platform-delete-directory-tree *platform* (uiop:pathname-directory-pathname script)
                                            :validate t)
-           (test-image-commit--write-probe-commit
+           (test-image-commit/write-probe-commit
             script identifier
             (list
              (list :kind ':definition :id "stale" :tracked nil

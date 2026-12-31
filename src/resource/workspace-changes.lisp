@@ -60,7 +60,7 @@
 (defmethod cl-resources:resource-call-with-transaction
     ((resource workspace-file-resource) (context tool-context) thunk)
   "Authorize RESOURCE and serialize validation, publication and undo."
-  (workspace-file--call-with-authorized-access
+  (workspace-file/call-with-authorized-access
    resource context ':edit
    :function
    (lambda ()
@@ -73,21 +73,21 @@
 (defmethod cl-resources:resource-check-revision
     ((resource workspace-file-resource) (context tool-context) expected-revision)
   "Resolve a conversation-local revision handle and validate its exact snapshot."
-  (text-resource--check-revision
+  (text-resource/check-revision
    resource
-   (workspace-file--find-observation-state
+   (workspace-file/find-observation-state
     (tool-context-conversation context) (resource-uri resource) expected-revision)
-   (workspace-file--observe-path resource context)))
+   (workspace-file/observe-path resource context)))
 
 (defmethod cl-resources:resource-stage-operations
     ((resource workspace-file-resource) (context tool-context)
      &key base-revision operations)
   "Prepare original-coordinate edits or one internal semantic replacement."
-  (let* ((state (workspace-file--find-observation-state
+  (let* ((state (workspace-file/find-observation-state
                  (tool-context-conversation context)
                  (resource-uri resource) base-revision))
-         (base  (text-resource--check-revision
-                 resource state (workspace-file--observe-path resource context))))
+         (base  (text-resource/check-revision
+                 resource state (workspace-file/observe-path resource context))))
     (when (eq (workspace-file-observation-kind base) ':directory)
       (error 'resource-operation-unsupported
              :uri (resource-uri resource) :operation ':stage))
@@ -95,16 +95,16 @@
             (if (and (= (length operations) 1)
                      (typep (first operations) 'workspace-content-operation))
                 (workspace-content-operation-content (first operations))
-                (text-resource--edit-text
+                (text-resource/edit-text
                  (resource-observation-content base)
-                 (mapcar #'text-resource--json-operation operations)
+                 (mapcar #'text-resource/json-operation operations)
                  (text-resource-observation-state-visible-ranges state)))))
       (when (and (null content)
                  (not (eq (workspace-file-observation-kind base) ':file)))
         (error 'resource-operation-unsupported
                :uri (resource-uri resource) :operation ':delete))
       (when content
-        (workspace-file--replacement-octets content))
+        (workspace-file/replacement-octets content))
       (unless (uiop:directory-exists-p
                (uiop:pathname-directory-pathname
                 (workspace-file-resource-pathname resource)))
@@ -118,17 +118,17 @@
              (progn
                (when (and (= (length operations) 1)
                           (typep (first operations) 'workspace-content-operation))
-                 (workspace-prepared-change--retain-permissions
+                 (workspace-prepared-change/retain-permissions
                   change context (workspace-content-operation-permission-donor
                                   (first operations))))
                (setf complete-p t)
                change)
           (unless complete-p
-            (workspace-prepared-change--release change)))))))
+            (workspace-prepared-change/release change)))))))
 
-(-> workspace-prepared-change--retain-permissions
+(-> workspace-prepared-change/retain-permissions
     (workspace-prepared-change tool-context (option workspace-file-observation)) null)
-(defun workspace-prepared-change--retain-permissions (change context donor)
+(defun workspace-prepared-change/retain-permissions (change context donor)
   "Capture authorized DONOR permissions without allocating a staging artifact."
   (when donor
     (unless (and (workspace-prepared-change-content change)
@@ -138,18 +138,18 @@
     (let ((resource (resource-registry-resolve
                      (tool-registry-resource-registry (tool-context-registry context))
                      (resource-observation-uri donor) context)))
-      (workspace-file--call-with-authorized-access
+      (workspace-file/call-with-authorized-access
        resource context ':read
        :function
        (lambda ()
          (let ((current (resource-observe resource context)))
-           (unless (workspace-file--same-observation-p donor current)
-             (workspace-file--signal-stale resource donor current)))
+           (unless (workspace-file/same-observation-p donor current)
+             (workspace-file/signal-stale resource donor current)))
          (setf (workspace-prepared-change-permissions change)
                (platform-file-permissions *platform* (workspace-file-resource-pathname resource)))
          (let ((after (resource-observe resource context)))
-           (unless (workspace-file--same-observation-p donor after)
-             (workspace-file--signal-stale resource donor after)))))))
+           (unless (workspace-file/same-observation-p donor after)
+             (workspace-file/signal-stale resource donor after)))))))
   nil)
 
 (defmethod cl-resources:prepared-change-validate
@@ -157,20 +157,20 @@
   "Reject a stale retained snapshot before any member of the set commits."
   (let* ((resource (cl-resources:prepared-change-resource change))
          (base     (workspace-prepared-change-base change))
-         (current  (workspace-file--observe-path resource context)))
-    (unless (workspace-file--same-observation-p base current)
-      (workspace-file--signal-stale resource base current))))
+         (current  (workspace-file/observe-path resource context)))
+    (unless (workspace-file/same-observation-p base current)
+      (workspace-file/signal-stale resource base current))))
 
-(-> workspace-prepared-change--save-undo (workspace-prepared-change) null)
-(defun workspace-prepared-change--save-undo (change)
+(-> workspace-prepared-change/save-undo (workspace-prepared-change) null)
+(defun workspace-prepared-change/save-undo (change)
   "Retain original bytes and permissions before entering the mutation boundary."
   (when (and (eq (workspace-file-observation-kind
                   (workspace-prepared-change-base change)) ':file)
              (null (workspace-prepared-change-backup change)))
     (let* ((path   (workspace-file-resource-pathname
                     (cl-resources:prepared-change-resource change)))
-           (backup (workspace-file--temporary-path path))
-           (octets (workspace-file--replacement-octets
+           (backup (workspace-file/temporary-path path))
+           (octets (workspace-file/replacement-octets
                     (resource-observation-content
                      (workspace-prepared-change-base change)))))
       ;; Register exclusive ownership before an asynchronous cancellation can run.
@@ -203,7 +203,7 @@
          (permissions (workspace-prepared-change-permissions change))
          (publish     *workspace-file-resource-publish-function*)
          (create      *workspace-file-resource-create-function*))
-    (workspace-prepared-change--save-undo change)
+    (workspace-prepared-change/save-undo change)
     (cl-resources:prepared-change-validate change context)
     (labels ((install (function temporary target)
                "Retain the actual mutation outcome, including partial failed publication."
@@ -213,7 +213,7 @@
                     (funcall function temporary target)
                  (sb-sys:without-interrupts
                    (setf (workspace-prepared-change-published change)
-                         (workspace-file--observe-path resource context))))))
+                         (workspace-file/observe-path resource context))))))
       (let ((*workspace-file-resource-publish-function*
               (lambda (temporary target) (install publish temporary target)))
             (*workspace-file-resource-create-function*
@@ -221,21 +221,21 @@
         (setf (workspace-prepared-change-attempted-p change) t
               (workspace-prepared-change-published change)
               (if content
-                  (workspace-file--publish resource context
+                  (workspace-file/publish resource context
                                            :base-observation base
                                            :content          content)
                   (progn
                     (platform-delete-file *platform* (workspace-file-resource-pathname resource))
-                    (workspace-file--observe-path resource context))))))))
+                    (workspace-file/observe-path resource context))))))))
 
-(-> workspace-prepared-change--installed-p
+(-> workspace-prepared-change/installed-p
     (workspace-prepared-change workspace-file-observation) boolean)
-(defun workspace-prepared-change--installed-p (change current)
+(defun workspace-prepared-change/installed-p (change current)
   "Return true when CURRENT is exactly the state this commit could install."
   (let ((published (workspace-prepared-change-published change))
         (content   (workspace-prepared-change-content change)))
     (if published
-        (workspace-file--same-observation-p published current)
+        (workspace-file/same-observation-p published current)
         (and (workspace-prepared-change-attempted-p change)
              (if content
                  (and (eq (workspace-file-observation-kind current) ':file)
@@ -249,10 +249,10 @@
   (let* ((resource (cl-resources:prepared-change-resource change))
          (path     (workspace-file-resource-pathname resource))
          (base     (workspace-prepared-change-base change))
-         (current  (workspace-file--observe-path resource context)))
-    (unless (workspace-file--same-observation-p base current)
-      (unless (workspace-prepared-change--installed-p change current)
-        (workspace-file--signal-stale resource base current))
+         (current  (workspace-file/observe-path resource context)))
+    (unless (workspace-file/same-observation-p base current)
+      (unless (workspace-prepared-change/installed-p change current)
+        (workspace-file/signal-stale resource base current))
       (if (eq (workspace-file-observation-kind base) ':missing)
           (platform-delete-file *platform* path)
           (let ((backup (workspace-prepared-change-backup change)))
@@ -265,17 +265,17 @@
                  *workspace-file-resource-create-function*
                  *workspace-file-resource-publish-function*)
              backup path))))
-    (let ((restored (workspace-file--observe-path resource context)))
-      (unless (workspace-file--same-observation-p base restored)
-        (workspace-file--signal-stale resource base restored)))
+    (let ((restored (workspace-file/observe-path resource context)))
+      (unless (workspace-file/same-observation-p base restored)
+        (workspace-file/signal-stale resource base restored)))
     (setf (workspace-prepared-change-restored-p change) t)
     (when (workspace-prepared-change-original-permissions change)
       (setf (platform-file-permissions *platform* path)
             (workspace-prepared-change-original-permissions change))))
   nil)
 
-(-> workspace-prepared-change--release (workspace-prepared-change) null)
-(defun workspace-prepared-change--release (change)
+(-> workspace-prepared-change/release (workspace-prepared-change) null)
+(defun workspace-prepared-change/release (change)
   "Release owned undo storage without modifying permissions through a restored hard link."
   (when-let ((backup (workspace-prepared-change-backup change)))
     (let* ((path          (workspace-file-resource-pathname
@@ -299,13 +299,13 @@
     ((change workspace-prepared-change) context)
   "Release undo storage for an uncommitted or rolled-back change."
   (declare (ignore context))
-  (workspace-prepared-change--release change))
+  (workspace-prepared-change/release change))
 
 (defmethod cl-resources:prepared-change-finalize
     ((change workspace-prepared-change) context)
   "Release undo storage after the entire change set has been published."
   (declare (ignore context))
-  (workspace-prepared-change--release change))
+  (workspace-prepared-change/release change))
 
 (-> workspace-change-set-apply (tool-context list) list)
 (defun workspace-change-set-apply (context requests)

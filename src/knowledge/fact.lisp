@@ -76,12 +76,12 @@
     :documentation "The evaluated stored supports and their provenance.")
    (text
     :initform      nil
-    :accessor      fact--text
+    :accessor      fact/text
     :type          (option string)
     :documentation "The rendered assertion, computed once for this view.")
    (haystack
     :initform      nil
-    :accessor      fact--haystack
+    :accessor      fact/haystack
     :type          (option string)
     :documentation "The searchable text, computed once for this view."))
   (:documentation "One remembered assertion, with optional prose and a formal proposition."))

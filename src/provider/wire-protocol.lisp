@@ -85,7 +85,7 @@ local retention estimate, which only schedules idle compaction."
   (declare (ignore goal-context))
   (let ((*provider-cache-volatile-history*
           (unless (or compaction-p (null *provider-cache-prefix-function*))
-            (provider-cache-prefix--volatile-history provider conversation))))
+            (provider-cache-prefix/volatile-history provider conversation))))
     (call-next-method)))
 
 (defparameter *prompt-cache-block-tokens* 128
@@ -135,8 +135,8 @@ A smaller drop in cache reads is not a lost prefix."))
                                                                   :credentials  credentials))))))
   nil)
 
-(-> provider--declared-tools (vector) list)
-(defun provider--declared-tools (tools)
+(-> provider/declared-tools (vector) list)
+(defun provider/declared-tools (tools)
   "Index direct tool names by namespace, leaving ambiguous names unmapped."
   (let ((declared nil))
     (loop for entry across tools
@@ -151,17 +151,17 @@ A smaller drop in cache reads is not a lost prefix."))
                             (push (cons name namespace) declared))))
     declared))
 
-(-> provider--restore-call-namespaces (list vector) null)
-(defun provider--restore-call-namespaces (calls tools)
+(-> provider/restore-call-namespaces (list vector) null)
+(defun provider/restore-call-namespaces (calls tools)
   "Restore the namespace of each direct call in CALLS from the offered TOOLS."
-  (let ((declared (provider--declared-tools tools)))
+  (let ((declared (provider/declared-tools tools)))
     (dolist (call calls)
       (unless (non-empty-string-p (json-get call "namespace"))
         (when-let ((namespace (rest (assoc (json-get call "name") declared :test #'equal))))
           (setf (gethash "namespace" call) namespace))))))
 
-(-> provider--discovery-history (list list) list)
-(defun provider--discovery-history (items declared)
+(-> provider/discovery-history (list list) list)
+(defun provider/discovery-history (items declared)
   "Project canonical calls onto declared tools or use, omitting retired searches."
   (loop for item in items
         unless (and (json-object-p item)
@@ -179,12 +179,12 @@ A smaller drop in cache reads is not a lost prefix."))
                         copy)
                       item)))
 
-(-> provider--discovery-projection (cl-llm-provider-api:wire-request list) cl-llm-provider-api:wire-request)
-(defun provider--discovery-projection (projection declared)
+(-> provider/discovery-projection (cl-llm-provider-api:wire-request list) cl-llm-provider-api:wire-request)
+(defun provider/discovery-projection (projection declared)
   "Copy the history segments of PROJECTION for the provider encoder."
   (let ((options (copy-list (cl-llm-provider-api:wire-request-options projection))))
     (flet ((project (items)
-             (provider--discovery-history items declared)))
+             (provider/discovery-history items declared)))
       (dolist (key '(:shared-items :durable-items :ephemeral-items))
         (when (getf options key)
           (setf (getf options key) (project (getf options key)))))
@@ -213,7 +213,7 @@ before bounding the prefix the next request may reuse."
   ;; Compare the original items by identity before making copies for the wire.
   (flet ((encode ()
            (call-next-method provider
-                             (provider--discovery-projection projection (provider--declared-tools tool-namespaces))
+                             (provider/discovery-projection projection (provider/declared-tools tool-namespaces))
                              ;; Only the Responses encoder accepts namespace groups itself.
                              (if (typep provider 'responses-api-provider)
                                  tool-namespaces
@@ -228,7 +228,7 @@ before bounding the prefix the next request may reuse."
               (encode))
           (let ((volatile-items
                   (max (or volatile-items 0)
-                       (provider-cache-prefix--volatile-count
+                       (provider-cache-prefix/volatile-count
                         provider projection tool-namespaces :request request))))
             (setf *provider-cache-request-prefix*
                   (append *provider-cache-request-prefix*
@@ -280,15 +280,15 @@ establish shared history growth, never the provider's token boundary."
   (let ((options (cl-llm-provider-api:wire-request-options projection)))
     (list :header
           (first
-           (provider-cache-prefix--entry
+           (provider-cache-prefix/entry
             (vector (cl-llm-provider-api:wire-request-model projection)
                     (coerce (cl-llm-provider-api:wire-request-prefix projection) 'vector)
                     tool-namespaces
                     (getf options :reasoning-context)
                     (getf options :reasoning-effort))))
           :items
-          (map 'list #'provider-cache-prefix--entry
-               (provider-cache-prefix--durable-items
+          (map 'list #'provider-cache-prefix/entry
+               (provider-cache-prefix/durable-items
                 (append (getf options :shared-items)
                         (cl-llm-provider-api:wire-request-items projection)))))))
 
@@ -301,8 +301,8 @@ establish shared history growth, never the provider's token boundary."
    :model                                                       (when (typep provider 'responses-api-provider)
                                                                   (config :model (provider-configuration provider)))))
 
-(-> provider-cache-prefix--volatile-history (model-provider conversation) list)
-(defun provider-cache-prefix--volatile-history (provider conversation)
+(-> provider-cache-prefix/volatile-history (model-provider conversation) list)
+(defun provider-cache-prefix/volatile-history (provider conversation)
   "Return projected history from the first difference without one-response items."
   (with-recursive-lock-held ((conversation-append-lock conversation))
     (when (conversation-ephemeral-input-entries conversation)
@@ -314,8 +314,8 @@ establish shared history growth, never the provider's token boundary."
                             count t)))
         (nthcdr shared history)))))
 
-(-> provider-cache-prefix--durable-items (list) list)
-(defun provider-cache-prefix--durable-items (items)
+(-> provider-cache-prefix/durable-items (list) list)
+(defun provider-cache-prefix/durable-items (items)
   "Return the prefix of ITEMS before the first request-local exchange."
   (if *provider-cache-volatile-history*
       (loop for item in items
@@ -323,10 +323,10 @@ establish shared history growth, never the provider's token boundary."
             collect item)
       items))
 
-(-> provider-cache-prefix--volatile-count
+(-> provider-cache-prefix/volatile-count
     (model-provider cl-llm-provider-api:wire-request vector &key (:request json-object))
     (integer 0))
-(defun provider-cache-prefix--volatile-count (provider projection tool-namespaces &key request)
+(defun provider-cache-prefix/volatile-count (provider projection tool-namespaces &key request)
   "Count REQUEST's items after the wire prefix unaffected by one-response exchanges.
 
 Encode the durable source prefix separately because Chat and Gemini can merge
@@ -334,7 +334,7 @@ adjacent source items into one message. Do not move items in the sent request."
   (let* ((options (cl-llm-provider-api:wire-request-options projection))
          (shared  (getf options :shared-items))
          (items   (append shared (cl-llm-provider-api:wire-request-items projection)))
-         (durable (provider-cache-prefix--durable-items items)))
+         (durable (provider-cache-prefix/durable-items items)))
     (if (= (length items) (length durable))
         0
         (let* ((options                          (copy-list options))
@@ -383,13 +383,13 @@ adjacent source items into one message. Do not move items in the sent request."
   "Describe reusable wire changes using the owning request analysis."
   (cl-llm-provider-api:provider-cache-wire-change previous current))
 
-(-> provider-cache-wire--array-p (t) boolean)
-(defun provider-cache-wire--array-p (value)
+(-> provider-cache-wire/array-p (t) boolean)
+(defun provider-cache-wire/array-p (value)
   "Return true when VALUE is a JSON array."
   (and (vectorp value) (not (stringp value))))
 
-(-> provider-cache-prefix--entry (t) list)
-(defun provider-cache-prefix--entry (value)
+(-> provider-cache-prefix/entry (t) list)
+(defun provider-cache-prefix/entry (value)
   "Return a detached fingerprint without retaining encoded prompt text."
   (cl-llm-provider-api:provider-request-fingerprint value))
 
@@ -429,10 +429,10 @@ adjacent source items into one message. Do not move items in the sent request."
   "Return true if the current request to PROVIDER declares hosted search."
   (provider-hosted-web-search-tools-p (provider-request-hosted-tools provider)))
 
-(defgeneric provider--standalone-web-search-base (provider)
+(defgeneric provider/standalone-web-search-base (provider)
   (:documentation "Return the base URL for standalone search on PROVIDER, or NIL."))
 
-(defmethod provider--standalone-web-search-base ((provider model-provider))
+(defmethod provider/standalone-web-search-base ((provider model-provider))
   "Derive the standalone search base from a configured Responses endpoint."
   (let ((configuration (provider-configuration provider)))
     (unless (eq (config :web-search-mode configuration) ':disabled)
@@ -450,7 +450,7 @@ adjacent source items into one message. Do not move items in the sent request."
   "Return the usable standalone search URL for PROVIDER, or NIL."
   (unless hosted-web-search-p
     (when-let ((path (provider-standalone-web-search-path provider)))
-      (when-let ((base (provider--standalone-web-search-base provider)))
+      (when-let ((base (provider/standalone-web-search-base provider)))
         (concatenate 'string base path)))))
 
 (defgeneric provider-request-web-run-schema (provider declaration)
@@ -508,8 +508,8 @@ NIL leaves the service default in place."))
                :test #'string=)
        "all_turns"))
 
-(-> provider--responses-suffix-field-p (responses-api-provider string string) boolean)
-(defun provider--responses-suffix-field-p (provider name endpoint)
+(-> provider/responses-suffix-field-p (responses-api-provider string string) boolean)
+(defun provider/responses-suffix-field-p (provider name endpoint)
   "Return true if PROVIDER uses split instructions on the named built-in Responses route."
   (let ((registration (model-provider-registration provider)))
     (and registration
@@ -524,7 +524,7 @@ NIL leaves the service default in place."))
 (defmethod provider-responses-instructions-placement
     ((provider codex-subscription-provider))
   "Split stable and temporary instructions on supported built-in Codex routes."
-  (if (provider--responses-suffix-field-p provider "chatgpt" "https://chatgpt.com/backend-api/codex/responses")
+  (if (provider/responses-suffix-field-p provider "chatgpt" "https://chatgpt.com/backend-api/codex/responses")
       ':input-prefix-and-top-level-suffix
       ':top-level))
 
@@ -534,7 +534,7 @@ NIL leaves the service default in place."))
      &key compaction-p)
   "Return the fields sent by one Codex Responses request."
   (declare (ignore compaction-p))
-  (provider--codex-responses-request-fields provider conversation))
+  (provider/codex-responses-request-fields provider conversation))
 
 (defmethod provider-request-object
     ((provider responses-api-provider) (conversation conversation)

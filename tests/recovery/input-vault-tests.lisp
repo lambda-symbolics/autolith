@@ -2,10 +2,10 @@
 
 ;;;; -- Recovery Input Vault Test Support --
 
-(-> recovery-input-vault-tests--application
+(-> recovery-input-vault-tests/application
     (configuration string)
     application)
-(defun recovery-input-vault-tests--application (configuration identifier)
+(defun recovery-input-vault-tests/application (configuration identifier)
   "Return a minimal application for one durable test conversation."
   (let ((conversation
           (conversation-create configuration :identifier identifier)))
@@ -18,7 +18,7 @@
 (defun test-recovery-input-vault-corruption ()
   "Test malformed vault state is rejected without changing its bytes."
   (with-test-configuration (configuration)
-    (let* ((application  (recovery-input-vault-tests--application configuration "recovery-vault-corrupt"))
+    (let* ((application  (recovery-input-vault-tests/application configuration "recovery-vault-corrupt"))
            (conversation (application-conversation application))
            (pathname     (configuration-recovery-input-vault-path
                           configuration (conversation-pathname conversation)))
@@ -58,10 +58,10 @@
 
 ;;;; -- Vault Controls --
 
-(-> recovery-input-vault-tests--vault-form
+(-> recovery-input-vault-tests/vault-form
     (conversation list)
     list)
-(defun recovery-input-vault-tests--vault-form (conversation captures)
+(defun recovery-input-vault-tests/vault-form (conversation captures)
   "Return one complete test vault form for CONVERSATION and CAPTURES."
   (list :recovery-input-vault
         :version 1
@@ -104,7 +104,7 @@
            (conversation-append-user-message conversation "queued steering" :pending-input-identifier "delivered")
            (snapshot-write
             vault-pathname
-            (recovery-input-vault-tests--vault-form
+            (recovery-input-vault-tests/vault-form
              conversation
              (list
               (list :id          "older-capture"
@@ -139,7 +139,7 @@
              (setf (application-input-controller-active-p controller) t
                    (application-input-controller-active-work-kind controller)
                    ':message))
-           (application-input-controller--enqueue
+           (application-input-controller/enqueue
             controller ':message "current queued")
            (application-operation-call application 'vault-restore)
            (application-input-controller-submit-primary-prompt controller "typed during restore")
@@ -155,7 +155,7 @@
                      (equal (mapcar #'second (rest work)) '("old follow-up" "(status)" "current queued"))
                      (zerop (getf state :steering-promotion-prefix-count)))
                 "Restore preserves ordinary FIFO and the active image receipt.")))
-           (let ((entries (application-input-controller--take-steering controller)))
+           (let ((entries (application-input-controller/take-steering controller)))
              (test-assert
               (and (equal (mapcar (lambda (entry) (user-message-input-text (agent-steering-input-content entry))) entries)
                           '("in-flight steering" "queued steering" "typed during restore"))
@@ -172,7 +172,7 @@
 (defun test-recovery-input-vault-restorable-input ()
   "Test that vault inspection offers only input that restore can admit."
   (with-test-configuration (configuration)
-    (let* ((application  (recovery-input-vault-tests--startup-application configuration "vault-restorable"))
+    (let* ((application  (recovery-input-vault-tests/startup-application configuration "vault-restorable"))
            (conversation (application-conversation application))
            (pending-path (configuration-pending-inputs-path configuration (conversation-pathname conversation)))
            (vault-path   (configuration-recovery-input-vault-path configuration (conversation-pathname conversation)))
@@ -187,7 +187,7 @@
                               payload)
                       :mode #o600)
       (snapshot-write vault-path
-                      (recovery-input-vault-tests--vault-form
+                      (recovery-input-vault-tests/vault-form
                        conversation (list (append (list :id "resumed" :captured-at 1) payload)))
                       :mode #o600)
       (unwind-protect
@@ -203,10 +203,10 @@
                                                  (equal (getf span :text) "(vault-restore)")))
                              (test-document-spans document))
                      (equalp bytes (read-file-into-byte-vector vault-path))
-                     (= (length (application-input-controller--state controller :steering-items)) 1))
+                     (= (length (application-input-controller/state controller :steering-items)) 1))
                 "startup resumes mirrored input without offering another restore or changing its backup"))
              (conversation-append-user-message conversation "received steering" :pending-input-identifier "received")
-             (application-recovery-input-vault--write-captures
+             (application-recovery-input-vault/write-captures
               application
               (append (application-recovery-input-vault-captures application)
                       (list (list :id "orphan" :captured-at 2
@@ -214,8 +214,8 @@
                                   (list (agent-steering-input-create :identifier "received" :content "received steering"))
                                   :work-items '((:message "needs restore"))))))
              (let* ((captures (application-recovery-input-vault-captures application))
-                    (ready    (application-recovery-input-vault--restorable-captures
-                               captures (application-recovery-input-vault--represented-identifiers application) conversation)))
+                    (ready    (application-recovery-input-vault/restorable-captures
+                               captures (application-recovery-input-vault/represented-identifiers application) conversation)))
                (test-assert
                 (and (= (length ready) 1) (= (input-state-count (first ready)) 1)
                      (application-recovery-input-vault-present-startup-warning application)
@@ -227,8 +227,8 @@
                           "restore admits exactly the input offered by inspection")
              (test-assert
               (and (zerop (application-input-controller-vault-restore controller))
-                   (= (length (application-input-controller--state controller :work-items)) 1)
-                   (= (length (application-input-controller--state controller :steering-items)) 1))
+                   (= (length (application-input-controller/state controller :work-items)) 1)
+                   (= (length (application-input-controller/state controller :steering-items)) 1))
               "repeat restore does not duplicate either the resumed steering or the restored work"))
         (when controller
           (application-input-controller-stop controller)))))
@@ -263,7 +263,7 @@
            (ensure-directories-exist vault-pathname)
            (snapshot-write
             vault-pathname
-            (recovery-input-vault-tests--vault-form
+            (recovery-input-vault-tests/vault-form
              conversation
              (list
               (list :id                              "active-restore-capture"
@@ -278,19 +278,19 @@
             (= (application-input-controller-vault-restore controller) 2)
             "two recovered messages enter the restore ordering barrier")
            (test-assert
-            (equal (application-input-controller--next-work controller)
+            (equal (application-input-controller/next-work controller)
                    '(:message "restored active"))
             "the first restored message becomes active")
            (application-input-controller-submit-primary-prompt
             controller "late steering")
-           (application-input-controller--enqueue
+           (application-input-controller/enqueue
             controller ':message "newer follow-up")
            (let* ((pending (configuration-pending-inputs-path
                             configuration (conversation-pathname conversation)))
                   (state   (input-state-from-form (snapshot-read pending)
                                                   (conversation-identifier conversation))))
-             (application-recovery-input-vault--write-captures
-              application (list (application-recovery-input-vault--capture-state
+             (application-recovery-input-vault/write-captures
+              application (list (application-recovery-input-vault/capture-state
                                  state (get-universal-time))))
              (delete-file pending))
            (let ((capture (first (application-recovery-input-vault-captures application))))
@@ -303,9 +303,9 @@
            (setf controller
                  (application-input-controller-create
                   application :load-pending-p nil))
-           (let ((write (symbol-function 'application-recovery-input-vault--write-captures)))
+           (let ((write (symbol-function 'application-recovery-input-vault/write-captures)))
              (test-call-with-function-replacements
-              (list (list 'application-recovery-input-vault--write-captures
+              (list (list 'application-recovery-input-vault/write-captures
                           (lambda (target captures)
                             (if captures (funcall write target captures) (throw 'restore-crash :crashed)))))
               (lambda ()
@@ -314,8 +314,8 @@
            (application-input-controller-stop controller)
            (setf controller (application-input-controller-create application))
            (let* ((active   (test-input-controller-take-queued-work controller))
-                  (promoted (application-input-controller--take-promoted-steering controller))
-                  (steering (application-input-controller--take-steering controller)))
+                  (promoted (application-input-controller/take-promoted-steering controller))
+                  (steering (application-input-controller/take-steering controller)))
              (test-assert
               (and (eq (first active) ':message) (string= (user-message-input-text (second active)) "restored active")
                    (equal (mapcar #'agent-steering-input-content promoted) '("restored queued"))
@@ -324,21 +324,21 @@
               "After restart, the promoted companion and queued steer dispatch as steering.")
              (let ((identifier (application-input-controller-active-work-identifier controller)))
                (conversation-append-user-message conversation (second active) :pending-input-identifier identifier)
-               (application-input-controller--acknowledge-active-work controller identifier))
+               (application-input-controller/acknowledge-active-work controller identifier))
              (dolist (entry (append promoted steering))
                (let ((identifier (agent-steering-input-identifier entry)))
                  (conversation-append-user-message conversation (agent-steering-input-content entry)
                                                    :pending-input-identifier identifier)
-                 (application-input-controller--acknowledge-steering controller identifier)))
-             (application-input-controller--finish-work controller)
+                 (application-input-controller/acknowledge-steering controller identifier)))
+             (application-input-controller/finish-work controller)
              (let ((follow-up  (test-input-controller-take-queued-work controller))
                    (identifier (application-input-controller-active-work-identifier controller)))
                (test-assert (equal follow-up '(:message "newer follow-up"))
                             "The ordinary follow-up dispatches as a separate turn.")
                (conversation-append-user-message conversation (second follow-up) :pending-input-identifier identifier)
-               (application-input-controller--acknowledge-active-work controller identifier))
-             (application-input-controller--finish-work controller)
-             (application-recovery-input-vault--write-captures
+               (application-input-controller/acknowledge-active-work controller identifier))
+             (application-input-controller/finish-work controller)
+             (application-recovery-input-vault/write-captures
               application
               (append (application-recovery-input-vault-captures application)
                       (list (list :id "receipted-capture" :captured-at (get-universal-time)
@@ -350,7 +350,7 @@
                  (null (application-recovery-input-vault-captures application))
                  (zerop (application-input-controller-vault-restore controller))
                  (null (test-input-controller-take-queued-work controller))
-                 (null (application-input-controller--take-steering controller)))
+                 (null (application-input-controller/take-steering controller)))
             "Marker-only restart retires both the represented capture and the receipted steer without replays."))
       (when controller
         (ignore-errors (application-input-controller-stop controller)))
@@ -379,7 +379,7 @@
             configuration (conversation-pathname conversation)))
          (controller            nil)
          (original-writer
-           (symbol-function 'application-recovery-input-vault--write-captures))
+           (symbol-function 'application-recovery-input-vault/write-captures))
          (provenance-observed-p nil))
     (unwind-protect
          (progn
@@ -389,12 +389,12 @@
            (setf controller
                  (application-input-controller-create
                   application :load-pending-p nil))
-           (application-input-controller--enqueue
+           (application-input-controller/enqueue
             controller ':message "existing work")
            (ensure-directories-exist vault-pathname)
            (snapshot-write
             vault-pathname
-            (recovery-input-vault-tests--vault-form
+            (recovery-input-vault-tests/vault-form
              conversation
              (list
               (list :id                 "rollback-capture"
@@ -405,7 +405,7 @@
                     :work               '((:message "restored work")))))
             :mode #o600)
            (setf
-            (symbol-function 'application-recovery-input-vault--write-captures)
+            (symbol-function 'application-recovery-input-vault/write-captures)
             (lambda (writer-application captures)
               (if captures
                   (funcall original-writer writer-application captures)
@@ -429,7 +429,7 @@
                         "restore publishes capture provenance before deleting the vault")
            (test-assert
             (and (probe-file vault-pathname)
-                 (equal (application-input-controller--state controller :work-items)
+                 (equal (application-input-controller/state controller :work-items)
                         '((:message "restored work")
                           (:message "existing work"))))
             "failed vault deletion keeps committed restored and concurrent queue state")
@@ -443,7 +443,7 @@
                           '((:message "restored work")
                             (:message "existing work"))))
               "failed deletion preserves one provenance-bearing pending snapshot")))
-      (setf (symbol-function 'application-recovery-input-vault--write-captures)
+      (setf (symbol-function 'application-recovery-input-vault/write-captures)
             original-writer)
       (when controller
         (ignore-errors (application-input-controller-stop controller)))
@@ -475,7 +475,7 @@
          (publication-count 0)
          (original-publisher
            (symbol-function
-            'application-input-controller--publish-pending-publication-locked)))
+            'application-input-controller/publish-pending-publication-locked)))
     (unwind-protect
          (progn
            (configuration-ensure-directories configuration)
@@ -484,12 +484,12 @@
            (setf controller
                  (application-input-controller-create
                   application :load-pending-p nil))
-           (application-input-controller--enqueue
+           (application-input-controller/enqueue
             controller ':message "existing work")
            (ensure-directories-exist vault-pathname)
            (snapshot-write
             vault-pathname
-            (recovery-input-vault-tests--vault-form
+            (recovery-input-vault-tests/vault-form
              conversation
              (list
               (list :id                 "post-delete-capture"
@@ -501,7 +501,7 @@
             :mode #o600)
            (setf
             (symbol-function
-             'application-input-controller--publish-pending-publication-locked)
+             'application-input-controller/publish-pending-publication-locked)
             (lambda (writer-controller publication error-p)
               (incf publication-count)
               (if (= publication-count 2)
@@ -534,7 +534,7 @@
               "failed final publication retains restored work with provenance")))
       (setf
        (symbol-function
-        'application-input-controller--publish-pending-publication-locked)
+        'application-input-controller/publish-pending-publication-locked)
        original-publisher)
       (when controller
         (ignore-errors (application-input-controller-stop controller)))
@@ -581,7 +581,7 @@
            (ensure-directories-exist other-vault)
            (snapshot-write
             other-vault
-            (recovery-input-vault-tests--vault-form
+            (recovery-input-vault-tests/vault-form
              other-conversation
              (list
               (list :id                 "other-capture"
@@ -665,20 +665,20 @@
              (test-assert (search "recovered input storage is unavailable" output)
                           "The client receives the storage error."))
            (test-assert
-            (and (null (application-input-controller--state controller :work-items))
-                 (null (application-input-controller--state
+            (and (null (application-input-controller/state controller :work-items))
+                 (null (application-input-controller/state
                         controller :steering-items)))
             "disabled recovery storage rejects ordinary messages and commands")
            (test-assert
             (every
              (lambda (command)
-               (application-input-controller--submission-storage-ready-p
+               (application-input-controller/submission-storage-ready-p
                 controller command))
              '("(vault)" "(vault-restore)" "(vault-discard)" "(vault-store)"))
             "disabled recovery storage admits every exact vault control")
            (test-input-controller-submit controller "(vault)")
            (test-assert
-            (equal (application-input-controller--state controller :work-items)
+            (equal (application-input-controller/state controller :work-items)
                    '((:lisp "(vault)")))
             "an admitted vault control reaches normal command scheduling"))
       (when controller
@@ -689,10 +689,10 @@
 
 ;;;; -- Startup Integration --
 
-(-> recovery-input-vault-tests--startup-application
+(-> recovery-input-vault-tests/startup-application
     (configuration string)
     application)
-(defun recovery-input-vault-tests--startup-application
+(defun recovery-input-vault-tests/startup-application
     (configuration identifier)
   "Return a complete minimal startup application for one test conversation."
   (let ((conversation
@@ -707,21 +707,21 @@
                    :agent         nil
                    :world-server  (test-world-server configuration))))
 
-(-> recovery-input-vault-tests--serve-startup
+(-> recovery-input-vault-tests/serve-startup
     (application) null)
-(defun recovery-input-vault-tests--serve-startup
+(defun recovery-input-vault-tests/serve-startup
     (application)
   "Serve the prepared vault application as an owned world host through startup and shutdown."
-  (world-server-tests--call-with-server
+  (world-server-tests/call-with-server
    (application-configuration application)
    (lambda (server)
      (test-call-with-function-replacements
-      (list (list 'application--build
+      (list (list 'application/build
                   (lambda (&rest arguments)
                     (declare (ignore arguments))
                     application)))
       (lambda ()
-        (let ((host (world-server--build-host
+        (let ((host (world-server/build-host
                      server
                      :conversation-id (conversation-identifier
                                        (application-conversation application))
@@ -729,7 +729,7 @@
                                                          (application-configuration application)))
                      :arguments       (list :switch-p t))))
           (test-assert
-           (task-tests--wait-until
+           (task-tests/wait-until
             (lambda () (not (thread-alive-p (world-host-thread host)))) 30)
            "the owned vault startup host finishes its scheduler and cleanup")
           (when (world-host-failure host)
@@ -741,7 +741,7 @@
   "Test startup notice message counts, severity, and Lisp-form controls."
   (with-test-configuration (configuration)
     (let ((application
-            (recovery-input-vault-tests--application
+            (recovery-input-vault-tests/application
              configuration "recovery-vault-startup-notice"))
           (captures nil)
           (entries  nil))
@@ -812,7 +812,7 @@
   (let* ((configuration           (test-configuration))
          (root                    (test-configuration-root configuration))
          (application
-           (recovery-input-vault-tests--startup-application
+           (recovery-input-vault-tests/startup-application
             configuration "recovery-vault-ordinary-startup"))
          (conversation            (application-conversation application))
          (pending-pathname
@@ -859,21 +859,21 @@
                       observed-persistence-p pending-persistence-enabled-p)
                 (apply original-create run-application options)))
              (list
-              'application-input-controller--run-work
+              'application-input-controller/run-work
               (lambda (controller work)
                 (setf observed-first-work (copy-tree work)
                        observed-steering
                        (mapcar (lambda (entry)
                                  (list (agent-steering-input-identifier entry)
                                        (agent-steering-input-content entry)))
-                               (application-input-controller--take-steering controller)))
+                               (application-input-controller/take-steering controller)))
                 (with-lock-held ((application-input-controller-lock controller))
                   (setf (application-input-controller-stopping-p controller) t)
                   (sb-thread:condition-broadcast
                    (application-input-controller-condition-variable controller)))
                 nil)))
             (lambda ()
-                (recovery-input-vault-tests--serve-startup application)))
+                (recovery-input-vault-tests/serve-startup application)))
            (test-assert
             (and observed-load-pending-p
                  observed-persistence-p
@@ -890,7 +890,7 @@
 (defun test-recovery-input-vault-steering-ack-persistence-cancellation ()
   "Test that cancellation during pending publication still settles durable steering."
   (with-test-configuration (configuration)
-    (let* ((application   (recovery-input-vault-tests--application
+    (let* ((application   (recovery-input-vault-tests/application
                            configuration "recovery-vault-steering-ack-cancellation"))
            (conversation  (application-conversation application))
            (hub           (application-client-hub application))
@@ -910,7 +910,7 @@
              (deque-push-back in-flight (agent-steering-input-create :identifier receipt :content input))
              ;; Keep a nonempty pending snapshot after acknowledging the steering.
              (deque-push-back (application-input-controller-work-items controller) '(:message "unrelated queued"))
-             (test-assert (application-input-controller--persist-pending controller :error-p t)
+             (test-assert (application-input-controller/persist-pending controller :error-p t)
                           "The in-flight snapshot is durable before acknowledgement.")
              (setf (gethash submission-id (client-hub-submissions hub))
                    (list :scope scope :operation-id "steering-operation" :kind ':steering :visible-p t))
@@ -920,7 +920,7 @@
                       (symbol-function 'snapshot-write))
                     (delivery
                       (with-lock-held ((application-input-controller-lock controller))
-                        (application-input-controller--mark-turn-cancellation-locked controller)))
+                        (application-input-controller/mark-turn-cancellation-locked controller)))
                     (*application-turn-cancellation-deliverable-p* ':owned-work)
                     (condition
                       (handler-case
@@ -930,10 +930,10 @@
                                          (lambda (target form &rest arguments)
                                            (when (equal pathname target)
                                              (incf injections)
-                                             (application-input-controller--deliver-turn-cancellation controller delivery))
+                                             (application-input-controller/deliver-turn-cancellation controller delivery))
                                            (apply write-snapshot target form arguments))))
                              (lambda ()
-                               (application-input-controller--acknowledge-primary-steering controller receipt)))
+                               (application-input-controller/acknowledge-primary-steering controller receipt)))
                             nil)
                         (application-turn-cancelled (condition)
                           condition))))
@@ -942,7 +942,7 @@
              (test-assert (equal (conversation-pending-input-identifiers conversation) (list receipt))
                           "The conversation contains one durable steering receipt.")
              (test-assert (deque-empty-p in-flight) "The steering entry was removed before cancellation.")
-             (test-assert (not (application-input-controller--acknowledge-primary-steering controller receipt))
+             (test-assert (not (application-input-controller/acknowledge-primary-steering controller receipt))
                           "The controller cannot acknowledge the receipt twice.")
              (test-assert (not (gethash submission-id (client-hub-submissions hub)))
                           "The hub retires the durable steering submission.")
@@ -988,7 +988,7 @@
              (test-assert (and accepted-p (eq delivery ':queued))
                           "a primary follow-up is accepted as queued work"))
            (let* ((captures (application-recovery-input-vault-captures application))
-                  (work     (application-recovery-input-vault--capture-work (first captures))))
+                  (work     (application-recovery-input-vault/capture-work (first captures))))
              (test-assert
               (and (probe-file pending-pathname)
                    (= (length captures) 1)
@@ -998,7 +998,7 @@
               "accepted primary follow-up is persisted and vaulted immediately"))
            (with-lock-held ((application-input-controller-lock controller))
              (deque-clear (application-input-controller-work-items controller)))
-           (application-input-controller--persist-pending controller)
+           (application-input-controller/persist-pending controller)
            (test-assert
             (and (not (probe-file pending-pathname))
                  (null (application-recovery-input-vault-captures application)))
@@ -1015,7 +1015,7 @@
   (let* ((configuration (test-configuration))
          (root          (test-configuration-root configuration))
          (application
-           (recovery-input-vault-tests--application
+           (recovery-input-vault-tests/application
             configuration "recovery-vault-capture-message"))
          (conversation  (application-conversation application))
          (identifier    nil))
@@ -1032,7 +1032,7 @@
               (and (non-empty-string-p identifier)
                    (= (length captures) 1)
                    (string= (getf capture :id) identifier)
-                   (equal (application-recovery-input-vault--capture-work capture)
+                   (equal (application-recovery-input-vault/capture-work capture)
                           '((:message "child steer"))))
               "a child-steer capture is written with the accepted message"))
            (let* ((reloaded
@@ -1045,7 +1045,7 @@
              (test-assert
               (and (= (length captures) 1)
                    (string= (getf capture :id) identifier)
-                   (equal (application-recovery-input-vault--capture-work capture)
+                   (equal (application-recovery-input-vault/capture-work capture)
                           '((:message "child steer"))))
               "a child-steer capture survives reload from disk")))
       (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore)))
@@ -1097,7 +1097,7 @@
            (ensure-directories-exist vault-pathname)
            (snapshot-write
             vault-pathname
-            (recovery-input-vault-tests--vault-form
+            (recovery-input-vault-tests/vault-form
              conversation
              (list
               (list :id                 "restore-capture"
@@ -1176,7 +1176,7 @@
               (and (= restore-count 1)
                    (= (length captures) 1)
                    (string= (getf capture :id) "concurrent-child-capture")
-                   (equal (application-recovery-input-vault--capture-work capture)
+                   (equal (application-recovery-input-vault/capture-work capture)
                           '((:message "concurrent child prompt"))))
               "the child capture written after restore survives vault deletion")))
       (setf (symbol-function 'application-recovery-input-vault-captures)
@@ -1198,7 +1198,7 @@
 (defun test-recovery-input-vault-presentation ()
   "Exercise inspection, storage/read failure, and restore/discard receipt roles."
   (with-test-configuration (configuration)
-    (let* ((application    (recovery-input-vault-tests--application configuration "vault-view"))
+    (let* ((application    (recovery-input-vault-tests/application configuration "vault-view"))
            (controller     (make-instance 'application-input-controller :application application))
            (captures       (list (list :captured-at (get-universal-time)
                                        :work-items  '((:message "queued 猫")))))

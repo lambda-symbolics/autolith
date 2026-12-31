@@ -2,8 +2,8 @@
 
 ;;;; -- ACP Launcher --
 
-(-> acp-launcher-tests--run-parser (&rest string) (values string string integer))
-(defun acp-launcher-tests--run-parser (&rest arguments)
+(-> acp-launcher-tests/run-parser (&rest string) (values string string integer))
+(defun acp-launcher-tests/run-parser (&rest arguments)
   "Run the shared shell launcher parser and return its exported state."
   (let* ((script  (asdf:system-relative-pathname :autolith
                                                 "script/launcher-cli.sh"))
@@ -21,7 +21,7 @@
 (defun test-acp-launcher-forwards-pristine-and-permissions ()
   "Exercise forwarding of ACP pristine selection and permission arguments."
   (let ((lines (uiop:split-string
-                (acp-launcher-tests--run-parser "--pristine" "acp" "--permissions" "auto")
+                (acp-launcher-tests/run-parser "--pristine" "acp" "--permissions" "auto")
                 :separator '(#\Newline))))
     (test-assert (equal (subseq lines 0 5) '("true" "false" "false" "false" "false"))
                  "pristine selects source mode")
@@ -33,7 +33,7 @@
 (defun test-acp-launcher-terminator-preserves-acp-arguments ()
   "Exercise the application argument terminator through the shared launcher parser."
   (let ((lines (uiop:split-string
-                (acp-launcher-tests--run-parser "acp" "--" "--pristine" "--permissions" "full")
+                (acp-launcher-tests/run-parser "acp" "--" "--pristine" "--permissions" "full")
                 :separator '(#\Newline))))
     (test-assert (equal (subseq lines 0 5) '("false" "false" "false" "false" "false"))
                  "options after the terminator belong to the application")
@@ -56,7 +56,7 @@
                   (("replay" "acp") nil)))
     (destructuring-bind (arguments expected) case
       (let ((lines (uiop:split-string
-                    (apply #'acp-launcher-tests--run-parser arguments)
+                    (apply #'acp-launcher-tests/run-parser arguments)
                     :separator '(#\Newline))))
         (test-assert (eql (not (null (string= "true" (sixth lines)))) expected)
                      "ACP routing follows the command, not an operand"))))
@@ -65,7 +65,7 @@
 (-> test-acp-launcher-caller-environment () null)
 (defun test-acp-launcher-caller-environment ()
   "Observe caller values after dependency loading through a real ACP launch."
-  (let ((result (acp-launcher-tests--initialize-with-caller-environment
+  (let ((result (acp-launcher-tests/initialize-with-caller-environment
                  (namestring (asdf:system-relative-pathname :autolith "bin/autolith")))))
     (test-assert (equal "autolith" (agentcomms:json-get
                                     (agentcomms:json-get result "agentInfo") "name"))
@@ -77,15 +77,15 @@
   "Initialize through the real source launcher and require a clean protocol response."
   (test-call-with-temporary-root
    (lambda (root)
-     (acp-launcher-tests--call-with-roots
+     (acp-launcher-tests/call-with-roots
       root
       (lambda ()
-        (world-server-tests--call-with-server
-         (main--world-configuration)
+        (world-server-tests/call-with-server
+         (main/world-configuration)
          (lambda (server)
            (declare (ignore server))
            (let ((result
-                   (acp-launcher-tests--initialize
+                   (acp-launcher-tests/initialize
                     (namestring (asdf:system-relative-pathname :autolith "bin/autolith"))
                     :arguments '("--from-source" "acp")
                     :directory root)))
@@ -106,7 +106,7 @@
   "A failed ACP invocation exits with stderr diagnostics rather than recovery UI."
   (with-test-configuration (configuration root)
     (declare (ignore configuration))
-    (acp-launcher-tests--call-with-roots
+    (acp-launcher-tests/call-with-roots
      root
      (lambda ()
        (multiple-value-bind (output diagnostics status)
@@ -127,7 +127,7 @@
     (declare (ignore configuration))
     (let ((fake-sbcl (merge-pathnames "bin/fake-sbcl" root))
           (log       (merge-pathnames "calls.log" root)))
-      (recovery-tests--write-executable
+      (recovery-tests/write-executable
        fake-sbcl
        (format nil "#!/bin/sh
 ~Aprintf '%s\\n' \"$@\" >> \"$AUTOLITH_TEST_LOG\"
@@ -173,7 +173,7 @@ exit \"$AUTOLITH_TEST_STATUS\"
   "Ctrl-C ends a serving ACP launcher with status 130 and no failure report."
   (with-test-configuration (configuration root)
     (declare (ignore configuration))
-    (acp-launcher-tests--call-with-roots
+    (acp-launcher-tests/call-with-roots
      root
      (lambda ()
        (with-test-environment (("AUTOLITH_ACTIVE_CORE" (uiop:getenv "AUTOLITH_TEST_ACTIVE_CORE")))
@@ -193,11 +193,11 @@ exit \"$AUTOLITH_TEST_STATUS\"
                   ;; Channel cleanup owns reaping, including on reader EOF.
                   ;; A second blocking wait races SBCL's process event pipe.
                   (test-assert
-                   (task-tests--wait-until (lambda () (not (uiop:process-alive-p process))) 10)
+                   (task-tests/wait-until (lambda () (not (uiop:process-alive-p process))) 10)
                    "the interrupt ends the launcher before channel cleanup"))
              (agentcomms:channel-close channel)
              ;; The interrupted client does not stop the world server that it started.
-             (world-startup-call (main--world-configuration) ':stop))
+             (world-startup-call (main/world-configuration) ':stop))
            (let ((diagnostics (agentcomms:acp-process-channel-stderr-text channel)))
              (test-assert (eql 130 (agentcomms:acp-process-channel-exit-code channel))
                           "the interrupted launcher exits with status 130")
@@ -210,8 +210,8 @@ exit \"$AUTOLITH_TEST_STATUS\"
 
 ;;;; -- Caller ASDF Environment --
 
-(-> caller-environment-tests--observation-form () string)
-(defun caller-environment-tests--observation-form ()
+(-> caller-environment-tests/observation-form () string)
+(defun caller-environment-tests/observation-form ()
   "Return an evaluation that observes only caller settings and actual child consumers."
   (prin1-to-string
    '(list
@@ -238,13 +238,13 @@ exit \"$AUTOLITH_TEST_STATUS\"
                "(prin1 (list (namestring (asdf:system-source-directory :caller-environment-fixture)) (cl-user::caller-environment-probe)))")
          :output ':string :error-output *error-output*))))))
 
-(-> caller-environment-tests--probe (pathname &key (:source-p boolean)) list)
-(defun caller-environment-tests--probe (root &key source-p)
+(-> caller-environment-tests/probe (pathname &key (:source-p boolean)) list)
+(defun caller-environment-tests/probe (root &key source-p)
   "Observe the actual launcher's worker and its shell child after private startup."
   (let* ((wrapper  (merge-pathnames "runtime" root))
          (launcher (asdf:system-relative-pathname :autolith "bin/autolith"))
-         (form     (caller-environment-tests--observation-form)))
-    (recovery-tests--write-executable
+         (form     (caller-environment-tests/observation-form)))
+    (recovery-tests/write-executable
      wrapper
      (format nil "#!/usr/bin/env bash~%export CL_SOURCE_REGISTRY=\"$AUTOLITH_TEST_PRIVATE_REGISTRY\"~%export ASDF_OUTPUT_TRANSLATIONS=\"$AUTOLITH_TEST_PRIVATE_TRANSLATIONS\"~%if [[ \"${AUTOLITH_TEST_REENTER:-}\" = yes && \"$*\" == *--worker* ]]; then~%  export AUTOLITH_TEST_REENTER=no~%  exec bash ~S --worker~%fi~%exec ~S \"$@\"~%"
              (namestring launcher) (sbcl-command)))
@@ -274,17 +274,17 @@ exit \"$AUTOLITH_TEST_STATUS\"
   "Keep absent, empty and literal caller settings across runtime injection and reentry."
   (with-test-configuration (configuration root)
     (declare (ignore configuration))
-    (acp-launcher-tests--call-with-roots
+    (acp-launcher-tests/call-with-roots
      root
      (lambda ()
        (let ((registry             (format nil "~Acaller//" root))
              (translations         (format nil "~Acaller//:~Acompiled//" root root))
              (private-registry     (uiop:getenv "CL_SOURCE_REGISTRY"))
              (private-translations (uiop:getenv "ASDF_OUTPUT_TRANSLATIONS")))
-         (test--write-lisp-worker-text
+         (test/write-lisp-worker-text
           (merge-pathnames "caller/caller-environment-fixture.asd" root)
           "(asdf:defsystem :caller-environment-fixture :components ((:file \"probe\")))")
-         (test--write-lisp-worker-text
+         (test/write-lisp-worker-text
           (merge-pathnames "caller/probe.lisp" root)
           "(defun cl-user::caller-environment-probe () :caller)")
          (dolist (case (list (list nil nil nil nil)
@@ -307,7 +307,7 @@ exit \"$AUTOLITH_TEST_STATUS\"
                   ("AUTOLITH_CALLER_CL_SOURCE_REGISTRY" nil)
                   ("AUTOLITH_CALLER_ASDF_OUTPUT_TRANSLATIONS_STATE" nil)
                   ("AUTOLITH_CALLER_ASDF_OUTPUT_TRANSLATIONS" nil))
-               (let ((observed (caller-environment-tests--probe root :source-p source-p)))
+               (let ((observed (caller-environment-tests/probe root :source-p source-p)))
                  (test-assert (equal observed
                                      (list source output
                                            (format nil "~A|~A|~A|~A"
@@ -327,18 +327,18 @@ exit \"$AUTOLITH_TEST_STATUS\"
                           ("ASDF_OUTPUT_TRANSLATIONS" "literal::output//")
                           ("AUTOLITH_CALLER_CL_SOURCE_REGISTRY_STATE" nil)
                           ("AUTOLITH_CALLER_ASDF_OUTPUT_TRANSLATIONS_STATE" nil))
-    (main--restore-caller-environment)
+    (main/restore-caller-environment)
     (test-assert (equal (uiop:getenv "CL_SOURCE_REGISTRY") "literal::source//")
                  "no capture is different from captured absence")
     (with-test-environment (("AUTOLITH_CALLER_CL_SOURCE_REGISTRY_STATE" "absent")
                             ("AUTOLITH_CALLER_ASDF_OUTPUT_TRANSLATIONS_STATE" "set")
                             ("AUTOLITH_CALLER_ASDF_OUTPUT_TRANSLATIONS" ""))
-      (main--restore-caller-environment)
+      (main/restore-caller-environment)
       (test-assert (null (uiop:getenv "CL_SOURCE_REGISTRY")) "captured absence unsets")
       (test-assert (equal (uiop:getenv "ASDF_OUTPUT_TRANSLATIONS") "")
                    "captured empty values are restored")
       (platform-setenv "CL_SOURCE_REGISTRY" "later//")
-      (main--restore-caller-environment)
+      (main/restore-caller-environment)
       (test-assert (equal (uiop:getenv "CL_SOURCE_REGISTRY") "later//")
                    "a repeated restore does not overwrite later consumers")))
   nil)
@@ -389,11 +389,11 @@ exit \"$AUTOLITH_TEST_STATUS\"
                              (or (uiop:getenv "AUTOLITH_PROJECT_SETUP")
                                  (namestring (asdf:system-relative-pathname
                                               :autolith ".qlot/setup.lisp"))))))
-      (test--write-lisp-worker-text
+      (test/write-lisp-worker-text
        setup
        (format nil "(write-line ~S)~%(write-line ~S *trace-output*)~%(finish-output)~%(finish-output *trace-output*)~%~@[(load ~S)~%~]"
                "bootstrap-stdout" "bootstrap-trace" real-setup))
-      (acp-launcher-tests--call-with-roots
+      (acp-launcher-tests/call-with-roots
        root
        (lambda ()
          (with-test-environment (("AUTOLITH_PROJECT_SETUP"      (namestring setup))

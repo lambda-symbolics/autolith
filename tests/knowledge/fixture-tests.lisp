@@ -35,8 +35,8 @@
 
 ;;;; -- Running Scenarios --
 
-(-> knowledge-fixture--call-with (string function) null)
-(defun knowledge-fixture--call-with (label function)
+(-> knowledge-fixture/call-with (string function) null)
+(defun knowledge-fixture/call-with (label function)
   "Call FUNCTION with a fresh fixture named LABEL, asserting it makes no provider request."
   (with-test-configuration (base root)
     (let* ((workspace     (merge-pathnames "workspace/" root))
@@ -72,19 +72,19 @@
       (test-assert (zerop requests) (format nil "~A makes no provider request" label))))
   nil)
 
-(-> knowledge-fixture--file (knowledge-fixture string string) pathname)
-(defun knowledge-fixture--file (fixture name content)
+(-> knowledge-fixture/file (knowledge-fixture string string) pathname)
+(defun knowledge-fixture/file (fixture name content)
   "Write workspace file NAME with CONTENT in FIXTURE."
   (test-write-text (merge-pathnames name (knowledge-fixture-workspace fixture)) content))
 
-(-> knowledge-fixture--say (knowledge-fixture string) null)
-(defun knowledge-fixture--say (fixture text)
+(-> knowledge-fixture/say (knowledge-fixture string) null)
+(defun knowledge-fixture/say (fixture text)
   "Record that the user said TEXT in FIXTURE's conversation."
   (conversation-append-user-message (knowledge-fixture-conversation fixture) text)
   nil)
 
-(-> knowledge-fixture--read (knowledge-fixture string &rest t) string)
-(defun knowledge-fixture--read (fixture uri &rest arguments)
+(-> knowledge-fixture/read (knowledge-fixture string &rest t) string)
+(defun knowledge-fixture/read (fixture uri &rest arguments)
   "Read URI through FIXTURE's tools and return the result text."
   (tool-result-content
    (test-resource-call (knowledge-fixture-registry fixture)
@@ -93,10 +93,10 @@
                        :name      "read"
                        :arguments (list* "uri" uri arguments))))
 
-(-> knowledge-fixture--edit-resource (knowledge-fixture string t) string)
-(defun knowledge-fixture--edit-resource (fixture uri operation)
+(-> knowledge-fixture/edit-resource (knowledge-fixture string t) string)
+(defun knowledge-fixture/edit-resource (fixture uri operation)
   "Apply OPERATION to the current revision of URI through FIXTURE's tools."
-  (let* ((revision (test-resource-field (knowledge-fixture--read fixture uri) "Revision: "))
+  (let* ((revision (test-resource-field (knowledge-fixture/read fixture uri) "Revision: "))
          (result   (test-resource-call
                     (knowledge-fixture-registry fixture) (knowledge-fixture-context fixture)
                     :namespace "resource"
@@ -107,17 +107,17 @@
              (tool-result-content result)))
     (tool-result-content result)))
 
-(-> knowledge-fixture--edit (knowledge-fixture &rest t) string)
-(defun knowledge-fixture--edit (fixture &rest operations)
+(-> knowledge-fixture/edit (knowledge-fixture &rest t) string)
+(defun knowledge-fixture/edit (fixture &rest operations)
   "Apply OPERATIONS to fact:relevant through FIXTURE's tools, one edit per revision."
   (loop with content = ""
         for operation in operations
-        do (setf content (knowledge-fixture--edit-resource fixture "fact:relevant" operation))
+        do (setf content (knowledge-fixture/edit-resource fixture "fact:relevant" operation))
         finally (return content)))
 
-(-> knowledge-fixture--define (string list &key (:key list) (:template (option string)))
+(-> knowledge-fixture/define (string list &key (:key list) (:template (option string)))
     json-object)
-(defun knowledge-fixture--define (predicate arguments &key key template)
+(defun knowledge-fixture/define (predicate arguments &key key template)
   "Return a predicate-define operation of PREDICATE with (NAME TYPE [UNIT]) ARGUMENTS."
   (apply #'json-object
          "op" "predicate-define" "predicate" predicate
@@ -130,67 +130,67 @@
          (append (and key (list "key" (coerce key 'vector)))
                  (and template (list "template" template)))))
 
-(-> knowledge-fixture--assert (string list &rest t) json-object)
-(defun knowledge-fixture--assert (predicate arguments &rest sources)
+(-> knowledge-fixture/assert (string list &rest t) json-object)
+(defun knowledge-fixture/assert (predicate arguments &rest sources)
   "Return a fact-assert operation of PREDICATE with ARGUMENTS citing SOURCES."
   (apply #'json-object "op" "fact-assert" "predicate" predicate
          "arguments" (coerce arguments 'vector)
          (and sources (list "sources" (coerce sources 'vector)))))
 
-(-> knowledge-fixture--view (knowledge-fixture) knowledge-view)
-(defun knowledge-fixture--view (fixture)
+(-> knowledge-fixture/view (knowledge-fixture) knowledge-view)
+(defun knowledge-fixture/view (fixture)
   "Return FIXTURE's knowledge as its tools see it now."
   (knowledge-view-current (tool-context-configuration (knowledge-fixture-context fixture))))
 
-(-> knowledge-fixture--holds (knowledge-fixture list) list)
-(defun knowledge-fixture--holds (fixture pattern)
+(-> knowledge-fixture/holds (knowledge-fixture list) list)
+(defun knowledge-fixture/holds (fixture pattern)
   "Return the sorted sentences of FIXTURE's facts matching PATTERN."
   (sort (mapcar #'fact-text
-                (view-holds (knowledge-fixture--view fixture) pattern))
+                (view-holds (knowledge-fixture/view fixture) pattern))
         #'string<))
 
-(-> knowledge-fixture--claim (knowledge-fixture list) string)
-(defun knowledge-fixture--claim (fixture pattern)
+(-> knowledge-fixture/claim (knowledge-fixture list) string)
+(defun knowledge-fixture/claim (fixture pattern)
   "Return the identifier of the one fact of FIXTURE matching PATTERN."
-  (let ((nodes (view-holds (knowledge-fixture--view fixture) pattern)))
+  (let ((nodes (view-holds (knowledge-fixture/view fixture) pattern)))
     (unless (= (length nodes) 1)
       (error "Fixture ~A expected one fact matching ~S, found ~D."
              (knowledge-fixture-label fixture) pattern (length nodes)))
     (node-identifier (first nodes))))
 
-(-> knowledge-fixture--check (knowledge-fixture t string) null)
-(defun knowledge-fixture--check (fixture value description)
+(-> knowledge-fixture/check (knowledge-fixture t string) null)
+(defun knowledge-fixture/check (fixture value description)
   "Assert VALUE in FIXTURE, labelling DESCRIPTION with the scenario."
   (test-assert value (format nil "~A: ~A" (knowledge-fixture-label fixture) description))
   nil)
 
-(-> knowledge-fixture--clock-text (integer) string)
-(defun knowledge-fixture--clock-text (minutes)
+(-> knowledge-fixture/clock-text (integer) string)
+(defun knowledge-fixture/clock-text (minutes)
   "Return MINUTES after midnight as HH:MM."
   (format nil "~2,'0D:~2,'0D" (floor minutes 60) (mod minutes 60)))
 
-(-> knowledge-fixture--instant-text (integer) string)
-(defun knowledge-fixture--instant-text (minutes)
+(-> knowledge-fixture/instant-text (integer) string)
+(defun knowledge-fixture/instant-text (minutes)
   "Return the fixture day's instant MINUTES after midnight as displayed."
   (term-display (make-instant (+ *knowledge-fixture-day* (* 60 minutes)))))
 
 
 ;;;; -- Appointment Family --
 
-(-> knowledge-fixture--appointment-vocabulary () list)
-(defun knowledge-fixture--appointment-vocabulary ()
+(-> knowledge-fixture/appointment-vocabulary () list)
+(defun knowledge-fixture/appointment-vocabulary ()
   "Return the operations defining the appointment predicates."
-  (list (knowledge-fixture--define "event.start" '(("event" "entity") ("time" "instant"))
+  (list (knowledge-fixture/define "event.start" '(("event" "entity") ("time" "instant"))
                                    :key '("event") :template "{event} starts at {time}")
-        (knowledge-fixture--define "event.travel" '(("event" "entity") ("duration" "duration"))
+        (knowledge-fixture/define "event.travel" '(("event" "entity") ("duration" "duration"))
                                    :key '("event"))
-        (knowledge-fixture--define "event.buffer" '(("event" "entity") ("duration" "duration"))
+        (knowledge-fixture/define "event.buffer" '(("event" "entity") ("duration" "duration"))
                                    :key '("event"))
-        (knowledge-fixture--define "event.departure" '(("event" "entity") ("time" "instant"))
+        (knowledge-fixture/define "event.departure" '(("event" "entity") ("time" "instant"))
                                    :key '("event") :template "leave for {event} at {time}")))
 
-(-> knowledge-fixture--appointment (integer integer) null)
-(defun knowledge-fixture--appointment (index variant)
+(-> knowledge-fixture/appointment (integer integer) null)
+(defun knowledge-fixture/appointment (index variant)
   "Run appointment scenario INDEX in VARIANT: derive a departure, change one input."
   (let* ((kind       (mod index 5))
          (event      (format nil "review-~D" index))
@@ -200,32 +200,32 @@
          (route-url  (format nil "https://maps.example.com/~A" event))
          (route-text (format nil "route takes ~D min" travel))
          (label      (format nil "appointment ~D/~D" index variant)))
-    (knowledge-fixture--call-with
+    (knowledge-fixture/call-with
      label
      (lambda (fixture)
        (flet ((schedule (minutes room)
-                (knowledge-fixture--file
+                (knowledge-fixture/file
                  fixture "schedule.txt"
                  (format nil "Design ~A at ~A UTC.~%Room ~D.~%"
-                         event (knowledge-fixture--clock-text minutes) room)))
+                         event (knowledge-fixture/clock-text minutes) room)))
 
               (departures ()
-                (knowledge-fixture--holds fixture '("event.departure" "?e" "?t")))
+                (knowledge-fixture/holds fixture '("event.departure" "?e" "?t")))
 
               (departure (minutes)
-                (format nil "leave for ~A at ~A" event (knowledge-fixture--instant-text minutes)))
+                (format nil "leave for ~A at ~A" event (knowledge-fixture/instant-text minutes)))
 
               (start-fact (minutes)
-                (knowledge-fixture--assert
+                (knowledge-fixture/assert
                  "event.start"
-                 (list event (format nil "2026-10-22T~A:00Z" (knowledge-fixture--clock-text minutes)))
+                 (list event (format nil "2026-10-22T~A:00Z" (knowledge-fixture/clock-text minutes)))
                  (json-object "file" "schedule.txt"
                               "quote" (format nil "~A at ~A" event
-                                              (knowledge-fixture--clock-text minutes))))))
+                                              (knowledge-fixture/clock-text minutes))))))
          (schedule start 4)
-         (knowledge-fixture--say fixture (format nil "Travel takes ~D minutes, and I want ~D minutes of buffer."
+         (knowledge-fixture/say fixture (format nil "Travel takes ~D minutes, and I want ~D minutes of buffer."
                                                  travel buffer))
-         (apply #'knowledge-fixture--edit fixture (knowledge-fixture--appointment-vocabulary))
+         (apply #'knowledge-fixture/edit fixture (knowledge-fixture/appointment-vocabulary))
          (test-define-rule
           (knowledge-fixture-configuration fixture)
           :id         "departure"
@@ -236,7 +236,7 @@
           :conclusion '("event.departure" "?event" "?leave"))
          (when (= kind 2)
            (test-call-with-function-replacements
-            (list (list 'web-gist--retrieve
+            (list (list 'web-gist/retrieve
                         (lambda (url)
                           (declare (ignore url))
                           route-text)))
@@ -255,85 +255,85 @@
                  conversation "route-estimate" :tool-name "web_extra.gist"
                  :output                                  (tool-result-content result)
                  :success-p                               (tool-result-success-p result))))))
-         (knowledge-fixture--edit
+         (knowledge-fixture/edit
           fixture
           (start-fact start)
-          (knowledge-fixture--assert
+          (knowledge-fixture/assert
            "event.travel" (list event (format nil "PT~DM" travel))
            (if (= kind 2)
                (json-object "url" route-url "quote" route-text)
                (json-object "user" (format nil "Travel takes ~D minutes" travel))))
-          (knowledge-fixture--assert
+          (knowledge-fixture/assert
            "event.buffer" (list event (format nil "PT~DM" buffer))
            (json-object "user" (format nil "~D minutes of buffer" buffer))))
-         (knowledge-fixture--check fixture
+         (knowledge-fixture/check fixture
                                    (equal (departures) (list (departure (- start travel buffer))))
                                    "the departure is start minus travel and buffer")
-         (knowledge-fixture--read fixture "fact:changes")
+         (knowledge-fixture/read fixture "fact:changes")
          (ecase kind
            (0
             (schedule (+ start 60) 4)
-            (knowledge-fixture--edit fixture (start-fact (+ start 60)))
-            (knowledge-fixture--check fixture
+            (knowledge-fixture/edit fixture (start-fact (+ start 60)))
+            (knowledge-fixture/check fixture
                                       (equal (departures)
                                              (list (departure (- (+ start 60) travel buffer))))
                                       "a moved event recomputes the departure")
-            (knowledge-fixture--check fixture
+            (knowledge-fixture/check fixture
                                       (search (format nil "changed: ~A, was ~A"
                                                       (departure (- (+ start 60) travel buffer))
                                                       (departure (- start travel buffer)))
-                                              (knowledge-fixture--read fixture "fact:changes"))
+                                              (knowledge-fixture/read fixture "fact:changes"))
                                       "fact:changes reports the moved departure"))
            (1
-            (knowledge-fixture--edit-resource
-             fixture (format nil "fact:id/~A" (knowledge-fixture--claim fixture (list "event.travel" event "?d")))
+            (knowledge-fixture/edit-resource
+             fixture (format nil "fact:id/~A" (knowledge-fixture/claim fixture (list "event.travel" event "?d")))
              (json-object "op" "fact-retract"))
-            (knowledge-fixture--check fixture (null (departures))
+            (knowledge-fixture/check fixture (null (departures))
                                       "a retracted travel time withdraws the departure")
-            (knowledge-fixture--check fixture
+            (knowledge-fixture/check fixture
                                       (search "was retracted"
-                                              (knowledge-fixture--read fixture "fact:changes"))
+                                              (knowledge-fixture/read fixture "fact:changes"))
                                       "the withdrawal names the retraction"))
            (2
             (let ((*knowledge-clock*
                     (let ((later (+ (get-universal-time) *knowledge-url-lifetime* 60)))
                       (lambda () later))))
-              (knowledge-fixture--check fixture (null (departures))
+              (knowledge-fixture/check fixture (null (departures))
                                         "an expired route estimate withdraws the departure")
-              (knowledge-fixture--check fixture
+              (knowledge-fixture/check fixture
                                         (search "expired"
-                                                (knowledge-fixture--read fixture "fact:changes"))
+                                                (knowledge-fixture/read fixture "fact:changes"))
                                         "the withdrawal names the expiry")))
            (3
-            (knowledge-fixture--say fixture (format nil "Make it ~D minutes of buffer." (* 2 buffer)))
-            (let ((old (knowledge-fixture--claim fixture (list "event.buffer" event "?b"))))
-              (knowledge-fixture--edit
+            (knowledge-fixture/say fixture (format nil "Make it ~D minutes of buffer." (* 2 buffer)))
+            (let ((old (knowledge-fixture/claim fixture (list "event.buffer" event "?b"))))
+              (knowledge-fixture/edit
                fixture
-               (knowledge-fixture--assert
+               (knowledge-fixture/assert
                 "event.buffer" (list event (format nil "PT~DM" (* 2 buffer)))
                 (json-object "user" (format nil "~D minutes of buffer." (* 2 buffer)))))
-              (let ((view (knowledge-fixture--view fixture)))
-                (knowledge-fixture--check
+              (let ((view (knowledge-fixture/view fixture)))
+                (knowledge-fixture/check
                  fixture
                  (and (= 2 (length (departures)))
                       (every (lambda (node) (eq (node-status view node) ':conflicted))
                              (view-holds view '("event.departure" "?e" "?t"))))
                  "two buffers yield two conflicting departures, no winner chosen"))
-              (knowledge-fixture--edit-resource fixture (format nil "fact:id/~A" old)
+              (knowledge-fixture/edit-resource fixture (format nil "fact:id/~A" old)
                                                 (json-object "op" "fact-retract"))
-              (knowledge-fixture--check fixture
+              (knowledge-fixture/check fixture
                                         (equal (departures)
                                                (list (departure (- start travel (* 2 buffer)))))
                                         "retracting the old buffer settles the departure")))
            (4
             (schedule start 5)
-            (knowledge-fixture--edit fixture (start-fact start))
-            (knowledge-fixture--check fixture
+            (knowledge-fixture/edit fixture (start-fact start))
+            (knowledge-fixture/check fixture
                                       (equal (departures) (list (departure (- start travel buffer))))
                                       "reobserving the schedule yields the same departure")
-            (knowledge-fixture--check fixture
+            (knowledge-fixture/check fixture
                                       (search "Nothing changed"
-                                              (knowledge-fixture--read fixture "fact:changes"))
+                                              (knowledge-fixture/read fixture "fact:changes"))
                                       "reobserving the room edit reports no fact change")))))))
   nil)
 
@@ -342,47 +342,47 @@
   "Run the appointment family: ten scenarios in two variants."
   (dotimes (index 10)
     (dotimes (variant 2)
-      (knowledge-fixture--appointment index variant)))
+      (knowledge-fixture/appointment index variant)))
   nil)
 
 
 ;;;; -- Document Family --
 
-(-> knowledge-fixture--document-vocabulary () list)
-(defun knowledge-fixture--document-vocabulary ()
+(-> knowledge-fixture/document-vocabulary () list)
+(defun knowledge-fixture/document-vocabulary ()
   "Return the operations defining the service limit, usage and excess predicates."
-  (list (knowledge-fixture--define "service.limit" '(("service" "entity") ("limit" "quantity" "MB"))
+  (list (knowledge-fixture/define "service.limit" '(("service" "entity") ("limit" "quantity" "MB"))
                                    :key '("service") :template "{service} may use {limit}")
-        (knowledge-fixture--define "service.usage" '(("service" "entity") ("usage" "quantity" "MB"))
+        (knowledge-fixture/define "service.usage" '(("service" "entity") ("usage" "quantity" "MB"))
                                    :key '("service") :template "{service} uses {usage}")
-        (knowledge-fixture--define "service.over" '(("service" "entity") ("excess" "quantity" "MB"))
+        (knowledge-fixture/define "service.over" '(("service" "entity") ("excess" "quantity" "MB"))
                                    :key '("service") :template "{service} is {excess} over its limit")))
 
-(-> knowledge-fixture--document (integer integer) null)
-(defun knowledge-fixture--document (index variant)
+(-> knowledge-fixture/document (integer integer) null)
+(defun knowledge-fixture/document (index variant)
   "Run document scenario INDEX in VARIANT: limits from two documents, usage from metrics."
   (let* ((kind    (mod index 5))
          (service (format nil "svc-~D" index))
          (limit   (+ 100 (* 10 index)))
          (usage   (+ limit (if (zerop variant) 20 -20)))
          (label   (format nil "document ~D/~D" index variant)))
-    (knowledge-fixture--call-with
+    (knowledge-fixture/call-with
      label
      (lambda (fixture)
        (labels ((write-readme (value)
-                  (knowledge-fixture--file fixture "README.md"
+                  (knowledge-fixture/file fixture "README.md"
                                            (format nil "# ~A~%~A fact limit: ~D MB.~%" service service value)))
 
                 (write-spec (value)
-                  (knowledge-fixture--file fixture "SPEC.md"
+                  (knowledge-fixture/file fixture "SPEC.md"
                                            (format nil "The ~A limit is ~D MB.~%" service value)))
 
                 (write-metrics (value)
-                  (knowledge-fixture--file fixture "metrics.txt"
+                  (knowledge-fixture/file fixture "metrics.txt"
                                            (format nil "~A usage: ~D MB~%" service value)))
 
                 (limit-fact (value &rest files)
-                  (apply #'knowledge-fixture--assert "service.limit"
+                  (apply #'knowledge-fixture/assert "service.limit"
                          (list service (json-object "magnitude" value "unit" "MB"))
                          (mapcar (lambda (file)
                                    (json-object "file" file
@@ -394,21 +394,21 @@
                                  files)))
 
                 (usage-fact (value)
-                  (knowledge-fixture--assert "service.usage"
+                  (knowledge-fixture/assert "service.usage"
                                              (list service (json-object "magnitude" value "unit" "MB"))
                                              (json-object "file" "metrics.txt"
                                                           "quote" (format nil "~A usage: ~D MB"
                                                                           service value))))
 
                 (overs ()
-                  (knowledge-fixture--holds fixture '("service.over" "?s" "?e")))
+                  (knowledge-fixture/holds fixture '("service.over" "?s" "?e")))
 
                 (over (excess)
                   (format nil "~A is ~D MB over its limit" service excess)))
          (write-readme limit)
          (write-spec limit)
          (write-metrics usage)
-         (apply #'knowledge-fixture--edit fixture (knowledge-fixture--document-vocabulary))
+         (apply #'knowledge-fixture/edit fixture (knowledge-fixture/document-vocabulary))
          (test-define-rule
           (knowledge-fixture-configuration fixture)
           :id         "over-limit"
@@ -417,41 +417,41 @@
           :guards     '((">" "?usage" "?limit"))
           :bindings   '(("?excess" ("-" "?usage" "?limit")))
           :conclusion '("service.over" "?service" "?excess"))
-         (knowledge-fixture--edit fixture
+         (knowledge-fixture/edit fixture
                                   (limit-fact limit "README.md" "SPEC.md")
                                   (usage-fact usage))
-         (knowledge-fixture--check fixture
+         (knowledge-fixture/check fixture
                                    (equal (overs) (and (> usage limit) (list (over (- usage limit)))))
                                    "the excess is derived only for usage over the limit")
-         (knowledge-fixture--read fixture "fact:changes")
+         (knowledge-fixture/read fixture "fact:changes")
          (ecase kind
            (0
             (write-readme (+ limit 50))
-            (knowledge-fixture--check fixture
+            (knowledge-fixture/check fixture
                                       (equal (overs) (and (> usage limit) (list (over (- usage limit)))))
                                       "one revised document leaves the limit supported by the other")
-            (knowledge-fixture--check fixture
+            (knowledge-fixture/check fixture
                                       (search "Nothing changed"
-                                              (knowledge-fixture--read fixture "fact:changes"))
+                                              (knowledge-fixture/read fixture "fact:changes"))
                                       "an alternative source keeps the facts unchanged"))
            (1
             (write-readme (+ limit 40))
             (write-spec (+ limit 40))
-            (knowledge-fixture--edit fixture (limit-fact (+ limit 40) "README.md" "SPEC.md"))
-            (knowledge-fixture--check fixture (null (overs))
+            (knowledge-fixture/edit fixture (limit-fact (+ limit 40) "README.md" "SPEC.md"))
+            (knowledge-fixture/check fixture (null (overs))
                                       "a raised limit in both documents clears the excess")
             (when (> usage limit)
-              (knowledge-fixture--check
+              (knowledge-fixture/check
                fixture
                (search (format nil "no longer holds: ~A" (over (- usage limit)))
-                       (knowledge-fixture--read fixture "fact:changes"))
+                       (knowledge-fixture/read fixture "fact:changes"))
                "the cleared excess is reported")))
            (2
             (write-spec (+ limit 30))
-            (knowledge-fixture--edit fixture (limit-fact (+ limit 30) "SPEC.md"))
-            (let* ((view   (knowledge-fixture--view fixture))
+            (knowledge-fixture/edit fixture (limit-fact (+ limit 30) "SPEC.md"))
+            (let* ((view   (knowledge-fixture/view fixture))
                    (limits (view-holds view '("service.limit" "?s" "?l"))))
-              (knowledge-fixture--check
+              (knowledge-fixture/check
                fixture
                (and (= 2 (length limits))
                     (every (lambda (node) (eq (node-status view node) ':conflicted))
@@ -459,19 +459,19 @@
                "documents stating different limits conflict, both kept")))
            (3
             (write-metrics (+ usage 50))
-            (knowledge-fixture--edit fixture (usage-fact (+ usage 50)))
-            (knowledge-fixture--check fixture
+            (knowledge-fixture/edit fixture (usage-fact (+ usage 50)))
+            (knowledge-fixture/check fixture
                                       (equal (overs) (list (over (- (+ usage 50) limit))))
                                       "new usage recomputes the excess"))
            (4
             (delete-file (merge-pathnames "metrics.txt" (knowledge-fixture-workspace fixture)))
-            (knowledge-fixture--check fixture (null (overs))
+            (knowledge-fixture/check fixture (null (overs))
                                       "deleted metrics leave no excess")
-            (knowledge-fixture--check
+            (knowledge-fixture/check
              fixture
              (eq (fact-applicability
                   (view-node
-                   (knowledge-fixture--view fixture)
+                   (knowledge-fixture/view fixture)
                    (knowledge-claim-identifier
                     (list "service.usage" service (list :quantity usage "MB"))
                     :scope     ':workspace
@@ -485,26 +485,26 @@
   "Run the document family: ten scenarios in two variants."
   (dotimes (index 10)
     (dotimes (variant 2)
-      (knowledge-fixture--document index variant)))
+      (knowledge-fixture/document index variant)))
   nil)
 
 
 ;;;; -- CSV Report Family --
 
-(-> knowledge-fixture--sales-vocabulary () list)
-(defun knowledge-fixture--sales-vocabulary ()
+(-> knowledge-fixture/sales-vocabulary () list)
+(defun knowledge-fixture/sales-vocabulary ()
   "Return the operations defining the sales predicates."
-  (list (knowledge-fixture--define "sale.amount" '(("order" "entity") ("amount" "quantity" "EUR"))
+  (list (knowledge-fixture/define "sale.amount" '(("order" "entity") ("amount" "quantity" "EUR"))
                                    :key '("order"))
-        (knowledge-fixture--define "sale.cost" '(("order" "entity") ("cost" "quantity" "EUR"))
+        (knowledge-fixture/define "sale.cost" '(("order" "entity") ("cost" "quantity" "EUR"))
                                    :key '("order"))
-        (knowledge-fixture--define "sale.margin" '(("order" "entity") ("margin" "quantity" "EUR"))
+        (knowledge-fixture/define "sale.margin" '(("order" "entity") ("margin" "quantity" "EUR"))
                                    :key '("order") :template "{order} margin {margin}")
-        (knowledge-fixture--define "sale.loss" '(("order" "entity"))
+        (knowledge-fixture/define "sale.loss" '(("order" "entity"))
                                    :template "{order} loses money")))
 
-(-> knowledge-fixture--sales (integer integer) null)
-(defun knowledge-fixture--sales (index variant)
+(-> knowledge-fixture/sales (integer integer) null)
+(defun knowledge-fixture/sales (index variant)
   "Run CSV scenario INDEX in VARIANT: per-row margins, one source line changing at a time."
   (let* ((kind  (mod index 5))
          (label (format nil "sales ~D/~D" index variant))
@@ -512,30 +512,30 @@
                       collect (list (format nil "o-~D-~D" index row)
                                     (+ 100 (* 10 row) index)
                                     (+ 80 (* 5 row) (if (and (= variant 1) (= row 3)) 60 0))))))
-    (knowledge-fixture--call-with
+    (knowledge-fixture/call-with
      label
      (lambda (fixture)
        (labels ((line (row)
                   (format nil "~A,~D,~D" (first row) (second row) (third row)))
 
                 (write-csv (rows &optional header)
-                  (knowledge-fixture--file fixture "sales.csv"
+                  (knowledge-fixture/file fixture "sales.csv"
                                            (format nil "~@[~A~%~]order,amount,cost~%~{~A~%~}"
                                                    header (mapcar #'line rows))))
 
                 (row-facts (row)
                   (let ((source (json-object "file" "sales.csv" "quote" (line row))))
-                    (list (knowledge-fixture--assert
+                    (list (knowledge-fixture/assert
                            "sale.amount"
                            (list (first row) (json-object "magnitude" (second row) "unit" "EUR"))
                            source)
-                          (knowledge-fixture--assert
+                          (knowledge-fixture/assert
                            "sale.cost"
                            (list (first row) (json-object "magnitude" (third row) "unit" "EUR"))
                            source))))
 
                 (margins ()
-                  (knowledge-fixture--holds fixture '("sale.margin" "?o" "?m")))
+                  (knowledge-fixture/holds fixture '("sale.margin" "?o" "?m")))
 
                 (expected (rows)
                   (sort (mapcar (lambda (row)
@@ -545,9 +545,9 @@
                         #'string<))
 
                 (losses ()
-                  (knowledge-fixture--holds fixture '("sale.loss" "?o"))))
+                  (knowledge-fixture/holds fixture '("sale.loss" "?o"))))
          (write-csv rows)
-         (apply #'knowledge-fixture--edit fixture (knowledge-fixture--sales-vocabulary))
+         (apply #'knowledge-fixture/edit fixture (knowledge-fixture/sales-vocabulary))
          (test-define-rule
           (knowledge-fixture-configuration fixture)
           :id         "margin"
@@ -561,27 +561,27 @@
           :premises   '(("sale.margin" "?order" "?margin"))
           :guards     (list (list "<" "?margin" (json-object "magnitude" 0 "unit" "EUR")))
           :conclusion '("sale.loss" "?order"))
-         (apply #'knowledge-fixture--edit fixture (mapcan #'row-facts rows))
-         (knowledge-fixture--check fixture (equal (margins) (expected rows))
+         (apply #'knowledge-fixture/edit fixture (mapcan #'row-facts rows))
+         (knowledge-fixture/check fixture (equal (margins) (expected rows))
                                    "each row's margin is amount minus cost")
-         (knowledge-fixture--check fixture
+         (knowledge-fixture/check fixture
                                    (equal (losses)
                                           (and (= variant 1)
                                                (list (format nil "~A loses money"
                                                              (first (third rows))))))
                                    "only a negative margin is a loss")
-         (knowledge-fixture--read fixture "fact:changes")
+         (knowledge-fixture/read fixture "fact:changes")
          (ecase kind
            (0
             (let ((changed (list (list (first (second rows)) (second (second rows))
                                        (+ 7 (third (second rows)))))))
               (setf rows (list (first rows) (first changed) (third rows)))
               (write-csv rows)
-              (apply #'knowledge-fixture--edit fixture (mapcan #'row-facts rows))
-              (knowledge-fixture--check fixture (equal (margins) (expected rows))
+              (apply #'knowledge-fixture/edit fixture (mapcan #'row-facts rows))
+              (knowledge-fixture/check fixture (equal (margins) (expected rows))
                                         "an edited row recomputes only its margin")
-              (let ((changes (knowledge-fixture--read fixture "fact:changes")))
-                (knowledge-fixture--check
+              (let ((changes (knowledge-fixture/read fixture "fact:changes")))
+                (knowledge-fixture/check
                  fixture
                  (and (search (first (first changed)) changes)
                       (not (search (first (first rows)) changes))
@@ -589,31 +589,31 @@
                  "changes name only the edited row"))))
            (1
             (delete-file (merge-pathnames "sales.csv" (knowledge-fixture-workspace fixture)))
-            (knowledge-fixture--check fixture (null (margins))
+            (knowledge-fixture/check fixture (null (margins))
                                       "a deleted report withdraws every margin"))
            (2
             (let ((added (list (format nil "o-~D-4" index) 200 150)))
               (write-csv (append rows (list added)))
-              (apply #'knowledge-fixture--edit fixture (mapcan #'row-facts (append rows (list added))))
-              (knowledge-fixture--check fixture
+              (apply #'knowledge-fixture/edit fixture (mapcan #'row-facts (append rows (list added))))
+              (knowledge-fixture/check fixture
                                         (equal (margins) (expected (append rows (list added))))
                                         "an added row derives its own margin")))
            (3
             (write-csv rows "# exported nightly")
-            (apply #'knowledge-fixture--edit fixture (mapcan #'row-facts rows))
-            (knowledge-fixture--check fixture (equal (margins) (expected rows))
+            (apply #'knowledge-fixture/edit fixture (mapcan #'row-facts rows))
+            (knowledge-fixture/check fixture (equal (margins) (expected rows))
                                       "reobserving the rows yields the same margins")
-            (knowledge-fixture--check fixture
+            (knowledge-fixture/check fixture
                                       (search "Nothing changed"
-                                              (knowledge-fixture--read fixture "fact:changes"))
+                                              (knowledge-fixture/read fixture "fact:changes"))
                                       "reobserving the header edit reports no fact change"))
            (4
             (let ((loss (list (first (first rows)) (second (first rows))
                               (+ 15 (second (first rows))))))
               (setf rows (cons loss (rest rows)))
               (write-csv rows)
-              (apply #'knowledge-fixture--edit fixture (mapcan #'row-facts rows))
-              (knowledge-fixture--check fixture
+              (apply #'knowledge-fixture/edit fixture (mapcan #'row-facts rows))
+              (knowledge-fixture/check fixture
                                         (member (format nil "~A loses money" (first loss)) (losses)
                                                 :test #'string=)
                                         "a cost above the amount derives a loss"))))))))
@@ -624,18 +624,18 @@
   "Run the CSV report family: ten scenarios in two variants."
   (dotimes (index 10)
     (dotimes (variant 2)
-      (knowledge-fixture--sales index variant)))
+      (knowledge-fixture/sales index variant)))
   nil)
 
 
 ;;;; -- Scale --
 
-(-> knowledge-benchmark--populate (configuration integer integer) null)
-(defun knowledge-benchmark--populate (configuration events supports)
+(-> knowledge-benchmark/populate (configuration integer integer) null)
+(defun knowledge-benchmark/populate (configuration events supports)
   "Write EVENTS appointments of three claims each, SUPPORTS user statements per claim.
 
 Records are appended in transactions of twenty, as interactive writes would."
-  (let* ((workspace (knowledge--workspace configuration))
+  (let* ((workspace (knowledge/workspace configuration))
          (time      (get-universal-time))
          (records   nil))
     (dotimes (index events)
@@ -663,7 +663,7 @@ Records are appended in transactions of twenty, as interactive writes would."
            (ordered  (nreverse records)))
       (sexp-store:log-write
        pathname
-       (append (or (sexp-store:log-read pathname) (list (knowledge--header)))
+       (append (or (sexp-store:log-read pathname) (list (knowledge/header)))
                (loop while ordered
                      collect (list :transaction :version *knowledge-format-version*
                                    :records     (loop repeat 20 while ordered
@@ -680,11 +680,11 @@ bytes, heap bytes, and the machine measured on."
   (let ((result nil))
     (with-test-configuration (base root)
       (multiple-value-bind (configuration workspace)
-          (fact-source-tests--workspace base root)
+          (fact-source-tests/workspace base root)
         (declare (ignore workspace))
-        (knowledge-tests--define-appointments configuration)
-        (knowledge-tests--admit-departure configuration)
-        (knowledge-benchmark--populate configuration events supports)
+        (knowledge-tests/define-appointments configuration)
+        (knowledge-tests/admit-departure configuration)
+        (knowledge-benchmark/populate configuration events supports)
         (flet ((seconds (function)
                  (let ((start (get-internal-real-time)))
                    (funcall function)
@@ -701,7 +701,7 @@ bytes, heap bytes, and the machine measured on."
                                         (fact-rank configuration "leave for event-17"
                                                    :facts (fact-current configuration :view view)))))
                  (assert     (seconds (lambda ()
-                                        (knowledge-tests--said configuration "event.buffer"
+                                        (knowledge-tests/said configuration "event.buffer"
                                                                '("event-1" "PT20M")
                                                                :quote "a later buffer statement"))))
                  (reevaluate (seconds (lambda () (setf view (knowledge-view-current configuration))))))
@@ -735,15 +735,15 @@ bytes, heap bytes, and the machine measured on."
                  "every derivation completes within the default limits"))
   (with-test-configuration (base root)
     (multiple-value-bind (configuration workspace)
-        (fact-source-tests--workspace base root)
+        (fact-source-tests/workspace base root)
       (declare (ignore workspace))
-      (knowledge-tests--define-appointments configuration)
-      (knowledge-tests--admit-departure configuration)
-      (knowledge-benchmark--populate configuration 334 1)
+      (knowledge-tests/define-appointments configuration)
+      (knowledge-tests/admit-departure configuration)
+      (knowledge-benchmark/populate configuration 334 1)
       (let* ((pathname (configuration-fact-path configuration))
              (before   (platform-path-status *platform* pathname :follow-links-p t))
              (revision (knowledge-base-revision (knowledge-base-read configuration))))
-        (knowledge-tests--said configuration "event.buffer" '("event-1" "PT20M")
+        (knowledge-tests/said configuration "event.buffer" '("event-1" "PT20M")
                                :quote "a later buffer statement")
         (test-assert (and (platform-file-status-same-object-p
                            before (platform-path-status *platform* pathname :follow-links-p t))

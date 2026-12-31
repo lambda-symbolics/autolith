@@ -23,8 +23,8 @@ Only the ordinary agent dispatch boundary establishes this policy.")
   "Expose worker dispatch failures through the ordinary tool boundary."
   (worker-host-call-error-code condition))
 
-(-> worker-host--reject (keyword string) nil)
-(defun worker-host--reject (code message)
+(-> worker-host/reject (keyword string) nil)
+(defun worker-host/reject (code message)
   "Reject one worker host operation with a typed product failure."
   (error 'worker-host-call-error :code code :message message))
 
@@ -43,58 +43,58 @@ This function is available only during an explicitly enabled worker evaluation."
 (defparameter *worker-host-admission* nil
   "Host-only exact mission admission, wrapped to distinguish no mission from no binding.")
 
-(-> worker-host--bindings () list)
-(defun worker-host--bindings ()
+(-> worker-host/bindings () list)
+(defun worker-host/bindings ()
   "Capture the tool access and admission bindings for worker host calls."
   (list (cons '*workspace-tool-readable-roots* *workspace-tool-readable-roots*)
         (cons '*resource-readable-schemes* *resource-readable-schemes*)
         (cons '*worker-host-tool-policy* (copy-tree *worker-host-tool-policy*))
         (cons '*worker-host-admission* *worker-host-admission*)))
 
-(-> worker-host--bound-function (function &key (:context tool-context)) function)
-(defun worker-host--bound-function (function &key context)
+(-> worker-host/bound-function (function &key (:context tool-context)) function)
+(defun worker-host/bound-function (function &key context)
   "Preserve explicit tool bindings and exact mission admission in execution jobs."
   (let* ((agent    (tool-context-agent context))
          (*worker-host-admission*
            (or *worker-host-admission*
-               (list (and (typep agent 'agent) (mission--agent-context agent)))))
-         (bindings (worker-host--bindings)))
+               (list (and (typep agent 'agent) (mission/agent-context agent)))))
+         (bindings (worker-host/bindings)))
     (lambda ()
       (progv (mapcar #'first bindings) (mapcar #'rest bindings)
         (funcall function)))))
 
-(-> worker-host--allowlist (tool-context hash-table) (values list boolean))
-(defun worker-host--allowlist (context arguments)
+(-> worker-host/allowlist (tool-context hash-table) (values list boolean))
+(defun worker-host/allowlist (context arguments)
   "Validate requested host tools against the originating turn's policy and registry.
 Return the tool names and whether callbacks were explicitly enabled."
   (multiple-value-bind (requested supplied-p) (gethash "host-tools" arguments)
     (unless supplied-p
-      (return-from worker-host--allowlist (values nil nil)))
+      (return-from worker-host/allowlist (values nil nil)))
     (unless (and (vectorp requested) (not (stringp requested))
                  (<= (length requested) 64)
                  (every #'non-empty-string-p requested))
-      (worker-host--reject ':invalid-arguments
+      (worker-host/reject ':invalid-arguments
                            "host-tools must be an array of at most 64 exact dotted tool names."))
     (let ((registry (tool-context-registry context))
           (names    (remove-duplicates (coerce requested 'list) :test #'string=)))
       (unless (typep registry 'tool-registry)
-        (worker-host--reject ':missing-context "Worker host calls require the originating tool registry."))
+        (worker-host/reject ':missing-context "Worker host calls require the originating tool registry."))
       (dolist (name names)
         (let ((tool (find name (tool-registry-tools registry)
                           :key #'tool-canonical-name :test #'string=)))
           (unless tool
-            (worker-host--reject ':tool-unavailable
+            (worker-host/reject ':tool-unavailable
                                  (format nil "Tool ~A is unavailable to this worker request." name)))
           (unless (and (not (string= (tool-namespace tool) "self"))
                        (or (not (getf *worker-host-tool-policy* :restricted-p))
                            (member name (getf *worker-host-tool-policy* :allowlist)
                                    :test #'string=)))
-            (worker-host--reject ':capability-denied
+            (worker-host/reject ':capability-denied
                                  (format nil "Tool ~A is unavailable to this worker request." name)))))
       (values names t))))
 
-(-> worker-host--context (tool-context string) tool-context)
-(defun worker-host--context (origin call-id)
+(-> worker-host/context (tool-context string) tool-context)
+(defun worker-host/context (origin call-id)
   "Clone ORIGIN's exact authority, changing only the correlated call identity."
   (make-instance 'tool-context
                  :configuration                  (tool-context-configuration origin)
@@ -107,8 +107,8 @@ Return the tool names and whether callbacks were explicitly enabled."
                  :tool-authorization-function    (tool-context-tool-authorization-function origin)
                  :call-id                        call-id))
 
-(-> worker-host--result (tool-result) list)
-(defun worker-host--result (result)
+(-> worker-host/result (tool-result) list)
+(defun worker-host/result (result)
   "Return ordinary bounded RESULT as readable data, retaining native details."
   (list :success-p (tool-result-success-p result)
         :category  (tool-result-category result)
@@ -116,11 +116,11 @@ Return the tool names and whether callbacks were explicitly enabled."
         :code      (tool-result-error-code result)
         :details   (tool-result-details result)
         :content-blocks
-        (mapcar #'conversation--tool-content-block-record
+        (mapcar #'conversation/tool-content-block-record
                 (tool-result-content-blocks result))))
 
-(-> worker-host--reentrant-p (string hash-table &key (:repl string)) boolean)
-(defun worker-host--reentrant-p (name arguments &key repl)
+(-> worker-host/reentrant-p (string hash-table &key (:repl string)) boolean)
+(defun worker-host/reentrant-p (name arguments &key repl)
   "Return true for manager operations blocked while REPL awaits a callback result."
   (and (uiop:string-prefix-p "lisp." name)
        (or (string= name "lisp.cwd")
@@ -128,18 +128,18 @@ Return the tool names and whether callbacks were explicitly enabled."
                 (equal repl (or (gethash "repl" arguments) "default"))))
        t))
 
-(-> worker-host--dispatch (t &key (:context list) (:identity list)
+(-> worker-host/dispatch (t &key (:context list) (:identity list)
                                 (:cancelled-p function)) list)
-(defun worker-host--dispatch (payload &key context identity cancelled-p)
+(defun worker-host/dispatch (payload &key context identity cancelled-p)
   "Invoke a tool through the authorized registry and correlate its worker audit records.
 CONTEXT is host-owned data; worker payloads cannot replace its authority."
   (destructuring-bind (origin names bindings repl mission) context
     (progv (mapcar #'first bindings) (mapcar #'rest bindings)
       (let ((*worker-host-tool-policy* (list :restricted-p t :allowlist names)))
        (when (funcall cancelled-p)
-         (worker-host--reject ':cancelled "The originating worker request was cancelled."))
+         (worker-host/reject ':cancelled "The originating worker request was cancelled."))
        (when mission
-         (mission--admit mission :inference-p nil))
+         (mission/admit mission :inference-p nil))
        (unless (and (listp payload) (= (length payload) 4)
                     (= (count :tool payload :test #'eq) 1)
                     (= (count :arguments payload :test #'eq) 1)
@@ -147,7 +147,7 @@ CONTEXT is host-owned data; worker payloads cannot replace its authority."
                     (member (third payload) '(:tool :arguments))
                     (non-empty-string-p (getf payload :tool))
                     (json-object-source-p (getf payload :arguments)))
-         (worker-host--reject ':invalid-arguments
+         (worker-host/reject ':invalid-arguments
                               "Use worker-tool-call with an exact tool name and JSON object source."))
        (let* ((name         (getf payload :tool))
               (call-id      (format nil "worker:~A:~A:~A:~A"
@@ -155,7 +155,7 @@ CONTEXT is host-owned data; worker payloads cannot replace its authority."
                                     (getf identity :session) (getf identity :request-id)
                                     (getf identity :call-id)))
               (conversation (tool-context-conversation origin))
-              (call-context (worker-host--context origin call-id))
+              (call-context (worker-host/context origin call-id))
               (observer     (tool-context-observer origin))
               (result       nil)
               (completed-p  nil))
@@ -175,7 +175,7 @@ CONTEXT is host-owned data; worker payloads cannot replace its authority."
                              (equal (json-get (json-decode (getf payload :arguments)) "target") "self"))
                         (tool-failure "Worker host calls do not carry active-image authority."
                                       :code ':capability-denied))
-                       ((worker-host--reentrant-p name
+                       ((worker-host/reentrant-p name
                                                   (json-decode (getf payload :arguments)) :repl repl)
                         (tool-failure "The calling REPL is awaiting this callback. Select a different REPL for nested execution."
                                       :code ':worker-reentrancy))
@@ -200,7 +200,7 @@ CONTEXT is host-owned data; worker payloads cannot replace its authority."
                                   (if observer
                                       (agent-observer-call-with-tool-execution observer call-id #'execute)
                                       (execute))))))))))
-                (let ((portable (worker-host--result result)))
+                (let ((portable (worker-host/result result)))
                   (conversation-append-record
                    conversation (list :worker-tool-result :call-id call-id
                                       :parent-call-id     (tool-context-call-id origin)
@@ -223,16 +223,16 @@ CONTEXT is host-owned data; worker payloads cannot replace its authority."
   (let* ((agent                   (tool-context-agent context))
          (mission                 (if *worker-host-admission*
                                       (first *worker-host-admission*)
-                                      (and (typep agent 'agent) (mission--agent-context agent))))
+                                      (and (typep agent 'agent) (mission/agent-context agent))))
          (*worker-host-admission* (or *worker-host-admission* (list mission)))
-         (bindings                (worker-host--bindings))
+         (bindings                (worker-host/bindings))
          (repl                    (sbcl-worker-name worker)))
     (handler-case
-        (lisp-worker--call
+        (lisp-worker/call
          (lambda ()
            (sbcl-workers:sbcl-worker-host-request
             worker operation arguments
-            :dispatcher     #'worker-host--dispatch
+            :dispatcher     #'worker-host/dispatch
             :context        (list context tools bindings repl mission)
             :worker-context (list :conversation-id
                                   (conversation-identifier (tool-context-conversation context))

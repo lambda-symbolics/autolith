@@ -2,15 +2,15 @@
 
 ;;;; -- Grok Provider Tests --
 
-(-> grok-provider-test--configuration () configuration)
-(defun grok-provider-test--configuration ()
+(-> grok-provider-test/configuration () configuration)
+(defun grok-provider-test/configuration ()
   "Return an isolated configuration selecting the Grok model."
   (configuration-copy (test-configuration) :model "grok-4.7"))
 
-(-> grok-provider-test--item-normalization () null)
-(defun grok-provider-test--item-normalization ()
+(-> grok-provider-test/item-normalization () null)
+(defun grok-provider-test/item-normalization ()
   "Test representative Grok output items retain their replay semantics."
-  (let ((provider (grok-provider-create (grok-provider-test--configuration))))
+  (let ((provider (grok-provider-create (grok-provider-test/configuration))))
     (let ((call
             (json-object "type" "function_call"
                          "id" "transient-call"
@@ -46,10 +46,10 @@
        "Grok backend search output remains replayable")))
   nil)
 
-(-> grok-provider-test--request-shape () null)
-(defun grok-provider-test--request-shape ()
+(-> grok-provider-test/request-shape () null)
+(defun grok-provider-test/request-shape ()
   "Test Grok-specific Responses request controls."
-  (let* ((base-configuration (grok-provider-test--configuration))
+  (let* ((base-configuration (grok-provider-test/configuration))
          (root               (test-configuration-root base-configuration))
          (configuration
            (configuration-copy base-configuration :working-directory root)))
@@ -99,7 +99,7 @@
              "enabled Grok search requests citation metadata")
             (let* ((*provider-tool-choice*            '("annealing" "submit"))
                    (*provider-hosted-tools-enabled-p* nil)
-                   (submission                        (rlm--submission-namespaces *provider-tool-choice* *annealing-review-contract*))
+                   (submission                        (rlm/submission-namespaces *provider-tool-choice* *annealing-review-contract*))
                    (request                           (provider-request-object provider conversation submission))
                    (tools                             (json-get request "tools")))
               (test-assert
@@ -124,10 +124,10 @@
       (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore)))
   nil)
 
-(-> grok-provider-test--transport-headers () null)
-(defun grok-provider-test--transport-headers ()
+(-> grok-provider-test/transport-headers () null)
+(defun grok-provider-test/transport-headers ()
   "Test the authenticated Grok transport headers without network access."
-  (let* ((configuration (grok-provider-test--configuration))
+  (let* ((configuration (grok-provider-test/configuration))
          (root          (test-configuration-root configuration)))
     (unwind-protect
          (let* ((conversation     (conversation-create configuration
@@ -193,10 +193,10 @@
       (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore)))
   nil)
 
-(-> grok-provider-test--selection () null)
-(defun grok-provider-test--selection ()
+(-> grok-provider-test/selection () null)
+(defun grok-provider-test/selection ()
   "Test Grok provider and endpoint selection."
-  (let* ((configuration (grok-provider-test--configuration))
+  (let* ((configuration (grok-provider-test/configuration))
          (root          (test-configuration-root configuration))
          (provider      (provider-create configuration)))
     (unwind-protect
@@ -210,8 +210,8 @@
       (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore)))
   nil)
 
-(-> grok-provider-test--doom-loop-stream (list) string)
-(defun grok-provider-test--doom-loop-stream (triggers)
+(-> grok-provider-test/doom-loop-stream (list) string)
+(defun grok-provider-test/doom-loop-stream (triggers)
   "Return one complete Grok SSE fixture reporting TRIGGERS mid-stream."
   (concatenate
    'string
@@ -228,30 +228,30 @@
                  "response" (json-object "id" "grok-doom-1"
                                          "usage" (json-object))))))
 
-(-> grok-provider-test--consume-doom-stream (list) t)
-(defun grok-provider-test--consume-doom-stream (triggers)
+(-> grok-provider-test/consume-doom-stream (list) t)
+(defun grok-provider-test/consume-doom-stream (triggers)
   "Consume one Grok stream reporting TRIGGERS and return the outcome."
   (provider-consume-stream
-   (grok-provider-create (grok-provider-test--configuration))
+   (grok-provider-create (grok-provider-test/configuration))
    (make-instance 'test-character-input-stream
-                  :source (grok-provider-test--doom-loop-stream triggers))
+                  :source (grok-provider-test/doom-loop-stream triggers))
    (lambda (event)
      (declare (ignore event)))))
 
-(-> grok-provider-test--doom-loop-recovery () null)
-(defun grok-provider-test--doom-loop-recovery ()
+(-> grok-provider-test/doom-loop-recovery () null)
+(defun grok-provider-test/doom-loop-recovery ()
   "Test server-reported loop detection, confidence, budget, and resampling."
   (dolist (case '(("tail_repetition:2@thinking" t)
                   ("tail_repetition:65@thinking" nil)
                   ("low_logprob@thinking" nil)))
     (destructuring-bind (trigger expected) case
-      (test-assert (eq (grok--doom-loop-confident-trigger-p trigger) expected)
+      (test-assert (eq (grok/doom-loop-confident-trigger-p trigger) expected)
                    (format nil "doom-loop confidence classifies ~S" trigger))))
   (let ((*grok-doom-loop-resamples-remaining* 2))
     (test-assert
      (handler-case
          (progn
-           (grok-provider-test--consume-doom-stream
+           (grok-provider-test/consume-doom-stream
             (list "tail_repetition:4@response" "tail_repetition:8@thinking"))
            nil)
        (provider-resample-requested (condition)
@@ -263,22 +263,22 @@
      "a confident loop report abandons the stream while budget remains"))
   (let ((*grok-doom-loop-resamples-remaining* 0))
     (test-assert
-     (typep (grok-provider-test--consume-doom-stream
+     (typep (grok-provider-test/consume-doom-stream
              (list "tail_repetition:2@thinking"))
             'provider-result)
      "a spent resample budget accepts the looping response as-is"))
   (let ((*grok-doom-loop-resamples-remaining* 2))
     (test-assert
-     (typep (grok-provider-test--consume-doom-stream
+     (typep (grok-provider-test/consume-doom-stream
              (list "tail_repetition:4@response" "low_logprob@thinking"))
             'provider-result)
      "warn-only triggers never abandon the stream"))
   (test-assert
-   (typep (grok-provider-test--consume-doom-stream
+   (typep (grok-provider-test/consume-doom-stream
            (list "tail_repetition:2@thinking"))
           'provider-result)
    "loop reports outside an armed turn are ignored")
-  (let* ((configuration (grok-provider-test--configuration))
+  (let* ((configuration (grok-provider-test/configuration))
          (root          (test-configuration-root configuration))
          (conversation
            (conversation-create configuration :identifier "grok-doom-retry"))
@@ -327,12 +327,12 @@
            (conversation                      (conversation-create configuration))
            (*provider-tool-choice*            '("annealing" "submit"))
            (*provider-hosted-tools-enabled-p* nil)
-           (tools                             (rlm--submission-namespaces *provider-tool-choice*
+           (tools                             (rlm/submission-namespaces *provider-tool-choice*
                                                                             *annealing-review-contract*))
            (requests                          0))
       (credential-source-save
        (credential-manager-primary-source (provider-credential-manager provider))
-       (provider-tests--credentials configuration))
+       (provider-tests/credentials configuration))
       (conversation-append-user-message conversation "Review the episode.")
       (test-call-with-function-replacements
        (list (list 'provider-open-response-stream
@@ -341,17 +341,17 @@
                      (unless (= (incf requests) 1)
                        (error "A forced submission must not retry inside the provider."))
                      (values (make-string-input-stream
-                              (grok-provider-test--doom-loop-stream '("tail_repetition:2@thinking")))
+                              (grok-provider-test/doom-loop-stream '("tail_repetition:2@thinking")))
                              200 nil))))
        (lambda ()
          (let ((result (provider-stream-turn provider conversation
                                               :tool-namespaces tools :event-callback #'identity)))
            (test-assert (and (= requests 1)
                              (equal (provider-result-response-id result) "grok-doom-1")
-                             (grok--empty-response-p result))
+                             (grok/empty-response-p result))
                         "a forced submission returns the completed empty result without resampling"))))))
   (test-assert
-   (grok--empty-response-p
+   (grok/empty-response-p
     (make-instance 'provider-result
                    :response-id  "empty"
                    :output-items (list (json-object "type" "reasoning"))
@@ -360,7 +360,7 @@
                    :turn-state   nil))
    "a reasoning-only completion counts as an empty response")
   (test-assert
-   (not (grok--empty-response-p
+   (not (grok/empty-response-p
          (make-instance 'provider-result
                         :response-id  "visible"
                         :output-items (list (json-object "type" "message"))

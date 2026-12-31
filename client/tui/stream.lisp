@@ -2,7 +2,7 @@
 
 ;;;; -- Application transport adapter --
 
-(defmethod terminal--write ((terminal stream-terminal) (text string))
+(defmethod terminal/write ((terminal stream-terminal) (text string))
   "Write trusted application presentation to the stream transport."
   (write-string text (stream-terminal-output-stream terminal))
   nil)
@@ -40,11 +40,11 @@ If KEYBINDS is NIL, read the bindings from CONFIGURATION or use the defaults."
                    :keybinds-source       keybinds-source
                    :event-decoder
                    (lambda (stream &key (escape-delay *terminal-escape-delay-seconds*))
-                     (terminal--decode-editing-event
+                     (terminal/decode-editing-event
                       stream :escape-delay escape-delay :bindings (funcall keybinds-source)))
                    :event-prefix-p-function
                    (lambda (character)
-                     (terminal--event-prefix-p character (funcall keybinds-source)))
+                     (terminal/event-prefix-p character (funcall keybinds-source)))
                    :input-stream          input-stream
                    :output-stream         output-stream
                    :input-file-descriptor input-file-descriptor
@@ -55,7 +55,7 @@ If KEYBINDS is NIL, read the bindings from CONFIGURATION or use the defaults."
                                               columns
                                               *terminal-default-columns*))))
 
-(-> terminal--terminal-mode-or-nil (stream-terminal) t)
-(defun terminal--terminal-mode-or-nil (terminal)
+(-> terminal/terminal-mode-or-nil (stream-terminal) t)
+(defun terminal/terminal-mode-or-nil (terminal)
   "Capture native mode through the transport adapter for attachment integration."
   (clinedi:terminal-capture-input-mode terminal))

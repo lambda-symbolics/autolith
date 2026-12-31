@@ -2,8 +2,8 @@
 
 ;;;; -- Test Runner Behavior --
 
-(-> test-runner--identifier-probe () null)
-(defun test-runner--identifier-probe ()
+(-> test-runner/identifier-probe () null)
+(defun test-runner/identifier-probe ()
   "Allocate a full second's capacity without releasing any within the case."
   (dotimes (index 58)
     (make-user-identifier))
@@ -16,13 +16,13 @@
 (-> test-runner-identifier-isolation () null)
 (defun test-runner-identifier-isolation ()
   "Run two registered cases at one allocation timestamp without cross-case exhaustion."
-  (let ((*test-suites*               *test-suites*)
-        (*test-case-running-p*       nil)
-        (*task-tests--orchestrators* nil)
-        (generate                    (symbol-function 'identifier-generate)))
+  (let ((*test-suites*              *test-suites*)
+        (*test-case-running-p*      nil)
+        (*task-tests/orchestrators* nil)
+        (generate                   (symbol-function 'identifier-generate)))
     (unwind-protect
          (progn
-           (define-test-suite runner-identifier-probe test-runner--identifier-probe)
+           (define-test-suite runner-identifier-probe test-runner/identifier-probe)
            (test-call-with-function-replacements
             (list (list 'identifier-generate
                         (lambda (&rest arguments)
@@ -30,30 +30,30 @@
                             (setf (getf arguments :timestamp) 3994000000)
                             (apply generate arguments)))))
             (lambda ()
-              (let ((result (tests-run-cases '(test-runner--identifier-probe
-                                               test-runner--identifier-probe)
+              (let ((result (tests-run-cases '(test-runner/identifier-probe
+                                               test-runner/identifier-probe)
                                             :stream (make-broadcast-stream))))
                 (test-assert (null (getf result :failures))
                              "independent registered cases each receive a fresh reservation pool")
                 (test-assert (= 2 (getf result :checks))
                              "both cases enforce within-case exhaustion")))))
-      (fiveam:rem-test 'test-runner--identifier-probe)
+      (fiveam:rem-test 'test-runner/identifier-probe)
       (fiveam:rem-test 'test-suite-runner-identifier-probe)))
   nil)
 
-(-> test-runner--simulate-cleanup (function function) null)
-(defun test-runner--simulate-cleanup (close function)
+(-> test-runner/simulate-cleanup (function function) null)
+(defun test-runner/simulate-cleanup (close function)
   "Run a cleanup simulation, restoring only its fake handles and quarantine.
 Require a clean process first; this is not recovery for a real shutdown failure."
-  (task-tests--require-cleanup)
-  (assert (null *task-tests--orchestrators*))
-  (let ((*test-case-running-p*       nil)
-        (*task-tests--orchestrators* nil)
-        (failures                    (sb-ext:symbol-global-value '*task-tests--cleanup-failures*)))
+  (task-tests/require-cleanup)
+  (assert (null *task-tests/orchestrators*))
+  (let ((*test-case-running-p*      nil)
+        (*task-tests/orchestrators* nil)
+        (failures                   (sb-ext:symbol-global-value '*task-tests/cleanup-failures*)))
     (unwind-protect
          (test-call-with-function-replacements
           (list (list 'task-orchestrator-close close)) function)
-      (setf (sb-ext:symbol-global-value '*task-tests--cleanup-failures*) failures)
+      (setf (sb-ext:symbol-global-value '*task-tests/cleanup-failures*) failures)
       (identifier-clear-reservations)))
   nil)
 
@@ -94,7 +94,7 @@ Require a clean process first; this is not recovery for a real shutdown failure.
              (let ((handle  (list :failed))
                    (calls   0)
                    (primary (make-condition 'simple-error :format-control "primary body error")))
-               (test-runner--simulate-cleanup
+               (test-runner/simulate-cleanup
                 (lambda (orchestrator)
                   (test-assert (eq handle orchestrator) "close receives the registered handle")
                   (incf calls)
@@ -103,11 +103,11 @@ Require a clean process first; this is not recovery for a real shutdown failure.
                   (flet ((body ()
                            (reserve)
                            (if (eq exit :inner)
-                               (let ((*task-tests--orchestrators*    (list handle))
-                                     (*task-tests--cleanup-failures* nil))
-                                 (test-assert (null (task-tests--close-orchestrators))
+                               (let ((*task-tests/orchestrators*    (list handle))
+                                     (*task-tests/cleanup-failures* nil))
+                                 (test-assert (null (task-tests/close-orchestrators))
                                               "ignored inner cleanup records failure globally"))
-                               (push handle *task-tests--orchestrators*))
+                               (push handle *task-tests/orchestrators*))
                            (case exit
                              (:error
                               (error primary))
@@ -127,7 +127,7 @@ Require a clean process first; this is not recovery for a real shutdown failure.
                         "cleanup preserves the primary throw value"))
                       (:entry
                        (reserve)
-                       (push handle *task-tests--orchestrators*)
+                       (push handle *task-tests/orchestrators*)
                        (blocked))
                       (otherwise
                        (test-assert
@@ -137,14 +137,14 @@ Require a clean process first; this is not recovery for a real shutdown failure.
                         "ordinary return reports incomplete cleanup"))))
                   (let ((record (assoc handle
                                        (sb-ext:symbol-global-value
-                                        '*task-tests--cleanup-failures*))))
+                                        '*task-tests/cleanup-failures*))))
                     (test-assert record "the failed handle is recorded globally")
                     (test-assert (eq outcome (rest record))
                                  "failure retains NIL or the original close condition")
                     (test-assert
                      (if (eq exit :inner)
-                         (null *task-tests--orchestrators*)
-                         (member handle *task-tests--orchestrators*))
+                         (null *task-tests/orchestrators*)
+                         (member handle *task-tests/orchestrators*))
                      "failed handles survive in their registry scope"))
                   (test-assert (exhausted-p) "failed cleanup does not release reservations")
                   (blocked)
@@ -153,27 +153,27 @@ Require a clean process first; this is not recovery for a real shutdown failure.
                (bad      (list :bad))
                (later    (list :later))
                (attempts nil))
-           (test-runner--simulate-cleanup
+           (test-runner/simulate-cleanup
             (lambda (handle)
               (push handle attempts)
               (not (eq handle bad)))
             (lambda ()
-              (setf *task-tests--orchestrators* (list bad good))
-              (test-assert (null (task-tests--close-orchestrators))
+              (setf *task-tests/orchestrators* (list bad good))
+              (test-assert (null (task-tests/close-orchestrators))
                            "one failed close makes cleanup unsafe")
               (test-assert (and (= 2 (length attempts)) (member good attempts))
                            "cleanup visits healthy handles after failure")
-              (test-assert (equal (list bad) *task-tests--orchestrators*)
+              (test-assert (equal (list bad) *task-tests/orchestrators*)
                            "successful handles are removed")
-              (push later *task-tests--orchestrators*)
-              (test-assert (null (task-tests--close-orchestrators))
+              (push later *task-tests/orchestrators*)
+              (test-assert (null (task-tests/close-orchestrators))
                            "a later healthy close cannot remove quarantine")
               (test-assert (= 3 (length attempts)) "only the new healthy handle is closed")
-              (test-assert (equal (list bad) *task-tests--orchestrators*)
+              (test-assert (equal (list bad) *task-tests/orchestrators*)
                            "the failed handle is retained without retry"))))
          (let ((handle (list :healthy))
                (calls  0))
-           (test-runner--simulate-cleanup
+           (test-runner/simulate-cleanup
             (lambda (orchestrator)
               (incf calls)
               (test-assert (eq handle orchestrator) "healthy close receives its handle")
@@ -186,7 +186,7 @@ Require a clean process first; this is not recovery for a real shutdown failure.
                        (test-call-with-case-identifiers
                         (lambda ()
                           (reserve)
-                          (push handle *task-tests--orchestrators*)
+                          (push handle *task-tests/orchestrators*)
                           (test-call-with-case-identifiers
                            (lambda ()
                              (test-assert (zerop calls) "nested cases do not close parent work")
@@ -341,8 +341,8 @@ Require a clean process first; this is not recovery for a real shutdown failure.
 
 ;;;; -- Command-Line Worker Boundary --
 
-(-> test-check--call (string &rest t) t)
-(defun test-check--call (name &rest arguments)
+(-> test-check/call (string &rest t) t)
+(defun test-check/call (name &rest arguments)
   "Call a check-script helper, loading its library surface if necessary."
   (unless (fboundp (find-symbol "CHECK-MAIN" '#:cl-user))
     (progv (list (intern "*CHECK-SCRIPT-LIBRARY-MODE*" '#:cl-user)) '(t)
@@ -384,7 +384,7 @@ Require a clean process first; this is not recovery for a real shutdown failure.
             (git "commit" "--quiet" "--no-gpg-sign" "-m" "Set fixture version")
             (write-version "9.9.9")
             (test-assert
-             (string= version (test-check--call "CHECK--COMMITTED-VERSION" checkout))
+             (string= version (test-check/call "CHECK/COMMITTED-VERSION" checkout))
              "recovery expectations use each committed VERSION despite working edits"))))))
   nil)
 
@@ -438,7 +438,7 @@ Require a clean process first; this is not recovery for a real shutdown failure.
                 (lambda ()
                   (labels ((load-test-system ()
                              (handler-case
-                                 (test-check--call "CHECK--LOAD-TEST-SYSTEM" source-root)
+                                 (test-check/call "CHECK/LOAD-TEST-SYSTEM" source-root)
                                (error (condition)
                                  (with-lock-held (state-lock)
                                    (push condition errors)))))
@@ -491,8 +491,8 @@ Require a clean process first; this is not recovery for a real shutdown failure.
 (-> test-check-command-selection () null)
 (defun test-check-command-selection ()
   "Test CLI parsing and deterministic nonoverlapping worker assignments."
-  (let ((options (test-check--call
-                  "CHECK--PARSE-ARGUMENTS"
+  (let ((options (test-check/call
+                  "CHECK/PARSE-ARGUMENTS"
                   '("--suite" "fixtures" "--test" "test-runner-catalog"
                      "--suite" "core" "--jobs" "2"))))
     (test-assert (equal (getf options ':suites) '("fixtures" "core"))
@@ -500,13 +500,13 @@ Require a clean process first; this is not recovery for a real shutdown failure.
     (test-assert (= 2 (getf options ':jobs))
                  "worker concurrency parses as a positive integer"))
   (test-call-with-function-replacements
-   (list (list (find-symbol "CHECK--PROCESSOR-COUNT" '#:cl-user)
+   (list (list (find-symbol "CHECK/PROCESSOR-COUNT" '#:cl-user)
                (lambda () 7)))
    (lambda ()
-     (test-assert (= 7 (getf (test-check--call "CHECK--PARSE-ARGUMENTS" nil) ':jobs))
+     (test-assert (= 7 (getf (test-check/call "CHECK/PARSE-ARGUMENTS" nil) ':jobs))
                   "worker concurrency defaults to the detected CPU count")
      (test-assert
-      (= 3 (getf (test-check--call "CHECK--PARSE-ARGUMENTS" '("--jobs" "3")) ':jobs))
+      (= 3 (getf (test-check/call "CHECK/PARSE-ARGUMENTS" '("--jobs" "3")) ':jobs))
       "explicit concurrency overrides CPU detection")))
   (dolist (case '(("8" 0 8) (" 12 " 0 12) ("0" 0 1) ("-2" 0 1)
                   ("" 0 1) ("unknown" 0 1) ("8 junk" 0 1) ("8" 1 1)))
@@ -517,7 +517,7 @@ Require a clean process first; this is not recovery for a real shutdown failure.
                      (declare (ignore arguments))
                      (values output nil status))))
        (lambda ()
-         (test-assert (= expected (test-check--call "CHECK--PROCESSOR-COUNT"))
+         (test-assert (= expected (test-check/call "CHECK/PROCESSOR-COUNT"))
                       "CPU detection requires successful positive integer output")))))
   (let ((attempts 0))
     (test-call-with-function-replacements
@@ -528,7 +528,7 @@ Require a clean process first; this is not recovery for a real shutdown failure.
                        (error 'file-error :pathname #P"missing-cpu-probe")
                        (values "6" nil 0)))))
      (lambda ()
-       (test-assert (= 6 (test-check--call "CHECK--PROCESSOR-COUNT"))
+       (test-assert (= 6 (test-check/call "CHECK/PROCESSOR-COUNT"))
                     "CPU detection tries another utility when the first is absent"))))
   (test-call-with-function-replacements
    (list (list 'uiop:run-program
@@ -536,18 +536,18 @@ Require a clean process first; this is not recovery for a real shutdown failure.
                  (declare (ignore arguments))
                  (error 'file-error :pathname #P"missing-cpu-probe"))))
    (lambda ()
-     (test-assert (= 1 (test-check--call "CHECK--PROCESSOR-COUNT"))
+     (test-assert (= 1 (test-check/call "CHECK/PROCESSOR-COUNT"))
                   "unavailable CPU detection falls back to one worker")))
   (dolist (arguments '(("--jobs" "0") ("--jobs" "2x")
                        ("--suite") ("--unknown")))
     (test-assert
      (handler-case
-         (progn (test-check--call "CHECK--PARSE-ARGUMENTS" arguments) nil)
+         (progn (test-check/call "CHECK/PARSE-ARGUMENTS" arguments) nil)
        (error () t))
      "invalid command options fail closed"))
   (dolist (jobs '(1 2 10))
     (let* ((cases    '(a b c d e))
-           (shards   (test-check--call "CHECK--PARTITION-CASES" cases jobs))
+           (shards   (test-check/call "CHECK/PARTITION-CASES" cases jobs))
            (assigned (apply #'append shards)))
       (test-assert
        (and (= (length shards) (min jobs (length cases)))
@@ -562,7 +562,7 @@ Require a clean process first; this is not recovery for a real shutdown failure.
   "Test missing, malformed, duplicated and incomplete worker results fail."
   (let ((valid '(:version 1 :cases 1 :checks 2 :failures nil
                  :timings (("case-one" 0.1d0)))))
-    (test-assert (equal valid (test-check--call "CHECK--VALIDATE-RESULT"
+    (test-assert (equal valid (test-check/call "CHECK/VALIDATE-RESULT"
                                                valid '("case-one")))
                  "complete matching worker results are accepted")
     (dolist (invalid
@@ -579,7 +579,7 @@ Require a clean process first; this is not recovery for a real shutdown failure.
                      :timings (("case-one" 0.1d0)))))
       (test-assert
        (handler-case
-           (progn (test-check--call "CHECK--VALIDATE-RESULT" invalid '("case-one")) nil)
+           (progn (test-check/call "CHECK/VALIDATE-RESULT" invalid '("case-one")) nil)
          (error () t))
        "invalid worker results never count as successful coverage")))
   (with-test-configuration (configuration root)
@@ -589,7 +589,7 @@ Require a clean process first; this is not recovery for a real shutdown failure.
         (test-write-text path content)
         (test-assert
          (handler-case
-             (progn (test-check--call "CHECK--READ-SINGLE-FORM" path) nil)
+             (progn (test-check/call "CHECK/READ-SINGLE-FORM" path) nil)
            (error () t))
          "truncated, trailing, and reader-evaluated worker data are rejected"))))
   nil)
@@ -610,11 +610,11 @@ Require a clean process first; this is not recovery for a real shutdown failure.
 (-> test-check-process-lifecycle () null)
 (defun test-check-process-lifecycle ()
   "Test concurrent process admission, exit failures and descendant cleanup."
-  (test-check--process-lifecycle)
+  (test-check/process-lifecycle)
   nil)
 
-(-> test-check--process-lifecycle () null)
-(defun test-check--process-lifecycle ()
+(-> test-check/process-lifecycle () null)
+(defun test-check/process-lifecycle ()
   "Test that concurrent workers complete, retain failure status, and unwind on cancellation."
   (with-test-configuration (configuration root)
     (declare (ignore configuration))
@@ -625,7 +625,7 @@ Require a clean process first; this is not recovery for a real shutdown failure.
                    for peer in (list marker-b marker-a)
                    for index from 1
                    collect
-                   (test-check--call
+                   (test-check/call
                     "MAKE-CHECK-PROCESS"
                     :label   "concurrent barrier"
                     :command (list "sh" "-c"
@@ -633,20 +633,20 @@ Require a clean process first; this is not recovery for a real shutdown failure.
                                            (uiop:escape-shell-token (namestring own))
                                            (uiop:escape-shell-token (namestring peer))))
                     :output  (merge-pathnames (format nil "barrier-~D.log" index) root)))))
-      (test-check--call "CHECK--RUN-PROCESSES" entries :jobs 2)
+      (test-check/call "CHECK/RUN-PROCESSES" entries :jobs 2)
       (test-assert
        (every (lambda (entry)
-                (and (eql 0 (test-check--call "CHECK-PROCESS-STATUS" entry))
-                     (null (test-check--call "CHECK-PROCESS-PROBLEM" entry))))
+                (and (eql 0 (test-check/call "CHECK-PROCESS-STATUS" entry))
+                     (null (test-check/call "CHECK-PROCESS-PROBLEM" entry))))
               entries)
        "workers reach a mutual barrier concurrently")
-      (let ((failure (test-check--call "MAKE-CHECK-PROCESS" :label "failed command"
-                                      :command                     '("sh" "-c" "exit 7")
-                                      :output                      (merge-pathnames "failure.log" root))))
-        (test-check--call "CHECK--RUN-PROCESSES" (list failure) :jobs 1)
-        (test-assert (eql 7 (test-check--call "CHECK-PROCESS-STATUS" failure))
+      (let ((failure (test-check/call "MAKE-CHECK-PROCESS" :label "failed command"
+                                      :command                    '("sh" "-c" "exit 7")
+                                      :output                     (merge-pathnames "failure.log" root))))
+        (test-check/call "CHECK/RUN-PROCESSES" (list failure) :jobs 1)
+        (test-assert (eql 7 (test-check/call "CHECK-PROCESS-STATUS" failure))
                      "nonzero command exits are retained"))
-      (let ((cancelled      (test-check--call
+      (let ((cancelled      (test-check/call
                              "MAKE-CHECK-PROCESS" :label "cancelled worker"
                              :command                    '("sh" "-c" "while :; do sleep 0.02; done")
                              :output                     (merge-pathnames "cancelled.log" root)))
@@ -656,7 +656,7 @@ Require a clean process first; this is not recovery for a real shutdown failure.
          (list (list 'uiop:process-alive-p
                      (lambda (process)
                        (when (and cancel-p
-                                  (eq process (test-check--call "CHECK-PROCESS-PROCESS" cancelled))
+                                  (eq process (test-check/call "CHECK-PROCESS-PROCESS" cancelled))
                                   (funcall alive-function process))
                          (setf cancel-p nil)
                          (throw 'cancel-worker ':cancelled))
@@ -665,26 +665,26 @@ Require a clean process first; this is not recovery for a real shutdown failure.
            (test-assert
             (eq ':cancelled
                 (catch 'cancel-worker
-                  (test-check--call "CHECK--RUN-PROCESSES" (list cancelled) :jobs 1)))
+                  (test-check/call "CHECK/RUN-PROCESSES" (list cancelled) :jobs 1)))
             "explicit cancellation unwinds the process runner")))
         (test-assert
-         (not (uiop:process-alive-p (test-check--call "CHECK-PROCESS-PROCESS" cancelled)))
+         (not (uiop:process-alive-p (test-check/call "CHECK-PROCESS-PROCESS" cancelled)))
          "the cancelled worker leader is reaped"))))
   nil)
 
 (-> test-check-worker-temporary-cleanup () null)
 (defun test-check-worker-temporary-cleanup ()
   "Test parent-owned cleanup after worker success, crash, and unwind."
-  (test-check--worker-temporary-cleanup)
+  (test-check/worker-temporary-cleanup)
   nil)
 
-(-> test-check--worker-temporary-cleanup () null)
-(defun test-check--worker-temporary-cleanup ()
+(-> test-check/worker-temporary-cleanup () null)
+(defun test-check/worker-temporary-cleanup ()
   "Replace check workers with shell commands and verify parent-owned cleanup."
   (with-test-configuration (configuration root)
     (declare (ignore configuration))
-    (test-check--call "CHECK--PARSE-ARGUMENTS" '("--jobs" "1"))
-    (let ((runner         (symbol-function (find-symbol "CHECK--RUN-PROCESSES" '#:cl-user)))
+    (test-check/call "CHECK/PARSE-ARGUMENTS" '("--jobs" "1"))
+    (let ((runner         (symbol-function (find-symbol "CHECK/RUN-PROCESSES" '#:cl-user)))
           (unrelated      (test-make-temporary-root))
           (native-library "/stable/libcolorlisp.so"))
       (unwind-protect
@@ -695,17 +695,17 @@ Require a clean process first; this is not recovery for a real shutdown failure.
                    (directory (merge-pathnames (format nil "~(~A~)/" mode) root)))
               (test-call-with-function-replacements
                (list
-                (list (find-symbol "CHECK--COLORLISP-NATIVE-LIBRARY-PATH" '#:cl-user)
+                (list (find-symbol "CHECK/COLORLISP-NATIVE-LIBRARY-PATH" '#:cl-user)
                       (lambda () native-library))
-                (list (find-symbol "CHECK--RUN-PROCESSES" '#:cl-user)
+                (list (find-symbol "CHECK/RUN-PROCESSES" '#:cl-user)
                       (lambda (entries &rest arguments)
                        (setf entry (first entries)
-                             owned (getf (test-check--call
-                                          "CHECK--READ-SINGLE-FORM"
-                                          (fourth (test-check--call "CHECK-PROCESS-COMMAND" entry)))
+                             owned (getf (test-check/call
+                                          "CHECK/READ-SINGLE-FORM"
+                                          (fourth (test-check/call "CHECK-PROCESS-COMMAND" entry)))
                                          ':temporary-root))
                        (when (eq mode ':normal)
-                         (let ((environment (test-check--call "CHECK-PROCESS-ENVIRONMENT" entry)))
+                         (let ((environment (test-check/call "CHECK-PROCESS-ENVIRONMENT" entry)))
                            (dolist (entry '(("XDG_CONFIG_HOME" "config/")
                                             ("XDG_STATE_HOME" "state/")
                                             ("XDG_CACHE_HOME" "cache/")))
@@ -724,9 +724,9 @@ Require a clean process first; this is not recovery for a real shutdown failure.
                        (when (eq mode :unwind)
                          (throw 'worker-exit :escaped))
                        (when (member mode '(:normal :invalid :incomplete))
-                         (test-check--call
-                          "CHECK--WRITE-FORM"
-                          (test-check--call "CHECK-PROCESS-RESULT-PATH" entry)
+                         (test-check/call
+                          "CHECK/WRITE-FORM"
+                          (test-check/call "CHECK-PROCESS-RESULT-PATH" entry)
                           (when (member mode '(:normal :incomplete))
                             '(:version 1 :cases 1 :checks 1 :failures nil
                               :timings (("fixture-probe" 0d0))))))
@@ -746,7 +746,7 @@ Require a clean process first; this is not recovery for a real shutdown failure.
                        (*error-output*    output))
                    (test-assert
                     (eql (catch 'worker-exit
-                            (test-check--call "CHECK--RUN-WORKERS"
+                            (test-check/call "CHECK/RUN-WORKERS"
                                               (if (eq mode ':incomplete)
                                                   '(fixture-probe missing-probe)
                                                   '(fixture-probe))
@@ -771,7 +771,7 @@ Require a clean process first; this is not recovery for a real shutdown failure.
                            "worker cleanup preserves other runs' directories")
               (unless (eq mode :unwind)
                 (test-assert
-                 (not (uiop:process-alive-p (test-check--call "CHECK-PROCESS-PROCESS" entry)))
+                 (not (uiop:process-alive-p (test-check/call "CHECK-PROCESS-PROCESS" entry)))
                  "workers terminate before parent cleanup finishes"))))
        (platform-delete-directory-tree *platform* unrelated :validate t :if-does-not-exist ':ignore))))
   nil)

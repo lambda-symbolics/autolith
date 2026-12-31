@@ -41,14 +41,14 @@
          (progn
            (platform-setenv variable "200000")
            (test-assert
-            (= (configuration--context-window-for "unknown-model") 200000)
+            (= (configuration/context-window-for "unknown-model") 200000)
             "AUTOLITH_CONTEXT_WINDOW accepts a positive integer")
            (dolist (invalid '("200k" "abc" "0" "-1"))
              (platform-setenv variable invalid)
              (test-assert
               (handler-case
                   (progn
-                    (configuration--context-window-for "unknown-model")
+                    (configuration/context-window-for "unknown-model")
                     nil)
                 (configuration-error ()
                   t))
@@ -91,7 +91,7 @@
 (defun test-model-environment-validation ()
   "Test that configured models are validated after provider registration."
   (with-test-configuration (fixture)
-    (let ((snapshot (provider--registry-snapshot)))
+    (let ((snapshot (provider/registry-snapshot)))
       (unwind-protect
            (with-test-environment (("AUTOLITH_MODEL" "gpt-5.6-typo"))
              (flet ((configuration (&key defer-provider-validation-p)
@@ -115,19 +115,19 @@
                       nil)
                   (setting-error () t))
                 "deferred model validation rejects unsupported models after bootstrap")))
-        (provider--registry-restore snapshot))))
+        (provider/registry-restore snapshot))))
   nil)
 
 (-> test-text-line-splitting () null)
 (defun test-text-line-splitting ()
   "Test line splitting distinguishes CRLF delimiters from a final bare CR."
   (test-assert
-   (equalp (text--split-lines (format nil "first~C~Csecond" #\Return #\Newline))
+   (equalp (text/split-lines (format nil "first~C~Csecond" #\Return #\Newline))
            #("first" "second"))
    "line splitting removes CRLF delimiters")
   (let ((content (format nil "last~C" #\Return)))
     (test-assert
-     (equalp (text--split-lines content) (vector content))
+     (equalp (text/split-lines content) (vector content))
      "line splitting preserves a final bare carriage return"))
   nil)
 
@@ -195,7 +195,7 @@
              (platform-setenv "XDG_STATE_HOME" (namestring state-home))
              (test-assert
               (equal
-               (environment-api-key-credential-source--pathname "fixture")
+               (environment-api-key-credential-source/pathname "fixture")
                (merge-pathnames "autolith/fixture-auth.sexp" state-home))
               "environment API-key reporting includes one autolith state component")))
          (let* ((configuration (test-configuration))
@@ -233,7 +233,7 @@
     (test-assert (null (configuration-model-registration configuration))
                  "There is no provider registration without a model.")
     (test-assert (string= "no model"
-                          (terminal--spans-text
+                          (terminal/spans-text
                            (configuration-status-details configuration)))
                  "The modeline contains only \"no model\" if no model is selected.")
     (test-assert (string= (config :model
@@ -299,7 +299,7 @@
                                           :reasoning-effort effort)))
         (test-assert
          (member (config :reasoning-effort fallback)
-                 (configuration--reasoning-efforts-for "gpt-5.6-terra" "chatgpt")
+                 (configuration/reasoning-efforts-for "gpt-5.6-terra" "chatgpt")
                  :test #'string=)
          "Unavailable reasoning levels fall back to a model option.")))
     (let ((*print-readably* t))
@@ -318,7 +318,7 @@
   (dolist (source (mapcar (lambda (size) (make-string size :initial-element #\x))
                           '(1000 5000)))
     (dolist (uri (list nil "channel:current" (make-string 200 :initial-element #\u)))
-      (let ((notice-size (length (bounded-string--notice (length source) uri))))
+      (let ((notice-size (length (bounded-string/notice (length source) uri))))
         (dolist (limit (list 0 1 40 100 (1- notice-size) notice-size (1+ notice-size)))
           (let* ((saved nil)
                  (text  (bounded-string source

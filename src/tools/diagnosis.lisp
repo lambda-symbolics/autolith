@@ -19,7 +19,7 @@
   (handler-case
       (let* ((configuration (tool-context-configuration context))
              (base          (knowledge-base-read configuration))
-             (workspace     (knowledge--workspace configuration))
+             (workspace     (knowledge/workspace configuration))
              (name          (tool-argument arguments "diagnosis"))
              (save-as       (tool-argument arguments "save_as"))
              (hypotheses    (tool-argument arguments "hypotheses"))
@@ -46,14 +46,14 @@
                                                                :workspace workspace)))))
                  (name
                   (or (knowledge-base-diagnosis base name :workspace workspace)
-                      (knowledge--fail ':unknown-diagnosis name
+                      (knowledge/fail ':unknown-diagnosis name
                                        "No diagnosis is saved as ~A~:[; none is saved yet~;; saved: ~:*~{~A~^, ~}~]."
                                        name
                                        (mapcar (lambda (diagnosis) (getf (rest diagnosis) :id))
                                                (knowledge-base-diagnoses base
                                                                          :workspace workspace)))))
                  (t
-                  (knowledge--fail ':invalid-diagnosis arguments
+                  (knowledge/fail ':invalid-diagnosis arguments
                                    "Give hypotheses and probes, or the name of a saved diagnosis."))))
              (bindings      (let ((object (tool-argument arguments "bindings")))
                               (and (json-object-p object)

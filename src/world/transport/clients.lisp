@@ -20,8 +20,8 @@
         (application-world-attached application))
       t)))
 
-(-> world-mux--check-channel-admission (t t keyword &key (:submit-origin t)) null)
-(defun world-mux--check-channel-admission (target route method &key submit-origin)
+(-> world-mux/check-channel-admission (t t keyword &key (:submit-origin t)) null)
+(defun world-mux/check-channel-admission (target route method &key submit-origin)
   "Check that TARGET admits METHOD from ROUTE.
 An already admitted submission may proceed after unexpected loss of SUBMIT-ORIGIN
 only when ROUTE is exactly SUBMIT-ORIGIN."
@@ -50,7 +50,7 @@ only when ROUTE is exactly SUBMIT-ORIGIN."
           (world-mux-reject ':invalid-arguments "Supply lesson identifiers and a completion or refusal."))
         (let ((selected (loop for id in lessons
                               collect (find id pages :key (lambda (page) (getf page :id)) :test #'equal))))
-          (unless (onboarding-state--pages-p selected)
+          (unless (onboarding-state/pages-p selected)
             (world-mux-reject ':invalid-arguments "Supply distinct identifiers of current lessons."))
           (onboarding-state-record configuration selected status))))
     (multiple-value-bind (pending completed refused) (onboarding-state-pending configuration pages)
@@ -62,7 +62,7 @@ only when ROUTE is exactly SUBMIT-ORIGIN."
                      (:handle (option world-operation-handle)) (:request-id (option (integer 1 #xffffffffffffffff)))) t)
 (defun world-mux-dispatch-channel (target route method &key fields upload-store ledger handle request-id)
   "Run a channel method in the interaction scope of ROUTE."
-  (world-mux--check-channel-admission target route method
+  (world-mux/check-channel-admission target route method
                                      :submit-origin (when handle (world-operation-handle-submit-origin handle)))
   (let* ((application                            (world-channel-target-application target))
          (*active-application*                   application)
@@ -97,7 +97,7 @@ only when ROUTE is exactly SUBMIT-ORIGIN."
       (:cancel-input
        (application-client-cancel-input application fields upload-store :request-id request-id))
       (:input-history
-       (application-client--check-fields fields '(:start :before :limit))
+       (application-client/check-fields fields '(:start :before :limit))
        (unless (and (typep (getf fields :start 0) '(unsigned-byte 64))
                     (typep (getf fields :before 0) '(unsigned-byte 64))
                     (not (and (getf fields :start) (getf fields :before)))
@@ -132,10 +132,10 @@ only when ROUTE is exactly SUBMIT-ORIGIN."
               (hub           (application-client-hub application))
               (state         (with-recursive-lock-held ((conversation-append-lock (application-conversation application)))
                                (with-lock-held ((client-hub-lock hub))
-                                 (application-client--route-state-locked application route pending-input)))))
+                                 (application-client/route-state-locked application route pending-input)))))
          state))
       (:answer-interaction
-       (application-client--check-fields fields '(:interaction-id :revision :action :value :operation-id))
+       (application-client/check-fields fields '(:interaction-id :revision :action :value :operation-id))
        (unless (and (non-empty-string-p (getf fields :interaction-id))
                     (typep (getf fields :revision) '(integer 1))
                     (keywordp (getf fields :action)))

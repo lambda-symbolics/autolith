@@ -2,28 +2,28 @@
 
 ;;;; -- Reusable Shell Behavior --
 
-(-> shell-session-tests--run
+(-> shell-session-tests/run
     (tool-context string &key (:command string) (:separate-p boolean))
     tool-result)
-(defun shell-session-tests--run (context name &key (command ":") separate-p)
+(defun shell-session-tests/run (context name &key (command ":") separate-p)
   "Invoke the public named-shell tool."
   (tool-execute (tool-registry-find (tool-context-registry context) "shell" "run")
                 context (json-object "session" name "command" command
                                      "separate-output" separate-p)))
 
-(-> shell-session-tests--output (tool-result tool-context &key (:stream keyword)) string)
-(defun shell-session-tests--output (result context &key (stream ':output))
+(-> shell-session-tests/output (tool-result tool-context &key (:stream keyword)) string)
+(defun shell-session-tests/output (result context &key (stream ':output))
   "Read exact retained output rather than searching incidental preview text."
   (let* ((metadata (first (getf (tool-result-details result) :shell-logs)))
          (capture  (find stream (getf metadata :captures) :key (lambda (entry) (getf entry :stream)))))
     (utf8-octets-to-string
-     (shell-output-tests--read-bytes
-      (shell-output-tests--capture-path context (getf capture :reference))))))
+     (shell-output-tests/read-bytes
+      (shell-output-tests/capture-path context (getf capture :reference))))))
 
 (-> test-shell-session-platform-discovery () null)
 (defun test-shell-session-platform-discovery ()
   "Test that the shell registry includes named sessions and lifecycle operations."
-  (let* ((registry (default-tools--register-shell (make-instance 'tool-registry)))
+  (let* ((registry (default-tools/register-shell (make-instance 'tool-registry)))
          (run      (tool-registry-find registry "shell" "run")))
     (test-assert (json-get (json-get (tool-parameters run) "properties") "session")
                  "The command accepts a named session.")
@@ -37,8 +37,8 @@
   "Retain variables, functions, cwd and exact per-command stdout/stderr logs."
   (with-test-configuration (configuration root)
     (let* ((configuration  (configuration-copy configuration :working-directory root))
-           (registry       (default-tools--register-shell (make-instance 'tool-registry)))
-           (context        (shell-output-tests--context configuration registry))
+           (registry       (default-tools/register-shell (make-instance 'tool-registry)))
+           (context        (shell-output-tests/context configuration registry))
            (child          (merge-pathnames "child/" root))
            (authorizations nil))
       (ensure-directories-exist child)
@@ -51,35 +51,35 @@
              (dolist (input '(("" ":") ("development" "")))
                (test-assert
                 (handler-case
-                    (progn (shell-session-tests--run context (first input) :command (second input)) nil)
+                    (progn (shell-session-tests/run context (first input) :command (second input)) nil)
                   (tool-error () t))
                 "A missing shell name or command causes a tool error."))
              (test-assert (null authorizations) "Invalid input requires no authorization decision.")
              (test-assert
               (tool-result-success-p
-               (shell-session-tests--run
+               (shell-session-tests/run
                 context "development"
                 :command (format nil "declare -a VALUES=(lost kept); VALUE=${VALUES[1]}; f() { printf '%s' \"$VALUE\"; }; cd ~A"
                                   (uiop:escape-sh-token (namestring child)))))
               "Initialize state in one shell")
-             (let ((result (shell-session-tests--run context "development" :command "f")))
-               (test-assert (string= "kept" (shell-session-tests--output result context))
+             (let ((result (shell-session-tests/run context "development" :command "f")))
+               (test-assert (string= "kept" (shell-session-tests/output result context))
                             "Unexported variable and shell function survive")
                (test-assert (equal child (second (first authorizations)))
                             "Authorize subsequent commands at the observed physical cwd"))
-             (let ((result (shell-session-tests--run context "development" :separate-p t
-                                                     :command                          "printf out; printf err >&2; false")))
+             (let ((result (shell-session-tests/run context "development" :separate-p t
+                                                     :command                         "printf out; printf err >&2; false")))
                (test-assert (= 1 (getf (tool-result-details result) :exit-code))
                             "Preserve nonzero command status without terminating the shell")
-               (test-assert (string= "out" (shell-session-tests--output result context)) "Capture stdout")
-               (test-assert (string= "err" (shell-session-tests--output result context :stream ':error))
+               (test-assert (string= "out" (shell-session-tests/output result context)) "Capture stdout")
+               (test-assert (string= "err" (shell-session-tests/output result context :stream ':error))
                             "Capture stderr separately"))
              (test-assert
-              (string= "kept" (shell-session-tests--output
-                                (shell-session-tests--run context "development" :command "f") context))
+              (string= "kept" (shell-session-tests/output
+                                (shell-session-tests/run context "development" :command "f") context))
               "A failed command does not discard shell state")
-             (let ((other (shell-session-tests--run context "other" :command "printf '%s' \"${VALUE-unset}\"")))
-               (test-assert (string= "unset" (shell-session-tests--output other context))
+             (let ((other (shell-session-tests/run context "other" :command "printf '%s' \"${VALUE-unset}\"")))
+               (test-assert (string= "unset" (shell-session-tests/output other context))
                             "Different shell names have independent state"))
              (test-assert (search "development"
                                   (tool-result-content
@@ -87,7 +87,7 @@
                                                  context (json-object))))
                           "List owner-local live shells"))
         (tool-registry-close-runtime-state registry))
-      (test-assert (null (shell-session--find context "development"))
+      (test-assert (null (shell-session/find context "development"))
                    "Registry shutdown forgets and closes its shell pool")))
   nil)
 
@@ -96,16 +96,16 @@
   "Require explicit reset after exit, and reject permission or owner crossover."
   (with-test-configuration (configuration root)
     (declare (ignore root))
-    (let* ((registry (default-tools--register-shell (make-instance 'tool-registry)))
-           (context  (shell-output-tests--context configuration registry)))
+    (let* ((registry (default-tools/register-shell (make-instance 'tool-registry)))
+           (context  (shell-output-tests/context configuration registry)))
       (unwind-protect
            (progn
-             (let ((result (shell-session-tests--run context "work" :command "printf final; exit 7")))
+             (let ((result (shell-session-tests/run context "work" :command "printf final; exit 7")))
                (test-assert (= 7 (getf (tool-result-details result) :exit-code)) "Preserve explicit shell exit status")
-               (test-assert (string= "final" (shell-session-tests--output result context))
+               (test-assert (string= "final" (shell-session-tests/output result context))
                             "Retain output from a terminating shell"))
-             (test-assert (shell-session-dead-p (shell-session--find context "work")) "Record dead shell")
-             (test-assert (handler-case (progn (shell-session-tests--run context "work") nil)
+             (test-assert (shell-session-dead-p (shell-session/find context "work")) "Record dead shell")
+             (test-assert (handler-case (progn (shell-session-tests/run context "work") nil)
                             (tool-error () t)) "Never silently replay or resurrect a dead shell")
              (test-assert (tool-result-success-p
                            (tool-execute (tool-registry-find registry "shell" "reset") context
@@ -113,7 +113,7 @@
              (setf (slot-value context 'command-authorization-function)
                    (lambda (command directory)
                      (declare (ignore command directory)) ':sandboxed))
-             (test-assert (handler-case (progn (shell-session-tests--run context "work") nil)
+             (test-assert (handler-case (progn (shell-session-tests/run context "work") nil)
                             (tool-error () t)) "Never reuse a full-access shell for sandboxed authorization")
              (setf (slot-value context 'command-authorization-function)
                    (lambda (command directory)
@@ -123,9 +123,9 @@
                                          :agent (make-instance 'agent)
                                          :command-authorization-function
                                          (tool-context-command-authorization-function context))))
-               (test-assert (null (shell-session--find other "work")) "Agents cannot acquire another agent's shell"))
+               (test-assert (null (shell-session/find other "work")) "Agents cannot acquire another agent's shell"))
              (tool-execute (tool-registry-find registry "shell" "close") context (json-object "session" "work"))
-             (test-assert (null (shell-session--find context "work")) "Explicit close forgets the shell"))
+             (test-assert (null (shell-session/find context "work")) "Explicit close forgets the shell"))
         (tool-registry-close-runtime-state registry))))
   nil)
 
@@ -134,11 +134,11 @@
   "Bound retained capture while draining all command output."
   (with-test-configuration (configuration root)
     (let* ((configuration (configuration-copy configuration :working-directory root))
-           (registry      (default-tools--register-shell (make-instance 'tool-registry)))
-           (context       (shell-output-tests--context configuration registry)))
+           (registry      (default-tools/register-shell (make-instance 'tool-registry)))
+           (context       (shell-output-tests/context configuration registry)))
       (unwind-protect
            (let ((*shell-log-capture-byte-limit* 64))
-             (let* ((result  (shell-session-tests--run
+             (let* ((result  (shell-session-tests/run
                               context "bounded"
                               :command "i=0; while [ $i -lt 200 ]; do printf x; i=$((i+1)); done"))
                     (capture (first (getf (first (getf (tool-result-details result) :shell-logs)) :captures))))
@@ -152,41 +152,41 @@
   "Serialize simultaneous submissions without mixing captures or losing state."
   (with-test-configuration (configuration root)
     (declare (ignore root))
-    (let* ((registry (default-tools--register-shell (make-instance 'tool-registry)))
-           (context  (shell-output-tests--context configuration registry))
+    (let* ((registry (default-tools/register-shell (make-instance 'tool-registry)))
+           (context  (shell-output-tests/context configuration registry))
            (threads  nil))
       (unwind-protect
            (progn
-             (shell-session-tests--run context "serial" :command "COUNT=0")
+             (shell-session-tests/run context "serial" :command "COUNT=0")
              (dolist (text '("first" "second"))
                (let ((text text))
                  (push (sb-thread:make-thread
                         (lambda ()
-                          (shell-session-tests--run
+                          (shell-session-tests/run
                            context "serial" :command
                            (format nil "COUNT=$((COUNT+1)); sleep 0.05; printf ~A" text))))
                        threads)))
              (let ((outputs
                      (mapcar (lambda (thread)
-                               (shell-session-tests--output (sb-thread:join-thread thread) context))
+                               (shell-session-tests/output (sb-thread:join-thread thread) context))
                              threads)))
                (test-assert (equal '("first" "second") (sort outputs #'string<))
                             "Each command retains only its own output"))
              (test-assert
-              (string= "2" (shell-session-tests--output
-                             (shell-session-tests--run context "serial" :command "printf '%s' \"$COUNT\"") context))
+              (string= "2" (shell-session-tests/output
+                             (shell-session-tests/run context "serial" :command "printf '%s' \"$COUNT\"") context))
               "State changes are serialized in one shell"))
         (dolist (thread threads) (sb-thread:join-thread thread))
         (tool-registry-close-runtime-state registry))))
   nil)
 
-(-> shell-session-tests--runtime-fixture (function) t)
-(defun shell-session-tests--runtime-fixture (function)
+(-> shell-session-tests/runtime-fixture (function) t)
+(defun shell-session-tests/runtime-fixture (function)
   "Run a named-shell test with a minimal real supervised task runtime."
   (with-test-configuration (configuration root)
     (let* ((configuration (configuration-copy configuration :working-directory root))
            (registry      (task-augment-tool-registry
-                           (default-tools--register-shell (make-instance 'tool-registry))))
+                           (default-tools/register-shell (make-instance 'tool-registry))))
            (parent        (agent-create :configuration configuration :provider (make-instance 'model-provider)
                                         :tool-registry registry :worker nil))
            (orchestrator  (task-orchestrator-tool-orchestrator (tool-registry-find registry "child" "spawn")))
@@ -203,7 +203,7 @@
 (-> test-shell-session-cancellation () null)
 (defun test-shell-session-cancellation ()
   "Cancel a real detached command and require explicit shell reset afterward."
-  (shell-session-tests--runtime-fixture
+  (shell-session-tests/runtime-fixture
    (lambda (configuration parent orchestrator context registry)
      (declare (ignore configuration))
      (unwind-protect
@@ -213,19 +213,19 @@
                  (job    (task-orchestrator-find-visible-job
                           orchestrator (getf (getf (rest (tool-result-details result)) :job) :id)
                           :viewer parent)))
-            (test-assert (task-tests--wait-until
+            (test-assert (task-tests/wait-until
                           (lambda ()
-                            (let ((session (shell-session--find context "cancelled")))
+                            (let ((session (shell-session/find context "cancelled")))
                               (and session (shell-session-thread session)))) 10)
                          "Detached named command starts its persistent process")
             (job-cancel job :reason ':test-cancel)
             (multiple-value-bind (snapshot terminal-p) (session-job-await job 10)
               (test-assert terminal-p "Cancellation waits for supervised cleanup")
               (test-assert (eq (getf snapshot :state) ':aborted) "Preserve the cancelled job outcome"))
-            (test-assert (shell-session-dead-p (shell-session--find context "cancelled"))
+            (test-assert (shell-session-dead-p (shell-session/find context "cancelled"))
                          "Cancellation invalidates the persistent shell")
            (test-assert (not (tool-result-success-p
-                              (shell-session-tests--run context "cancelled")))
+                              (shell-session-tests/run context "cancelled")))
                         "Cancelled commands are never replayed"))
        (tool-registry-close-runtime-state registry))))
   nil)
@@ -236,8 +236,8 @@
   (with-test-configuration (configuration root)
     (let* ((workspace     (merge-pathnames "workspace/" root))
            (configuration (configuration-copy configuration :working-directory workspace))
-           (registry      (default-tools--register-shell (make-instance 'tool-registry)))
-           (context       (shell-output-tests--context configuration registry))
+           (registry      (default-tools/register-shell (make-instance 'tool-registry)))
+           (context       (shell-output-tests/context configuration registry))
            (inside        (merge-pathnames "inside" workspace))
            (outside       (merge-pathnames "outside" root)))
       (ensure-directories-exist workspace)
@@ -246,7 +246,7 @@
               (declare (ignore command directory)) ':sandboxed))
       (unwind-protect
            (let ((result
-                   (shell-session-tests--run
+                   (shell-session-tests/run
                     context "confined" :command
                     (format nil "printf allowed > ~A; printf forbidden > ~A"
                             (uiop:escape-sh-token (namestring inside))
@@ -257,7 +257,7 @@
              #+linux
              (progn
                (setf (config :sandbox-procfs configuration) ':inherit)
-               (test-assert (handler-case (progn (shell-session-tests--run context "confined") nil)
+               (test-assert (handler-case (progn (shell-session-tests/run context "confined") nil)
                               (tool-error ()
                                 t))
                             "A change of procfs mode requires a new shell.")
@@ -273,8 +273,8 @@
   "Protect publication, bounded records and root cleanup against mutable shell paths."
   (with-test-configuration (configuration root)
     (let* ((configuration (configuration-copy configuration :working-directory root))
-           (registry      (default-tools--register-shell (make-instance 'tool-registry)))
-           (context       (shell-output-tests--context configuration registry))
+           (registry      (default-tools/register-shell (make-instance 'tool-registry)))
+           (context       (shell-output-tests/context configuration registry))
            (data          (merge-pathnames "owned/" root))
            (target        (merge-pathnames "target/" root))
            (sentinel      (merge-pathnames "sentinel" target))
@@ -296,19 +296,19 @@
                (uiop:escape-sh-token (namestring path))))
         (unwind-protect
              (progn
-               (let ((result (shell-session-tests--run
+               (let ((result (shell-session-tests/run
                               context "shadowed" :command
                               "printf() { return 9; }; shopt -s expand_aliases; alias printf=false; PATH=/missing; false")))
                  (test-assert (= 1 (getf (tool-result-details result) :exit-code))
                               "Retained functions, aliases and PATH do not change protocol status writers"))
                (test-assert
-                (string= "safe" (shell-session-tests--output
-                                 (shell-session-tests--run context "shadowed" :command "builtin printf safe") context))
+                (string= "safe" (shell-session-tests/output
+                                 (shell-session-tests/run context "shadowed" :command "builtin printf safe") context))
                 "Protocol survives subsequent commands with shadowed printf")
                (dolist (name '("command" "frame" "go" "status"))
                  (let ((path (merge-pathnames name data)))
                    (run (format nil "ln -s ~A ~A" (quote-path sentinel) (quote-path path)))
-                   (shell-session--write session path "approved")
+                   (shell-session/write session path "approved")
                    (test-assert (string= "approved" (platform-shell-session-read-record *platform* path 32))
                                 "Atomic publication replaces the planted link")
                    (test-assert (string= "preserved" (uiop:read-file-string sentinel))
@@ -323,7 +323,7 @@
                (platform-shell-session-delete-directory *platform* data)
                (run (format nil "ln -s ~A ~A" (quote-path target)
                             (uiop:escape-sh-token (string-right-trim "/" (namestring data)))))
-               (shell-session--stop session)
+               (shell-session/stop session)
                (test-assert (string= "preserved" (uiop:read-file-string sentinel))
                             "Closing a substituted root never traverses its target")
                (let ((overlap (make-instance 'tool-context
@@ -334,9 +334,9 @@
                                              :command-authorization-function
                                              (lambda (command directory)
                                                (declare (ignore command directory)) ':sandboxed))))
-                 (test-assert (handler-case (progn (shell-session-tests--run overlap "overlap") nil)
+                 (test-assert (handler-case (progn (shell-session-tests/run overlap "overlap") nil)
                                 (tool-error () t))
                               "Refuse sandbox scopes covering the trusted staging or data-root parent")))
-          (shell-session--stop session)
+          (shell-session/stop session)
           (tool-registry-close-runtime-state registry)))))
   nil)

@@ -8,32 +8,32 @@
 (defclass rlm-frame-set ()
   ((pool
     :initarg       :pool
-    :reader        rlm-frame-set--pool
+    :reader        rlm-frame-set/pool
     :type          job-pool
     :documentation "The job pool running the set's frames.")
    (arguments
     :initarg       :arguments
-    :reader        rlm-frame-set--arguments
+    :reader        rlm-frame-set/arguments
     :type          list
-    :documentation "The RLM-MAP--RUN-ITEM keyword arguments every frame shares.")
+    :documentation "The RLM-MAP/RUN-ITEM keyword arguments every frame shares.")
    (completion-function
     :initarg       :completion-function
     :initform      nil
-    :reader        rlm-frame-set--completion-function
+    :reader        rlm-frame-set/completion-function
     :type          (option function)
     :documentation "A function receiving each frame's handle and outcome as it ends.")
    (lock
     :initform      (make-lock "Autolith inference frame set")
-    :reader        rlm-frame-set--lock
+    :reader        rlm-frame-set/lock
     :documentation "The lock serializing admission and the handle table.")
    (entries
     :initform      (make-hash-table :test #'equal)
-    :reader        rlm-frame-set--entries
+    :reader        rlm-frame-set/entries
     :type          hash-table
     :documentation "Each handle's job and normalized task plist.")
    (count
     :initform      0
-    :accessor      rlm-frame-set--count
+    :accessor      rlm-frame-set/count
     :type          (integer 0)
     :documentation "The number of frames admitted so far."))
   (:documentation "Background inference frames addressed by handle."))
@@ -60,7 +60,7 @@ The arguments mean what they mean for RLM-MAP. COMPLETION-FUNCTION receives
 each frame's handle and outcome once before terminal publication, including
 queued cancellations on the cancelling thread. Close with RLM-FRAME-SET-CLOSE."
   (multiple-value-bind (provider configuration)
-      (rlm--resolve-environment :model model :effort effort
+      (rlm/resolve-environment :model model :effort effort
                                 :provider provider :configuration configuration)
     (make-instance
      'rlm-frame-set
@@ -82,7 +82,7 @@ queued cancellations on the cancelling thread. Close with RLM-FRAME-SET-CLOSE."
                                 :source-registry
                                 (or source-registry
                                     (when (eq capabilities ':read)
-                                      (rlm--environment-registry)))
+                                      (rlm/environment-registry)))
                                 :activity-callback activity-callback)
      :completion-function completion-function)))
 
@@ -93,9 +93,9 @@ queued cancellations on the cancelling thread. Close with RLM-FRAME-SET-CLOSE."
 Elements are task strings or (:task ... :context ...) plists, as for RLM-MAP.
 CONTRACT overrides the set's contract for these frames. Admission is atomic: a
 submission past the set's frame limit starts nothing."
-  (let ((items (mapcar #'rlm-map--normalize-task tasks)))
-    (with-lock-held ((rlm-frame-set--lock set))
-      (let* ((start (rlm-frame-set--count set))
+  (let ((items (mapcar #'rlm-map/normalize-task tasks)))
+    (with-lock-held ((rlm-frame-set/lock set))
+      (let* ((start (rlm-frame-set/count set))
              (total (+ start (length items))))
         (when (> total *rlm-frame-set-maximum-frames*)
           (error 'rlm-inference-error
@@ -105,19 +105,19 @@ submission past the set's frame limit starts nothing."
                               collect (format nil "frame-~D" index)))
                (jobs
                  (job-pool-submit-batch
-                  (rlm-frame-set--pool set)
+                  (rlm-frame-set/pool set)
                   (loop for item in items
                         for handle in handles
                         for index from start
-                        collect (rlm-frame-set--admission
+                        collect (rlm-frame-set/admission
                                  set item handle
                                  :index index :total total :contract contract)))))
           (loop for handle in handles
                 for item in items
                 for job in jobs
-                do (setf (gethash handle (rlm-frame-set--entries set))
+                do (setf (gethash handle (rlm-frame-set/entries set))
                          (list :job job :item item)))
-          (setf (rlm-frame-set--count set) total)
+          (setf (rlm-frame-set/count set) total)
           handles)))))
 
 (-> rlm-frame-set-status (rlm-frame-set list) list)
@@ -126,7 +126,7 @@ submission past the set's frame limit starts nothing."
 
 States are :queued, :running, :completed, :failed and :aborted."
   (mapcar (lambda (handle)
-            (let ((entry (rlm-frame-set--find set handle)))
+            (let ((entry (rlm-frame-set/find set handle)))
               (list :handle handle
                     :task   (getf (getf entry :item) :task)
                     :state  (getf (job-snapshot (getf entry :job)) :state))))
@@ -141,14 +141,14 @@ States are :queued, :running, :completed, :failed and :aborted."
 When none has finished, wait until one does or TIMEOUT-SECONDS pass; NIL waits
 without limit, and a timeout returns NIL. A result has RLM-MAP's shape with a
 leading :HANDLE. Collecting a frame again returns the same result."
-  (let ((entries (mapcar (lambda (handle) (rlm-frame-set--find set handle)) handles)))
+  (let ((entries (mapcar (lambda (handle) (rlm-frame-set/find set handle)) handles)))
     (job-await-any (mapcar (lambda (entry) (getf entry :job)) entries)
                    :timeout-seconds timeout-seconds)
     (loop for handle in handles
           for entry in entries
           when (job-terminal-p (getf entry :job))
             collect (list* :handle handle
-                           (rlm-map--job-result (getf entry :item) (getf entry :job))))))
+                           (rlm-map/job-result (getf entry :item) (getf entry :job))))))
 
 (-> rlm-frame-set-cancel (rlm-frame-set list) list)
 (defun rlm-frame-set-cancel (set handles)
@@ -158,42 +158,42 @@ A cancelled frame's in-flight request counts as spent against the budget,
 since the provider may already bill it. A running frame can still show
 :RUNNING in the returned states while it unwinds."
   (dolist (handle handles)
-    (job-cancel (getf (rlm-frame-set--find set handle) :job) :reason ':cancelled))
+    (job-cancel (getf (rlm-frame-set/find set handle) :job) :reason ':cancelled))
   (rlm-frame-set-status set handles))
 
 (-> rlm-frame-set-close (rlm-frame-set) null)
 (defun rlm-frame-set-close (set)
   "Cancel every unfinished frame of SET, then stop its workers."
-  (let ((jobs (with-lock-held ((rlm-frame-set--lock set))
-                (loop for entry being the hash-values of (rlm-frame-set--entries set)
+  (let ((jobs (with-lock-held ((rlm-frame-set/lock set))
+                (loop for entry being the hash-values of (rlm-frame-set/entries set)
                       collect (getf entry :job)))))
     (dolist (job jobs)
       (job-cancel job :reason ':closed)))
-  (rlm-map--close-pool (rlm-frame-set--pool set)))
+  (rlm-map/close-pool (rlm-frame-set/pool set)))
 
 
 ;;;; -- Private Functions --
 
-(-> rlm-frame-set--find (rlm-frame-set t) list)
-(defun rlm-frame-set--find (set handle)
+(-> rlm-frame-set/find (rlm-frame-set t) list)
+(defun rlm-frame-set/find (set handle)
   "Return HANDLE's entry in SET, or signal an inference error naming it."
   (or (and (stringp handle)
-           (with-lock-held ((rlm-frame-set--lock set))
-             (gethash handle (rlm-frame-set--entries set))))
+           (with-lock-held ((rlm-frame-set/lock set))
+             (gethash handle (rlm-frame-set/entries set))))
       (error 'rlm-inference-error
              :message (format nil "No inference frame has the handle ~S." handle))))
 
-(-> rlm-frame-set--admission
+(-> rlm-frame-set/admission
     (rlm-frame-set list string &key (:index (integer 0)) (:total (integer 1)) (:contract t))
     list)
-(defun rlm-frame-set--admission (set item handle &key index total contract)
+(defun rlm-frame-set/admission (set item handle &key index total contract)
   "Return the job admission entry running ITEM as frame HANDLE.
 
 The terminal hook reports the resolved outcome exactly once, including queued
 cancellation and cancellation racing with completion. The worker's abort handler
 keeps in-flight provider reservations charged while the frame unwinds."
-  (let ((arguments           (rlm-frame-set--arguments set))
-        (completion-function (rlm-frame-set--completion-function set)))
+  (let ((arguments           (rlm-frame-set/arguments set))
+        (completion-function (rlm-frame-set/completion-function set)))
     (list :name (format nil "Inference ~A" handle)
           :terminal-result-function
           (lambda (job state result report)
@@ -221,7 +221,7 @@ keeps in-flight provider reservations charged while the frame unwinds."
                      (lambda (condition)
                        (declare (ignore condition))
                        (setf *rlm-frame-cancelled-p* t))))
-                (apply #'rlm-map--run-item item
+                (apply #'rlm-map/run-item item
                        :index    index
                        :total    total
                        :contract (or contract (getf arguments :contract))

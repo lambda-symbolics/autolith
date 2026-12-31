@@ -39,9 +39,9 @@ shell.run calls return native handoff records. Get the job ID with
 (getf (getf (rest handoff) :job) :id)."
   (let* ((configuration (tool-context-configuration context))
          (entry         (knowledge-base-procedure (knowledge-base-read configuration)
-                                                  (knowledge--workspace configuration) identifier)))
+                                                  (knowledge/workspace configuration) identifier)))
     (when (or (null entry) (getf entry :retired-p))
-      (knowledge--fail ':unknown-procedure identifier "No active procedure is named ~A." identifier))
+      (knowledge/fail ':unknown-procedure identifier "No active procedure is named ~A." identifier))
     (application-operation-install-tool-bindings (tool-context-registry context))
     (let ((*tool-lisp-context* context))
       (multiple-value-bind (result-values output)
@@ -53,8 +53,8 @@ shell.run calls return native handoff records. Get the job ID with
                             (apply (eval (procedure-form (getf entry :source))) arguments))))))
         (self-evaluation-result result-values output)))))
 
-(-> procedure--tool (list) procedure-tool)
-(defun procedure--tool (entry)
+(-> procedure/tool (list) procedure-tool)
+(defun procedure/tool (entry)
   "Return a direct tool with documentation and keyword parameters from ENTRY."
   (let* ((identifier (getf entry :id))
          (form       (procedure-form (getf entry :source)))
@@ -97,7 +97,7 @@ Keyword parameters are optional and accept JSON values without inferred Lisp
 types. Their defaults are evaluated only by the existing procedure runner."
   (when (knowledge-active-p configuration)
     (let* ((base      (knowledge-base-read configuration))
-           (workspace (knowledge--workspace configuration))
+           (workspace (knowledge/workspace configuration))
            (entries
              (if identifier
                  (let ((entry (knowledge-base-procedure
@@ -107,7 +107,7 @@ types. Their defaults are evaluated only by the existing procedure runner."
                  (knowledge-base-procedures base workspace))))
       (loop for entry in entries
             unless (getf entry :retired-p)
-              collect (procedure--tool entry)))))
+              collect (procedure/tool entry)))))
 
 (-> procedure.run (&rest t &key (:id t) (:arguments t)) string)
 (defun procedure.run (&rest options &key id arguments)
@@ -122,7 +122,7 @@ Nested shell calls retain their results."
       (error 'configuration-error :message "Operation procedure.run requires an active tool context."))
     (unless (and registry (tool-registry-procedures-p registry))
       (error 'tool-error :message "Procedure calls are unavailable in this context."))
-    (let* ((local      (application-operation--tool-arguments options))
+    (let* ((local      (application-operation/tool-arguments options))
            (identifier (tool-argument local "id" :required t))
            (parameters (tool-argument local "arguments")))
       (unless (stringp identifier)
@@ -132,7 +132,7 @@ Nested shell calls retain their results."
       (let ((tool (first (procedure-tools (tool-context-configuration context) identifier))))
         (unless tool
           (error 'tool-error :message (format nil "No active procedure is named ~A." identifier)))
-        (tool-result-content (application-operation--call-tool context tool (or parameters (json-object))))))))
+        (tool-result-content (application-operation/call-tool context tool (or parameters (json-object))))))))
 
 (defmethod tool-execute ((tool procedure-define-tool)
                          (context tool-context)

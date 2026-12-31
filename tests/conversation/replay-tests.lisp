@@ -70,7 +70,7 @@
 (defun test-conversation-image-archive-ownership ()
   "Test that sealed user and tool images are kept when a conversation is reopened."
   (with-test-configuration (configuration root)
-    (let* ((source       (test-conversation--write-tiny-png (merge-pathnames "source.png" root)))
+    (let* ((source       (test-conversation/write-tiny-png (merge-pathnames "source.png" root)))
            (conversation (conversation-create configuration :identifier "image-archive"))
            (original-map (symbol-function 'sexp-store:segment-map))
            (opens        0)
@@ -104,7 +104,7 @@
                                     (incf bytes (file-length stream)))))))
                   (lambda ()
                     (multiple-value-setq (loaded lease)
-                      (application--conversation-load-owned nil configuration "image-archive"))))
+                      (application/conversation-load-owned nil configuration "image-archive"))))
                  (test-assert (and (= opens 1) (plusp bytes) loaded
                                    (every #'probe-file artifacts))
                               "The images are kept when only the active chunk is read."))
@@ -115,12 +115,12 @@
 (defun test-conversation-image-publication-roots ()
   "Protect prepared images and durable images when post-publication adapters fail."
   (with-test-configuration (configuration root)
-    (let* ((source       (test-conversation--write-tiny-png (merge-pathnames "source.png" root)))
+    (let* ((source       (test-conversation/write-tiny-png (merge-pathnames "source.png" root)))
            (conversation (conversation-create configuration :identifier "image-publication")))
       (conversation-append-user-message conversation "initial")
       (let* ((prepared (image-input-prepare source (conversation-image-artifact-root conversation)))
              (pathname (image-attachment-pathname prepared)))
-        (conversation--delete-image-attachments (list prepared))
+        (conversation/delete-image-attachments (list prepared))
         (test-assert (and (not (probe-file pathname))
                           (not (gethash pathname *image-input-publication-roots*)))
                      "explicit rollback releases and removes an unpublished artifact"))

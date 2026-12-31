@@ -58,23 +58,23 @@ HYPOTHESES are objects with id, predicts (fact patterns, negatable), and an
 optional repair; PROBES are objects with tool, arguments, and an optional
 positive cost. Every variable must be a parameter."
   (unless (rule-name-p id)
-    (knowledge--fail ':invalid-diagnosis id
+    (knowledge/fail ':invalid-diagnosis id
                      "Diagnosis names are lowercase letters, digits, hyphens, and dots."))
   (let ((parameters (coerce (or parameters #()) 'list))
         (hypotheses (coerce (or hypotheses #()) 'list))
         (probes     (coerce (or probes #()) 'list)))
     (unless (every #'variable-p parameters)
-      (knowledge--fail ':invalid-diagnosis parameters "Parameters are variables such as ?service."))
+      (knowledge/fail ':invalid-diagnosis parameters "Parameters are variables such as ?service."))
     (unless (<= 1 (length hypotheses) *knowledge-diagnosis-hypothesis-limit*)
-      (knowledge--fail ':invalid-diagnosis id "A diagnosis weighs 1 to ~D hypotheses."
+      (knowledge/fail ':invalid-diagnosis id "A diagnosis weighs 1 to ~D hypotheses."
                        *knowledge-diagnosis-hypothesis-limit*))
     (unless (<= (length probes) *knowledge-diagnosis-probe-limit*)
-      (knowledge--fail ':invalid-diagnosis id "A diagnosis lists at most ~D probes."
+      (knowledge/fail ':invalid-diagnosis id "A diagnosis lists at most ~D probes."
                        *knowledge-diagnosis-probe-limit*))
     (flet ((check-variables (value)
              (when (and (variable-p value)
                         (not (member value parameters :test #'string=)))
-               (knowledge--fail ':invalid-diagnosis value "~A is not a parameter of ~A." value id))
+               (knowledge/fail ':invalid-diagnosis value "~A is not a parameter of ~A." value id))
              value))
       (let ((diagnosis
               (list :diagnosis
@@ -84,18 +84,18 @@ positive cost. Every variable must be a parameter."
                     (mapcar
                      (lambda (hypothesis)
                        (unless (hash-table-p hypothesis)
-                         (knowledge--fail ':invalid-diagnosis hypothesis
+                         (knowledge/fail ':invalid-diagnosis hypothesis
                                           "Each hypothesis is an object with id, predicts, and an optional repair."))
                        (let ((predictions
                                (mapcar (lambda (pattern)
-                                         (let ((parsed (knowledge--pattern-from-input
+                                         (let ((parsed (knowledge/pattern-from-input
                                                         pattern schema-function :negatable t)))
                                            (mapc #'check-variables
                                                  (rest (rule-premise-atom parsed)))
                                            parsed))
                                        (coerce (or (gethash "predicts" hypothesis) #()) 'list))))
                          (unless predictions
-                           (knowledge--fail ':invalid-diagnosis (gethash "id" hypothesis)
+                           (knowledge/fail ':invalid-diagnosis (gethash "id" hypothesis)
                                             "Hypothesis ~A predicts nothing a probe could contradict."
                                             (gethash "id" hypothesis)))
                          (append (list :id (gethash "id" hypothesis) :predicts predictions)
@@ -108,15 +108,15 @@ positive cost. Every variable must be a parameter."
                     (mapcar
                      (lambda (probe)
                        (unless (hash-table-p probe)
-                         (knowledge--fail ':invalid-diagnosis probe
+                         (knowledge/fail ':invalid-diagnosis probe
                                           "Each probe is an object with tool, arguments, and an optional cost."))
                        (let ((arguments (or (gethash "arguments" probe) (json-object)))
                              (cost      (or (gethash "cost" probe) 1)))
                          (unless (json-object-p arguments)
-                           (knowledge--fail ':invalid-diagnosis probe
+                           (knowledge/fail ':invalid-diagnosis probe
                                             "A probe's arguments are an object."))
                          (unless (and (realp cost) (plusp cost))
-                           (knowledge--fail ':invalid-diagnosis probe "A probe's cost is positive."))
+                           (knowledge/fail ':invalid-diagnosis probe "A probe's cost is positive."))
                          (list :tool      (gethash "tool" probe)
                                :arguments (loop for name being the hash-keys of arguments
                                                   using (hash-value value)
@@ -125,11 +125,11 @@ positive cost. Every variable must be a parameter."
                      probes)
                     :description description)))
         (unless (knowledge-diagnosis-p diagnosis)
-          (knowledge--fail ':invalid-diagnosis id "The diagnosis is malformed."))
+          (knowledge/fail ':invalid-diagnosis id "The diagnosis is malformed."))
         (let ((names (mapcar (lambda (hypothesis) (getf hypothesis :id))
                              (getf (rest diagnosis) :hypotheses))))
           (unless (= (length names) (length (remove-duplicates names :test #'string=)))
-            (knowledge--fail ':invalid-diagnosis id "Hypothesis names must differ.")))
+            (knowledge/fail ':invalid-diagnosis id "Hypothesis names must differ.")))
         diagnosis))))
 
 
@@ -169,8 +169,8 @@ positive cost. Every variable must be a parameter."
   "Validate and record diagnosis ID, replacing an earlier one of that name in SCOPE.
 
 Return its ID and whether the definition changed."
-  (let ((workspace (knowledge--owner configuration scope))
-        (viewer    (knowledge--workspace configuration)))
+  (let ((workspace (knowledge/owner configuration scope))
+        (viewer    (knowledge/workspace configuration)))
     (values-list
      (knowledge-transact
       configuration
@@ -210,8 +210,8 @@ A positive prediction is contradicted by an explicit negation or a different
 value for the same predicate key. A negated prediction is contradicted by the
 fact it denies. Missing facts do not contradict predictions."
   (if (negation-p prediction)
-      (let ((denied    (first (knowledge--established view (second prediction))))
-            (confirmed (first (knowledge--established view prediction))))
+      (let ((denied    (first (knowledge/established view (second prediction))))
+            (confirmed (first (knowledge/established view prediction))))
         (cond
           (denied
            (values ':contradicted denied))
@@ -219,14 +219,14 @@ fact it denies. Missing facts do not contradict predictions."
            (values ':confirmed confirmed))
           (t
            (values ':unknown nil))))
-      (let ((confirmed (first (knowledge--established view prediction)))
-            (negated   (first (knowledge--established view (list :not prediction))))
-            (rival     (let ((pattern (knowledge--observation-key view prediction)))
+      (let ((confirmed (first (knowledge/established view prediction)))
+            (negated   (first (knowledge/established view (list :not prediction))))
+            (rival     (let ((pattern (knowledge/observation-key view prediction)))
                          (and pattern
                               (find-if-not (lambda (node)
                                              (equal (node-proposition node)
                                                     prediction))
-                                           (knowledge--established view pattern))))))
+                                           (knowledge/established view pattern))))))
         (cond
           (confirmed
            (values ':confirmed confirmed))
@@ -237,8 +237,8 @@ fact it denies. Missing facts do not contradict predictions."
           (t
            (values ':unknown nil))))))
 
-(-> knowledge--established (knowledge-view list) list)
-(defun knowledge--established (view pattern)
+(-> knowledge/established (knowledge-view list) list)
+(defun knowledge/established (view pattern)
   "Return VIEW's admissible facts matching PATTERN."
   (remove-if-not (lambda (node) (fact-admissible-p view node))
                  (view-holds view pattern)))
@@ -256,7 +256,7 @@ predicate's schema, found with SCHEMA-FUNCTION; probe arguments take it as given
           (mapcar (lambda (parameter)
                     (let ((binding (assoc parameter bindings :test #'string=)))
                       (unless binding
-                        (knowledge--fail ':invalid-diagnosis parameter
+                        (knowledge/fail ':invalid-diagnosis parameter
                                          "Diagnosis ~A needs a value for ~A."
                                          (getf (rest diagnosis) :id) parameter))
                       binding))
@@ -306,12 +306,12 @@ Return the case: :REMAINING hypothesis plists, :ELIMINATED as (:HYPOTHESIS
 one hypothesis remains and names one, and :OPEN when several remain."
   (let* ((configuration (tool-context-configuration context))
          (base          (knowledge-base-read configuration))
-         (workspace     (knowledge--workspace configuration))
+         (workspace     (knowledge/workspace configuration))
          (instance      (knowledge-diagnosis-instantiate
                          diagnosis bindings
                          (lambda (predicate)
                            (or (knowledge-base-schema base predicate :workspace workspace)
-                               (knowledge--fail ':unknown-predicate predicate
+                               (knowledge/fail ':unknown-predicate predicate
                                                 "Define predicate ~A before predicting it." predicate)))))
          (hypotheses    (getf (rest instance) :hypotheses))
          (available     (getf (rest instance) :probes))
@@ -336,13 +336,13 @@ one hypothesis remains and names one, and :OPEN when several remain."
                view)))
       (loop for view = (weigh)
             while (and (rest hypotheses) (< (length ran) *knowledge-diagnosis-run-limit*))
-            do (let ((probe (knowledge--best-probe context view
+            do (let ((probe (knowledge/best-probe context view
                                                    :hypotheses hypotheses
                                                    :probes     available)))
                  (unless probe
                    (loop-finish))
                  (setf available (remove probe available))
-                 (push (knowledge--run-probe context probe) ran))))
+                 (push (knowledge/run-probe context probe) ran))))
     (let* ((remaining hypotheses)
            (case      (list :diagnosis  (getf (rest diagnosis) :id)
                             :bindings   (getf (rest instance) :bindings)
@@ -351,7 +351,7 @@ one hypothesis remains and names one, and :OPEN when several remain."
                             :probes     (reverse ran)
                             :repair     (and (= 1 (length remaining)) (getf (first remaining) :repair))
                             :open       (and (rest remaining) t))))
-      (knowledge--record-case configuration case
+      (knowledge/record-case configuration case
                               :conversation (and (tool-context-conversation context)
                                                  (conversation-identifier
                                                   (tool-context-conversation context))))
@@ -385,27 +385,27 @@ one hypothesis remains and names one, and :OPEN when several remain."
 
 ;;;; -- Private Functions --
 
-(-> knowledge--probe-contracts (tool-context list) list)
-(defun knowledge--probe-contracts (context probe)
+(-> knowledge/probe-contracts (tool-context list) list)
+(defun knowledge/probe-contracts (context probe)
   "Return contract matches for PROBE's resolved tool, or NIL if unavailable."
   (let* ((registry (tool-context-registry context))
          (tool     (tool-registry-resolve registry (getf probe :tool))))
     (when tool
       (knowledge-contracts-for-call (tool-context-configuration context)
                                     (tool-canonical-name tool)
-                                    (knowledge--probe-arguments probe)))))
+                                    (knowledge/probe-arguments probe)))))
 
-(-> knowledge--probe-observations (tool-context list) list)
-(defun knowledge--probe-observations (context probe)
+(-> knowledge/probe-observations (tool-context list) list)
+(defun knowledge/probe-observations (context probe)
   "Return (PREDICATE VALUE...) for each fact PROBE's contracts observe.
 
 Values known before the call are read by the predicate's schema; values the
 result will supply are NIL."
   (let* ((configuration (tool-context-configuration context))
-         (arguments     (knowledge--probe-arguments probe))
+         (arguments     (knowledge/probe-arguments probe))
          (base          (knowledge-base-read configuration))
-         (workspace     (knowledge--workspace configuration)))
-    (loop for (contract environment) in (knowledge--probe-contracts context probe)
+         (workspace     (knowledge/workspace configuration)))
+    (loop for (contract environment) in (knowledge/probe-contracts context probe)
           append (loop for observation in (getf (rest contract) :observes)
                        for schema = (knowledge-base-schema base (getf observation :predicate)
                                                            :workspace workspace)
@@ -416,9 +416,9 @@ result will supply are NIL."
                                              for value = (cond
                                                             ((and (stringp argument)
                                                                   (uiop:string-prefix-p "$arg." argument))
-                                                             (values (knowledge--reference-value
+                                                             (values (knowledge/reference-value
                                                                       argument arguments nil)))
-                                                           ((knowledge--reference-p argument)
+                                                           ((knowledge/reference-p argument)
                                                             nil)
                                                            ((variable-p argument)
                                                             (rest (assoc argument environment
@@ -432,8 +432,8 @@ result will supply are NIL."
                                                             (knowledge-error ()
                                                               nil)))))))))
 
-(-> knowledge--probe-arguments (list) hash-table)
-(defun knowledge--probe-arguments (probe)
+(-> knowledge/probe-arguments (list) hash-table)
+(defun knowledge/probe-arguments (probe)
   "Return PROBE's call arguments as a JSON object."
   (let ((arguments (json-object)))
     (loop for (name value) in (getf probe :arguments)
@@ -447,8 +447,8 @@ result will supply are NIL."
                       value))))
     arguments))
 
-(-> knowledge--observation-key (knowledge-view list) (option list))
-(defun knowledge--observation-key (view observation)
+(-> knowledge/observation-key (knowledge-view list) (option list))
+(defun knowledge/observation-key (view observation)
   "Return the pattern of the fact OBSERVATION identifies, or NIL when its key is not known.
 
 The key arguments are OBSERVATION's; every other argument is a variable."
@@ -464,8 +464,8 @@ The key arguments are OBSERVATION's; every other argument is a variable."
                                  value
                                  (format nil "?value~D" position)))))))
 
-(-> knowledge--prediction-about (list list) (option list))
-(defun knowledge--prediction-about (hypothesis key-pattern)
+(-> knowledge/prediction-about (list list) (option list))
+(defun knowledge/prediction-about (hypothesis key-pattern)
   "Return HYPOTHESIS's prediction about the fact KEY-PATTERN identifies, or NIL."
   (find-if (lambda (prediction)
              (let ((atom (rule-premise-atom prediction)))
@@ -473,15 +473,15 @@ The key arguments are OBSERVATION's; every other argument is a variable."
                     (nth-value 1 (pattern-match key-pattern atom nil)))))
            (getf hypothesis :predicts)))
 
-(-> knowledge--pair-separation (list list list) rational)
-(defun knowledge--pair-separation (left right key-pattern)
+(-> knowledge/pair-separation (list list list) rational)
+(defun knowledge/pair-separation (left right key-pattern)
   "Return a probe-ranking weight for LEFT and RIGHT at KEY-PATTERN.
 
 Use 1 when both hypotheses have different prediction forms, 1/4 when only
 one has a prediction, and 0 when their predictions are equal or both absent.
 These weights rank probes; they are not outcome probabilities."
-  (let ((left-prediction  (knowledge--prediction-about left key-pattern))
-        (right-prediction (knowledge--prediction-about right key-pattern)))
+  (let ((left-prediction  (knowledge/prediction-about left key-pattern))
+        (right-prediction (knowledge/prediction-about right key-pattern)))
     (cond
       ((and left-prediction right-prediction)
        (if (equal left-prediction right-prediction) 0 1))
@@ -490,38 +490,38 @@ These weights rank probes; they are not outcome probabilities."
       (t
        0))))
 
-(-> knowledge--best-probe
+(-> knowledge/best-probe
     (tool-context knowledge-view &key (:hypotheses list) (:probes list)) (option list))
-(defun knowledge--best-probe (context view &key hypotheses probes)
+(defun knowledge/best-probe (context view &key hypotheses probes)
   "Return the probe with the highest positive score per unit cost, or NIL.
 
-For each hypothesis pair, use its largest `knowledge--pair-separation' weight
+For each hypothesis pair, use its largest `knowledge/pair-separation' weight
 across the probe's unknown observations. Sum these weights and divide by cost.
 Skip unavailable tools and known observations."
   (let ((best       nil)
         (best-score 0))
     (dolist (probe probes)
       (let* ((keys  (loop for observation in (handler-case
-                                                 (knowledge--probe-observations context probe)
+                                                 (knowledge/probe-observations context probe)
                                                (knowledge-error ()
                                                  nil))
-                          for key = (knowledge--observation-key view observation)
-                          when (and key (null (knowledge--established view key)))
+                          for key = (knowledge/observation-key view observation)
+                          when (and key (null (knowledge/established view key)))
                             collect key))
              (pairs (loop for (left . others) on hypotheses
                           sum (loop for right in others
                                     sum (loop for key in keys
-                                              maximize (knowledge--pair-separation left right key)))))
+                                              maximize (knowledge/pair-separation left right key)))))
              (score (/ pairs (getf probe :cost))))
         (when (> score best-score)
           (setf best probe
                 best-score score))))
     best))
 
-(-> knowledge--run-probe (tool-context list) list)
-(defun knowledge--run-probe (context probe)
+(-> knowledge/run-probe (tool-context list) list)
+(defun knowledge/run-probe (context probe)
   "Run PROBE through CONTEXT's registry and return what it observed."
-  (let* ((arguments     (knowledge--probe-arguments probe))
+  (let* ((arguments     (knowledge/probe-arguments probe))
          (tool          (tool-registry-resolve (tool-context-registry context)
                                               (getf probe :tool)))
          (result        (if tool
@@ -544,17 +544,17 @@ Skip unavailable tools and known observations."
           :status         (if (tool-result-success-p result) ':ok ':failed)
           :observed       (and (tool-result-success-p result)
                                (loop for observation in (handler-case
-                                                            (knowledge--probe-observations context probe)
+                                                            (knowledge/probe-observations context probe)
                                                           (knowledge-error ()
                                                             nil))
-                                     for key = (knowledge--observation-key view observation)
+                                     for key = (knowledge/observation-key view observation)
                                      append (mapcar #'fact-text
-                                                    (and key (knowledge--established view key))))))))
+                                                    (and key (knowledge/established view key))))))))
 
-(-> knowledge--record-case (configuration list &key (:conversation (option string))) null)
-(defun knowledge--record-case (configuration case &key conversation)
+(-> knowledge/record-case (configuration list &key (:conversation (option string))) null)
+(defun knowledge/record-case (configuration case &key conversation)
   "Append diagnosis CASE, with the facts that decided it, to the knowledge log."
-  (let ((workspace (knowledge--workspace configuration)))
+  (let ((workspace (knowledge/workspace configuration)))
     (knowledge-transact
      configuration
      (lambda (base)

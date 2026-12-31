@@ -7,8 +7,8 @@
 ;;; the chunks that can contain later records. The complete history is only searched
 ;;; if the file is missing.
 
-(-> conversation-web-retrievals--read (pathname) (values list (integer 0)))
-(defun conversation-web-retrievals--read (pathname)
+(-> conversation-web-retrievals/read (pathname) (values list (integer 0)))
+(defun conversation-web-retrievals/read (pathname)
   "Return the receipts in the cache file PATHNAME and the last searched sequence.
 
 Return NIL and zero if the file cannot be read."
@@ -20,8 +20,8 @@ Return NIL and zero if the file cannot be read."
     (error ()
       (values nil 0))))
 
-(-> conversation-web-retrievals--write (pathname &key (:receipts list) (:through (integer 0))) null)
-(defun conversation-web-retrievals--write (pathname &key receipts through)
+(-> conversation-web-retrievals/write (pathname &key (:receipts list) (:through (integer 0))) null)
+(defun conversation-web-retrievals/write (pathname &key receipts through)
   "Write RECEIPTS and the last searched sequence THROUGH to the cache file PATHNAME.
 
 A failure is ignored, because the receipts can always be found in the history."
@@ -39,8 +39,8 @@ A receipt is a property list. The property :RESULT is the sequence of the tool
 result that contains the page, or NIL if the conversation contains no such result."
   (let* ((identity (conversation-storage-identity-pathname (conversation-pathname conversation)))
          (pathname (conversation-web-retrievals-pathname identity))
-         (fragment (conversation-search--fragment "(:web-retrieval ")))
-    (multiple-value-bind (receipts searched) (conversation-web-retrievals--read pathname)
+         (fragment (conversation-search/fragment "(:web-retrieval ")))
+    (multiple-value-bind (receipts searched) (conversation-web-retrievals/read pathname)
       (let ((through searched))
         (flet ((note (record &aux (fields (rest record)))
                  (when (> (getf fields :seq) searched)
@@ -55,12 +55,12 @@ result that contains the page, or NIL if the conversation contains no such resul
                                                      :test #'equal))))
                         (unless (getf receipt :result)
                           (setf (getf receipt :result) (getf fields :seq)))))))))
-          (dolist (segment (conversation--segments-after identity searched))
+          (dolist (segment (conversation/segments-after identity searched))
             (setf through
                   (max through
-                       (1- (if (conversation-search--segment-contains-p segment fragment)
-                               (nth-value 4 (conversation--map-segment-records identity segment #'note))
+                       (1- (if (conversation-search/segment-contains-p segment fragment)
+                               (nth-value 4 (conversation/map-segment-records identity segment #'note))
                                (conversation-chunk-start-sequence segment)))))))
         (unless (= through searched)
-          (conversation-web-retrievals--write pathname :receipts receipts :through through))
+          (conversation-web-retrievals/write pathname :receipts receipts :through through))
         receipts))))

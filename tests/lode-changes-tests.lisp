@@ -2,19 +2,19 @@
 
 ;;;; -- Lode Change Tests --
 
-(-> lode-changes-tests--echo (tool-registry) string)
-(defun lode-changes-tests--echo (registry)
+(-> lode-changes-tests/echo (tool-registry) string)
+(defun lode-changes-tests/echo (registry)
   "Return the result of the lode-basic echo tool in REGISTRY."
   (let ((tool (tool-registry-find registry "lode-basic" "echo")))
     (unless tool
       (error "The lode-basic echo tool is not installed."))
     (funcall (lode-tool-handler tool) (make-hash-table))))
 
-(-> lode-changes-tests--activate
+(-> lode-changes-tests/activate
     (configuration tool-registry) autolith-manager:activation-run)
-(defun lode-changes-tests--activate (configuration registry)
+(defun lode-changes-tests/activate (configuration registry)
   "Activate the lode-basic fixture, reload it, and return its run."
-  (lode-activation-tests--register-fixture "lode-basic")
+  (lode-activation-tests/register-fixture "lode-basic")
   (let ((run (lode-activate "lode-basic"
                             :registry      registry
                             :configuration configuration)))
@@ -32,15 +32,15 @@
         (*lode-skill-registry* (make-hash-table :test #'equal)))
     (with-test-configuration (configuration)
       (let ((registry (make-instance 'tool-registry)))
-        (lode-changes-tests--activate configuration registry)
-        (test-assert (string= "lode-basic echo" (lode-changes-tests--echo registry))
+        (lode-changes-tests/activate configuration registry)
+        (test-assert (string= "lode-basic echo" (lode-changes-tests/echo registry))
                      "the base handler is installed")
         (lode-change-stage configuration
                            "lode-basic"
                            :source   "(defun lode-basic::echo (arguments) \"changed\")"
                            :package  "lode-basic"
                            :registry registry)
-        (test-assert (string= "changed" (lode-changes-tests--echo registry))
+        (test-assert (string= "changed" (lode-changes-tests/echo registry))
                      "the change replaces the tool handler")
         (test-assert (= 1 (length (lode-change-pending configuration "lode-basic")))
                      "the change is journaled")
@@ -50,7 +50,7 @@
           (test-assert (string= "(defun lode-basic::echo (arguments) \"changed\")"
                                (getf removed ':form))
                        "discard returns the removed change"))
-        (test-assert (string= "lode-basic echo" (lode-changes-tests--echo registry))
+        (test-assert (string= "lode-basic echo" (lode-changes-tests/echo registry))
                      "discard restores the base handler")
         (test-assert (null (lode-change-pending configuration "lode-basic"))
                      "discard clears the journal")))))
@@ -64,7 +64,7 @@
         (*lode-skill-registry* (make-hash-table :test #'equal)))
     (with-test-configuration (configuration)
       (let ((registry (make-instance 'tool-registry)))
-        (lode-changes-tests--activate configuration registry)
+        (lode-changes-tests/activate configuration registry)
         (lode-change-stage configuration
                            "lode-basic"
                            :source   "(defun lode-basic::echo (arguments) \"changed\")"
@@ -83,7 +83,7 @@
           (lode-reload "lode-basic"
                        :registry      registry
                        :configuration configuration)
-          (test-assert (string= "changed" (lode-changes-tests--echo registry))
+          (test-assert (string= "changed" (lode-changes-tests/echo registry))
                        "the committed change applies after a base reload"))))))
 
 (-> test-lode-change-rollback () null)
@@ -95,7 +95,7 @@
         (*lode-skill-registry* (make-hash-table :test #'equal)))
     (with-test-configuration (configuration)
       (let ((registry (make-instance 'tool-registry)))
-        (lode-changes-tests--activate configuration registry)
+        (lode-changes-tests/activate configuration registry)
         (lode-change-stage configuration
                            "lode-basic"
                            :source   "(defun lode-basic::echo (arguments) \"changed\")"
@@ -110,7 +110,7 @@
           (test-assert (null (lode-change-current configuration "lode-basic"))
                        "rollback clears the selection")
           (test-assert (string= "lode-basic echo"
-                               (lode-changes-tests--echo registry))
+                               (lode-changes-tests/echo registry))
                        "rollback restores the base handler"))))))
 
 (-> test-lode-change-rejects-invalid () null)
@@ -122,7 +122,7 @@
         (*lode-skill-registry* (make-hash-table :test #'equal)))
     (with-test-configuration (configuration)
       (let* ((registry (make-instance 'tool-registry))
-             (run      (lode-changes-tests--activate configuration registry)))
+             (run      (lode-changes-tests/activate configuration registry)))
         (test-assert (handler-case
                          (progn
                            (lode-change-apply-form
@@ -152,8 +152,8 @@
         (*lode-installations*  (make-hash-table :test #'eq))
         (*lode-skill-registry* (make-hash-table :test #'equal)))
     (with-test-configuration (configuration)
-      (lode-activation-tests--register-fixture "lode-basic")
-      (lode--ensure-load-hook)
+      (lode-activation-tests/register-fixture "lode-basic")
+      (lode/ensure-load-hook)
       (asdf:load-system "lode-basic" :force t)
       (let* ((registry (make-instance 'tool-registry))
              (run      (lode-activate "lode-basic"
@@ -179,7 +179,7 @@
                (value (and tool (funcall (lode-tool-handler tool) (make-hash-table)))))
           (test-assert (and value (string= "lode-basic echo" value))
                        (format nil "activation installs the fixture tool (tool ~S value ~S)" tool value)))
-        (test-assert (lode-activation-tests--installed-skill "lode-basic.greeting")
+        (test-assert (lode-activation-tests/installed-skill "lode-basic.greeting")
                      "activation installs the fixture skill")
         (let ((before (autolith-asdf:lode-definitions lode)))
           (lode-reload "lode-basic"
@@ -196,9 +196,9 @@
                                    (member definition before :test #'eq))
                                  after)
                          "reload records fresh definition objects")))
-        (test-assert (string= "lode-basic echo" (lode-changes-tests--echo registry))
+        (test-assert (string= "lode-basic echo" (lode-changes-tests/echo registry))
                      "the reloaded fixture tool still runs")
-        (test-assert (lode-activation-tests--installed-skill "lode-basic.greeting")
+        (test-assert (lode-activation-tests/installed-skill "lode-basic.greeting")
                      "reload keeps the fixture skill installed")))))
 
 (-> test-lode-change-tools-register () null)

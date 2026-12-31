@@ -9,8 +9,8 @@
 (defparameter *copilot-oauth-client-id* "Iv1.b507a08c87ecfe98"
   "The public GitHub device-flow client used by Copilot Chat.")
 
-(-> copilot--domain () string)
-(defun copilot--domain ()
+(-> copilot/domain () string)
+(defun copilot/domain ()
   "Return the GitHub.com or Enterprise Cloud issuer configured for Copilot."
   (let* ((domain (string-downcase
                   (or (uiop:getenvp "AUTOLITH_COPILOT_DOMAIN") "github.com")))
@@ -30,19 +30,19 @@
              :message "AUTOLITH_COPILOT_DOMAIN must be github.com or a TENANT.ghe.com Enterprise Cloud hostname."))
     domain))
 
-(-> copilot--headers (string) list)
-(defun copilot--headers (token)
+(-> copilot/headers (string) list)
+(defun copilot/headers (token)
   "Use the shared Copilot integration headers with Autolith's user agent."
   (copilot-http-headers token :user-agent (provider-user-agent)))
 
-(-> copilot--get-json (string string &key (:headers list)) json-object)
-(defun copilot--get-json (url token &key headers)
+(-> copilot/get-json (string string &key (:headers list)) json-object)
+(defun copilot/get-json (url token &key headers)
   "GET one authenticated JSON object without retaining secret-bearing HTTP errors."
   (handler-case
       (multiple-value-bind (body status)
           (provider-call-with-response-deadline
            30 (lambda ()
-                (dexador:get url :headers (append (copilot--headers token) headers)
+                (dexador:get url :headers (append (copilot/headers token) headers)
                                  :force-string t :keep-alive nil
                                  :max-redirects 0 :connect-timeout 10 :read-timeout 30)))
         (unless (and (integerp status) (<= 200 status 299))
@@ -81,7 +81,7 @@
 (defun copilot-credential-manager-create (configuration)
   "Create a Copilot manager without retaining any tokens in the image."
   (make-instance 'copilot-credential-manager
-                 :domain (copilot--domain)
+                 :domain (copilot/domain)
                  :primary-source
                  (make-instance 'autolith-credential-source
                                 :pathname (merge-pathnames "copilot-auth.sexp"
@@ -97,10 +97,10 @@
            :message "Copilot credentials belong to a different GitHub host; run autolith auth copilot."))
   credentials)
 
-(-> copilot--exchange (copilot-credential-manager string string) oauth-credentials)
-(defun copilot--exchange (manager github-token account-id)
+(-> copilot/exchange (copilot-credential-manager string string) oauth-credentials)
+(defun copilot/exchange (manager github-token account-id)
   "Exchange GITHUB-TOKEN for a validated Copilot token with an early expiry."
-  (let* ((document   (copilot--get-json
+  (let* ((document   (copilot/get-json
                       (format nil "https://api.~A/copilot_internal/v2/token"
                               (copilot-credential-manager-domain manager))
                       github-token))
@@ -123,10 +123,10 @@
     ((manager copilot-credential-manager) (credentials oauth-credentials) refresh-token)
   "Renew the short-lived token without rotating the persistent GitHub credential."
   (credential-manager-validate-credentials manager credentials)
-  (values (copilot--exchange manager refresh-token (oauth-credentials-account-id credentials)) t))
+  (values (copilot/exchange manager refresh-token (oauth-credentials-account-id credentials)) t))
 
-(-> copilot--base-url (oauth-credentials) string)
-(defun copilot--base-url (credentials)
+(-> copilot/base-url (oauth-credentials) string)
+(defun copilot/base-url (credentials)
   "Resolve the trusted API host belonging to CREDENTIALS' pinned issuer."
   (let* ((account (oauth-credentials-account-id credentials))
          (domain  (subseq account 0 (position #\: account))))
@@ -146,7 +146,7 @@
 (defun copilot-device-authentication-client-create ()
   "Create the GitHub device client using the shared polling, timeout, and browser effects."
   (make-instance 'copilot-device-authentication-client
-                 :issuer           (format nil "https://~A" (copilot--domain))
+                 :issuer           (format nil "https://~A" (copilot/domain))
                  :client-id        *copilot-oauth-client-id*
                  :device-code-path "/login/device/code"
                  :token-path       "/login/oauth/access_token"
@@ -164,11 +164,11 @@
       (device-authentication-fail :stage   ':credentials
                                   :message "GitHub device login omitted the access token."))
     (let* ((domain (copilot-credential-manager-domain manager))
-           (user   (copilot--get-json (format nil "https://api.~A/user" domain) github-token))
+           (user   (copilot/get-json (format nil "https://api.~A/user" domain) github-token))
            (id     (json-get user "id")))
       (unless (typep id '(integer 1))
         (error 'authentication-error :message "GitHub did not return an account identifier."))
-      (let ((credentials (copilot--exchange manager github-token (format nil "~A:~D" domain id))))
+      (let ((credentials (copilot/exchange manager github-token (format nil "~A:~D" domain id))))
         (credential-manager-accept-account manager credentials :allow-change t)
         (credential-source-save (credential-manager-primary-source manager) credentials)
         t))))

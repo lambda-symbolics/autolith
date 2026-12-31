@@ -2,34 +2,34 @@
 
 ;;;; -- LSP Integration Tests --
 
-(-> lsp-client-tests--configuration (&key (:name string) (:command string)) lsp-server-configuration)
-(defun lsp-client-tests--configuration (&key (name "test") (command "test-lsp"))
+(-> lsp-client-tests/configuration (&key (:name string) (:command string)) lsp-server-configuration)
+(defun lsp-client-tests/configuration (&key (name "test") (command "test-lsp"))
   "Build a small server configuration for client tests."
   (make-instance 'lsp-server-configuration :name name :command command :arguments nil
                  :extensions '(".txt") :language-id "text" :root-markers nil
                  :initialization-options (json-object) :settings (json-object)
                  :disabled-p nil))
 
-(-> lsp-client-tests--client ((or pathname string) &key (:capabilities t) (:transport t)) lsp-client)
-(defun lsp-client-tests--client (root &key capabilities transport)
+(-> lsp-client-tests/client ((or pathname string) &key (:capabilities t) (:transport t)) lsp-client)
+(defun lsp-client-tests/client (root &key capabilities transport)
   "Build a client without starting a process."
   (let ((client (make-instance 'lsp-client
-                               :configuration (lsp-client-tests--configuration)
+                               :configuration (lsp-client-tests/configuration)
                                :root          (uiop:ensure-directory-pathname root))))
     (setf (lsp-client-capabilities client) (or capabilities (json-object))
           (lsp-client-transport client) transport)
     client))
 
-(defmacro lsp-client-tests--assert (form)
+(defmacro lsp-client-tests/assert (form)
   "Record a client-test assertion with a stable description."
   `(test-assert ,form "LSP client assertion"))
 
-(defmacro lsp-client-tests--with-replacements (replacements &body body)
+(defmacro lsp-client-tests/with-replacements (replacements &body body)
   "Run BODY while temporarily replacing the listed functions."
   `(test-call-with-function-replacements ,replacements (lambda () ,@body)))
 
-(-> lsp-client-tests--write (configuration string string) pathname)
-(defun lsp-client-tests--write (configuration name text)
+(-> lsp-client-tests/write (configuration string string) pathname)
+(defun lsp-client-tests/write (configuration name text)
   "Write TEXT beneath CONFIGURATION's temporary workspace."
   (test-write-text (merge-pathnames name (test-configuration-root configuration))
                    text :external-format ':default))
@@ -44,7 +44,7 @@
                          (json-object (make-string 30000 :initial-element #\x) "large key")
                          nested))
       (dolist (limit '(64 8000 24000))
-        (let* ((text    (lsp-tool--render value limit))
+        (let* ((text    (lsp-tool/render value limit))
                (result  (tool-success text))
                (decoded (json-decode (tool-result-content result))))
           (test-assert (and (<= (length text) (min limit 8000))
@@ -52,7 +52,7 @@
                             (json-object-p decoded) (json-get decoded "truncated"))
                        "large LSP values retain valid JSON and explicit truncation after transport"))))
     (let* ((value   (json-object "server" "small" "result" (vector 1 "hello")))
-           (decoded (json-decode (lsp-tool--render value))))
+           (decoded (json-decode (lsp-tool/render value))))
       (test-assert (and (equal "small" (json-get decoded "server"))
                         (equalp #(1 "hello") (json-get decoded "result"))
                         (not (json-get decoded "truncated")))
@@ -62,26 +62,26 @@
 (defun test-lsp-tool-position-and-query ()
   "Test one-based UTF-16 tool positions and read-only query dispatch."
   (with-test-configuration (configuration)
-    (let* ((path      (lsp-client-tests--write configuration "a.txt" "a😀
+    (let* ((path      (lsp-client-tests/write configuration "a.txt" "a😀
 "))
            (document  (make-instance 'lsp-document :path path :text "a😀
 "))
-           (client    (lsp-client-tests--client (config :working-directory configuration)
-                                                :capabilities (json-object "hoverProvider" t)
-                                                 :transport   (list :live t)))
+           (client    (lsp-client-tests/client (config :working-directory configuration)
+                                               :capabilities (json-object "hoverProvider" t)
+                                                 :transport  (list :live t)))
            (arguments (json-object "operation" "hover" "line" 1 "character" 4)))
-      (lsp-client-tests--assert (= 0 (json-get (lsp-tool--position document arguments) "line")))
-      (lsp-client-tests--assert (= 3 (json-get (lsp-tool--position document arguments) "character")))
-      (lsp-client-tests--with-replacements
+      (lsp-client-tests/assert (= 0 (json-get (lsp-tool/position document arguments) "line")))
+      (lsp-client-tests/assert (= 3 (json-get (lsp-tool/position document arguments) "character")))
+      (lsp-client-tests/with-replacements
        (list (list 'lsp-transport-request
                     (lambda (transport method params &key cancel-p)
                      (declare (ignore transport method params cancel-p))
                      (json-object "contents" "ok"))))
-       (lsp-client-tests--assert (string= (json-get (lsp-tool--query client document arguments) "contents") "ok")))))
+       (lsp-client-tests/assert (string= (json-get (lsp-tool/query client document arguments) "contents") "ok")))))
   nil)
 
-(-> lsp-tests--call-with-activation (function) t)
-(defun lsp-tests--call-with-activation (function)
+(-> lsp-tests/call-with-activation (function) t)
+(defun lsp-tests/call-with-activation (function)
   "Call FUNCTION while the language server lode owns its native contributions."
   (let ((run (lode-activate "autolith-lsp")))
     (unwind-protect
@@ -91,7 +91,7 @@
 (-> test-lsp-tool-conditional-registration () null)
 (defun test-lsp-tool-conditional-registration ()
   "Test that an active lode registers native tools for configured registries."
-  (lsp-tests--call-with-activation
+  (lsp-tests/call-with-activation
    (lambda ()
      (with-test-configuration (configuration)
        (labels ((status (configuration)
@@ -101,37 +101,37 @@
                       (tool-registry-close-runtime-state registry)))))
          (test-assert (null (status configuration))
                       "missing lsp.sexp registers no LSP tools")
-         (lsp-configuration-tests--write
+         (lsp-configuration-tests/write
           configuration
           "(:version 1 :servers ((:name \"c\" :command \"clangd\" :extensions (\".c\") :language-id \"c\")))")
          (test-assert (typep (status configuration) 'lsp-status-tool)
                       "an enabled server registers native LSP tools")
-         (lsp-configuration-tests--write
+         (lsp-configuration-tests/write
           configuration
           "(:version 1 :servers ((:name \"c\" :command \"clangd\" :extensions (\".c\") :language-id \"c\" :disabled-p t)))")
          (test-assert (null (status configuration))
                       "only disabled servers register no LSP tools")
-         (lsp-configuration-tests--write configuration "(:version 1 :bogus t)")
+         (lsp-configuration-tests/write configuration "(:version 1 :bogus t)")
          (test-assert (typep (status configuration) 'lsp-status-tool)
                       "malformed lsp.sexp keeps LSP tools registered so the error surfaces")
          (test-assert (null (status nil))
                       "registries without a configuration register no LSP tools")))))
   nil)
 
-(-> lsp-tests--cancelled-p (function) boolean)
-(defun lsp-tests--cancelled-p (function)
+(-> lsp-tests/cancelled-p (function) boolean)
+(defun lsp-tests/cancelled-p (function)
   "Return true when FUNCTION signals a typed LSP cancellation."
   (handler-case (progn (funcall function) nil)
     (cl-lsp:lsp-cancelled () t)))
 
-(-> lsp-tests--tool-context (configuration tool-registry) tool-context)
-(defun lsp-tests--tool-context (configuration registry)
+(-> lsp-tests/tool-context (configuration tool-registry) tool-context)
+(defun lsp-tests/tool-context (configuration registry)
   "Build a tool context rooted in CONFIGURATION's temporary workspace."
   (make-instance 'tool-context :configuration configuration :registry registry :worker nil
                                :conversation (conversation-create configuration)))
 
-(-> lsp-tests--gated-retirement (tool-registry function) null)
-(defun lsp-tests--gated-retirement (registry operation)
+(-> lsp-tests/gated-retirement (tool-registry function) null)
+(defun lsp-tests/gated-retirement (registry operation)
   "Run OPERATION to a barrier, close REGISTRY, then check admission on reentry."
   (let ((entered (sb-thread:make-semaphore))
         (release (sb-thread:make-semaphore))
@@ -142,7 +142,7 @@
            (setf worker
                  (sb-thread:make-thread
                   (lambda ()
-                    (lsp-tests--cancelled-p
+                    (lsp-tests/cancelled-p
                      (lambda ()
                        (funcall operation
                                 (lambda ()
@@ -164,11 +164,11 @@
   "Test cancellation during captured tool dispatch, configuration and client admission."
   (with-test-configuration (base root)
     (let* ((configuration  (configuration-copy base :working-directory root))
-           (path           (lsp-client-tests--write configuration "admission.txt" "fixture"))
-           (configurations (list (lsp-client-tests--configuration))))
+           (path           (lsp-client-tests/write configuration "admission.txt" "fixture"))
+           (configurations (list (lsp-client-tests/configuration))))
       (dolist (stage '(:dispatch :loader :map :root :restart :semantic))
         (let* ((registry     (lsp-register-tools (make-instance 'tool-registry)))
-               (context      (lsp-tests--tool-context configuration registry))
+               (context      (lsp-tests/tool-context configuration registry))
                (query        (tool-registry-find registry "lsp" "query"))
                (manager      (lsp-tool-manager query))
                (tool         (tool-registry-find registry "lsp"
@@ -185,10 +185,10 @@
                (loads        0)
                (starts       0))
           (unwind-protect
-               (lsp-tests--gated-retirement
+               (lsp-tests/gated-retirement
                 registry
                 (lambda (pause)
-                  (lsp-client-tests--with-replacements
+                  (lsp-client-tests/with-replacements
                    (list (list 'lsp-load-configurations
                                (lambda (ignored)
                                  (declare (ignore ignored))
@@ -234,7 +234,7 @@
 (defun test-lsp-lode-lifecycle ()
   "Test that activation owns native managers in existing and future registries."
   (with-test-configuration (configuration)
-    (lsp-configuration-tests--write
+    (lsp-configuration-tests/write
      configuration
      "(:version 1 :servers ((:name \"c\" :command \"clangd\" :extensions (\".c\") :language-id \"c\")))")
     (let* ((*lode-manager*        (make-instance 'autolith-manager:manager))
@@ -247,7 +247,7 @@
            (closed                nil)
            (retire-manager        (symbol-function 'cl-lsp:lsp-manager-retire)))
       (unwind-protect
-           (lsp-client-tests--with-replacements
+           (lsp-client-tests/with-replacements
             (list (list 'cl-lsp:lsp-manager-retire
                         (lambda (manager)
                           (push manager closed)
@@ -272,7 +272,7 @@
                        (test-assert (null (tool-registry-find registry "lsp" "status"))
                                     "Deactivation removes the owned tools."))
               (dolist (manager managers)
-                (test-assert (lsp-tests--cancelled-p (lambda () (cl-lsp:lsp-manager-check-active manager)))
+                (test-assert (lsp-tests/cancelled-p (lambda () (cl-lsp:lsp-manager-check-active manager)))
                              "Deactivation terminally fences each captured manager."))
               (setf run (lode-activate "autolith-lsp" :registry late :configuration configuration))
               (loop for registry in registries
@@ -300,7 +300,7 @@
                                  :tool-namespaces #()))))
         (test-assert (null (contribution))
                      "missing lsp.sexp contributes no session context")
-        (lsp-configuration-tests--write
+        (lsp-configuration-tests/write
          configuration
          "(:version 1 :servers ((:name \"clangd\" :command \"clangd\" :extensions (\".c\") :language-id \"c\") (:name \"disabled-one\" :command \"x\" :extensions (\".x\") :language-id \"x\" :disabled-p t)))")
         (let* ((contribution (contribution))
@@ -313,10 +313,10 @@
                        "the contribution names enabled servers")
           (test-assert (not (search "disabled-one" instruction))
                        "disabled servers stay unnamed"))
-        (lsp-configuration-tests--write configuration "(:version 1 :bogus t)")
+        (lsp-configuration-tests/write configuration "(:version 1 :bogus t)")
         (test-assert (null (contribution))
                      "malformed lsp.sexp contributes no session context")
-        (lsp-configuration-tests--write
+        (lsp-configuration-tests/write
          configuration
          "(:version 1 :servers ((:name \"c1\" :command \"x\" :extensions (\".c\") :language-id \"c\") (:name \"c2\" :command \"x\" :extensions (\".c\") :language-id \"c\") (:name \"c3\" :command \"x\" :extensions (\".c\") :language-id \"c\") (:name \"c4\" :command \"x\" :extensions (\".c\") :language-id \"c\") (:name \"c5\" :command \"x\" :extensions (\".c\") :language-id \"c\")))")
         (let ((instruction
@@ -332,7 +332,7 @@
   (dolist (outcome '(:success :failure :cancelled))
     (with-test-configuration (base-configuration root)
       (let* ((configuration (configuration-copy base-configuration :working-directory root))
-             (path          (lsp-client-tests--write configuration "diagnostics.txt" "before"))
+             (path          (lsp-client-tests/write configuration "diagnostics.txt" "before"))
              (registry      (lsp-register-tools (make-default-tool-registry)))
              (context       (make-instance 'tool-context :configuration configuration :worker nil
                                                   :registry registry :conversation (conversation-create configuration)))
@@ -341,9 +341,9 @@
              (run           nil)
              (calls         0))
         (unwind-protect
-             (lsp-client-tests--with-replacements
+             (lsp-client-tests/with-replacements
               (list
-               (list 'lsp-tool--call-for-file
+               (list 'lsp-tool/call-for-file
                      (lambda (&rest arguments)
                        (declare (ignore arguments))
                        (incf calls)
@@ -386,8 +386,8 @@
           (tool-registry-close-runtime-state registry)))))
   nil)
 
-(-> lsp-tests--stdio-fixture (pathname (option keyword)) lsp-server-configuration)
-(defun lsp-tests--stdio-fixture (marker stage)
+(-> lsp-tests/stdio-fixture (pathname (option keyword)) lsp-server-configuration)
+(defun lsp-tests/stdio-fixture (marker stage)
   "Run a framed SBCL fixture that answers document symbols unless blocked at STAGE."
   (make-instance
    'lsp-server-configuration :name (if stage "blocked" "fixture") :extensions '(".txt") :language-id "text"
@@ -438,24 +438,24 @@
   "Test cancellation and reaping of blocked initialization and requests through LSP tools."
   (with-test-configuration (base root)
     (let* ((configuration (configuration-copy base :working-directory root))
-           (path          (lsp-client-tests--write configuration "fixture.txt" "fixture"))
+           (path          (lsp-client-tests/write configuration "fixture.txt" "fixture"))
            (arguments     (json-object "path" (namestring path) "operation" "document-symbols")))
       (dolist (stage '(:initialize :rpc nil))
         (let* ((registry (lsp-register-tools (make-instance 'tool-registry)))
-               (context  (lsp-tests--tool-context configuration registry))
+               (context  (lsp-tests/tool-context configuration registry))
                (query    (tool-registry-find registry "lsp" "query"))
                (restart  (tool-registry-find registry "lsp" "restart"))
                (marker   (merge-pathnames (format nil "received-~A" stage) root))
-               (server   (lsp-tests--stdio-fixture marker stage))
+               (server   (lsp-tests/stdio-fixture marker stage))
                (open     (symbol-function 'cl-lsp::lsp-transport--start-workers))
                (starts   nil)
                (worker   nil)
                (closer   nil))
-          (lsp-client-tests--with-replacements
+          (lsp-client-tests/with-replacements
            (list (list 'lsp-load-configurations
                        (lambda (ignored)
                          (declare (ignore ignored))
-                         (if stage (list server (lsp-tests--stdio-fixture marker nil)) (list server))))
+                         (if stage (list server (lsp-tests/stdio-fixture marker nil)) (list server))))
                  (list 'cl-lsp::lsp-transport--start-workers
                        (lambda (transport)
                          (prog1 (funcall open transport)
@@ -468,7 +468,7 @@
                       (setf worker
                             (sb-thread:make-thread
                              (lambda ()
-                               (lsp-tests--cancelled-p (lambda () (tool-execute query context arguments))))))
+                               (lsp-tests/cancelled-p (lambda () (tool-execute query context arguments))))))
                       (test-assert (loop repeat 1000 thereis (probe-file marker) do (sleep 0.01))
                                    "The server receives the framed request before closing the registry.")
                       (setf closer (sb-thread:make-thread (lambda () (tool-registry-close-runtime-state registry) t)))

@@ -186,8 +186,8 @@ of repeating type or state dispatch in `cond` trees.
 - Special variables use surrounding asterisks, for example `*active-image*`.
 - Functions use clear, entity-prefixed names where an entity exists, for
   example `generation-find` and `conversation-append-record`.
-- Internal functions use a double hyphen after the entity or subsystem name,
-  for example `generation--validate-manifest`.
+- Internal functions use a slash between the entity or subsystem name and the
+  function name, for example `generation/validate-manifest`.
 - Predicates use a `-p` suffix.
 - Conversion functions use `->`, for example `record->message`.
 - Classes are singular lowercase names. Accessors are prefixed with the

@@ -49,21 +49,21 @@
   "Start OWNER's configured management endpoint and return it."
   (or (management-repl-owner-endpoint owner)
       (let* ((configuration (management-repl-owner-configuration owner))
-             (endpoint      (management-repl--call
+             (endpoint      (management-repl/call
                              (lambda ()
-                               (eval-endpoint-start (management-repl--endpoint configuration))))))
+                               (eval-endpoint-start (management-repl/endpoint configuration))))))
         (setf (management-repl-owner-endpoint owner) endpoint))))
 
 (-> management-repl-stop (t) null)
 (defun management-repl-stop (owner)
   "Stop OWNER's management endpoint, signaling when its threads do not quiesce."
   (when-let ((endpoint (management-repl-owner-endpoint owner)))
-    (management-repl--call (lambda () (eval-endpoint-stop endpoint)))
+    (management-repl/call (lambda () (eval-endpoint-stop endpoint)))
     (setf (management-repl-owner-endpoint owner) nil))
   nil)
 
-(-> management-repl--endpoint (configuration) eval-endpoint)
-(defun management-repl--endpoint (configuration)
+(-> management-repl/endpoint (configuration) eval-endpoint)
+(defun management-repl/endpoint (configuration)
   "Return an unstarted evaluation endpoint configured by CONFIGURATION."
   (eval-endpoint-create
    :transport              (config :management-repl-transport configuration)
@@ -79,10 +79,10 @@
    :maximum-output-size    262144
    :queue-capacity         64
    :maximum-clients        64
-   :error-function         #'management-repl--report))
+   :error-function         #'management-repl/report))
 
-(-> management-repl--call (function) t)
-(defun management-repl--call (function)
+(-> management-repl/call (function) t)
+(defun management-repl/call (function)
   "Call FUNCTION, resignaling endpoint failures as MANAGEMENT-REPL-ERROR."
   (handler-case (funcall function)
     (eval-endpoint-error (condition)
@@ -91,8 +91,8 @@
              :operation (daemon-error-operation condition)
              :reason    (eval-endpoint-error-reason condition)))))
 
-(-> management-repl--report (eval-endpoint-error) null)
-(defun management-repl--report (condition)
+(-> management-repl/report (eval-endpoint-error) null)
+(defun management-repl/report (condition)
   "Warn about credential CONDITION met while authenticating a management client."
   (warn "Management authentication configuration failure (~A): ~A"
         (eval-endpoint-error-reason condition)

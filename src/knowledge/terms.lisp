@@ -1,7 +1,7 @@
 (in-package #:autolith)
 
-(-> knowledge--fail (keyword t string &rest t) nil)
-(defun knowledge--fail (code subject control &rest arguments)
+(-> knowledge/fail (keyword t string &rest t) nil)
+(defun knowledge/fail (code subject control &rest arguments)
   "Signal a knowledge error with CODE about SUBJECT."
   (error 'knowledge-error :code code :subject subject :message (apply #'format nil control arguments)))
 
@@ -26,7 +26,7 @@
     (:string
      term)
     (:number
-     (knowledge--number-json term))
+     (knowledge/number-json term))
     (:boolean
      (if (eq term :true) t (json-false)))
     ((:instant :date)
@@ -34,12 +34,12 @@
     (:duration
      (format nil "PT~DS" (second term)))
     (:quantity
-     (json-object "magnitude" (knowledge--number-json (second term))
+     (json-object "magnitude" (knowledge/number-json (second term))
                   "unit" (third term)))
     (otherwise
      (format nil "~S" term))))
 
-(-> knowledge--number-json (rational) real)
-(defun knowledge--number-json (number)
+(-> knowledge/number-json (rational) real)
+(defun knowledge/number-json (number)
   "Return NUMBER as an integer or double float for JSON."
   (if (integerp number) number (float number 1d0)))

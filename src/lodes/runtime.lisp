@@ -18,13 +18,13 @@
   "Return the current activation run of SYSTEM, or NIL."
   (values (gethash (string-downcase (string system)) *lode-runs*)))
 
-(-> lode--active-run-p ((option autolith-manager:activation-run)) boolean)
-(defun lode--active-run-p (run)
+(-> lode/active-run-p ((option autolith-manager:activation-run)) boolean)
+(defun lode/active-run-p (run)
   "Return true if RUN represents an active lode."
   (and run (eq (autolith-manager:run-status run) ':active)))
 
-(-> lode--ensure-load-hook () t)
-(defun lode--ensure-load-hook ()
+(-> lode/ensure-load-hook () t)
+(defun lode/ensure-load-hook ()
   "Reinstall the autolith-asdf component hook when another library took the method.
 
 ASDF dispatches PERFORM through CLOS. A library loaded after autolith-asdf
@@ -38,8 +38,8 @@ lose their component paths and a reload cannot prune them."
                  (autolith-asdf::call-with-lode-file lode file #'call-next-method)
                  (call-next-method))))))
 
-(-> lode--manifest-lookup (string pathname list) function)
-(defun lode--manifest-lookup (system manifest manifests)
+(-> lode/manifest-lookup (string pathname list) function)
+(defun lode/manifest-lookup (system manifest manifests)
   "Return a scoped ASDF search function for SYSTEM and its sibling MANIFESTS."
   (let ((primary (asdf:primary-system-name system)))
     (lambda (name)
@@ -69,13 +69,13 @@ other lookups use normal ASDF discovery."
     (unless declaration
       (return-from lode-register-declared-system
         (values (or (asdf:find-system system nil)
-                    (lode--missing-system system nil))
+                    (lode/missing-system system nil))
                 nil)))
     (let* ((record     (lode-source-fetch (lode-declaration-source declaration)
                                          :configuration configuration))
            (location   (lode-source-record-pathname record))
            (manifests  (mapcar (lambda (path) (platform-truename *platform* path))
-                               (lode--manifest-pathnames location)))
+                               (lode/manifest-pathnames location)))
            (registered (or (asdf:registered-system system)
                            (asdf:registered-system (asdf:primary-system-name system))))
            (source     (and registered (asdf:system-source-file registered)))
@@ -95,11 +95,11 @@ other lookups use normal ASDF discovery."
                                      :key #'pathname-name :test #'equal)
                                (first manifests)))))
       (unless manifest
-        (lode--missing-system system location))
+        (lode/missing-system system location))
       (let* ((siblings (if (uiop:directory-pathname-p location)
                            manifests
-                           (lode--directory-manifests (uiop:pathname-directory-pathname manifest))))
-             (search   (lode--manifest-lookup system manifest siblings))
+                           (lode/directory-manifests (uiop:pathname-directory-pathname manifest))))
+             (search   (lode/manifest-lookup system manifest siblings))
              (asdf:*system-definition-search-functions*
                (cons search asdf:*system-definition-search-functions*))
              (resolved (handler-case (asdf:find-system system nil)
@@ -110,12 +110,12 @@ other lookups use normal ASDF discovery."
                                   :field   ':source
                                   :system  system)))))
         (unless resolved
-          (lode--missing-system system location))
-        (lode--check-system-source resolved manifest location)
+          (lode/missing-system system location))
+        (lode/check-system-source resolved manifest location)
         (values resolved search)))))
 
-(-> lode--check-system-source (asdf:system pathname pathname) asdf:system)
-(defun lode--check-system-source (system manifest location)
+(-> lode/check-system-source (asdf:system pathname pathname) asdf:system)
+(defun lode/check-system-source (system manifest location)
   "Return SYSTEM if its canonical source is MANIFEST at the declared LOCATION."
   (let ((source (asdf:system-source-file system)))
     (unless (and source (probe-file source)
@@ -129,8 +129,8 @@ other lookups use normal ASDF discovery."
                                           source location))))
   system)
 
-(-> lode--missing-system (string (option pathname)) nil)
-(defun lode--missing-system (system location)
+(-> lode/missing-system (string (option pathname)) nil)
+(defun lode/missing-system (system location)
   "Signal that no ASDF system named SYSTEM was found at LOCATION."
   (error 'lode-declaration-error
          :message (if location
@@ -145,8 +145,8 @@ other lookups use normal ASDF discovery."
 (defvar *lode-activation-contexts* (make-hash-table :test #'eq :weakness ':key)
   "The context data supplied when each run activated.")
 
-(-> lode--activation-context (autolith-manager:activation-run) t)
-(defun lode--activation-context (run)
+(-> lode/activation-context (autolith-manager:activation-run) t)
+(defun lode/activation-context (run)
   "Return the context supplied when RUN activated."
   (with-extension-registry-transaction
     (values (gethash run *lode-activation-contexts*))))
@@ -210,7 +210,7 @@ RESOLVED-SYSTEM and MANIFEST-LOOKUP from its dependency ordering pass."
           (handler-case
               (progn
                 (when (or force-p (not (asdf:component-loaded-p lode)))
-                  (lode--ensure-load-hook)
+                  (lode/ensure-load-hook)
                   (let ((autolith-asdf::*current-lode* lode)
                         (asdf:*system-definition-search-functions*
                           (if search
@@ -223,17 +223,17 @@ RESOLVED-SYSTEM and MANIFEST-LOOKUP from its dependency ordering pass."
                 (when (eq (autolith-manager:run-status run) ':active)
                   (lode-install-definitions source (autolith-asdf:lode-definitions lode)
                                             :registry registry :system name)
-                  (tool-registry--publish-initializers (nreverse (rest pending)))
-                  (world-ready--publish (nreverse (rest world-pending)))
+                  (tool-registry/publish-initializers (nreverse (rest pending)))
+                  (world-ready/publish (nreverse (rest world-pending)))
                   (setf (gethash run *lode-activation-contexts*) context))
                 (setf (gethash name *lode-runs*) run))
             (serious-condition (condition)
               (setf failure condition))))
-        (when (or failure (not (lode--active-run-p run)))
+        (when (or failure (not (lode/active-run-p run)))
           (setf actions (lode-uninstall-definitions source :registry registry))
           (when (and run (eq (autolith-manager:run-status run) ':active))
             (setf (gethash name *lode-draining-systems*) t)))))
-    (let ((cleanup-failures (tool-registry--clean actions)))
+    (let ((cleanup-failures (tool-registry/clean actions)))
       (when (and failure run (eq (autolith-manager:run-status run) ':active))
         (unwind-protect
              (let ((*extension-registration-source* source))
@@ -277,14 +277,14 @@ RUN has an active dependent."
                (setf (gethash system *lode-draining-systems*) t)))))
     (unwind-protect
          (let* ((*extension-registration-source* source)
-                (failures                        (tool-registry--clean actions)))
+                (failures                        (tool-registry/clean actions)))
            (append failures (autolith-manager:deactivate *lode-manager* run)))
       (with-extension-registry-transaction
         (remhash system *lode-runs*)
         (remhash system *lode-draining-systems*)))))
 
-(-> lode-uninstall--manifest-declares-system-p (pathname string) boolean)
-(defun lode-uninstall--manifest-declares-system-p (manifest system)
+(-> lode-uninstall/manifest-declares-system-p (pathname string) boolean)
+(defun lode-uninstall/manifest-declares-system-p (manifest system)
   "Return true when MANIFEST declares SYSTEM in a top-level DEFSYSTEM form."
   (handler-case
       (with-standard-io-syntax
@@ -299,23 +299,23 @@ RUN has an active dependent."
                                (string-equal (string (second form)) system))))))
     (error () nil)))
 
-(-> lode-uninstall--checkout-declares-system-p (pathname string) boolean)
-(defun lode-uninstall--checkout-declares-system-p (directory system)
+(-> lode-uninstall/checkout-declares-system-p (pathname string) boolean)
+(defun lode-uninstall/checkout-declares-system-p (directory system)
   "Return true when DIRECTORY holds a manifest that declares SYSTEM."
   (handler-case
       (some (lambda (manifest)
-              (lode-uninstall--manifest-declares-system-p manifest system))
-            (lode--manifest-pathnames directory))
+              (lode-uninstall/manifest-declares-system-p manifest system))
+            (lode/manifest-pathnames directory))
     (error () nil)))
 
-(-> lode-uninstall--checkouts (configuration string) list)
-(defun lode-uninstall--checkouts (configuration system)
+(-> lode-uninstall/checkouts (configuration string) list)
+(defun lode-uninstall/checkouts (configuration system)
   "Return materialized checkouts that declare SYSTEM."
   (let ((root (lode-store-checkout-root configuration)))
     (if (uiop:directory-exists-p root)
         (loop for directory in (uiop:subdirectories root)
               when (and (uiop:directory-exists-p directory)
-                        (lode-uninstall--checkout-declares-system-p directory system))
+                        (lode-uninstall/checkout-declares-system-p directory system))
                 collect directory)
         nil)))
 
@@ -360,14 +360,14 @@ rejected."
          (lode-operation-fail
           (format nil "No deactivated or previously installed lode names ~S." system)
           :code ':unknown-lode))))
-    (when-let ((failures (tool-registry--clean
+    (when-let ((failures (tool-registry/clean
                           (lode-uninstall-definitions (lode-registration-source name) :registry registry))))
       (lode-operation-fail
        (format nil "Could not finish uninstalling ~A because cleanup failed: ~{~A~^; ~}." name failures)
        :code ':cleanup-failed))
     (setf (lode-state configuration name) nil)
     (lode-change-remove configuration name)
-    (dolist (checkout (lode-uninstall--checkouts configuration name))
+    (dolist (checkout (lode-uninstall/checkouts configuration name))
       (platform-delete-directory-tree *platform* checkout
                                       :validate          t
                                       :if-does-not-exist ':ignore))

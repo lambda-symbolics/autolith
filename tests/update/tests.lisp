@@ -2,10 +2,10 @@
 
 ;;;; -- Update State and Provenance Tests --
 
-(-> update-tests--write-release-record
+(-> update-tests/write-release-record
     (pathname string &key (:platform string))
     pathname)
-(defun update-tests--write-release-record (pathname tag &key platform)
+(defun update-tests/write-release-record (pathname tag &key platform)
   "Write a strict release record carrying TAG and PLATFORM to PATHNAME."
   (ensure-directories-exist pathname)
   (dolist (program '("bin/autolith" "bin/autolithd"))
@@ -24,8 +24,8 @@
             platform))
   pathname)
 
-(-> update-tests--packaged-configuration (configuration pathname) configuration)
-(defun update-tests--packaged-configuration (configuration packaged-source)
+(-> update-tests/packaged-configuration (configuration pathname) configuration)
+(defun update-tests/packaged-configuration (configuration packaged-source)
   "Return CONFIGURATION rehomed on the bundled PACKAGED-SOURCE tree."
   (configuration-copy configuration
                       :source-root       packaged-source
@@ -33,11 +33,11 @@
                       :model             *default-model*
                       :reasoning-effort  *default-reasoning-effort*))
 
-(-> update-tests--qualified-release-provenance
+(-> update-tests/qualified-release-provenance
     (configuration pathname
      &key (:release-tag string) (:directory-name string) (:record-platform string))
     installation-provenance)
-(defun update-tests--qualified-release-provenance
+(defun update-tests/qualified-release-provenance
     (configuration install-root &key release-tag directory-name record-platform)
   "Install RELEASE-TAG under DIRECTORY-NAME with RECORD-PLATFORM and detect it."
   (let* ((release-root    (merge-pathnames
@@ -45,7 +45,7 @@
                            install-root))
          (packaged-source (merge-pathnames "libexec/autolith/" release-root)))
     (ensure-directories-exist (merge-pathnames ".keep" packaged-source))
-    (update-tests--write-release-record
+    (update-tests/write-release-record
      (merge-pathnames "RELEASE" release-root)
      release-tag
      :platform record-platform)
@@ -56,7 +56,7 @@
        (format nil "releases/~A" directory-name)
        current))
     (installation-provenance-detect
-     (update-tests--packaged-configuration configuration packaged-source)
+     (update-tests/packaged-configuration configuration packaged-source)
      :kind         "release"
      :release-root (namestring release-root))))
 
@@ -92,14 +92,14 @@
              (test-assert (eq (installation-provenance-method source) ':source)
                           "a release environment marker alone remains source"))
            (test-assert
-            (and (installation--nix-store-directory-p
+            (and (installation/nix-store-directory-p
                   #p"/nix/store/0123456789-autolith/")
-                 (not (installation--nix-store-directory-p
+                 (not (installation/nix-store-directory-p
                        #p"/tmp/nix/store/0123456789-autolith/")))
             "Nix provenance accepts only concrete paths below the Nix store")
 
            (ensure-directories-exist (merge-pathnames ".keep" packaged-source))
-           (update-tests--write-release-record
+           (update-tests/write-release-record
             (merge-pathnames "RELEASE" release-root)
             release-tag
             :platform "x86_64-linux")
@@ -109,7 +109,7 @@
             (format nil "releases/~A-x86_64-linux" release-tag)
             (uiop:native-namestring (merge-pathnames "current" install-root)))
            (let* ((packaged-configuration
-                    (update-tests--packaged-configuration
+                    (update-tests/packaged-configuration
                      configuration packaged-source))
                   (release
                     (installation-provenance-detect
@@ -122,7 +122,7 @@
               (string= (installation-provenance-current-tag release) release-tag)
               "release provenance carries its validated current tag")
              (let ((qualified
-                     (update-tests--qualified-release-provenance
+                     (update-tests/qualified-release-provenance
                       configuration install-root
                       :release-tag     release-tag
                       :directory-name  (format nil "~A-x86_64-netbsd" release-tag)
@@ -134,7 +134,7 @@
                 "a platform-qualified release directory validates release provenance"))
              (test-assert
               (eq (installation-provenance-method
-                   (update-tests--qualified-release-provenance
+                   (update-tests/qualified-release-provenance
                     configuration install-root
                     :release-tag     release-tag
                     :directory-name  (format nil "~A-x86_64-netbsd" release-tag)

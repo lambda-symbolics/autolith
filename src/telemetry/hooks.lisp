@@ -16,7 +16,7 @@
       (call-next-method
        provider stream
        (lambda (event)
-         (telemetry--call-safely
+         (telemetry/call-safely
           (lambda ()
             (when (typep event 'provider-response-metadata-event)
               (setf *telemetry-response-metadata*
@@ -32,19 +32,19 @@
   (telemetry-call-with-run (agent-configuration agent)
                            (lambda () (call-next-method))))
 
-(-> telemetry--call-with-provider-run (model-provider function) t)
-(defun telemetry--call-with-provider-run (provider function)
+(-> telemetry/call-with-provider-run (model-provider function) t)
+(defun telemetry/call-with-provider-run (provider function)
   "Run standalone requests with telemetry only when a provider has valid configuration."
   (if *telemetry-run*
       (funcall function)
       (let ((configuration
-              (telemetry--call-safely (lambda () (provider-configuration provider)))))
+              (telemetry/call-safely (lambda () (provider-configuration provider)))))
         (if (typep configuration 'configuration)
             (telemetry-call-with-run configuration function)
             (funcall function)))))
 
-(-> telemetry--provider-name (model-provider) keyword)
-(defun telemetry--provider-name (provider)
+(-> telemetry/provider-name (model-provider) keyword)
+(defun telemetry/provider-name (provider)
   "Map a local provider family to a fixed public telemetry category."
   (case (provider-family provider)
     ((:codex :openai :openai-chat :openai-responses)
@@ -68,8 +68,8 @@
     (otherwise
      ':other)))
 
-(-> telemetry--condition-error-type (condition) keyword)
-(defun telemetry--condition-error-type (condition)
+(-> telemetry/condition-error-type (condition) keyword)
+(defun telemetry/condition-error-type (condition)
   "Classify failures without exporting reports, server bodies, or arbitrary class names."
   (cond ((typep condition 'application-turn-cancelled)
          ':cancelled)
@@ -91,15 +91,15 @@
          ':protocol)
         ((or (typep condition 'tool-authority-denied)
              (typep condition 'command-authorization-unavailable)
-             (telemetry--permission-error-code-p (tool-failure-code condition)))
+             (telemetry/permission-error-code-p (tool-failure-code condition)))
          ':permission)
         ((typep condition 'tool-error)
          ':tool)
         (t
          ':internal)))
 
-(-> telemetry--provider-attempt (model-provider function &key (:fallback-p boolean)) t)
-(defun telemetry--provider-attempt (provider function &key fallback-p)
+(-> telemetry/provider-attempt (model-provider function &key (:fallback-p boolean)) t)
+(defun telemetry/provider-attempt (provider function &key fallback-p)
   "Record terminal outcomes of real attempts, preserving values and nonlocal exits."
   (when (and (not fallback-p) *telemetry-provider-attempt-count*)
     (incf *telemetry-provider-attempt-count*))
@@ -113,13 +113,13 @@
                          (lambda (condition)
                            (when (typep condition 'provider-result-rejected)
                              (setf results (list (provider-result-rejected-result condition))))
-                           (setf error-type (telemetry--condition-error-type condition)
-                                 outcome (telemetry--outcome :error-type error-type)))))
+                           (setf error-type (telemetry/condition-error-type condition)
+                                 outcome (telemetry/outcome :error-type error-type)))))
            (setf results (multiple-value-list (funcall function))
                  outcome ':success error-type nil)
            (values-list results))
       (when (or (not fallback-p) (zerop *telemetry-provider-attempt-count*))
-        (telemetry--note-provider-result
+        (telemetry/note-provider-result
          provider start results :outcome outcome :error-type error-type)))))
 
 (defmethod provider-attempt-turn :around
@@ -127,7 +127,7 @@
      &rest arguments &key &allow-other-keys)
   "Count authentication recovery and transport retries as separate model attempts."
   (declare (ignore conversation arguments))
-  (telemetry--provider-attempt provider (lambda () (call-next-method))))
+  (telemetry/provider-attempt provider (lambda () (call-next-method))))
 
 ;; Mission admission specializes CONVERSATION on its class. Use T here so this
 ;; wrapper composes with that accounting method instead of replacing it.
@@ -136,18 +136,18 @@
      &rest arguments &key &allow-other-keys)
   "Cover standalone recursive requests and providers without a per-attempt protocol."
   (declare (ignore conversation arguments))
-  (telemetry--call-with-provider-run
+  (telemetry/call-with-provider-run
    provider
    (lambda ()
      (let ((*telemetry-provider-attempt-count* 0))
-       (telemetry--provider-attempt provider (lambda () (call-next-method)) :fallback-p t)))))
+       (telemetry/provider-attempt provider (lambda () (call-next-method)) :fallback-p t)))))
 
-(-> telemetry--note-provider-result
+(-> telemetry/note-provider-result
     (model-provider integer list &key (:outcome keyword) (:error-type (option keyword))) null)
-(defun telemetry--note-provider-result (provider start results &key outcome error-type)
+(defun telemetry/note-provider-result (provider start results &key outcome error-type)
   "Emit a usage-only event for an attempt, even if it failed before returning."
   (when *telemetry-run*
-    (telemetry--call-safely
+    (telemetry/call-safely
      (lambda ()
        (let* ((result     (first results))
               (metadata   (or *telemetry-response-metadata*
@@ -164,8 +164,8 @@
                               (provider-cache-write-tokens provider usage))))
          (telemetry-note-model
           :run                *telemetry-run*
-          :provider           (telemetry--call-safely (lambda () (telemetry--provider-name provider)))
-          :request-model      (telemetry--call-safely
+          :provider           (telemetry/call-safely (lambda () (telemetry/provider-name provider)))
+          :request-model      (telemetry/call-safely
                                (lambda ()
                                  (config :model (provider-configuration provider))))
           :response-model     (when metadata (provider-response-metadata-model metadata))
@@ -183,7 +183,7 @@
           :output-tokens      (when normalized (gethash "output_tokens" normalized))
           :cache-read-tokens  (when normalized (gethash "cached_input_tokens" normalized))
           :cache-write-tokens writes
-          :duration-ms        (telemetry--elapsed-milliseconds start))))))
+          :duration-ms        (telemetry/elapsed-milliseconds start))))))
   nil)
 
 
@@ -199,7 +199,7 @@
                                (not (eq previous configuration)))))
     (multiple-value-prog1 (call-next-method)
       (when replace-owner-p
-        (telemetry--call-safely
+        (telemetry/call-safely
          (lambda ()
            (telemetry-shutdown :drain-p nil)
            (telemetry-attach configuration)))))))

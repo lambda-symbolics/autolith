@@ -136,8 +136,8 @@ Publish its launcher PID for handoff TICKET before letting the child run."))
 (defgeneric platform-terminate-process-object (platform process &key force)
   (:documentation "Terminate PROCESS."))
 
-(-> platform--signal-handoff-error (image-daemon:handoff-process-error) null)
-(defun platform--signal-handoff-error (condition)
+(-> platform/signal-handoff-error (image-daemon:handoff-process-error) null)
+(defun platform/signal-handoff-error (condition)
   "Translate an image-daemon process failure at the platform boundary."
   (error 'platform-error
          :operation (image-daemon:daemon-error-operation condition)
@@ -148,13 +148,13 @@ Publish its launcher PID for handoff TICKET before letting the child run."))
     ((platform platform) arguments &key directory output ticket)
   "Start a detached handoff process through image-daemon."
   (declare (ignore platform))
-  (handler-bind ((image-daemon:handoff-process-error #'platform--signal-handoff-error))
+  (handler-bind ((image-daemon:handoff-process-error #'platform/signal-handoff-error))
     (image-daemon:handoff-launch-supervised arguments ticket :directory directory :output output)))
 
 (defmethod platform-release-process ((platform platform) process)
   "Release ownership of an image-daemon handoff process."
   (declare (ignore platform))
-  (handler-bind ((image-daemon:handoff-process-error #'platform--signal-handoff-error))
+  (handler-bind ((image-daemon:handoff-process-error #'platform/signal-handoff-error))
     (image-daemon:handoff-process-release process)))
 
 (defmethod platform-process-object-pid ((platform platform) process)
@@ -165,19 +165,19 @@ Publish its launcher PID for handoff TICKET before letting the child run."))
 (defmethod platform-process-object-alive-p ((platform platform) process)
   "Return whether the owned handoff process is still active."
   (declare (ignore platform))
-  (handler-bind ((image-daemon:handoff-process-error #'platform--signal-handoff-error))
+  (handler-bind ((image-daemon:handoff-process-error #'platform/signal-handoff-error))
     (image-daemon:handoff-process-alive-p process)))
 
 (defmethod platform-terminate-process-object ((platform platform) process &key force)
   "Terminate the owned handoff process."
   (declare (ignore platform))
-  (handler-bind ((image-daemon:handoff-process-error #'platform--signal-handoff-error))
+  (handler-bind ((image-daemon:handoff-process-error #'platform/signal-handoff-error))
     (image-daemon:handoff-process-terminate process :force force)))
 
 (defmethod platform-wait-process ((platform platform) process)
   "Wait for the owned handoff process to exit."
   (declare (ignore platform))
-  (handler-bind ((image-daemon:handoff-process-error #'platform--signal-handoff-error))
+  (handler-bind ((image-daemon:handoff-process-error #'platform/signal-handoff-error))
     (image-daemon:handoff-process-wait process)))
 
 
@@ -241,7 +241,7 @@ variable does not name one portable directory."
     (cond
       ((not (non-empty-string-p name))
        *platform-application-directory-name*)
-      ((platform--portable-directory-name-p name)
+      ((platform/portable-directory-name-p name)
        name)
       (t
        (error 'platform-error
@@ -254,8 +254,8 @@ variable does not name one portable directory."
   "Return the relative directory pathname named by PLATFORM-APPLICATION-DIRECTORY-NAME."
   (make-pathname :directory (list ':relative (platform-application-directory-name))))
 
-(-> platform--portable-directory-name-p (string) boolean)
-(defun platform--portable-directory-name-p (name)
+(-> platform/portable-directory-name-p (string) boolean)
+(defun platform/portable-directory-name-p (name)
   "Return true if NAME matches the ASCII pattern ^[A-Za-z0-9][A-Za-z0-9._-]*$."
   (flet ((portable-character-p (character)
            (and (char< character (code-char 128))
@@ -270,8 +270,8 @@ variable does not name one portable directory."
 (defgeneric platform-file-uri (platform pathname)
   (:documentation "Encode an absolute native pathname as a percent-escaped file URI."))
 
-(-> platform--encode-uri-path (string) string)
-(defun platform--encode-uri-path (name)
+(-> platform/encode-uri-path (string) string)
+(defun platform/encode-uri-path (name)
   "Percent-encode each UTF-8 path segment while preserving URI separators."
   (format nil "~{~A~^/~}"
           (mapcar (lambda (part) (quri:url-encode part :encoding ':utf-8))
@@ -334,8 +334,8 @@ The caller owns the returned stream. Signal PLATFORM-ERROR on creation failure."
 (defgeneric platform-ensure-directories-exist (platform pathname)
   (:documentation "Create PATHNAME's absent parent directories, preserving native failure codes."))
 
-(-> platform--ensure-directories-exist (platform pathname function) null)
-(defun platform--ensure-directories-exist (platform pathname create)
+(-> platform/ensure-directories-exist (platform pathname function) null)
+(defun platform/ensure-directories-exist (platform pathname create)
   "Create PATHNAME's parents with native CREATE, tolerating concurrent directory creation."
   (labels ((ensure-directory (directory)
              (let ((status (platform-path-status platform directory :follow-links-p t)))
@@ -444,8 +444,8 @@ interrupt context and must do no more than record the event."))
 Return true when the launcher started and NIL when it could not. Callers
 validate that URL is an http or https URL before asking."))
 
-(-> platform--launch-quietly (list) boolean)
-(defun platform--launch-quietly (command)
+(-> platform/launch-quietly (list) boolean)
+(defun platform/launch-quietly (command)
   "Start COMMAND detached from this process's streams, reporting whether it began."
   (handler-case
       (progn
@@ -541,8 +541,8 @@ Return the socket with a queue of up to BACKLOG pending connections."))
 
 ;;;; -- Shared File Methods --
 
-(-> platform--file-status (file-information) platform-file-status)
-(defun platform--file-status (information)
+(-> platform/file-status (file-information) platform-file-status)
+(defun platform/file-status (information)
   "Convert ls-compat INFORMATION to a platform file status."
   (make-instance 'platform-file-status
                  :kind              (file-information-kind information)
@@ -554,8 +554,8 @@ Return the socket with a queue of up to BACKLOG pending connections."))
                  :private-p         (file-information-private-p information)
                  :read-only-p       (file-information-read-only-p information)))
 
-(-> platform--file-failure (keyword t file-error) nil)
-(defun platform--file-failure (operation pathname condition)
+(-> platform/file-failure (keyword t file-error) nil)
+(defun platform/file-failure (operation pathname condition)
   "Signal PLATFORM-ERROR for ls-compat file CONDITION raised by OPERATION on PATHNAME."
   (error 'platform-error
          :message   (princ-to-string condition)
@@ -579,11 +579,11 @@ Return the socket with a queue of up to BACKLOG pending connections."))
   "Observe PATHNAME through ls-compat, reporting a missing object as NIL."
   (declare (ignore platform))
   (handler-case
-      (platform--file-status (file-information pathname :follow-links-p follow-links-p))
+      (platform/file-status (file-information pathname :follow-links-p follow-links-p))
     (file-operation-failed (condition)
       (if (eq (file-operation-failed-reason condition) ':missing)
           nil
-          (platform--file-failure ':status pathname condition)))))
+          (platform/file-failure ':status pathname condition)))))
 
 (defmethod platform-open-regular-file ((platform platform) pathname &key follow-links-p)
   "Open regular file PATHNAME through ls-compat for non-blocking octet input."
@@ -591,9 +591,9 @@ Return the socket with a queue of up to BACKLOG pending connections."))
   (handler-case
       (multiple-value-bind (stream information)
           (ls-compat.posix:open-regular-file pathname :follow-links-p follow-links-p)
-        (values stream (platform--file-status information)))
+        (values stream (platform/file-status information)))
     (file-error (condition)
-      (platform--file-failure ':open pathname condition))))
+      (platform/file-failure ':open pathname condition))))
 
 (defmethod platform-list-directory ((platform platform) pathname
                                     &key (limit most-positive-fixnum))
@@ -602,7 +602,7 @@ Return the socket with a queue of up to BACKLOG pending connections."))
   (handler-case
       (directory-names pathname :limit limit)
     (file-error (condition)
-      (platform--file-failure ':list pathname condition))))
+      (platform/file-failure ':list pathname condition))))
 
 (defmethod platform-publish-new-file ((platform platform) source target)
   "Hard-link SOURCE to absent TARGET through ls-compat, refusing an occupied TARGET."
@@ -610,7 +610,7 @@ Return the socket with a queue of up to BACKLOG pending connections."))
   (handler-case
       (link-file source target)
     (file-error (condition)
-      (platform--file-failure ':publish target condition)))
+      (platform/file-failure ':publish target condition)))
   nil)
 
 (defmethod platform-truename ((platform platform) pathname)
@@ -619,7 +619,7 @@ Return the socket with a queue of up to BACKLOG pending connections."))
   (handler-case
       (resolve-pathname pathname)
     (file-error (condition)
-      (platform--file-failure ':resolve pathname condition))))
+      (platform/file-failure ':resolve pathname condition))))
 
 
 ;;;; -- Anonymous Public HTTP --
@@ -692,20 +692,20 @@ owns the response stream and must bound its body before allocating it."))
   "Remove the exact native pathname through ls-compat."
   (handler-case (ls-compat.posix:remove-file pathname)
     (file-error (condition)
-      (platform--file-failure ':delete pathname condition))))
+      (platform/file-failure ':delete pathname condition))))
 
 (defmethod platform-replace-file ((platform platform) source target)
   "Rename SOURCE over TARGET through ls-compat."
   (handler-case (ls-compat.posix:replace-file source target)
     (file-error (condition)
-      (platform--file-failure ':replace target condition))))
+      (platform/file-failure ':replace target condition))))
 
 (defmethod platform-make-temporary-directory ((platform platform)
                                               parent prefix)
   "Create a private temporary directory through ls-compat."
   (handler-case (ls-compat.posix:make-temporary-directory parent prefix)
     (file-error (condition)
-      (platform--file-failure ':create parent condition))))
+      (platform/file-failure ':create parent condition))))
 
 (defmethod platform-delete-directory-tree ((platform platform) pathname
                                            &rest arguments

@@ -39,15 +39,15 @@
     '(:shared :exclusive :exclusive-without-arguments)
     "The supported command policies for terminal reader ownership.")
 
-  (-> application-command--definition-error (t string &rest t) nil)
-  (defun application-command--definition-error (command control &rest arguments)
+  (-> application-command/definition-error (t string &rest t) nil)
+  (defun application-command/definition-error (command control &rest arguments)
     "Signal an invalid definition of COMMAND, described by CONTROL and ARGUMENTS."
     (error 'application-command-definition-error
            :command command
            :message (apply #'format nil control arguments)))
 
-  (-> application-command--identifier-p (t) boolean)
-  (defun application-command--identifier-p (value)
+  (-> application-command/identifier-p (t) boolean)
+  (defun application-command/identifier-p (value)
     "Return true when VALUE is a normalized native command identifier."
     (and (non-empty-string-p value)
          (string= value (string-downcase value))
@@ -55,14 +55,14 @@
                          (find character '(#\/ #\Space #\Tab #\Newline #\Return #\Page)))
                        value))))
 
-  (-> application-command--metadata-key-count (list symbol) (integer 0))
-  (defun application-command--metadata-key-count (metadata key)
+  (-> application-command/metadata-key-count (list symbol) (integer 0))
+  (defun application-command/metadata-key-count (metadata key)
     "Return the number of KEY occurrences in literal METADATA."
     (loop for tail on metadata by (partial #'nthcdr 2)
           count (eq (first tail) key)))
 
-  (-> application-command--option-text ((or boolean string keyword)) string)
-  (defun application-command--option-text (option)
+  (-> application-command/option-text ((or boolean string keyword)) string)
+  (defun application-command/option-text (option)
     "Return the compact display spelling of a native OPTION."
     (etypecase option
       (boolean
@@ -72,8 +72,8 @@
       (keyword
        (string-downcase (symbol-name option)))))
 
-  (-> application-command--static-options-p (t) boolean)
-  (defun application-command--static-options-p (value)
+  (-> application-command/static-options-p (t) boolean)
+  (defun application-command/static-options-p (value)
     "Return true for unique printable string, keyword, or boolean choices."
     (and (proper-list-p value)
          (not (null value))
@@ -81,16 +81,16 @@
                   (and (or (non-empty-string-p option)
                            (keywordp option)
                            (typep option 'boolean))
-                       (non-empty-string-p (application-command--option-text option))
-                       (every #'graphic-char-p (application-command--option-text option))))
+                       (non-empty-string-p (application-command/option-text option))
+                       (every #'graphic-char-p (application-command/option-text option))))
                 value)
          (= (length value)
             (length (remove-duplicates value :test #'string=
-                                             :key  #'application-command--option-text)))))
+                                             :key  #'application-command/option-text)))))
 
-  (-> application-command--lambda-list-arity (list)
+  (-> application-command/lambda-list-arity (list)
       (values (integer 0) (option (integer 0))))
-  (defun application-command--lambda-list-arity (lambda-list)
+  (defun application-command/lambda-list-arity (lambda-list)
     "Return minimum and maximum argument counts.
 The maximum is NIL for &REST or &KEY."
     (let ((minimum 0)
@@ -111,19 +111,19 @@ The maximum is NIL for &REST or &KEY."
                      rest-p t))
               (&allow-other-keys
                (unless (eq state ':key)
-                 (application-command--definition-error nil "&ALLOW-OTHER-KEYS requires &KEY.")))
+                 (application-command/definition-error nil "&ALLOW-OTHER-KEYS requires &KEY.")))
               (&aux
                (setf state ':aux))
               ((&whole &environment)
-               (application-command--definition-error
+               (application-command/definition-error
                 nil "Application commands require ordinary lambda lists."))
               (otherwise
-               (application-command--definition-error
+               (application-command/definition-error
                 nil "Unsupported application command lambda-list keyword ~S." entry)))
             (case state
               (:required
                (unless (symbolp entry)
-                 (application-command--definition-error
+                 (application-command/definition-error
                   nil "Required application command parameters must be symbols."))
                (incf minimum)
                (incf maximum))
@@ -132,12 +132,12 @@ The maximum is NIL for &REST or &KEY."
                            (and (proper-list-p entry)
                                 (<= 1 (length entry) 3)
                                 (symbolp (first entry))))
-                 (application-command--definition-error
+                 (application-command/definition-error
                   nil "Invalid optional application command parameter ~S." entry))
                (incf maximum))
               (:rest
                (unless (symbolp entry)
-                 (application-command--definition-error
+                 (application-command/definition-error
                   nil "An application command rest parameter must be a symbol."))
                (setf state ':after-rest))
               (:key
@@ -148,125 +148,125 @@ The maximum is NIL for &REST or &KEY."
                                     (and (proper-list-p (first entry))
                                          (= 2 (length (first entry)))
                                          (every #'symbolp (first entry))))))
-                 (application-command--definition-error
+                 (application-command/definition-error
                   nil "Invalid keyword application command parameter ~S." entry)))
               (:after-rest
-               (application-command--definition-error
+               (application-command/definition-error
                 nil "Unexpected parameter after an application command rest parameter."))
               (:aux
                nil))))
       (when (eq state ':rest)
-        (application-command--definition-error
+        (application-command/definition-error
          nil "An application command rest marker requires a parameter."))
       (values minimum (and (not rest-p) maximum))))
 
-  (-> application-command--static-option-hint (list boolean) string)
-  (defun application-command--static-option-hint (options optional-p)
+  (-> application-command/static-option-hint (list boolean) string)
+  (defun application-command/static-option-hint (options optional-p)
     "Return the finite OPTIONS hint in native Lisp syntax."
     (let* ((*print-case* ':downcase)
            (choices      (format nil "~{~S~^|~}" options)))
       (if optional-p (format nil "[~A]" choices) choices)))
 
-  (-> application-command--validate-metadata
+  (-> application-command/validate-metadata
       (t &key (:aliases t) (:argument t) (:description t) (:tip t) (:busy-behavior t)
            (:terminal-behavior t) (:static-options t) (:help-topic t) (:help-order t))
       boolean)
-  (defun application-command--validate-metadata
+  (defun application-command/validate-metadata
       (name &key aliases argument description tip busy-behavior terminal-behavior
                    static-options help-topic help-order)
     "Validate command metadata values and return true."
-    (unless (application-command--identifier-p name)
-      (application-command--definition-error
+    (unless (application-command/identifier-p name)
+      (application-command/definition-error
        name "Application command name ~S is not a lowercase native identifier." name))
     (unless (proper-list-p aliases)
-      (application-command--definition-error
+      (application-command/definition-error
        name "Application command ~A aliases are not a proper literal list." name))
-    (unless (every #'application-command--identifier-p aliases)
-      (application-command--definition-error
+    (unless (every #'application-command/identifier-p aliases)
+      (application-command/definition-error
        name "Application command ~A has an invalid alias." name))
     (when (member name aliases :test #'string=)
-      (application-command--definition-error
+      (application-command/definition-error
        name "Application command ~A repeats its canonical name as an alias." name))
     (unless (= (length aliases)
                (length (remove-duplicates aliases :test #'string=)))
-      (application-command--definition-error name "Application command ~A repeats an alias." name))
+      (application-command/definition-error name "Application command ~A repeats an alias." name))
     (unless (or (null argument) (non-empty-string-p argument))
-      (application-command--definition-error
+      (application-command/definition-error
        name "Application command ~A has an invalid argument hint." name))
     (unless (or (null static-options)
-                (application-command--static-options-p static-options))
-      (application-command--definition-error
+                (application-command/static-options-p static-options))
+      (application-command/definition-error
        name "Application command ~A has invalid static options." name))
     (unless (non-empty-string-p description)
-      (application-command--definition-error
+      (application-command/definition-error
        name "Application command ~A requires a non-empty description." name))
     (unless (non-empty-string-p tip)
-      (application-command--definition-error
+      (application-command/definition-error
        name "Application command ~A requires a non-empty tip." name))
     (unless (member busy-behavior
                     *application-command-busy-behaviors*
                     :test #'eq)
-      (application-command--definition-error
+      (application-command/definition-error
        name "Application command ~A has invalid busy behavior ~S." name busy-behavior))
     (unless (member terminal-behavior
                     *application-command-terminal-behaviors*
                     :test #'eq)
-      (application-command--definition-error
+      (application-command/definition-error
        name "Application command ~A has invalid terminal behavior ~S." name terminal-behavior))
     (unless (or (null help-topic)
                 (find help-topic *application-help-sections*
                       :key (lambda (section) (getf section :topic))))
-      (application-command--definition-error
+      (application-command/definition-error
        name "Application command ~A has unknown help topic ~S." name help-topic))
     (unless (or (null help-order) (integerp help-order))
-      (application-command--definition-error
+      (application-command/definition-error
        name "Application command ~A has invalid help order ~S." name help-order))
     t)
 
-  (-> application-command--validate-defining-form (t t t) boolean)
-  (defun application-command--validate-defining-form
+  (-> application-command/validate-defining-form (t t t) boolean)
+  (defun application-command/validate-defining-form
       (definition-name metadata lambda-list)
     "Validate one literal DEFINE-APPLICATION-COMMAND header."
     (unless (and (symbolp definition-name)
                  definition-name
                  (not (keywordp definition-name))
                  (symbol-package definition-name))
-      (application-command--definition-error
+      (application-command/definition-error
        definition-name
        "An application command definition name must be an interned non-keyword symbol."))
     (unless (and (proper-list-p metadata)
                  (evenp (length metadata)))
-      (application-command--definition-error
+      (application-command/definition-error
        definition-name
        "Application command ~S metadata is not a literal property list."
        definition-name))
     (loop for key in metadata by (partial #'nthcdr 2)
           unless (member key *application-command-metadata-keys* :test #'eq)
-            do (application-command--definition-error
+            do (application-command/definition-error
                 definition-name
                 "Application command ~S has unknown metadata key ~S."
                 definition-name
                 key))
     (dolist (key *application-command-metadata-keys*)
-      (when (> (application-command--metadata-key-count metadata key) 1)
-        (application-command--definition-error
+      (when (> (application-command/metadata-key-count metadata key) 1)
+        (application-command/definition-error
          definition-name "Application command ~S repeats metadata key ~S." definition-name key)))
     (dolist (key *application-command-required-metadata-keys*)
-      (unless (= (application-command--metadata-key-count metadata key) 1)
-        (application-command--definition-error
+      (unless (= (application-command/metadata-key-count metadata key) 1)
+        (application-command/definition-error
          definition-name
          "Application command ~S requires literal metadata key ~S."
          definition-name
          key)))
     (let ((static-options (getf metadata :static-options))
-          (argument-count (application-command--metadata-key-count metadata :argument)))
+          (argument-count (application-command/metadata-key-count metadata :argument)))
       (unless (or (= argument-count 1) static-options)
-        (application-command--definition-error
+        (application-command/definition-error
          definition-name
          "Application command ~S requires :ARGUMENT or :STATIC-OPTIONS."
          definition-name))
       (when (and (= argument-count 1) static-options)
-        (application-command--definition-error
+        (application-command/definition-error
          definition-name
          "Application command ~S cannot specify both :ARGUMENT and :STATIC-OPTIONS."
          definition-name))
@@ -275,30 +275,30 @@ The maximum is NIL for &REST or &KEY."
                    (symbolp (first lambda-list))
                    (first lambda-list)
                    (not (keywordp (first lambda-list))))
-        (application-command--definition-error
+        (application-command/definition-error
          definition-name
          "Application command ~S needs a required APPLICATION parameter."
          definition-name))
       (multiple-value-bind (minimum maximum)
-          (application-command--lambda-list-arity (rest lambda-list))
+          (application-command/lambda-list-arity (rest lambda-list))
         (when static-options
-          (unless (application-command--static-options-p static-options)
-            (application-command--definition-error
+          (unless (application-command/static-options-p static-options)
+            (application-command/definition-error
              definition-name
              "Application command ~S has invalid static options."
              definition-name))
           (unless (and (<= minimum 1)
                        maximum
                        (= maximum 1))
-            (application-command--definition-error
+            (application-command/definition-error
              definition-name
              "Application command ~S static options require exactly one positional parameter."
              definition-name)))
-        (application-command--validate-metadata
+        (application-command/validate-metadata
          (getf metadata :name)
          :aliases           (getf metadata :aliases)
          :argument          (if static-options
-                                (application-command--static-option-hint static-options
+                                (application-command/static-option-hint static-options
                                                                          (zerop minimum))
                                 (getf metadata :argument))
          :description       (getf metadata :description)
@@ -371,7 +371,7 @@ The maximum is NIL for &REST or &KEY."
     :documentation "The handler's parameter list after the application parameter.")
    (maximum-arguments
     :initform      nil
-    :reader        application-command--maximum-arguments
+    :reader        application-command/maximum-arguments
     :type          (option (integer 0))
     :documentation "The maximum positional arity computed at construction.")
    (static-options
@@ -439,10 +439,10 @@ The maximum is NIL for &REST or &KEY."
 
 (defmethod initialize-instance :after ((command application-command) &key)
   "Validate immutable command metadata once at construction."
-  (application-command--validate command))
+  (application-command/validate command))
 
-(-> application-command--validate (application-command) application-command)
-(defun application-command--validate (command)
+(-> application-command/validate (application-command) application-command)
+(defun application-command/validate (command)
   "Validate COMMAND's complete immutable state and return it."
   (unless (and (symbolp (application-command-definition-name command))
                (application-command-definition-name command)
@@ -455,20 +455,20 @@ The maximum is NIL for &REST or &KEY."
            "An application command definition name must be an interned non-keyword symbol."))
   (handler-case
       (multiple-value-bind (minimum maximum)
-          (application-command--lambda-list-arity (application-command-lambda-list command))
+          (application-command/lambda-list-arity (application-command-lambda-list command))
         (setf (slot-value command 'maximum-arguments) maximum)
         (when (application-command-static-options command)
           (unless (and (<= minimum 1) maximum (= maximum 1))
-            (application-command--definition-error
+            (application-command/definition-error
              (application-command-name command)
              "Static command options require exactly one positional parameter."))
           (setf (slot-value command 'argument)
-                (application-command--static-option-hint
+                (application-command/static-option-hint
                  (application-command-static-options command) (zerop minimum)))))
     (error (condition)
       (error 'configuration-error :message (princ-to-string condition))))
   (handler-case
-      (application-command--validate-metadata
+      (application-command/validate-metadata
        (application-command-name command)
        :aliases           (application-command-aliases command)
        :argument          (application-command-argument command)
@@ -530,15 +530,15 @@ The maximum is NIL for &REST or &KEY."
 
 ;;;; -- Layered Registry --
 
-(-> application-command--current-registration-source () registration-source-designator)
-(defun application-command--current-registration-source ()
+(-> application-command/current-registration-source () registration-source-designator)
+(defun application-command/current-registration-source ()
   "Return the registration source appropriate to the current load context."
   (current-registration-source))
 
-(-> application-command--effective-projections
+(-> application-command/effective-projections
     (list)
     (values list hash-table))
-(defun application-command--effective-projections (registrations)
+(defun application-command/effective-projections (registrations)
   "Return validated effective command order and identifier index."
   (dolist (registration registrations)
     (unless (typep registration 'application-command-registration)
@@ -570,24 +570,24 @@ The maximum is NIL for &REST or &KEY."
     (values (mapcar #'application-command-registration-command effective)
             index)))
 
-(-> application-command--publish-registrations (list) null)
-(defun application-command--publish-registrations (registrations)
+(-> application-command/publish-registrations (list) null)
+(defun application-command/publish-registrations (registrations)
   "Validate and publish REGISTRATIONS while the registry lock is held."
   (multiple-value-bind (effective index)
-      (application-command--effective-projections registrations)
-    (when (fboundp 'application-operation--validate-command-index)
-      (application-operation--validate-command-index index))
+      (application-command/effective-projections registrations)
+    (when (fboundp 'application-operation/validate-command-index)
+      (application-operation/validate-command-index index))
     (setf *application-command-registrations* registrations
           *application-command-effective* effective
           *application-command-index* index))
-  (extension-registry--advance-generation)
+  (extension-registry/advance-generation)
   nil)
 
 (-> register-application-command
     (application-command &key (:source registration-source-designator))
     application-command)
 (defun register-application-command
-    (command &key (source (application-command--current-registration-source)))
+    (command &key (source (application-command/current-registration-source)))
   "Register immutable COMMAND in SOURCE and return COMMAND.
 
 The same source and definition name replace their prior layer in place. A
@@ -612,7 +612,7 @@ without changing the registry."
                 :source-function #'application-command-registration-source
                 :key-test        #'eq
                 :source          source)))
-        (application-command--publish-registrations candidate))))
+        (application-command/publish-registrations candidate))))
   command)
 
 (-> unregister-application-command
@@ -620,7 +620,7 @@ without changing the registry."
     boolean)
 (defun unregister-application-command
     (definition-name
-     &key (source (application-command--current-registration-source)))
+     &key (source (application-command/current-registration-source)))
   "Remove DEFINITION-NAME's registration from SOURCE and report a change."
   (unless (and (symbolp definition-name)
                definition-name
@@ -646,7 +646,7 @@ without changing the registry."
                (length *application-command-registrations*))
             nil
             (progn
-              (application-command--publish-registrations candidate)
+              (application-command/publish-registrations candidate)
               t))))))
 
 (-> application-command-list () list)
@@ -663,41 +663,41 @@ without changing the registry."
     (with-lock-held (*application-command-lock*)
       (gethash (string-downcase identifier) *application-command-index*))))
 
-(-> application-command--registry-snapshot () list)
-(defun application-command--registry-snapshot ()
+(-> application-command/registry-snapshot () list)
+(defun application-command/registry-snapshot ()
   "Return an exact ordered snapshot of command registration layers."
   (with-extension-registry-transaction
     (with-lock-held (*application-command-lock*)
       (copy-list *application-command-registrations*))))
 
-(-> application-command--registry-restore (list) null)
-(defun application-command--registry-restore (snapshot)
+(-> application-command/registry-restore (list) null)
+(defun application-command/registry-restore (snapshot)
   "Atomically replace command registrations with exact ordered SNAPSHOT."
   (unless (proper-list-p snapshot)
     (error 'configuration-error
            :message "An application command registry snapshot must be a proper list."))
   (with-extension-registry-transaction
     (with-lock-held (*application-command-lock*)
-      (application-command--publish-registrations (copy-list snapshot))))
+      (application-command/publish-registrations (copy-list snapshot))))
   nil)
 
-(-> application-command--remove-registration-source (registration-source-designator) null)
-(defun application-command--remove-registration-source (source)
+(-> application-command/remove-registration-source (registration-source-designator) null)
+(defun application-command/remove-registration-source (source)
   "Remove every command registration contributed by SOURCE."
   (let ((source (registration-source-coerce source)))
     (with-extension-registry-transaction
       (with-lock-held (*application-command-lock*)
-        (application-command--publish-registrations
+        (application-command/publish-registrations
          (remove source
                  *application-command-registrations*
                  :test #'eq
                  :key  #'application-command-registration-source)))))
   nil)
 
-(-> application-command--registration-snapshot
+(-> application-command/registration-snapshot
     (symbol registration-source-designator)
     (option list))
-(defun application-command--registration-snapshot (definition-name source)
+(defun application-command/registration-snapshot (definition-name source)
   "Return DEFINITION-NAME's SOURCE registration and exact position."
   (with-extension-registry-transaction
     (with-lock-held (*application-command-lock*)
@@ -712,10 +712,10 @@ without changing the registry."
                     (application-command-registration-command registration))))
               return (list :position position :registration registration)))))
 
-(-> application-command--registration-restore
+(-> application-command/registration-restore
     (symbol registration-source-designator (option list))
     null)
-(defun application-command--registration-restore
+(defun application-command/registration-restore
     (definition-name source snapshot)
   "Restore one registration to exact SNAPSHOT position, or remove it."
   (with-extension-registry-transaction
@@ -747,7 +747,7 @@ without changing the registry."
                                (list registration)
                                (nthcdr bounded-position remaining))))
                    remaining)))
-        (application-command--publish-registrations candidate))))
+        (application-command/publish-registrations candidate))))
   nil)
 
 
@@ -768,31 +768,31 @@ without changing the registry."
 (defvar *application-command-interactive-p* nil
   "Whether the current local command call may acquire omitted arguments interactively.")
 
-(-> application-command--display-name (application-command) string)
-(defun application-command--display-name (command)
+(-> application-command/display-name (application-command) string)
+(defun application-command/display-name (command)
   "Return COMMAND's canonical callable spelling for human-facing diagnostics."
   (format nil "(~A)" (application-command-name command)))
 
-(-> application-command--validate-invocation-arity
+(-> application-command/validate-invocation-arity
     (application-command list)
     list)
-(defun application-command--validate-invocation-arity (command arguments)
+(defun application-command/validate-invocation-arity (command arguments)
   "Validate and return semantic ARGUMENTS before invoking COMMAND."
-  (let ((maximum (application-command--maximum-arguments command)))
+  (let ((maximum (application-command/maximum-arguments command)))
     (when (and maximum (> (length arguments) maximum))
       (error 'configuration-error
              :message
              (format nil
                      "Command ~A accepts at most ~D argument~:P; received ~D."
-                     (application-command--display-name command)
+                     (application-command/display-name command)
                      maximum
                      (length arguments)))))
   arguments)
 
-(-> application-command--call-with-presentation
+(-> application-command/call-with-presentation
     (application-command-invocation function)
     t)
-(defun application-command--call-with-presentation (invocation function)
+(defun application-command/call-with-presentation (invocation function)
   "Call FUNCTION with INVOCATION available to label its first presentation."
   (let ((*application-command-presentation-invocation* invocation)
         (*application-command-presentation-pending-p*  t))
@@ -817,7 +817,7 @@ without changing the registry."
                      :report
                      (lambda (stream)
                        (format stream "Supply replacement arguments for ~A."
-                               (application-command--display-name command)))
+                               (application-command/display-name command)))
                      (invoke-handler replacement-arguments)))
                  (apply (application-command-handler command)
                         application arguments)))
@@ -825,19 +825,19 @@ without changing the registry."
            (invoke ()
              "Invoke COMMAND's handler and validate its result."
              (let ((arguments (application-command-invocation-arguments invocation)))
-               (application-command--validate-invocation-arity command arguments)
+               (application-command/validate-invocation-arity command arguments)
                (multiple-value-bind (action value) (invoke-handler arguments)
                  (unless (eq action ':continue)
                    (error 'configuration-error
                           :message
                           (format nil
                                   "Application command ~A returned invalid action ~S."
-                                  (application-command--display-name command)
+                                  (application-command/display-name command)
                                   action)))
                  (values action value)))))
     (if (eq *application-command-presentation-invocation* invocation)
         (invoke)
-        (application-command--call-with-presentation invocation #'invoke))))
+        (application-command/call-with-presentation invocation #'invoke))))
 
 (-> application-command-invocation-argument-free-p
     (application-command application-command-invocation)
@@ -909,7 +909,7 @@ registration. :HELP-TOPIC selects a supported section, defaulting to Other
 commands. :HELP-ORDER is an optional integer rank, with ties. Replacements
 supply their own help metadata. Every handler returns :CONTINUE and may return
 a second value, which a Lisp call of the command yields."
-  (application-command--validate-defining-form
+  (application-command/validate-defining-form
    definition-name metadata lambda-list)
   (let ((static-options   (getf metadata :static-options))
         (call-lambda-list (rest lambda-list)))

@@ -2,8 +2,8 @@
 
 ;;;; -- Subsystem Tests --
 
-(-> test-conversation--write-tiny-png (pathname) pathname)
-(defun test-conversation--write-tiny-png (pathname)
+(-> test-conversation/write-tiny-png (pathname) pathname)
+(defun test-conversation/write-tiny-png (pathname)
   "Write the valid one-pixel test PNG to PATHNAME."
   (ensure-directories-exist pathname)
   (with-open-file (stream pathname
@@ -15,8 +15,8 @@
      stream))
   pathname)
 
-(-> test-conversation--write-tiny-jpeg (pathname) pathname)
-(defun test-conversation--write-tiny-jpeg (pathname)
+(-> test-conversation/write-tiny-jpeg (pathname) pathname)
+(defun test-conversation/write-tiny-jpeg (pathname)
   "Write a minimal three-by-two JPEG fixture to PATHNAME."
   (ensure-directories-exist pathname)
   (with-open-file (stream pathname
@@ -30,11 +30,11 @@
      stream))
   pathname)
 
-(-> test-conversation--all-records (conversation) list)
-(defun test-conversation--all-records (conversation)
+(-> test-conversation/all-records (conversation) list)
+(defun test-conversation/all-records (conversation)
   "Return every durable record across CONVERSATION's ordered storage segments."
   (let ((records nil))
-    (conversation--map-storage-records
+    (conversation/map-storage-records
      (conversation-pathname conversation)
      (lambda (record)
        (push record records)))
@@ -55,7 +55,7 @@
            (identity     (conversation-pathname conversation))
            (id           (pathname-name identity))
            (pending      (configuration-pending-inputs-path configuration identity))
-           (source       (test-conversation--write-tiny-png (merge-pathnames "old.png" root)))
+           (source       (test-conversation/write-tiny-png (merge-pathnames "old.png" root)))
            (image        (image-attachment-record
                           (image-input-prepare source (conversation-image-artifact-root conversation))))
            (submission   '(:id "one" :client "tui" :source "queue")))
@@ -74,12 +74,12 @@
                       '(:pending-inputs :version 1 :conversation-id "abandoned" :steering nil
                         :work ((:command "/resume"))))
       (snapshot-write-text (merge-pathnames "damaged.sexp" pending) "#<damaged>")
-      (task-continuity--write (merge-pathnames "tasks/foo-bar/job/continuity.sexp" (config :data-root configuration))
-                              '(:execution-id "job" :completion-owner-conversation "foo.bar"))
+      (task-continuity/write (merge-pathnames "tasks/foo-bar/job/continuity.sexp" (config :data-root configuration))
+                             '(:execution-id "job" :completion-owner-conversation "foo.bar"))
       (test-assert (and (startup-migrate-state configuration)
                         (not (startup-migrate-state configuration)))
                    "Only the first server startup converts this state.")
-      (let* ((records (test-conversation--all-records conversation))
+      (let* ((records (test-conversation/all-records conversation))
              (state   (input-state-from-form (snapshot-read pending) id)))
         (test-assert (and (eq (getf (getf (rest (first records)) :submission) :source) ':queue)
                           (eq (getf (getf (rest (second records)) :document) :level) ':warning)
@@ -87,7 +87,7 @@
                           (equal (getf (rest (fifth records)) :content-blocks)
                                  (list '(:text "caption") (list :image image)))
                           (= (input-state-count state) 1)
-                          (probe-file (merge-pathnames "job/continuity.sexp" (task--artifact-group-root configuration id))))
+                          (probe-file (merge-pathnames "job/continuity.sexp" (task/artifact-group-root configuration id))))
                      "Converted segments and queued input replay with their original meanings."))))
   nil)
 
@@ -195,7 +195,7 @@
               "one turn cannot append its aborted boundary twice")
              (let* ((loaded
                       (conversation-load (conversation-pathname conversation)))
-                    (records       (test-conversation--all-records loaded))
+                    (records       (test-conversation/all-records loaded))
                     (loaded-marker (find :turn-aborted records :key #'first)))
                (test-assert
                 (and loaded-marker
@@ -220,12 +220,12 @@
                  (null (user-message-input-image-pathnames "plain input"))
                  (not (eq (user-message-input-copy "plain input") "plain input")))
             "legacy strings satisfy the user input protocol")
-           (test-conversation--write-tiny-jpeg jpeg-source)
+           (test-conversation/write-tiny-jpeg jpeg-source)
            (test-assert
             (equal (image-input-validate-pathname jpeg-source)
                    (truename jpeg-source))
             "JPEG attachments pass pathname validation")
-           (test-conversation--write-tiny-png source)
+           (test-conversation/write-tiny-png source)
            (test-assert
             (equal (image-input-recognize-pasted-path
                     (format nil "'~A'" (namestring source)))
@@ -570,7 +570,7 @@
                    (eq (first (second forms)) ':summary)
                    (= (getf (rest (second forms)) :seq) summary-sequence))
               "a compacted chunk atomically begins with its header and checkpoint")
-             (let ((records (test-conversation--all-records conversation)))
+             (let ((records (test-conversation/all-records conversation)))
                (test-assert
                 (equal (mapcar (lambda (record) (getf (rest record) :seq)) records)
                        (loop for sequence from 1 to summary-sequence collect sequence))
@@ -685,7 +685,7 @@
            (conversation-append-summary conversation (make-continuation :intent "checkpoint"))
            (conversation-append-user-message conversation "after checkpoint")
            (let ((sequences nil))
-             (conversation--map-storage-records-reverse
+             (conversation/map-storage-records-reverse
               identity (lambda (record) (push (getf (rest record) :seq) sequences))
               :segment (conversation-log-pathname conversation))
              (test-assert (equal sequences '(2 3)) "an exact segment starts at its checkpoint"))
@@ -768,7 +768,7 @@
                         long-sequence))
                 "chunk parsing rejects zero-padded aliases but permits longer sequences"))
              (let ((records nil))
-               (conversation--map-storage-records
+               (conversation/map-storage-records
                 identity
                 (lambda (record)
                   (push record records)))
@@ -914,12 +914,12 @@
             "name" "load"
             "arguments" "{\"name\":\"interrupted-skill\"}"))
          (original-append
-           (symbol-function 'conversation--append-input-item)))
+           (symbol-function 'conversation/append-input-item)))
     (unwind-protect
          (test-call-with-function-replacements
           (list
            (list
-            'conversation--append-input-item
+            'conversation/append-input-item
             (lambda (target candidate)
               (funcall original-append target candidate)
               (error "Injected interruption after provider projection append."))))
@@ -927,7 +927,7 @@
             (test-assert
              (handler-case
                  (progn
-                   (conversation--append-ephemeral-input-item conversation item)
+                   (conversation/append-ephemeral-input-item conversation item)
                    nil)
                (simple-error ()
                  t))
@@ -1049,7 +1049,7 @@
                                  (equal (config :reasoning-effort unselected-configuration)
                                         (conversation-reasoning-effort loaded)))
                             "The reloaded conversation has an effort and no model.")))
-           (let ((chunk (test-conversation--write-chunk-header configuration "invalid-model-effort"
+           (let ((chunk (test-conversation/write-chunk-header configuration "invalid-model-effort"
                                                                :model nil :reasoning-effort 42)))
              (log-append chunk (list :message :seq 1 :time 1 :role ':user :content "hello"))
              (test-assert
@@ -1376,7 +1376,7 @@
            (test-assert
             (handler-case
                 (progn
-                  (conversation--apply-record
+                  (conversation/apply-record
                    conversation
                    '(:tool-result
                      :seq 1
@@ -1390,7 +1390,7 @@
            (test-assert
             (handler-case
                 (progn
-                  (conversation--apply-record
+                  (conversation/apply-record
                    conversation
                    '(:tool-result
                      :seq 2
@@ -1499,13 +1499,13 @@
       (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore)))
   nil)
 
-(-> test-conversation--single-thread-p () boolean)
-(defun test-conversation--single-thread-p ()
+(-> test-conversation/single-thread-p () boolean)
+(defun test-conversation/single-thread-p ()
   "Return true when this image may safely fork a child."
   (= 1 (length (sb-thread:list-all-threads))))
 
-(-> test-conversation--child-configuration-form (configuration) string)
-(defun test-conversation--child-configuration-form (configuration)
+(-> test-conversation/child-configuration-form (configuration) string)
+(defun test-conversation/child-configuration-form (configuration)
   "Return a readable form that reconstructs CONFIGURATION in a child process."
   (let ((*package*        (find-package '#:cl-user))
         (*print-readably* t)
@@ -1513,7 +1513,7 @@
     (prin1-to-string
      `(setinka:make-configuration
        :overrides
-       (configuration--overrides
+       (configuration/overrides
         (list :source-root
               (pathname ,(namestring (config :source-root configuration)))
               :working-directory
@@ -1535,10 +1535,10 @@
         nil)
        :validation-deferred-p nil))))
 
-(-> test-conversation--call-with-child-lease/fork
+(-> test-conversation/call-with-child-lease/fork
     (configuration string function)
     null)
-(defun test-conversation--call-with-child-lease/fork
+(defun test-conversation/call-with-child-lease/fork
     (configuration identifier function)
   "Call FUNCTION while a forked child holds IDENTIFIER until released.
 
@@ -1557,8 +1557,8 @@ dead conversation owner."
     (test-assert clean-exit-p "the child conversation owner exited cleanly"))
   nil)
 
-(-> test-conversation--worker-eval (configuration string) list)
-(defun test-conversation--worker-eval (configuration form)
+(-> test-conversation/worker-eval (configuration string) list)
+(defun test-conversation/worker-eval (configuration form)
   "Evaluate FORM in a fresh pristine Lisp worker and return its rendered values.
 
 The worker stays alive until the caller stops it; this returns it as the
@@ -1574,10 +1574,10 @@ second value so callers can keep state such as a lease in its process."
         (lisp-worker-stop worker)
         (error condition)))))
 
-(-> test-conversation--call-with-child-lease/process
+(-> test-conversation/call-with-child-lease/process
     (configuration string function)
     null)
-(defun test-conversation--call-with-child-lease/process
+(defun test-conversation/call-with-child-lease/process
     (configuration identifier function)
   "Call FUNCTION while a pristine worker process holds IDENTIFIER.
 
@@ -1585,10 +1585,10 @@ SBCL cannot fork once any non-main thread exists, so multi-threaded suites keep
 the lease in a worker booted from the active core. Stopping the worker kills its
 process without releasing the lease, exercising kernel cleanup."
   (multiple-value-bind (values worker)
-      (test-conversation--worker-eval
+      (test-conversation/worker-eval
        configuration
        (format nil "(progn (conversation-lease-acquire ~A ~S) t)"
-               (test-conversation--child-configuration-form configuration)
+               (test-conversation/child-configuration-form configuration)
                identifier))
     (unwind-protect
          (progn
@@ -1598,25 +1598,25 @@ process without releasing the lease, exercising kernel cleanup."
       (lisp-worker-stop worker)))
   nil)
 
-(-> test-conversation--call-with-child-lease
+(-> test-conversation/call-with-child-lease
     (configuration string function)
     null)
-(defun test-conversation--call-with-child-lease
+(defun test-conversation/call-with-child-lease
     (configuration identifier function)
   "Call FUNCTION while a child process holds IDENTIFIER until explicitly released."
-  (if (test-conversation--single-thread-p)
-      (test-conversation--call-with-child-lease/fork
+  (if (test-conversation/single-thread-p)
+      (test-conversation/call-with-child-lease/fork
        configuration identifier function)
-      (test-conversation--call-with-child-lease/process
+      (test-conversation/call-with-child-lease/process
        configuration identifier function)))
 
-(-> test-conversation--child-can-acquire-lease-p
+(-> test-conversation/child-can-acquire-lease-p
     (configuration string)
     boolean)
-(defun test-conversation--child-can-acquire-lease-p
+(defun test-conversation/child-can-acquire-lease-p
     (configuration identifier)
   "Return true when a separate child process can claim IDENTIFIER."
-  (if (test-conversation--single-thread-p)
+  (if (test-conversation/single-thread-p)
       (eql 0
            (test-fixture-run-forked
             *platform*
@@ -1629,10 +1629,10 @@ process without releasing the lease, exercising kernel cleanup."
                 (conversation-in-use ()
                   2)))))
       (multiple-value-bind (values worker)
-          (test-conversation--worker-eval
+          (test-conversation/worker-eval
            configuration
            (format nil "(handler-case (progn (conversation-lease-release (conversation-lease-acquire ~A ~S)) :acquired) (conversation-in-use () :in-use))"
-                   (test-conversation--child-configuration-form configuration)
+                   (test-conversation/child-configuration-form configuration)
                    identifier))
         (lisp-worker-stop worker)
         (equal values '(":ACQUIRED")))))
@@ -1652,7 +1652,7 @@ process without releasing the lease, exercising kernel cleanup."
            (configuration-ensure-directories configuration)
            (configuration-ensure-directories child-configuration)
            (conversation-append-user-message conversation "persist this session")
-           (test-conversation--call-with-child-lease
+           (test-conversation/call-with-child-lease
             child-configuration
             identifier
             (lambda ()
@@ -1684,7 +1684,7 @@ process without releasing the lease, exercising kernel cleanup."
                  (conversation-pathname conversation)))
                "conversation picker enumeration remains read-only while leased")
               (let ((records-seen 0))
-                (conversation--map-storage-records-reverse
+                (conversation/map-storage-records-reverse
                  (conversation-pathname conversation)
                  (lambda (record)
                    (declare (ignore record))
@@ -1710,7 +1710,7 @@ process without releasing the lease, exercising kernel cleanup."
                      "one process cannot acquire the same lease twice")
                     (test-assert
                      (not
-                      (test-conversation--child-can-acquire-lease-p
+                      (test-conversation/child-can-acquire-lease-p
                        child-configuration identifier))
                      "the process-local guard retains the kernel lease"))
                (conversation-lease-release lease))))
@@ -1720,21 +1720,21 @@ process without releasing the lease, exercising kernel cleanup."
 
 ;;;; -- Contention Owner Diagnostics --
 
-(-> test-conversation--call-with-diagnostic-holder (configuration string function) null)
-(defun test-conversation--call-with-diagnostic-holder (configuration identifier function)
+(-> test-conversation/call-with-diagnostic-holder (configuration string function) null)
+(defun test-conversation/call-with-diagnostic-holder (configuration identifier function)
   "Call FUNCTION with the PID of a worker holding the lease for IDENTIFIER."
   (multiple-value-bind (values worker)
-      (test-conversation--worker-eval
+      (test-conversation/worker-eval
        configuration
        (format nil "(progn (conversation-lease-acquire ~A ~S) (current-process-id))"
-               (test-conversation--child-configuration-form configuration) identifier))
+               (test-conversation/child-configuration-form configuration) identifier))
     (unwind-protect
          (funcall function (parse-integer (first values)))
       (lisp-worker-stop worker)))
   nil)
 
-(-> test-conversation--busy-condition (configuration string) conversation-in-use)
-(defun test-conversation--busy-condition (configuration identifier)
+(-> test-conversation/busy-condition (configuration string) conversation-in-use)
+(defun test-conversation/busy-condition (configuration identifier)
   "Return the real typed busy condition; unexpected acquisition is cleaned up and fails."
   (handler-case
       (let ((lease (conversation-lease-acquire configuration identifier)))
@@ -1748,24 +1748,24 @@ process without releasing the lease, exercising kernel cleanup."
   "Test that startup reports the owner of the conversation lease."
   (with-test-configuration (configuration)
     (let ((identifier "K8vQ2mp"))
-      (test-conversation--call-with-diagnostic-holder
+      (test-conversation/call-with-diagnostic-holder
        configuration identifier
        (lambda (pid)
          (let* ((other     (configuration-copy
                             configuration :state-root
                             (merge-pathnames "other-state/" (config :state-root configuration))))
-                (condition (test-conversation--busy-condition other identifier)))
+                (condition (test-conversation/busy-condition other identifier)))
            (test-assert (= pid (conversation-in-use-owner-pid condition))
                         "The reported PID is the process that holds the lease.")
-           (test-assert (search (write-to-string pid) (main--startup-error-text condition))
+           (test-assert (search (write-to-string pid) (main/startup-error-text condition))
                         "The startup error includes the PID of the lease owner."))))
       (let ((lease (conversation-lease-acquire configuration identifier)))
         (unwind-protect
              (let* ((other     (configuration-copy configuration))
-                    (condition (test-conversation--busy-condition other identifier)))
+                    (condition (test-conversation/busy-condition other identifier)))
                (test-assert (= (current-process-id) (conversation-in-use-owner-pid condition))
                             "A copy of the configuration reports the same process as the owner.")
-               (test-assert (not (search "kill " (main--startup-error-text condition)))
+               (test-assert (not (search "kill " (main/startup-error-text condition)))
                             "The startup error does not advise stopping the current process."))
           (conversation-lease-release lease)))))
   nil)
@@ -1834,7 +1834,7 @@ process without releasing the lease, exercising kernel cleanup."
               "reference snapshots do not alias parent provider items")
              (let* ((newest (third snapshot))
                     (limit
-                      (conversation--inherited-reference-wire-byte-length
+                      (conversation/inherited-reference-wire-byte-length
                        (list newest)))
                     (bounded
                       (conversation-inherited-reference-snapshot parent limit)))
@@ -1845,7 +1845,7 @@ process without releasing the lease, exercising kernel cleanup."
                        (aref (json-get (first bounded) "content") 0)
                        "text")
                       "Portable image caption.")
-                     (<= (conversation--inherited-reference-wire-byte-length
+                     (<= (conversation/inherited-reference-wire-byte-length
                           bounded)
                          limit))
                 "bounded snapshots retain the newest complete fitting suffix"))
@@ -1911,7 +1911,7 @@ process without releasing the lease, exercising kernel cleanup."
             (test-assert
              (handler-case
                  (progn
-                   (conversation--apply-record
+                   (conversation/apply-record
                     malformed
                     (list :inherited-reference
                           :seq 1
@@ -1939,7 +1939,7 @@ process without releasing the lease, exercising kernel cleanup."
                    "role" "assistant"
                    "content" (json-array
                               (json-object "type" "output_text" "text" "hello")))))
-           (conversation--apply-record projection '(:future-record :seq 7))
+           (conversation/apply-record projection '(:future-record :seq 7))
            (test-assert (= (conversation-next-sequence projection) 8)
                         "unknown record kinds retain common projection")
            (test-assert (not (conversation-persisted-p conversation))
@@ -2046,14 +2046,14 @@ process without releasing the lease, exercising kernel cleanup."
        "normalized counters and known cache creation survive compaction and reload")))
   nil)
 
-(-> test-conversation--write-chunk-header (configuration string &rest t) pathname)
-(defun test-conversation--write-chunk-header (configuration identifier &rest properties)
+(-> test-conversation/write-chunk-header (configuration string &rest t) pathname)
+(defun test-conversation/write-chunk-header (configuration identifier &rest properties)
   "Write the header of chunk 1 of a new conversation IDENTIFIER with PROPERTIES replaced.
 
 Return the pathname of the chunk."
   (let* ((conversation (conversation-create configuration :identifier identifier))
          (chunk        (conversation-chunk-pathname (conversation-pathname conversation) 1))
-         (header       (conversation--header-record conversation :chunk-start-sequence 1)))
+         (header       (conversation/header-record conversation :chunk-start-sequence 1)))
     (loop for (key value) on properties by #'cddr
           do (setf (getf (rest header) key) value))
     (ensure-directories-exist chunk)
@@ -2066,7 +2066,7 @@ Return the pathname of the chunk."
   (let* ((configuration (test-configuration))
          (root          (test-configuration-root configuration)))
     (unwind-protect
-         (let ((chunk          (test-conversation--write-chunk-header configuration "worked"
+         (let ((chunk          (test-conversation/write-chunk-header configuration "worked"
                                                                       :created-at 1000))
                (message-json
                  "{\"type\":\"message\",\"role\":\"user\",\"content\":[]}")
@@ -2283,13 +2283,13 @@ Return the pathname of the chunk."
            (conversation-create configuration :identifier "delete-me"))
          (pathname      (conversation-pathname conversation))
          (lease-pathname
-           (conversation--lease-pathname configuration "delete-me"))
+           (conversation/lease-pathname configuration "delete-me"))
          (sidecars      nil)
          (image-root
            (merge-pathnames "conversation-images/delete-me/"
                             (config :data-root configuration)))
-         (task-root     (task--artifact-group-root configuration "delete-me"))
-         (other-root    (task--artifact-group-root configuration "delete.me"))
+         (task-root     (task/artifact-group-root configuration "delete-me"))
+         (other-root    (task/artifact-group-root configuration "delete.me"))
          (lease         nil))
     (unwind-protect
          (progn
@@ -2328,8 +2328,8 @@ Return the pathname of the chunk."
                         "deletion removes child task artifacts")
            (test-assert (equal '(:other-task) (snapshot-read (merge-pathnames "task/result.sexp" other-root)))
                         "deleting delete-me preserves the tasks of delete.me")
-           (test-assert (equal (task--artifact-group-root configuration "K8vQ2mp")
-                               (task--artifact-group-root configuration "K-8vQ2mp"))
+           (test-assert (equal (task/artifact-group-root configuration "K8vQ2mp")
+                               (task/artifact-group-root configuration "K-8vQ2mp"))
                         "the display hyphen does not change task ownership")
            (test-assert
             (handler-case
@@ -2348,7 +2348,7 @@ Return the pathname of the chunk."
              (test-call-with-function-replacements
               (list
                (list
-                'conversation--write-initial-record
+                'conversation/write-initial-record
                 (lambda (target record)
                   (declare (ignore target record))
                   (error "simulated initial write failure"))))
@@ -2443,7 +2443,7 @@ Return the pathname of the chunk."
            (let* ((image-pathname (merge-pathnames "title-image.png" root))
                   (image-conversation
                     (conversation-create configuration :identifier "image-title")))
-             (test-conversation--write-tiny-png image-pathname)
+             (test-conversation/write-tiny-png image-pathname)
              (conversation-append-user-message
               image-conversation
               (user-message-input-create
@@ -2532,7 +2532,7 @@ Return the pathname of the chunk."
                (setf (conversation-title duplicate) "Second generated title"
                      (conversation-title-source duplicate) ':initial)
                (conversation-set-title duplicate "second generated title" :source ':generated)
-               (let* ((records  (test-conversation--all-records duplicate))
+               (let* ((records  (test-conversation/all-records duplicate))
                       (reloaded (conversation-load-by-id configuration identifier)))
                  (test-assert
                   (and (string= (conversation-title reloaded) "Second generated title")
@@ -2547,7 +2547,7 @@ Return the pathname of the chunk."
                          (= (conversation-next-sequence reopened)
                             (1+ (conversation-next-sequence duplicate)))
                          (equal records
-                                (subseq (test-conversation--all-records reopened)
+                                (subseq (test-conversation/all-records reopened)
                                         0 (length records))))
                     "a reopened conversation accepts new messages without rewriting its history")))))
            (let ((automatic
@@ -2570,7 +2570,7 @@ Return the pathname of the chunk."
                     (conversation-create
                      configuration
                      :identifier "image-automatic-title-turn")))
-             (test-conversation--write-tiny-png image-pathname)
+             (test-conversation/write-tiny-png image-pathname)
              (conversation-append-user-message
               image-automatic
               (user-message-input-create

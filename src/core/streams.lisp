@@ -2,14 +2,14 @@
 
 ;;;; -- Bounded UTF-8 Files --
 
-(-> file--read-bounded-utf-8
+(-> file/read-bounded-utf-8
     (pathname
      &key (:maximum-bytes (integer 0))
           (:tool-name non-empty-string)
           (:description non-empty-string)
           (:validation-function (option function)))
     string)
-(defun file--read-bounded-utf-8
+(defun file/read-bounded-utf-8
     (path &key maximum-bytes tool-name description validation-function)
   "Read a bounded regular PATH file as stable UTF-8 text.
 
@@ -51,19 +51,19 @@ TOOL-NAME and DESCRIPTION."
 
 ;;;; -- Bounded Text Windows --
 
-(-> text--split-lines (string) vector)
-(defun text--split-lines (content)
+(-> text/split-lines (string) vector)
+(defun text/split-lines (content)
   "Return CONTENT's logical lines without their LF or CRLF delimiters."
   (coerce (serapeum:lines content :eol-style ':lf :honor-crlf t) 'vector))
 
-(-> text--numbered-line-window
+(-> text/numbered-line-window
     (vector &key (:start-line (integer 1))
                  (:line-count (integer 1))
                  (:selection (option bit-vector))
                  (:maximum-characters (integer 1))
                  (:line-anchor-function (option function)))
     (values string list (option (integer 1))))
-(defun text--numbered-line-window
+(defun text/numbered-line-window
     (lines &key start-line line-count selection maximum-characters line-anchor-function)
   "Render up to LINE-COUNT selected LINES from START-LINE within MAXIMUM-CHARACTERS.
 Return the numbered text, inclusive visible ranges and the first omitted selected line.
@@ -96,11 +96,11 @@ Each set bit in SELECTION includes the line at that index. NIL includes all line
 (defclass bounded-output-stream (trivial-gray-streams:fundamental-character-output-stream)
   ((builder
     :initarg       :builder
-    :reader        bounded-output-stream--builder
+    :reader        bounded-output-stream/builder
     :documentation "The structlisp builder retaining the captured prefix.")
    (column
     :initform      0
-    :accessor      bounded-output-stream--column
+    :accessor      bounded-output-stream/column
     :documentation "The logical output column for FORMAT and FRESH-LINE."))
   (:documentation
    "A character output stream retaining at most a fixed prefix of its output.
@@ -112,56 +112,56 @@ the logical column keeps following everything written."))
 (defun bounded-output-stream-create (capacity)
   "Return a stream retaining at most CAPACITY characters."
   (make-instance 'bounded-output-stream
-                 :builder (bounded-output-stream--make-builder capacity)))
+                 :builder (bounded-output-stream/make-builder capacity)))
 
 (-> bounded-output-stream-text (bounded-output-stream) string)
 (defun bounded-output-stream-text (stream)
   "Return a fresh string holding STREAM's retained prefix."
-  (coerce (bounded-sequence-builder-snapshot (bounded-output-stream--builder stream))
+  (coerce (bounded-sequence-builder-snapshot (bounded-output-stream/builder stream))
           'string))
 
 (-> bounded-output-stream-truncated-p (bounded-output-stream) boolean)
 (defun bounded-output-stream-truncated-p (stream)
   "Return true when STREAM discarded output beyond its capacity."
-  (bounded-sequence-builder-overflowed-p (bounded-output-stream--builder stream)))
+  (bounded-sequence-builder-overflowed-p (bounded-output-stream/builder stream)))
 
 (-> bounded-output-stream-capacity (bounded-output-stream) (integer 0))
 (defun bounded-output-stream-capacity (stream)
   "Return the most characters STREAM retains."
-  (bounded-sequence-builder-maximum-count (bounded-output-stream--builder stream)))
+  (bounded-sequence-builder-maximum-count (bounded-output-stream/builder stream)))
 
-(-> bounded-output-stream--make-builder ((integer 0)) bounded-sequence-builder)
-(defun bounded-output-stream--make-builder (capacity)
+(-> bounded-output-stream/make-builder ((integer 0)) bounded-sequence-builder)
+(defun bounded-output-stream/make-builder (capacity)
   "Return an empty character builder bounded to CAPACITY."
   (make-bounded-sequence-builder capacity :element-type 'character))
 
-(-> bounded-output-stream--capture (bounded-output-stream character) null)
-(defun bounded-output-stream--capture (stream character)
+(-> bounded-output-stream/capture (bounded-output-stream character) null)
+(defun bounded-output-stream/capture (stream character)
   "Retain CHARACTER while STREAM has room and advance its logical column."
-  (bounded-sequence-builder-try-append (bounded-output-stream--builder stream) character)
-  (setf (bounded-output-stream--column stream)
+  (bounded-sequence-builder-try-append (bounded-output-stream/builder stream) character)
+  (setf (bounded-output-stream/column stream)
         (case character
           ((#\Newline #\Return)
            0)
           (#\Tab
-           (let ((column (bounded-output-stream--column stream)))
+           (let ((column (bounded-output-stream/column stream)))
              (+ column (- 8 (mod column 8)))))
           (otherwise
-           (1+ (bounded-output-stream--column stream)))))
+           (1+ (bounded-output-stream/column stream)))))
   nil)
 
 (defmethod trivial-gray-streams:stream-write-char ((stream bounded-output-stream) character)
   "Capture CHARACTER within STREAM's capacity."
-  (bounded-output-stream--capture stream character)
+  (bounded-output-stream/capture stream character)
   character)
 
 (defmethod trivial-gray-streams:stream-write-string
     ((stream bounded-output-stream) string &optional (start 0) end)
   "Capture the range of STRING that fits STREAM's capacity."
   (loop for index from start below (or end (length string))
-        do (bounded-output-stream--capture stream (char string index)))
+        do (bounded-output-stream/capture stream (char string index)))
   string)
 
 (defmethod trivial-gray-streams:stream-line-column ((stream bounded-output-stream))
   "Return STREAM's logical output column."
-  (bounded-output-stream--column stream))
+  (bounded-output-stream/column stream))

@@ -45,7 +45,7 @@ inference tools on =lho/rlm=.
 
 
 Dynamic JSON values are bounded and encoded by
-=system-prompt--context-value= (256 characters, suffix
+=system-prompt/context-value= (256 characters, suffix
 =... [truncated]=).
 
 * Identity

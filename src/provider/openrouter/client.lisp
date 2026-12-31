@@ -13,13 +13,13 @@
 (defparameter *openrouter-models-without-reasoning* (make-hash-table :test #'equal)
   "Cached set of OpenRouter models that lack reasoning support.")
 
-(-> openrouter--model-name (non-empty-string) non-empty-string)
-(defun openrouter--model-name (wire-name)
+(-> openrouter/model-name (non-empty-string) non-empty-string)
+(defun openrouter/model-name (wire-name)
   "Return the user-visible OpenRouter model name for WIRE-NAME."
   (format nil "~A~A" *openrouter-model-prefix* wire-name))
 
-(-> openrouter--wire-model-name (non-empty-string) non-empty-string)
-(defun openrouter--wire-model-name (model)
+(-> openrouter/wire-model-name (non-empty-string) non-empty-string)
+(defun openrouter/wire-model-name (model)
   "Return the OpenRouter wire identifier encoded by namespaced MODEL."
   (unless (and (uiop:string-prefix-p *openrouter-model-prefix* model)
                (< (length *openrouter-model-prefix*) (length model)))
@@ -30,8 +30,8 @@
                    model)))
   (subseq model (length *openrouter-model-prefix*)))
 
-(-> openrouter--string-member-p (string t) boolean)
-(defun openrouter--string-member-p (needle values)
+(-> openrouter/string-member-p (string t) boolean)
+(defun openrouter/string-member-p (needle values)
   "Return true when sequence VALUES contains string NEEDLE."
   (if (and (typep values 'sequence)
            (find needle values
@@ -42,8 +42,8 @@
       t
       nil))
 
-(-> openrouter--chat-tool-model-p (json-object) boolean)
-(defun openrouter--chat-tool-model-p (entry)
+(-> openrouter/chat-tool-model-p (json-object) boolean)
+(defun openrouter/chat-tool-model-p (entry)
   "Return true when OpenRouter model ENTRY accepts Autolith's request shape."
   (let* ((architecture (json-get entry "architecture"))
          (output-modalities
@@ -51,34 +51,34 @@
                 (json-get architecture "output_modalities")))
          (parameters   (json-get entry "supported_parameters"))
          (supports-reasoning-p
-           (openrouter--string-member-p "reasoning" parameters))
+           (openrouter/string-member-p "reasoning" parameters))
          (model-id     (json-get entry "id")))
     (unless supports-reasoning-p
-      (setf (gethash (openrouter--model-name model-id) *openrouter-models-without-reasoning*) t))
+      (setf (gethash (openrouter/model-name model-id) *openrouter-models-without-reasoning*) t))
     (if (and (vectorp output-modalities)
              (vectorp parameters)
-             (openrouter--string-member-p "text" output-modalities)
-             (openrouter--string-member-p "tools" parameters)
-             (openrouter--string-member-p "tool_choice" parameters))
+             (openrouter/string-member-p "text" output-modalities)
+             (openrouter/string-member-p "tools" parameters)
+             (openrouter/string-member-p "tool_choice" parameters))
         t
         nil)))
 
-(-> openrouter--fetch-models (configuration) list)
-(defun openrouter--fetch-models (configuration)
+(-> openrouter/fetch-models (configuration) list)
+(defun openrouter/fetch-models (configuration)
   "Discover OpenRouter text models with tool support in the openrouter/ namespace."
   (mapcar (lambda (spec)
             (model-spec-rename
              spec
-             (openrouter--model-name
+             (openrouter/model-name
               (model-spec-name spec))))
-          (openai-compatible--fetch-models
+          (openai-compatible/fetch-models
            configuration
            :provider-name   "OpenRouter"
            :endpoint        (openrouter-models-endpoint)
            :headers         *openrouter-request-headers*
            :credential-manager
            (openrouter-credential-manager-create configuration)
-           :entry-predicate #'openrouter--chat-tool-model-p)))
+           :entry-predicate #'openrouter/chat-tool-model-p)))
 
 
 ;;;; -- Provider Lifecycle --
@@ -127,8 +127,8 @@
    :family             ':openrouter
    :headers            *openrouter-request-headers*))
 
-(-> openrouter--reasoning-effort (string) (option string))
-(defun openrouter--reasoning-effort (effort)
+(-> openrouter/reasoning-effort (string) (option string))
+(defun openrouter/reasoning-effort (effort)
   "Translate Autolith reasoning EFFORT to OpenRouter's normalized values."
   (cond
     ((string= effort "none")
@@ -138,13 +138,13 @@
     (t
      effort)))
 
-(-> openrouter--model-supports-reasoning-p (non-empty-string) boolean)
-(defun openrouter--model-supports-reasoning-p (model-id)
+(-> openrouter/model-supports-reasoning-p (non-empty-string) boolean)
+(defun openrouter/model-supports-reasoning-p (model-id)
   "Check if MODEL-ID supports reasoning; assumes yes unless known otherwise."
   (not (gethash model-id *openrouter-models-without-reasoning*)))
 
-(-> openrouter--provider-preferences (non-empty-string configuration) (option json-object))
-(defun openrouter--provider-preferences (wire-model configuration)
+(-> openrouter/provider-preferences (non-empty-string configuration) (option json-object))
+(defun openrouter/provider-preferences (wire-model configuration)
   "Return WIRE-MODEL's configured provider preferences, falling back to the wildcard."
   (let ((text (config :openrouter-provider-routing configuration)))
     (unless (zerop (length text))
@@ -170,7 +170,7 @@ Claude breakpoints carry the configured cache lifetime when it is not the defaul
   (flet ((matches-p (prefixes wire-model)
            "Return true when WIRE-MODEL starts with one of PREFIXES."
            (some (lambda (prefix) (uiop:string-prefix-p prefix wire-model)) prefixes)))
-    (let ((wire-model (openrouter--wire-model-name (config :model configuration)))
+    (let ((wire-model (openrouter/wire-model-name (config :model configuration)))
           (ttl        (provider-prompt-cache-ttl configuration)))
       (when (matches-p *openrouter-cache-breakpoint-prefixes* wire-model)
         (list "cache_control"
@@ -192,20 +192,20 @@ routes every request of the conversation to one provider from the first."
                         :goal-context goal-context
                         :compaction-p compaction-p)
     (let* ((model      (json-get request "model"))
-           (wire-model (openrouter--wire-model-name model))
+           (wire-model (openrouter/wire-model-name model))
            (effort
-            (openrouter--reasoning-effort
+            (openrouter/reasoning-effort
              (config :reasoning-effort
               (provider-configuration provider))))
            (model-supports-reasoning-p
-            (openrouter--model-supports-reasoning-p model)))
+            (openrouter/model-supports-reasoning-p model)))
       (setf (gethash "model" request)      wire-model
             (gethash "session_id" request) (conversation-prompt-cache-key conversation))
       (when (and effort model-supports-reasoning-p)
         (setf (gethash "reasoning" request)
               (json-object "effort" effort)))
       (when-let ((preferences
-                   (openrouter--provider-preferences
+                   (openrouter/provider-preferences
                     wire-model (provider-configuration provider))))
         (setf (gethash "provider" request) preferences))
       (values request delivery))))

@@ -2,7 +2,7 @@
 
 ;;;; -- Lisp Machine Test Support --
 
-(define-condition lisp-machine-tests--warning-condition (warning)
+(define-condition lisp-machine-tests/warning-condition (warning)
   ()
   (:report "signaled through ERROR")
   (:documentation
@@ -14,8 +14,8 @@
 (defvar *lisp-machine-test-activity* nil
   "Local activity captured from inside one explicit active-image evaluation.")
 
-(-> lisp-machine-tests--debugger-session (configuration) application-debugger-session)
-(defun lisp-machine-tests--debugger-session (configuration)
+(-> lisp-machine-tests/debugger-session (configuration) application-debugger-session)
+(defun lisp-machine-tests/debugger-session (configuration)
   "Capture a detached diagnosis session for an application on CONFIGURATION."
   (let (session)
     (application-lisp-call-with-debugger
@@ -35,10 +35,10 @@
        (values nil nil)))
     session))
 
-(-> lisp-machine-tests--application
+(-> lisp-machine-tests/application
     ()
     (values application pathname))
-(defun lisp-machine-tests--application ()
+(defun lisp-machine-tests/application ()
   "Return a temporary application and its data root."
   (let* ((configuration (test-configuration))
          (root          (test-configuration-root configuration))
@@ -53,8 +53,8 @@
                           :world-server  (test-world-server configuration))))
     (values application root)))
 
-(-> lisp-machine-tests--controller (application) application-input-controller)
-(defun lisp-machine-tests--controller (application)
+(-> lisp-machine-tests/controller (application) application-input-controller)
+(defun lisp-machine-tests/controller (application)
   "Return a local input controller attached to APPLICATION."
   (let ((controller
           (make-instance 'application-input-controller
@@ -131,7 +131,7 @@
      "declining restart selection records the prompt abort restart"))
   (let ((evaluation
           (application-lisp-evaluate
-           (format nil "(error '~(~A~))" 'lisp-machine-tests--warning-condition))))
+           (format nil "(error '~(~A~))" 'lisp-machine-tests/warning-condition))))
     (test-assert
      (and (eq (application-lisp-evaluation-status evaluation) ':aborted)
           (non-empty-string-p
@@ -170,7 +170,7 @@
 (defun test-application-debugger-diagnosis ()
   "Test a real debugger diagnosis thread with a scripted agent response."
   (with-test-configuration (configuration)
-    (let ((session           (lisp-machine-tests--debugger-session configuration))
+    (let ((session           (lisp-machine-tests/debugger-session configuration))
           (diagnosis-context nil))
       (test-call-with-function-replacements
        (list
@@ -207,14 +207,14 @@
 (-> test-application-command-debugger () null)
 (defun test-application-command-debugger ()
   "Test missing argument recovery and abort at both native prompt boundaries."
-  (let ((snapshot       (application-command--registry-snapshot))
+  (let ((snapshot       (application-command/registry-snapshot))
         (observed-value nil)
         (selector-calls 0))
     (unwind-protect
          (progn
            (register-application-command
             (application-command-create
-             :definition-name   'lisp-machine-tests--required-debugger-command
+             :definition-name   'lisp-machine-tests/required-debugger-command
              :name              "debug-required"
              :aliases           nil
              :argument          "VALUE"
@@ -228,19 +228,19 @@
                                   (setf observed-value value)
                                   ':continue)))
            (multiple-value-bind (application root)
-               (lisp-machine-tests--application)
+               (lisp-machine-tests/application)
              (unwind-protect
-                   (let ((controller (lisp-machine-tests--controller application)))
+                   (let ((controller (lisp-machine-tests/controller application)))
                     (flet ((run (responsive-p)
                              "Evaluate the native command on the selected prompt path."
                              (if responsive-p
-                                 (application-input-controller--run-responsive-lisp
+                                 (application-input-controller/run-responsive-lisp
                                   controller "(debug-required)")
                                  (application-run-lisp-input application "(debug-required)"))))
                       (dolist (responsive-p '(nil t))
                         (setf observed-value nil)
                         (test-call-with-function-replacements
-                         (list (list 'application-lisp--select-restart
+                         (list (list 'application-lisp/select-restart
                                      (lambda (application condition restarts)
                                        (declare (ignore application condition))
                                        (incf selector-calls)
@@ -253,7 +253,7 @@
                                      "the selected restart supplies the omitted argument")
                         (setf observed-value nil)
                         (test-call-with-function-replacements
-                         (list (list 'application-lisp--select-restart
+                         (list (list 'application-lisp/select-restart
                                      (lambda (&rest ignored)
                                        (declare (ignore ignored))
                                        (values nil nil))))
@@ -269,7 +269,7 @@
                (platform-delete-directory-tree *platform* root
                                                :validate          t
                                                :if-does-not-exist ':ignore))))
-      (application-command--registry-restore snapshot)))
+      (application-command/registry-restore snapshot)))
   nil)
 
 
@@ -293,33 +293,33 @@
             " (values 1 2)")
    "leading whitespace preserves prose routing")
   (multiple-value-bind (application root)
-      (lisp-machine-tests--application)
-    (let* ((controller (lisp-machine-tests--controller application))
+      (lisp-machine-tests/application)
+    (let* ((controller (lisp-machine-tests/controller application))
            (work-items (application-input-controller-work-items controller)))
       (unwind-protect
            (progn
-             (application-input-controller--enqueue controller ':lisp "(values 3 4)")
+             (application-input-controller/enqueue controller ':lisp "(values 3 4)")
              (test-assert
-              (equal (application-input-controller--state controller :work-items)
+              (equal (application-input-controller/state controller :work-items)
                      '((:lisp "(values 3 4)")))
               "a complete Lisp form enters the durable local work queue")
              (deque-clear work-items)
              (setf (application-input-controller-active-p controller) t)
              (test-input-controller-submit
               controller "(resource.read :uri \"workspace:.\")")
-             (test-assert (null (application-input-controller--state controller :work-items))
+             (test-assert (null (application-input-controller/state controller :work-items))
                           "A nonconflicting registered operation bypasses the queue.")
              (setf *lisp-machine-test-value* nil)
              (test-input-controller-submit
               controller
               "(eval-now (setf *lisp-machine-test-value* :immediate))")
              (test-assert (and (eq *lisp-machine-test-value* ':immediate)
-                               (null (application-input-controller--state controller :work-items)))
+                               (null (application-input-controller/state controller :work-items)))
                           "Eval-now runs immediately.")
              (test-input-controller-submit
               controller "(self.eval :forms (vector \"(+ 1 2)\"))")
              (test-assert
-              (equal (application-input-controller--state controller :work-items)
+              (equal (application-input-controller/state controller :work-items)
                      '((:lisp "(self.eval :forms (vector \"(+ 1 2)\"))")))
               "active-image tools wait for the serialized application boundary")
              (deque-clear work-items)
@@ -336,7 +336,7 @@
                    controller "(shell.run :command \"true\")")))
                (test-assert
                 (and (zerop authorization-calls)
-                     (equal (application-input-controller--state controller :work-items)
+                     (equal (application-input-controller/state controller :work-items)
                             '((:lisp "(shell.run :command \"true\")"))))
                 "Approval-requiring tools are queued for foreground evaluation."))
              (deque-clear work-items)
@@ -344,9 +344,9 @@
                (deque-clear work-items)
                (test-input-controller-submit controller source)
                (test-assert
-                (and (equal (application-input-controller--state controller :work-items)
+                (and (equal (application-input-controller/state controller :work-items)
                             (list (list ':lisp source)))
-                     (null (application-input-controller--state controller :steering-items))
+                     (null (application-input-controller/state controller :steering-items))
                      (not (application-input-controller-stopping-p controller)))
                 "busy arbitrary Lisp and stream CLOSE wait without cancelling the turn"))
              (deque-clear work-items)
@@ -356,7 +356,7 @@
                      (copy-list
                       (conversation-input-items
                        (application-conversation application)))))
-               (application-input-controller--run-work
+               (application-input-controller/run-work
                 controller '(:lisp "(values 7 8)"))
                (test-assert (equal provider-items-before
                                    (conversation-input-items (application-conversation application)))

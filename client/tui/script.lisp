@@ -23,8 +23,8 @@
     :documentation "The last printed character offset of each open stream."))
   (:documentation "A client that prints live transcript records and waits for submissions."))
 
-(-> world-client--next-submission (channel-subscription stream) (option string))
-(defun world-client--next-submission (subscription stream)
+(-> world-client/next-submission (channel-subscription stream) (option string))
+(defun world-client/next-submission (subscription stream)
   "Read a nonblank submission from STREAM. Read more lines while the text is incomplete Lisp."
   (loop for line = (read-line stream nil nil)
         while line
@@ -36,8 +36,8 @@
                           (setf text (format nil "~A~%~A" text (string-right-trim '(#\Return) next)))))
                (return text))))
 
-(-> world-client--script-stream-p (list) boolean)
-(defun world-client--script-stream-p (record)
+(-> world-client/script-stream-p (list) boolean)
+(defun world-client/script-stream-p (record)
   "Return true if RECORD contains provisional assistant text."
   (and (eq (getf record :kind) ':message)
        (eq (getf (getf record :data) :role) ':assistant)
@@ -51,18 +51,18 @@
       (let ((offsets (script-channel-subscription-streamed-records subscription)))
         (clrhash offsets)
         (dolist (record (getf (getf cut :snapshot) :streams))
-          (when (world-client--script-stream-p record)
+          (when (world-client/script-stream-p record)
             (setf (gethash (getf record :id) offsets) (getf (getf record :data) :end)))))))
   nil)
 
-(-> world-client--script-record (script-channel-subscription list &key (:printed integer)) null)
-(defun world-client--script-record (subscription record &key (printed 0))
+(-> world-client/script-record (script-channel-subscription list &key (:printed integer)) null)
+(defun world-client/script-record (subscription record &key (printed 0))
   "Print RECORD, skipping PRINTED leading characters of already displayed canonical text."
   (let* ((output  (script-channel-subscription-output subscription))
          (offsets (script-channel-subscription-streamed-records subscription))
          (data    (getf record :data))
          (text    (application-client-data-text data))
-         (active  (world-client--script-stream-p record)))
+         (active  (world-client/script-stream-p record)))
     (case (getf record :kind)
       (:tool-call
        (fresh-line output)
@@ -72,7 +72,7 @@
          (let ((entry (terminal-channel-records-lisp-entry (make-instance 'transcript-presenter) record (sanitize-text text))))
            (when (or entry (eq (getf record :kind) ':output))
              (fresh-line output)
-             (write-string (if entry (terminal--spans-text entry) text) output)
+             (write-string (if entry (terminal/spans-text entry) text) output)
              (fresh-line output)))))
       ((:message :notice :compaction :tool-result)
        (unless (eq (getf data :role) ':user)
@@ -84,8 +84,8 @@
       (setf (gethash (getf record :id) offsets) (getf data :end))))
   nil)
 
-(-> world-client--script-replace (script-channel-subscription list) null)
-(defun world-client--script-replace (subscription delta)
+(-> world-client/script-replace (script-channel-subscription list) null)
+(defun world-client/script-replace (subscription delta)
   "Apply a settlement DELTA without printing canonical copies of streamed text."
   (let* ((offsets (script-channel-subscription-streamed-records subscription))
          (records (getf delta :records))
@@ -103,7 +103,7 @@
     (dolist (id (getf delta :remove-ids))
       (remhash id offsets))
     (dolist (record records)
-      (world-client--script-record subscription record :printed (gethash (getf record :id) printed 0))))
+      (world-client/script-record subscription record :printed (gethash (getf record :id) printed 0))))
   nil)
 
 (defmethod channel-subscription-present-event ((subscription script-channel-subscription) event)
@@ -115,9 +115,9 @@
         (ecase (getf data :op)
           (:insert
            (dolist (record (getf data :records))
-             (world-client--script-record subscription record)))
+             (world-client/script-record subscription record)))
           (:replace
-           (world-client--script-replace subscription data))
+           (world-client/script-replace subscription data))
           (:append
            (let* ((id      (getf data :id))
                   (offsets (script-channel-subscription-streamed-records subscription))
@@ -157,7 +157,7 @@
       (unwind-protect
            (progn
              (channel-subscription-attach subscription)
-             (loop for text = (world-client--next-submission subscription input)
+             (loop for text = (world-client/next-submission subscription input)
                    while text
                    do (with-lock-held ((script-channel-subscription-output-lock subscription))
                         (fresh-line output)

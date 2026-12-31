@@ -11,16 +11,16 @@
                 :documentation "Optional synchronous cancellation predicate for supervised callers."))
   (:documentation "Optional immutable-stdin structural operations and revisioned workspace publication."))
 
-(-> structural--match-row (clasted:structural-match) json-object)
-(defun structural--match-row (match)
+(-> structural/match-row (clasted:structural-match) json-object)
+(defun structural/match-row (match)
   "Return a stable match ID and validated character and UTF-8 byte offsets."
   (json-object "match" (clasted:match-id match) "snapshot" (clasted:match-snapshot-id match)
                "start" (clasted:match-start match) "end" (clasted:match-end match)
                "startByte" (clasted:match-start-byte match) "endByte" (clasted:match-end-byte match)
                "text" (clasted:match-text match)))
 
-(-> structural--execute (structural-tool tool-context json-object) json-object)
-(defun structural--execute (tool context arguments)
+(-> structural/execute (structural-tool tool-context json-object) json-object)
+(defun structural/execute (tool context arguments)
   "Execute one optional operation with exact input revisions and ordinary resource authority."
   (let ((operation   (structural-tool-operation tool))
         (program     (structural-tool-program tool))
@@ -38,38 +38,38 @@
                                          "Disabled; configure an explicit ast-grep path before creating a registry."))))
       ((:query :rewrite)
        (unless program
-         (structural--fail ':unavailable "Optional structural backend is disabled; configure an ast-grep executable."))
+         (structural/fail ':unavailable "Optional structural backend is disabled; configure an ast-grep executable."))
        (multiple-value-bind (resource snapshot)
-           (structural--snapshot context (tool-argument arguments "uri" :required t)
+           (structural/snapshot context (tool-argument arguments "uri" :required t)
                                  (tool-argument arguments "base-revision" :required t))
-         (let ((backend  (structural--backend context program :cancelled-p cancelled-p))
+         (let ((backend  (structural/backend context program :cancelled-p cancelled-p))
                (language (tool-argument arguments "language" :required t))
                (pattern  (tool-argument arguments "pattern" :required t)))
            (if (eq operation ':query)
                (json-object "uri" (clasted:snapshot-file snapshot)
                             "revision" (clasted:snapshot-revision snapshot)
                             "snapshot" (clasted:snapshot-id snapshot)
-                            "matches" (map 'vector #'structural--match-row
+                            "matches" (map 'vector #'structural/match-row
                                            (clasted:query backend snapshot :language language :pattern pattern)))
                (let ((plan (clasted:rewrite backend snapshot :language language :pattern pattern
                                             :replacement (tool-argument arguments "replacement" :required t))))
                  (if (tool-boolean-argument arguments "apply")
                      (json-object "applied" t
-                                  "resources" (structural--publish context resource plan :cancelled-p cancelled-p)
-                                  "edits" (structural--edit-rows plan))
-                     (structural--present plan)))))))
+                                  "resources" (structural/publish context resource plan :cancelled-p cancelled-p)
+                                  "edits" (structural/edit-rows plan))
+                     (structural/present plan)))))))
       (otherwise
-       (structural--fail ':unknown-operation "Unknown structural operation.")))))
+       (structural/fail ':unknown-operation "Unknown structural operation.")))))
 
 (defmethod tool-execute ((tool structural-tool) (context tool-context) (arguments hash-table))
   "Return bounded structural results with an exact native delivered value."
   (handler-case
-      (let ((value (structural--execute tool context arguments)))
+      (let ((value (structural/execute tool context arguments)))
         (tool-success (json-encode value)
                       :native-value     value
                       :native-present-p t))
     (clasted:structural-error (condition)
-      (structural--fail (clasted:structural-error-code condition) (princ-to-string condition)))))
+      (structural/fail (clasted:structural-error-code condition) (princ-to-string condition)))))
 
 (-> structural-register-tools
     (tool-registry &key (:program (option string)) (:cancelled-p (option function))) tool-registry)
@@ -105,8 +105,8 @@ Registration does not start PROGRAM."
                 (append query-required '("replacement")))))
   registry)
 
-(-> structural--initialize-registry (tool-registry (option configuration)) null)
-(defun structural--initialize-registry (registry configuration)
+(-> structural/initialize-registry (tool-registry (option configuration)) null)
+(defun structural/initialize-registry (registry configuration)
   "Register structural tools without launching a backend."
   (declare (ignore configuration))
   (structural-register-tools registry :program (or *structural-program* (uiop:getenv "CLASTED_AST_GREP")))
@@ -116,5 +116,5 @@ Registration does not start PROGRAM."
 (defun structural-activate (context)
   "Register structural tools for current and future Autolith registries."
   (declare (ignore context))
-  (tool-registry-register-initializer 'structural #'structural--initialize-registry)
+  (tool-registry-register-initializer 'structural #'structural/initialize-registry)
   (constantly nil))

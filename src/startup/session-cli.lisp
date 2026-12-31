@@ -2,15 +2,15 @@
 
 ;;;; -- World CLI --
 
-(-> main--world-configuration () configuration)
-(defun main--world-configuration ()
+(-> main/world-configuration () configuration)
+(defun main/world-configuration ()
   "Read local client configuration without loading the server extensions for this site."
   (let ((configuration (configuration-create :defer-provider-validation-p t)))
     (configuration-ensure-directories configuration)
     configuration))
 
-(-> main--map-catalogue (t function &key (:runtime-p boolean)) null)
-(defun main--map-catalogue (connection function &key runtime-p)
+(-> main/map-catalogue (t function &key (:runtime-p boolean)) null)
+(defun main/map-catalogue (connection function &key runtime-p)
   "Call FUNCTION on each row of one consistent paged catalogue."
   (loop with revision = nil
         with topology = nil
@@ -32,8 +32,8 @@
 
 ;;;; -- Independent Clients --
 
-(-> main--client-command () clingon:command)
-(defun main--client-command ()
+(-> main/client-command () clingon:command)
+(defun main/client-command ()
   "Return the external client command."
   (make-command
    :name        "client"
@@ -43,8 +43,8 @@
                   (declare (ignore command))
                   (error 'configuration-error :message "Use client [--immutable] -- PROGRAM [ARG ...]."))))
 
-(-> main--launch-client-program (list list integer) integer)
-(defun main--launch-client-program (arguments locator version)
+(-> main/launch-client-program (list list integer) integer)
+(defun main/launch-client-program (arguments locator version)
   "Launch the program specified by ARGUMENTS, write the locator frame to standard input, and return the exit status."
   (let ((process    (handler-case
                         (uiop:launch-program arguments :input ':stream :element-type '(unsigned-byte 8)
@@ -70,16 +70,16 @@
         (ignore-errors (uiop:terminate-process process :urgent t))
         (uiop:wait-process process)))))
 
-(-> main--run-independent-client (list configuration &key (:immutable-p boolean)) integer)
-(defun main--run-independent-client (arguments configuration &key immutable-p)
+(-> main/run-independent-client (list configuration &key (:immutable-p boolean)) integer)
+(defun main/run-independent-client (arguments configuration &key immutable-p)
   "Verify the local server and pass its endpoint to the client program in ARGUMENTS.
 If IMMUTABLE-P is true, require an immutable server. Return the client exit status."
   (let* ((locator (world-startup-ensure-locator configuration :immutable-p immutable-p))
-         (status  (world-startup--locator-status locator)))
+         (status  (world-startup/locator-status locator)))
     (unless (and status (not (getf status :stopping-p))
                  (equal (getf status :server-id) (getf locator :server-id)))
       (error 'configuration-error :message "Could not verify the local world endpoint."))
     (when (and immutable-p (not (eq (getf locator :immutable-p) t)))
       (error 'configuration-error
              :message "Could not verify that the local world is immutable. Stop it and retry."))
-    (main--launch-client-program arguments locator 1)))
+    (main/launch-client-program arguments locator 1)))

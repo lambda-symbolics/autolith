@@ -7,8 +7,8 @@
   (:default-initargs :type 'string)
   (:documentation "A credential-free OTLP HTTPS or loopback HTTP endpoint."))
 
-(-> telemetry--endpoint-p (t) boolean)
-(defun telemetry--endpoint-p (value)
+(-> telemetry/endpoint-p (t) boolean)
+(defun telemetry/endpoint-p (value)
   "Accept only credential-free HTTPS or exact loopback HTTP trace URLs."
   (handler-case
       (let ((uri (and (stringp value) (quri:uri value))))
@@ -28,13 +28,13 @@
 (defmethod setting-validate ((setting telemetry-endpoint-setting) value configuration)
   "Return VALUE when it is an acceptable telemetry endpoint, else reject it."
   (declare (ignore configuration))
-  (unless (telemetry--endpoint-p value)
+  (unless (telemetry/endpoint-p value)
     (setting-reject setting "[invalid endpoint]"
                     "Use HTTPS or loopback HTTP /v1/traces without credentials, query or fragment."))
   value)
 
-(-> telemetry--alias-p (t) boolean)
-(defun telemetry--alias-p (value)
+(-> telemetry/alias-p (t) boolean)
+(defun telemetry/alias-p (value)
   "Recognize an explicitly configured public model identifier."
   (and (stringp value) (<= 1 (length value) 96)
        (alphanumericp (char value 0))
@@ -43,8 +43,8 @@
                      (or (alphanumericp char) (find char "._:/-")))) value)
        t))
 
-(-> telemetry--do-not-track-p () boolean)
-(defun telemetry--do-not-track-p ()
+(-> telemetry/do-not-track-p () boolean)
+(defun telemetry/do-not-track-p ()
   "Return true if the process has opted out with DO_NOT_TRACK=1."
   (string= (uiop:getenv "DO_NOT_TRACK") "1"))
 
@@ -70,7 +70,7 @@
                                            (unless (and (<= (length value) 128)
                                                         (every (lambda (entry)
                                                                  (and (consp entry) (stringp (first entry))
-                                                                      (telemetry--alias-p (rest entry)))) value))
+                                                                      (telemetry/alias-p (rest entry)))) value))
                                              "Use an association list of local model names and public aliases."))
   :documentation                         "Trusted local-name to public-alias pairs override exact cached public catalog membership. Unlisted names export as fixed categories with a false known flag; absent names are omitted.")
 

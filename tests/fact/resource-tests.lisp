@@ -2,10 +2,10 @@
 
 ;;;; -- Fact Resource Test Support --
 
-(-> fact-resource-tests--edit
+(-> fact-resource-tests/edit
     (tool-registry tool-context &key (:uri string) (:revision (option string)) (:operation json-object))
     tool-result)
-(defun fact-resource-tests--edit (registry context &key uri revision operation)
+(defun fact-resource-tests/edit (registry context &key uri revision operation)
   "Apply one fact resource OPERATION with an optional observed revision."
   (test-resource-call
    registry context
@@ -14,10 +14,10 @@
    :arguments (append (list "uri" uri "operations" (vector operation))
                       (when revision (list "base-revision" revision)))))
 
-(-> fact-resource-tests--observation
+(-> fact-resource-tests/observation
     (conversation non-empty-string)
     fact-observation)
-(defun fact-resource-tests--observation (conversation alias)
+(defun fact-resource-tests/observation (conversation alias)
   "Return CONVERSATION's typed fact observation for ALIAS."
   (let ((state (resource-observation-state-find
                 (conversation-resource-observations conversation) alias 'fact-observation-state)))
@@ -25,16 +25,16 @@
       (error "Missing fact observation state ~A." alias))
     (resource-item-observation-state-observation state)))
 
-(-> fact-resource-tests--uri-identifier (non-empty-string) non-empty-string)
-(defun fact-resource-tests--uri-identifier (uri)
+(-> fact-resource-tests/uri-identifier (non-empty-string) non-empty-string)
+(defun fact-resource-tests/uri-identifier (uri)
   "Return the stable fact identifier represented by canonical item URI."
   (let ((prefix "fact:id/"))
     (unless (uiop:string-prefix-p prefix uri)
       (error "Fact item URI ~S is not canonical." uri))
     (resource-item-decode-identifier "fact" "fact" (subseq uri (length prefix)))))
 
-(-> fact-resource-tests--receipt-uri (tool-result string) non-empty-string)
-(defun fact-resource-tests--receipt-uri (result verb)
+(-> fact-resource-tests/receipt-uri (tool-result string) non-empty-string)
+(defun fact-resource-tests/receipt-uri (result verb)
   "Return the exact item URI named by an assertion or replacement receipt."
   (let* ((content (tool-result-content result))
          (text    (subseq content 0 (position #\Newline content)))
@@ -44,10 +44,10 @@
     (let ((end (or (search ". " text) (1- (length text)))))
       (subseq text (1+ (length verb)) end))))
 
-(-> fact-resource-tests--persist-identifier
+(-> fact-resource-tests/persist-identifier
     (configuration non-empty-string &key (:title non-empty-string) (:content non-empty-string))
     fact)
-(defun fact-resource-tests--persist-identifier
+(defun fact-resource-tests/persist-identifier
     (configuration identifier &key title content)
   "Persist and return one fixture with exact stable IDENTIFIER."
   (let ((now (knowledge-now)))
@@ -56,7 +56,7 @@
      (lambda (base)
        (declare (ignore base))
        (values (list (list :fact-updated :id identifier :created-at now :updated-at now
-                           :scope ':workspace :workspace (knowledge--workspace configuration)
+                           :scope ':workspace :workspace (knowledge/workspace configuration)
                            :title title :content content))
                nil t))))
   (fact-find configuration identifier))
@@ -95,7 +95,7 @@
                  "Read then mutate one resource using its exact observed revision."
                  (let ((read (read-resource context uri)))
                    (test-assert (tool-result-success-p read) (tool-result-content read))
-                   (fact-resource-tests--edit
+                   (fact-resource-tests/edit
                     registry context :uri uri :operation operation
                     :revision (test-resource-field (tool-result-content read) "Revision: "))))
 
@@ -260,13 +260,13 @@
                 (reserved-facts
                   (loop for identifier in '("relevant" "workspace" "global")
                         collect
-                        (fact-resource-tests--persist-identifier
+                        (fact-resource-tests/persist-identifier
                          configuration
                          identifier
                          :title   (format nil "Reserved identifier ~A" identifier)
                          :content "This exact fact must not be shadowed by a collection URI.")))
                 (encoded-fact
-                  (fact-resource-tests--persist-identifier
+                  (fact-resource-tests/persist-identifier
                    configuration
                    "stable/id % žluť"
                    :title   "Percent-encoded identifier"
@@ -336,7 +336,7 @@
                     (content (tool-result-content exact))
                     (alias   (revision exact))
                     (observation
-                      (fact-resource-tests--observation first-conversation alias)))
+                      (fact-resource-tests/observation first-conversation alias)))
                (test-assert (tool-result-success-p exact)
                             "exact fact reads remain scope-independent")
                (test-assert
@@ -411,7 +411,7 @@
                     (before-read  (read-resource first-context uri))
                     (before-alias (revision before-read))
                     (before-observation
-                      (fact-resource-tests--observation
+                      (fact-resource-tests/observation
                        first-conversation before-alias)))
                (fact-remember
                 configuration
@@ -422,7 +422,7 @@
                (let* ((after-read  (read-resource first-context uri))
                       (after-alias (revision after-read))
                       (after-observation
-                        (fact-resource-tests--observation
+                        (fact-resource-tests/observation
                          first-conversation after-alias)))
                  (test-assert
                   (and (not (string= before-alias after-alias))
@@ -435,7 +435,7 @@
                     (alias       (revision empty))
                     (again-alias (revision empty-again))
                     (observation
-                      (fact-resource-tests--observation empty-conversation alias)))
+                      (fact-resource-tests/observation empty-conversation alias)))
                (test-assert (and (tool-result-success-p empty)
                                  (search "count: 0" (tool-result-content empty)))
                             "empty fact collections return a complete readable snapshot")
@@ -443,17 +443,17 @@
                             "an unchanged empty collection reuses its exact snapshot alias")
                (test-assert
                  (equal (getf (fact-observation-snapshot observation) :workspace)
-                        (knowledge--workspace empty-configuration))
+                        (knowledge/workspace empty-configuration))
                  "an empty relevant observation is tied to its workspace"))
              (let* ((first-read   (read-resource first-context "fact:global"))
                     (second-read  (read-resource second-context "fact:global"))
                     (first-alias  (revision first-read))
                     (second-alias (revision second-read))
                     (first-observation
-                      (fact-resource-tests--observation
+                      (fact-resource-tests/observation
                        first-conversation first-alias))
                     (second-observation
-                      (fact-resource-tests--observation
+                      (fact-resource-tests/observation
                        second-conversation second-alias)))
                (test-assert (not (string= first-alias second-alias))
                             "resource revision aliases are isolated by conversation")
@@ -497,7 +497,7 @@
               (list (list 'knowledge-now (lambda () 2000000000)))
               (lambda ()
                 (dolist (identifier '("ordering-c" "ordering-a" "ordering-b"))
-                  (fact-resource-tests--persist-identifier
+                  (fact-resource-tests/persist-identifier
                    configuration identifier :title "Ordering fixture" :content "orderingfixture"))))
              (dolist (inventory (list (fact-list configuration) (fact-current configuration)))
                (test-assert (equal '("ordering-a" "ordering-b" "ordering-c")
@@ -603,11 +603,11 @@
 
                     (exact-uri (result)
                        "Return the URI named by RESULT's assertion receipt."
-                       (fact-resource-tests--receipt-uri result "Asserted"))
+                       (fact-resource-tests/receipt-uri result "Asserted"))
 
                     (edit-resource (selected-context uri alias operation)
                       "Apply one guarded fact resource OPERATION."
-                      (fact-resource-tests--edit registry selected-context
+                      (fact-resource-tests/edit registry selected-context
                                                    :uri       uri
                                                    :revision  alias
                                                    :operation operation))
@@ -643,7 +643,7 @@
                      (= before (store-revision)))
                 "collection observations cannot authorize writes after a workspace switch"))
              (let* ((fixture
-                      (fact-resource-tests--persist-identifier
+                      (fact-resource-tests/persist-identifier
                        configuration
                        "relevant"
                        :title   "Reserved mutation fixture"
@@ -680,7 +680,7 @@
                     (uri  (and (tool-result-success-p created)
                                (exact-uri created)))
                     (identifier
-                      (and uri (fact-resource-tests--uri-identifier uri)))
+                      (and uri (fact-resource-tests/uri-identifier uri)))
                     (fact (and identifier
                                  (fact-find configuration identifier))))
                (test-assert
@@ -688,7 +688,7 @@
                      uri
                      fact
                      (uiop:string-prefix-p "fact:id/"uri)
-                     (string= (fact-resource-tests--uri-identifier uri)
+                     (string= (fact-resource-tests/uri-identifier uri)
                               (node-identifier fact))
                      (eq (fact-scope fact) ':workspace)
                      (string= (fact-workspace fact)
@@ -737,7 +737,7 @@
                       (and uri
                            (fact-find
                             configuration
-                            (fact-resource-tests--uri-identifier uri)))))
+                            (fact-resource-tests/uri-identifier uri)))))
                (test-assert
                 (and (tool-result-success-p created)
                      fact
@@ -905,7 +905,7 @@
                    :arguments (list "uri" "fact:workspace"                                    "query" "needle"
                                     "max-results" 10)))
                 (write-result
-                  (fact-resource-tests--edit
+                  (fact-resource-tests/edit
                    registry context
                    :uri       "fact:workspace"                   :revision  revision
                    :operation (json-object
@@ -972,7 +972,7 @@
 
                (edit (uri operation)
                  "Apply OPERATION to a fresh observation of URI."
-                 (fact-resource-tests--edit registry context
+                 (fact-resource-tests/edit registry context
                                               :uri       uri
                                               :revision  (revision (read-resource uri))
                                               :operation operation))
@@ -984,7 +984,7 @@
 
                (created-uri (result)
                  "Return the exact URI of a created fact."
-                 (fact-resource-tests--receipt-uri result "Asserted"))
+                 (fact-resource-tests/receipt-uri result "Asserted"))
 
                (failure-p (result text)
                  "Return true when RESULT failed and mentions TEXT."
@@ -998,7 +998,7 @@
                                                                  "quote" "make")
                                                     (json-object "user" "tabs"))))
                (deploy-uri        (created-uri deploy))
-               (deploy-identifier (fact-resource-tests--uri-identifier deploy-uri))
+               (deploy-identifier (fact-resource-tests/uri-identifier deploy-uri))
                (derived           (remember "Release day"
                                             "Releases need a tag and make release-prod."
                                             "premises" (vector deploy-uri)))
@@ -1026,7 +1026,7 @@
                                          "sources" (vector (json-object "user" "always use spaces")))
                                "user's words")))
             (destructuring-bind (result text) case
-              (let ((fact (fact-find configuration (fact-resource-tests--uri-identifier (created-uri result)))))
+              (let ((fact (fact-find configuration (fact-resource-tests/uri-identifier (created-uri result)))))
                 (test-assert
                  (and (tool-result-success-p result)
                       (search text (tool-result-content result))
@@ -1107,7 +1107,7 @@
 
                (edit (operation)
                  "Apply one operation to fact:relevant against a fresh revision."
-                 (fact-resource-tests--edit
+                 (fact-resource-tests/edit
                   registry context :uri "fact:relevant" :operation operation
                   :revision (test-resource-field (content (read-resource "fact:relevant")) "Revision: ")))
 
@@ -1171,19 +1171,19 @@
                        "a predicate with a live fact or rule cannot retire"))
         (edit (define "event.old" '(("event" "entity"))))
         (let* ((asserted  (edit (json-object "op" "fact-assert" "predicate" "event.old" "arguments" #("review"))))
-               (uri       (fact-resource-tests--receipt-uri asserted "Asserted"))
-               (forgotten (fact-resource-tests--edit
+               (uri       (fact-resource-tests/receipt-uri asserted "Asserted"))
+               (forgotten (fact-resource-tests/edit
                            registry context :uri uri :revision (test-resource-field (content (read-resource uri)) "Revision: ")
                            :operation (json-object "op" "fact-retract")))
-               (retired   (fact-resource-tests--edit
+               (retired   (fact-resource-tests/edit
                            registry context :uri "fact:relevant"
                            :operation            (json-object "op" "predicate-retire" "predicate" "event.old")))
                (base      (knowledge-base-read configuration)))
           (test-assert (and (tool-result-success-p forgotten)
                             (tool-result-success-p retired)
                             (not (search "event.old" (content (read-resource "fact:predicates"))))
-                            (null (knowledge-base-schema base "event.old" :workspace (knowledge--workspace configuration)))
-                            (knowledge-base-claim base (fact-resource-tests--uri-identifier uri)))
+                            (null (knowledge-base-schema base "event.old" :workspace (knowledge/workspace configuration)))
+                            (knowledge-base-claim base (fact-resource-tests/uri-identifier uri)))
                        "historical references do not pin a predicate or disappear on retirement"))
         (test-assert (search "count: 0" (content (read-resource "fact:predicates" "query" "release")))
                      "the predicate catalog counts the definitions that match the query")
@@ -1222,8 +1222,8 @@
                          (format nil "~A fails correctively" label))))
         (flet ((asserted-bases (result)
                  "Return the bases of the supports of the claim RESULT asserted."
-                 (let* ((uri   (fact-resource-tests--receipt-uri result "Asserted"))
-                        (claim (fact-resource-tests--uri-identifier uri))
+                 (let* ((uri   (fact-resource-tests/receipt-uri result "Asserted"))
+                        (claim (fact-resource-tests/uri-identifier uri))
                         (base  (knowledge-base-read configuration)))
                    (sort (remove-duplicates
                           (mapcar (lambda (support)
@@ -1242,7 +1242,7 @@
                               (equal (asserted-bases unretrieved) '(:model-proposal)))
                          "a page this conversation never retrieved supports only the model's proposal"))
           (test-call-with-function-replacements
-           (list (list 'web-gist--retrieve
+           (list (list 'web-gist/retrieve
                        (lambda (url)
                          (declare (ignore url))
                          "Agenda: be five minutes early to standup.")))
@@ -1291,14 +1291,14 @@
                             (find "Batch successful assertion." (fact-list configuration)
                                   :key #'fact-content :test #'equal))
                        "a collection batch without a revision keeps ordered successes despite an operation failure")))))
-  (fact-resource-tests--check-url-receipts)
-  (fact-resource-tests--check-url-receipts :long-p t)
-  (fact-resource-tests--check-url-receipts :long-p t :spill-p nil)
+  (fact-resource-tests/check-url-receipts)
+  (fact-resource-tests/check-url-receipts :long-p t)
+  (fact-resource-tests/check-url-receipts :long-p t :spill-p nil)
   nil)
 
-(-> fact-resource-tests--check-url-receipts
+(-> fact-resource-tests/check-url-receipts
     (&key (:long-p boolean) (:spill-p boolean)) null)
-(defun fact-resource-tests--check-url-receipts (&key long-p (spill-p t))
+(defun fact-resource-tests/check-url-receipts (&key long-p (spill-p t))
   "Test completed retrievals, retained quotations, authenticity, and original observation times."
   (with-test-configuration (base root)
     (let* ((configuration     (configuration-copy base :working-directory root :knowledge-mode ':active))
@@ -1343,18 +1343,18 @@
                    (view-node
                     (knowledge-view-current configuration)
                     (knowledge-claim-identifier (list "site.ready" page) :scope ':workspace
-                                                :workspace                      (knowledge--workspace configuration)))))
+                                                :workspace                      (knowledge/workspace configuration)))))
 
                (retrieve (call-id &key fail-p corrupt-p)
                  "Fetch a scripted page and persist its actual result, optionally failing or corrupting it."
                  (test-call-with-function-replacements
                   (append
                    (unless spill-p
-                     (list (list 'tool--spill-result-text
+                     (list (list 'tool/spill-result-text
                                  (lambda (context name output)
                                    (declare (ignore context name output))
                                    nil))))
-                   (list (list 'web-gist--retrieve
+                   (list (list 'web-gist/retrieve
                                (lambda (requested)
                                  (test-assert (equal requested url) "the retriever receives the exact URL")
                                  (when fail-p
@@ -1397,7 +1397,7 @@
         (retrieve "fetched")
         (test-assert (fact-observed-p (assert-fact "ready for publication"))
                      "a completed matching retrieval supports an observation")
-        (test-assert (null (fact-knowledge--url-receipt conversation url "not in the retrieved page"))
+        (test-assert (null (fact-knowledge/url-receipt conversation url "not in the retrieved page"))
                      "the quote must occur in the identified result")
         (when long-p
           (test-assert (eql spill-p
@@ -1409,7 +1409,7 @@
                        "the presentation notice is not retrieved evidence"))
         (incf now 10)
         (test-assert (= 100000
-                        (getf (fact-knowledge--url-receipt
+                        (getf (fact-knowledge/url-receipt
                                conversation url "ready for publication" :configuration configuration)
                               :observed-at))
                      "receipt resolution preserves the original retrieval time")
@@ -1438,7 +1438,7 @@
           (test-assert (fact-admissible-p (knowledge-view-current configuration) fact)
                        "fetching the page again restores admissible evidence"))
         (when (and long-p spill-p)
-          (let* ((receipt (fact-knowledge--url-receipt
+          (let* ((receipt (fact-knowledge/url-receipt
                            conversation url "The appendix is verified." :configuration configuration))
                  (object  (rlm-context-object-find configuration
                                                    (subseq (getf receipt :content-object) 8))))
@@ -1447,7 +1447,7 @@
             (with-open-file (stream (rlm-context-object-pathname object)
                                     :direction ':output :if-exists ':supersede)
               (write-string "Corrupted retained content." stream))
-            (test-assert (null (fact-knowledge--url-receipt
+            (test-assert (null (fact-knowledge/url-receipt
                                 conversation url "The appendix is verified."
                                 :configuration configuration))
                          "corrupt retained content cannot certify a quotation"))))))
@@ -1483,7 +1483,7 @@
                                  '("current-report" "?report" "report.ready" "Refresh the report." "report.status"))
                           (not (search "other-report" text)))
                      "the read includes the saved definition and excludes another workspace")
-        (let ((edit (fact-resource-tests--edit
+        (let ((edit (fact-resource-tests/edit
                      registry context :uri       "fact:diagnoses"
                                       :revision  (test-resource-field text "Revision: ")
                                       :operation (json-object "op" "fact-assert" "content" "unwritable"))))
@@ -1496,7 +1496,7 @@
   "Test that resource edits publish valid rules and their schemas in one transaction."
   (with-test-configuration (base root)
     (let* ((configuration (configuration-copy base :working-directory root))
-           (workspace     (knowledge--workspace configuration))
+           (workspace     (knowledge/workspace configuration))
            (registry      (make-default-tool-registry :configuration configuration))
            (conversation  (conversation-create configuration))
            (context       (make-instance 'tool-context :configuration configuration :worker nil
@@ -1510,7 +1510,7 @@
                (edit (operation)
                  "Apply a fact edit against a fresh collection observation."
                  (let ((read (read-resource "fact:relevant")))
-                   (fact-resource-tests--edit
+                   (fact-resource-tests/edit
                     registry context :uri "fact:relevant" :operation operation
                                      :revision (test-resource-field (tool-result-content read) "Revision: "))))
 
@@ -1540,7 +1540,7 @@
                (define   (rule "send-report" draft sent "predicates" (vector (schema "report.sent"))))
                (result   (edit define))
                (facts    (tool-result-content (read-resource "fact:relevant")))
-               (current  (knowledge-tests--reread configuration))
+               (current  (knowledge-tests/reread configuration))
                (revision (knowledge-base-revision current)))
           (test-assert (and (tool-result-success-p result)
                             (knowledge-base-schema current "report.sent" :workspace workspace)
@@ -1553,7 +1553,7 @@
                        "the rule definition reports its new conclusion in the same response")
           (let ((repeat (edit define)))
             (test-assert (and (tool-result-success-p repeat)
-                              (= revision (knowledge-base-revision (knowledge-tests--reread configuration))))
+                              (= revision (knowledge-base-revision (knowledge-tests/reread configuration))))
                          "repeating the definition does not write another version"))
           (dolist (case (list (list (rule "invalid-rule" draft #("report.rollback" "?unbound")
                                          "predicates" (vector (schema "report.rollback")))
@@ -1567,7 +1567,7 @@
                               (list (rule "global-rule" draft sent "scope" "global") "scope")))
             (destructuring-bind (operation reason) case
               (let* ((rejected (edit operation))
-                     (after    (knowledge-tests--reread configuration)))
+                     (after    (knowledge-tests/reread configuration)))
                 (test-assert (and (not (tool-result-success-p rejected))
                                   (search reason (tool-result-content rejected) :test #'char-equal)
                                   (= revision (knowledge-base-revision after))
@@ -1578,9 +1578,9 @@
           (let* ((created  (edit (json-object "op" "fact-assert" "predicate" "report.draft"
                                               "arguments" #("second")
                                               "sources" (vector (json-object "user" statement)))))
-                 (uri      (fact-resource-tests--receipt-uri created "Asserted"))
+                 (uri      (fact-resource-tests/receipt-uri created "Asserted"))
                  (observed (read-resource uri))
-                 (replaced (fact-resource-tests--edit
+                 (replaced (fact-resource-tests/edit
                             registry context :uri uri
                             :revision             (test-resource-field (tool-result-content observed) "Revision: ")
                             :operation            (json-object "op" "fact-replace" "predicate" "report.draft"

@@ -44,7 +44,7 @@
          (updates nil))
     (setf (channel-subscription-operation-id session) "editor:1")
     (test-call-with-function-replacements
-     (list (list 'acp-session--send (lambda (recipient update)
+     (list (list 'acp-session/send (lambda (recipient update)
                                      (declare (ignore recipient))
                                      (push update updates)
                                      nil)))
@@ -111,14 +111,14 @@
                                                 (acp-observer-test-message "partial reply" :sequence 2)
                                                 (acp-observer-test-message "question" :role ':user)))
                               :more-p nil :through-record-sequence through))))
-             (list 'acp-session--send
+             (list 'acp-session/send
                    (lambda (recipient update)
                      (declare (ignore recipient))
                      (when-let ((content (agentcomms:json-get update "content")))
                        (push (agentcomms:acp-content-text content) output))
                      nil)))
        (lambda ()
-         (acp-session--attach-load session)
+         (acp-session/attach-load session)
          (if (eq status ':resumed)
              (progn
                (test-assert (equal calls '((nil 1 nil))) "initial history runs outside the prepare barrier")
@@ -138,12 +138,12 @@
          (session (make-instance 'acp-session :service service :identifier "channel"))
          (updates nil))
     (test-call-with-function-replacements
-     (list (list 'acp-session--send (lambda (recipient update)
+     (list (list 'acp-session/send (lambda (recipient update)
                                      (declare (ignore recipient))
                                      (push update updates)
                                      nil)))
      (lambda ()
-       (acp-session--record session (acp-observer-test-message "shown" :id "active" :active-p t))
+       (acp-session/record session (acp-observer-test-message "shown" :id "active" :active-p t))
        (test-assert (handler-case
                         (progn (channel-subscription-prepare-attachment
                                 session '(:status :reset-required :record-sequence 2 :snapshot (:streams nil)))
@@ -153,8 +153,8 @@
        (test-assert (= 2 (length updates)) "the editor sees a recovery notice after the original prefix"))))
   nil)
 
-(-> acp-observer-test--drain-transcript (world-mux-connection list) list)
-(defun acp-observer-test--drain-transcript (connection sessions)
+(-> acp-observer-test/drain-transcript (world-mux-connection list) list)
+(defun acp-observer-test/drain-transcript (connection sessions)
   "Deliver queued transcript packets to SESSIONS and return their data in order."
   (let ((events nil))
     (loop for item = (with-lock-held ((world-mux-connection-lock connection))
@@ -175,9 +175,9 @@
                (funcall (autolith-protocol:world-mux-item-after item))))
     (nreverse events)))
 
-(-> acp-observer-test--split-settlement
+(-> acp-observer-test/split-settlement
     (&key (:target integer) (:first-size integer) (:second-size integer) (:mode keyword)) null)
-(defun acp-observer-test--split-settlement (&key target first-size second-size mode)
+(defun acp-observer-test/split-settlement (&key target first-size second-size mode)
   "Test split settlement and a fresh subscriber with TARGET, text sizes and MODE."
   (with-test-configuration (configuration)
     (let* ((*application-client-page-byte-target* target)
@@ -203,7 +203,7 @@
            (appended-p                            nil))
       (unwind-protect
            (test-call-with-function-replacements
-            (list (list 'acp-session--send
+            (list (list 'acp-session/send
                         (lambda (recipient update)
                           (let* ((content (gethash "content" update))
                                  (text    (and (hash-table-p content) (gethash "text" content))))
@@ -213,7 +213,7 @@
             (lambda ()
               (labels ((drain ()
                          "Deliver the current native packets."
-                         (setf events (nconc events (acp-observer-test--drain-transcript connection sessions))))
+                         (setf events (nconc events (acp-observer-test/drain-transcript connection sessions))))
 
                        (append-message (text)
                          "Append TEXT as one durable assistant record."
@@ -254,7 +254,7 @@
                 (let ((previous (length events)))
                   (if (eq mode ':mixed)
                       (test-call-with-function-replacements
-                       (list (list 'application-client-history--frame-size (lambda (frame) (declare (ignore frame)) nil)))
+                       (list (list 'application-client-history/frame-size (lambda (frame) (declare (ignore frame)) nil)))
                        (lambda () (application-transcript-finish application)))
                       (application-transcript-finish application))
                   (drain)
@@ -305,7 +305,7 @@
                       (list :target 8192 :first-size 10000 :second-size 10001 :mode ':mismatch)
                       (list :target 8192 :first-size 10000 :second-size 10001 :mode ':mixed)
                       (list :target 8192 :first-size 10000 :second-size 10001 :mode ':finish)))
-    (apply #'acp-observer-test--split-settlement case))
+    (apply #'acp-observer-test/split-settlement case))
   nil)
 
 (-> test-client-transcript-singleton-preflight () null)
@@ -319,22 +319,22 @@
       (application-transcript-delta application ':message text)
       (let* ((stream  (getf (application-transcript-streams application) :message))
              (id      (getf (application-transcript-stream-record stream) :id))
-             (record  (application-transcript--record
-                       (application-client-history--scope conversation) :order '(1 0) :kind ':message :time 1
-                       :data (application-transcript--text ':markdown text :role ':assistant)))
+             (record  (application-transcript/record
+                       (application-client-history/scope conversation) :order '(1 0) :kind ':message :time 1
+                       :data (application-transcript/text ':markdown text :role ':assistant)))
              (link    (list :id id :records (list (getf record :id))))
              (packet  (list :op ':replace :remove-ids (list id) :records (list record) :streams (list link)))
-             (limit   (world-frame-size (application-transcript--event application packet)))
-             (prepare (symbol-function 'application-transcript--prepare)))
+             (limit   (world-frame-size (application-transcript/event application packet)))
+             (prepare (symbol-function 'application-transcript/prepare)))
         (test-call-with-function-replacements
-         (list (list 'application-transcript--prepare
+         (list (list 'application-transcript/prepare
                      (lambda (app data &key attribution)
-                       (when (> (world-frame-size (application-transcript--event app data :attribution attribution)) limit)
+                       (when (> (world-frame-size (application-transcript/event app data :attribution attribution)) limit)
                          (world-frame--fail ':size))
                        (funcall prepare app data :attribution attribution))))
          (lambda ()
            (test-assert (not (handler-case
-                                 (progn (application-transcript--preflight-singleton application record :kind ':message) nil)
+                                 (progn (application-transcript/preflight-singleton application record :kind ':message) nil)
                                (world-frame-error () t)))
                         "A singleton that exactly fits its real frame passes the preflight.")))))
     nil))

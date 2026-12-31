@@ -2,17 +2,17 @@
 
 ;;;; -- Shared Offline Hook Fixtures --
 
-(-> test-telemetry-hooks--assert-attributes (hash-table list) null)
-(defun test-telemetry-hooks--assert-attributes (span cases)
+(-> test-telemetry-hooks/assert-attributes (hash-table list) null)
+(defun test-telemetry-hooks/assert-attributes (span cases)
   "Check each named (NAME ATTRIBUTE EXPECTED MESSAGE) row against SPAN."
   (dolist (case cases)
     (destructuring-bind (name attribute expected message) case
-      (test-assert (equal (test-telemetry--attribute span attribute) expected)
+      (test-assert (equal (test-telemetry/attribute span attribute) expected)
                    (format nil "~A: ~A" name message))))
   nil)
 
-(-> test-telemetry-hooks--capture (configuration function) (values list list))
-(defun test-telemetry-hooks--capture (configuration function)
+(-> test-telemetry-hooks/capture (configuration function) (values list list))
+(defun test-telemetry-hooks/capture (configuration function)
   "Capture offline uploads while exercising the actual lifecycle wrappers."
   (setf (config :telemetry-enabled-p configuration) t)
   (telemetry-attach configuration)
@@ -31,37 +31,37 @@
           (when thread (bt:join-thread thread)))
         (values (nreverse bodies) results)))))
 
-(-> test-telemetry-hooks--kind (string string) list)
-(defun test-telemetry-hooks--kind (body kind)
+(-> test-telemetry-hooks/kind (string string) list)
+(defun test-telemetry-hooks/kind (body kind)
   "Select spans by their fixed public event kind."
   (remove-if-not
    (lambda (span)
-     (equal (test-telemetry--attribute span "autolith.event.kind") kind))
-   (coerce (test-telemetry--spans body) 'list)))
+     (equal (test-telemetry/attribute span "autolith.event.kind") kind))
+   (coerce (test-telemetry/spans body) 'list)))
 
-(-> test-telemetry-hooks--merge-bodies (list) (option string))
-(defun test-telemetry-hooks--merge-bodies (bodies)
+(-> test-telemetry-hooks/merge-bodies (list) (option string))
+(defun test-telemetry-hooks/merge-bodies (bodies)
   "Combine batches from one captured turn for projection assertions and collector fixtures."
   (when bodies
     (let* ((envelope (json-decode (first bodies)))
            (resource (aref (json-get envelope "resourceSpans") 0))
            (scope    (aref (json-get resource "scopeSpans") 0)))
       (setf (gethash "spans" scope)
-            (coerce (loop for body in bodies append (coerce (test-telemetry--spans body) 'list)) 'vector))
+            (coerce (loop for body in bodies append (coerce (test-telemetry/spans body) 'list)) 'vector))
       (json-encode envelope))))
 
-(-> test-telemetry-hooks--assert-attempts (string (integer 0)) null)
-(defun test-telemetry-hooks--assert-attempts (body count)
+(-> test-telemetry-hooks/assert-attempts (string (integer 0)) null)
+(defun test-telemetry-hooks/assert-attempts (body count)
   "Require one span per actual attempt and an exact root counter."
-  (let ((models (test-telemetry-hooks--kind body "model"))
-        (root   (first (test-telemetry-hooks--kind body "run"))))
+  (let ((models (test-telemetry-hooks/kind body "model"))
+        (root   (first (test-telemetry-hooks/kind body "run"))))
     (test-assert (= (length models) count) "Every attempted request has one model span.")
-    (test-assert (equal (test-telemetry--attribute root "autolith.run.model_calls")
+    (test-assert (equal (test-telemetry/attribute root "autolith.run.model_calls")
                         (write-to-string count))
                  "The root counts real attempts, without an outer fallback duplicate."))
   nil)
 
-(-> test-telemetry-hooks--tool-attempts
+(-> test-telemetry-hooks/tool-attempts
     (configuration list
      &key
      (:observer agent-observer)
@@ -70,7 +70,7 @@
      (:registry tool-registry)
      (:agent (option agent)))
     (values list list (option string)))
-(defun test-telemetry-hooks--tool-attempts
+(defun test-telemetry-hooks/tool-attempts
     (configuration calls &key (observer (make-instance 'agent-observer)) restricted-p
                               (conversation (conversation-create configuration))
                               (registry (make-default-tool-registry)) agent)
@@ -87,7 +87,7 @@
                                        :conversation conversation
                                        :tool-registry registry :worker ':unused)))
          (bodies
-           (test-telemetry-hooks--capture
+           (test-telemetry-hooks/capture
             configuration
             (lambda ()
               (setf (agent-provider agent) provider)
@@ -95,17 +95,17 @@
                agent "Exercise tool permissions." :observer observer
                :tool-restriction-p                          restricted-p
                :tool-allowlist                              (when restricted-p '("resource.read" "resource.edit")))))))
-    (let ((body (test-telemetry-hooks--merge-bodies bodies)))
-      (values (test-telemetry-hooks--kind body "tool")
+    (let ((body (test-telemetry-hooks/merge-bodies bodies)))
+      (values (test-telemetry-hooks/kind body "tool")
               (agent-test-tool-outputs conversation)
               body))))
 
-(-> test-telemetry-hooks--assert-failure (hash-table string string) null)
-(defun test-telemetry-hooks--assert-failure (span outcome code)
+(-> test-telemetry-hooks/assert-failure (hash-table string string) null)
+(defun test-telemetry-hooks/assert-failure (span outcome code)
   "Assert the exported failure OUTCOME and CODE for one real emitter's SPAN."
-  (test-assert (and (equal outcome (test-telemetry--attribute span "autolith.tool.outcome"))
-                    (equal code (test-telemetry--attribute span "autolith.tool.error_code"))
+  (test-assert (and (equal outcome (test-telemetry/attribute span "autolith.tool.outcome"))
+                    (equal code (test-telemetry/attribute span "autolith.tool.error_code"))
                     (equal (if (equal outcome "permission_denied") "permission" "tool")
-                           (test-telemetry--attribute span "error.type")))
+                           (test-telemetry/attribute span "error.type")))
                (format nil "Expected ~A with ~A from the real refusal." outcome code))
   nil)

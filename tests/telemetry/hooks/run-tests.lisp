@@ -21,28 +21,28 @@
                   ((:state :succeeded :category :result-publication-failed) :error :internal nil)
                   ((:state :failed :category :artifact-failure) :error :internal nil)
                   ((:state :failed :error-type :authentication) :error :authentication nil)))
-    (test-assert (equal (multiple-value-list (telemetry--terminal-outcome (first case))) (rest case))
+    (test-assert (equal (multiple-value-list (telemetry/terminal-outcome (first case))) (rest case))
                  (format nil "Terminal classification: ~S" (first case))))
   nil)
 
 (-> test-telemetry-run-owner-token () null)
 (defun test-telemetry-run-owner-token ()
   "Test that a borrowed run cannot finish and that a repeated finish is harmless."
-  (test-telemetry--call
+  (test-telemetry/call
    (lambda (configuration)
      (let ((bodies
-              (test-telemetry-hooks--capture
+              (test-telemetry-hooks/capture
                configuration
                (lambda ()
-                 (multiple-value-bind (run token) (telemetry--begin-run configuration)
+                 (multiple-value-bind (run token) (telemetry/begin-run configuration)
                    (telemetry-finish-run run (list nil) '(:state :failed))
                    (test-assert (telemetry-run-active run) "A non-owner cannot close a borrowed root.")
                    (telemetry-finish-run run token '(:state :completed))
                    (telemetry-finish-run run token '(:state :failed))
                    (test-assert (not (telemetry-run-active run)) "Owner cleanup disposes the run."))))))
        (test-assert (= (length bodies) 1) "The owner flushes exactly one root.")
-       (test-assert (equal "success" (test-telemetry--attribute
-                                       (first (test-telemetry-hooks--kind (first bodies) "run"))
+       (test-assert (equal "success" (test-telemetry/attribute
+                                       (first (test-telemetry-hooks/kind (first bodies) "run"))
                                        "autolith.run.outcome"))
                     "A repeated finish does not rewrite the result."))))
   nil)
@@ -51,10 +51,10 @@
 (defun test-telemetry-run-unwind ()
   "Non-local exits and errors close and flush their owner roots before propagating."
   (dolist (exit '(:throw :error))
-    (test-telemetry--call
+    (test-telemetry/call
      (lambda (configuration)
        (let* ((bodies
-                (test-telemetry-hooks--capture
+                (test-telemetry-hooks/capture
                  configuration
                  (lambda ()
                    (catch 'leave
@@ -64,12 +64,12 @@
                           (lambda ()
                             (if (eq exit ':throw) (throw 'leave t) (error "Injected failure."))))
                        (error () nil))))))
-              (root (first (test-telemetry-hooks--kind (first bodies) "run"))))
+              (root (first (test-telemetry-hooks/kind (first bodies) "run"))))
          (test-assert (= (length bodies) 1) "An unwinding owner flushes once.")
-         (test-assert (equal "error" (test-telemetry--attribute root "autolith.run.outcome")) "Unwinding is an error.")
-         (test-assert (equal "internal" (test-telemetry--attribute root "error.type")) "Unclassified exits are internal.")
+         (test-assert (equal "error" (test-telemetry/attribute root "autolith.run.outcome")) "Unwinding is an error.")
+         (test-assert (equal "internal" (test-telemetry/attribute root "error.type")) "Unclassified exits are internal.")
          (test-assert (equal (when (eq exit ':throw) "unfinished-run")
-                             (test-telemetry--attribute root "autolith.run.error_code"))
+                             (test-telemetry/attribute root "autolith.run.error_code"))
                       "An unreported non-local exit has a dedicated code.")
          (test-assert (null (telemetry-controller-runs *telemetry-controller*)) "No root remains open.")))))
   nil)
@@ -77,7 +77,7 @@
 (-> test-telemetry-finish-freezes-counters () null)
 (defun test-telemetry-finish-freezes-counters ()
   "Completions during root upload cannot exceed the snapshotted counters."
-  (test-telemetry--call
+  (test-telemetry/call
    (lambda (configuration)
      (let ((flush (symbol-function 'telemetry-flush)))
        (test-call-with-function-replacements
@@ -87,20 +87,20 @@
                       (telemetry-note-tool :run run :tool "shell.run" :outcome ':success)
                       (funcall flush run))))
         (lambda ()
-          (let* ((bodies (test-telemetry-hooks--capture
+          (let* ((bodies (test-telemetry-hooks/capture
                           configuration (lambda () (telemetry-call-with-run configuration (lambda () t)))))
-                 (root   (first (test-telemetry-hooks--kind (first bodies) "run"))))
-            (test-assert (and (null (test-telemetry-hooks--kind (first bodies) "model"))
-                              (null (test-telemetry-hooks--kind (first bodies) "tool"))
-                              (equal (test-telemetry--attribute root "autolith.run.model_calls") "0")
-                              (equal (test-telemetry--attribute root "autolith.run.tool_calls") "0"))
+                 (root   (first (test-telemetry-hooks/kind (first bodies) "run"))))
+            (test-assert (and (null (test-telemetry-hooks/kind (first bodies) "model"))
+                              (null (test-telemetry-hooks/kind (first bodies) "tool"))
+                              (equal (test-telemetry/attribute root "autolith.run.model_calls") "0")
+                              (equal (test-telemetry/attribute root "autolith.run.tool_calls") "0"))
                          "Finalization freezes child admission and counters together.")))))))
   nil)
 
 (-> test-telemetry-run-protocol-failure () null)
 (defun test-telemetry-run-protocol-failure ()
   "Classify a real missing-call-identifier failure at the root boundary."
-  (test-telemetry--call
+  (test-telemetry/call
    (lambda (configuration)
     (let* ((provider (make-instance
                       'scripted-provider :results
@@ -111,50 +111,50 @@
                                    :conversation (conversation-create configuration)
                                    :tool-registry (agent-test-registry) :worker ':unused))
            (caught   nil)
-           (bodies   (test-telemetry-hooks--capture
+           (bodies   (test-telemetry-hooks/capture
                       configuration
                       (lambda ()
                         (handler-case (agent-run-user-turn agent "Exercise call identity.")
                           (agent-loop-error () (setf caught t))))))
-           (span     (first (test-telemetry-hooks--kind (first bodies) "run"))))
+           (span     (first (test-telemetry-hooks/kind (first bodies) "run"))))
        (test-assert (and caught
-                         (equal (test-telemetry--attribute span "autolith.run.outcome") "error")
-                         (equal (test-telemetry--attribute span "error.type") "protocol"))
+                         (equal (test-telemetry/attribute span "autolith.run.outcome") "error")
+                         (equal (test-telemetry/attribute span "error.type") "protocol"))
                     "A failed agent protocol invariant exports its root category.")
-       (test-telemetry--collector-fixture "native-run-protocol.json" (json-decode (first bodies))))))
+       (test-telemetry/collector-fixture "native-run-protocol.json" (json-decode (first bodies))))))
   nil)
 
 (-> test-telemetry-job-cancellation-hooks () null)
 (defun test-telemetry-job-cancellation-hooks ()
   "Preserve typed job timeout and cancellation at the root boundary."
-  (test-telemetry--call
+  (test-telemetry/call
    (lambda (configuration)
      (dolist (case '((:timeout "timeout" "error") (:cancelled "cancelled" "cancelled")))
        (let* ((caught nil)
-              (bodies (test-telemetry-hooks--capture
+              (bodies (test-telemetry-hooks/capture
                        configuration
                        (lambda ()
                          (handler-case
                              (telemetry-call-with-run
                               configuration
                               (lambda ()
-                                (telemetry--provider-attempt
+                                (telemetry/provider-attempt
                                  (test-codex-provider-create configuration nil)
                                  (lambda ()
                                    (error 'job-aborted :reason    (first case)
                                                       :identifier "PRIVATE-JOB-ID"
                                                       :message    "PRIVATE-CANCELLATION-REPORT")))))
                            (job-aborted () (setf caught t))))))
-              (span   (first (test-telemetry-hooks--kind (first bodies) "run")))
-              (model  (first (test-telemetry-hooks--kind (first bodies) "model"))))
+              (span   (first (test-telemetry-hooks/kind (first bodies) "run")))
+              (model  (first (test-telemetry-hooks/kind (first bodies) "model"))))
          (test-assert
           (and caught
-               (equal (test-telemetry--attribute span "error.type") (second case))
-               (equal (test-telemetry--attribute span "autolith.run.outcome") (third case)))
+               (equal (test-telemetry/attribute span "error.type") (second case))
+               (equal (test-telemetry/attribute span "autolith.run.outcome") (third case)))
           "Job cancellation retains its bounded category and terminal outcome.")
          (test-assert
-          (and (equal (test-telemetry--attribute model "error.type") (second case))
-               (equal (test-telemetry--attribute model "autolith.model.outcome") (third case)))
+          (and (equal (test-telemetry/attribute model "error.type") (second case))
+               (equal (test-telemetry/attribute model "autolith.model.outcome") (third case)))
           "Interrupted model attempts preserve the same cancellation category.")
          (test-assert (not (search "PRIVATE-" (first bodies)))
                       "Cancellation reports and job identifiers stay private.")))))
@@ -163,12 +163,12 @@
 (-> test-telemetry-configuration-owner-hook () null)
 (defun test-telemetry-configuration-owner-hook ()
   "Replacing the owning application's configuration invalidates old runs and consent."
-  (test-telemetry--call
+  (test-telemetry/call
    (lambda (configuration)
      (let* ((application (make-instance 'application :configuration configuration))
             (replacement (configuration-copy configuration :telemetry-enabled-p nil))
             (stale-copy  nil))
-       (test-telemetry-hooks--capture
+       (test-telemetry-hooks/capture
         configuration
         (lambda ()
           (setf stale-copy (configuration-copy configuration))
@@ -180,7 +180,7 @@
                             "The configuration setter preserves its value.")
                (test-assert (eq (telemetry-controller-owner *telemetry-controller*) replacement)
                             "The replacement is the process consent authority.")
-               (test-assert (not (telemetry--live-p old-run)) "Owner replacement invalidates in-flight old runs.")
+               (test-assert (not (telemetry/live-p old-run)) "Owner replacement invalidates in-flight old runs.")
                (telemetry-note-model :run old-run :provider "local"))))))
        (test-assert (null (telemetry-controller-queue *telemetry-controller*)) "Retired owners cannot queue spans.")
        (telemetry-call-with-run
@@ -192,7 +192,7 @@
 (-> test-telemetry-secondary-root-settings () null)
 (defun test-telemetry-secondary-root-settings ()
   "Test that ACP and terminal users see and change consent for the whole process."
-  (test-telemetry--call
+  (test-telemetry/call
    (lambda (configuration)
      (telemetry-attach configuration)
      (let* ((secondary   (configuration-copy configuration))
@@ -211,8 +211,8 @@
                                   (string-downcase (configuration-setting-source configuration name))))
                       "The ACP setting contains the process consent and its source.")
          (test-assert
-          (equalp (application--setting-value-document application name)
-                  (application--setting-value-document
+          (equalp (application/setting-value-document application name)
+                  (application/setting-value-document
                    (make-instance 'application :configuration configuration) name))
           "Terminal echoes the same effective value from either root."))
        (telemetry-call-with-run
@@ -220,6 +220,6 @@
         (lambda ()
           (test-assert *telemetry-run* "An attached root uses current process consent.")
           (application-apply-setting application :telemetry-enabled-p nil)
-          (test-assert (not (telemetry--live-p *telemetry-run*))
+          (test-assert (not (telemetry/live-p *telemetry-run*))
                        "Interactive revocation invalidates the in-flight root."))))))
   nil)

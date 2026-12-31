@@ -8,12 +8,12 @@
 
 The conversation leases of all CHANNELS must be held during the call."
   (maphash
-   (lambda (root entries) (task-child--delete-root-storage configuration root entries))
-   (task-child--storage-roots configuration channels identities))
+   (lambda (root entries) (task-child/delete-root-storage configuration root entries))
+   (task-child/storage-roots configuration channels identities))
   nil)
 
-(-> task-child--storage-roots (configuration list hash-table) hash-table)
-(defun task-child--storage-roots (configuration channels identities)
+(-> task-child/storage-roots (configuration list hash-table) hash-table)
+(defun task-child/storage-roots (configuration channels identities)
   "Group task CHANNELS by their storage owner using exact resolved IDENTITIES."
   (let ((roots (make-hash-table :test #'equal)))
     (dolist (channel channels)
@@ -22,8 +22,8 @@ The conversation leases of all CHANNELS must be held during the call."
         (when root (push (cons channel directory) (gethash root roots)))))
     roots))
 
-(-> task-child--delete-root-storage (configuration string list) null)
-(defun task-child--delete-root-storage (configuration root entries)
+(-> task-child/delete-root-storage (configuration string list) null)
+(defun task-child/delete-root-storage (configuration root entries)
   "Delete the child ENTRIES of ROOT. The leases of the children must be held."
   (declare (ignore root))
   (labels ((delete-storage ()

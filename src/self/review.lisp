@@ -24,8 +24,8 @@
 Each receipt records the user-turn count and working seconds at the last
 reminder, so restarts merely allow one early reminder.")
 
-(-> self-review--contribution () context-contribution)
-(defun self-review--contribution ()
+(-> self-review/contribution () context-contribution)
+(defun self-review/contribution ()
   "Return one freshly built review reminder contribution."
   (make-context-contribution
    :identifier        "self-improvement-review"
@@ -64,12 +64,12 @@ the turn's whole request loop."
                   *self-review-working-seconds-gate*)))
         (cond
           ((and fired-turn (= turns fired-turn))
-           (self-review--contribution))
+           (self-review/contribution))
           ((and (>= turns turn-floor)
                 (>= worked worked-floor))
            (setf (gethash identifier *self-review-receipts*)
                  (list :user-turns turns :working-seconds worked))
-           (self-review--contribution)))))))
+           (self-review/contribution)))))))
 
 (register-context-contributor "self-improvement-review"
                               'self-review-context

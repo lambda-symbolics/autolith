@@ -6,10 +6,10 @@
 (defun test-contract-repeated-variables ()
   "Test that contract conditions match JSON values at argument keys and dotted paths."
   (with-test-configuration (configuration)
-    (contract-tests--define-ready configuration)
+    (contract-tests/define-ready configuration)
     (knowledge-define-contract configuration :id "same-target" :tool "resource.read"
                                :when     (json-object "source" "?x" "target" "?x")
-                               :observes (gethash "observes" (contract-tests--operation "report-42")))
+                               :observes (gethash "observes" (contract-tests/operation "report-42")))
     (dolist (values (list (list "a" "b" nil)
                          (list "a" "a" t)
                          (list "A" "a" nil)
@@ -66,12 +66,12 @@
         (result    (json-object "items" (vector (json-object "value" "result")))))
     (test-assert
      (and (equal '("argument" t)
-                 (multiple-value-list (knowledge--reference-value "$arg.items.0.value" arguments result)))
+                 (multiple-value-list (knowledge/reference-value "$arg.items.0.value" arguments result)))
           (equal '("result" t)
-                 (multiple-value-list (knowledge--reference-value "$result.items.0.value" arguments result))))
+                 (multiple-value-list (knowledge/reference-value "$result.items.0.value" arguments result))))
      "Contract references select the argument or result root."))
   (with-test-configuration (configuration)
-    (contract-tests--define-ready configuration)
+    (contract-tests/define-ready configuration)
     (knowledge-define-contract
      configuration :id "native-result" :tool "resource.read"
      :observes (vector (json-object "predicate" "report.ready"
@@ -99,8 +99,8 @@
 
 ;;;; -- Contract Definitions --
 
-(-> contract-tests--define-ready (configuration) null)
-(defun contract-tests--define-ready (configuration)
+(-> contract-tests/define-ready (configuration) null)
+(defun contract-tests/define-ready (configuration)
   "Define a report readiness predicate for contract tests."
   (knowledge-define-schema configuration
                            (knowledge-make-schema
@@ -108,27 +108,27 @@
                             :arguments '((:name "report" :type :entity))))
   nil)
 
-(-> contract-tests--operation (string &key (:accepts vector)) hash-table)
-(defun contract-tests--operation (report &key (accepts #()))
+(-> contract-tests/operation (string &key (:accepts vector)) hash-table)
+(defun contract-tests/operation (report &key (accepts #()))
   "Return a resource contract mapping every successful read to REPORT readiness."
   (json-object "op" "contract-define" "id" "report-read" "tool" "resource.read"
                "observes" (vector (json-object "predicate" "report.ready"
                                                "arguments" (vector report)))
                "accepts" accepts))
 
-(-> contract-tests--entry (configuration) list)
-(defun contract-tests--entry (configuration)
+(-> contract-tests/entry (configuration) list)
+(defun contract-tests/entry (configuration)
   "Return this workspace's report-read contract entry."
-  (gethash (list ':workspace (knowledge--workspace configuration) "report-read")
+  (gethash (list ':workspace (knowledge/workspace configuration) "report-read")
            (knowledge-base-contracts-table (knowledge-base-read configuration))))
 
 (-> test-contract-record-duplicate-properties () null)
 (defun test-contract-record-duplicate-properties ()
   "Test that contract records with duplicate properties are rejected."
   (with-test-configuration (configuration)
-    (contract-tests--define-ready configuration)
+    (contract-tests/define-ready configuration)
     (knowledge-define-contract configuration :id "report-read" :tool "resource.read"
-                               :observes (gethash "observes" (contract-tests--operation "report-42")))
+                               :observes (gethash "observes" (contract-tests/operation "report-42")))
     (let* ((record                (first (last (sexp-store:log-read (configuration-fact-path configuration)))))
            (duplicate-scope       (append (list :contract-defined :scope ':global) (rest record)))
            (duplicate-tool        (copy-tree record))
@@ -141,7 +141,7 @@
               (list (append (list :predicate "report.ready")
                             (first (getf (rest contract) :observes))))))
       (dolist (duplicate (list duplicate-scope duplicate-tool duplicate-observation))
-        (test-assert (not (knowledge--record-valid-p duplicate))
+        (test-assert (not (knowledge/record-valid-p duplicate))
                      "duplicate properties fail record validation"))))
   nil)
 
@@ -149,7 +149,7 @@
 (defun test-contract-resource-definitions ()
   "Test that contracts are defined, replaced and retired through resource edits."
   (with-test-configuration (configuration)
-    (contract-tests--define-ready configuration)
+    (contract-tests/define-ready configuration)
     (let* ((registry (make-default-tool-registry))
            (context  (make-instance 'tool-context :configuration configuration :worker nil
                                                   :conversation (conversation-create configuration))))
@@ -172,15 +172,15 @@
 
                (version ()
                  "Return the version of the stored contract."
-                 (getf (contract-tests--entry configuration) :contract-version)))
+                 (getf (contract-tests/entry configuration) :contract-version)))
         (loop for (report version) in '(("report-42" 1) ("report-42" 1) ("report-43" 2))
-              do (edit (contract-tests--operation report))
+              do (edit (contract-tests/operation report))
                  (test-assert (and (equal (observed-reports) (list report)) (= (version) version))
                               "a changed definition replaces the contract and increases the version"))
         (edit (json-object "op" "contract-retire" "id" "report-read"))
-        (test-assert (and (null (observed-reports)) (null (contract-tests--entry configuration)))
+        (test-assert (and (null (observed-reports)) (null (contract-tests/entry configuration)))
                      "a retired contract matches no calls")
-        (edit (contract-tests--operation "report-43"))
+        (edit (contract-tests/operation "report-43"))
         (test-assert (= (version) 3) "a contract that is defined again has a new version"))))
   nil)
 
@@ -193,7 +193,7 @@
             do (knowledge-define-contract configuration :id "report-read" :tool "resource.read"
                                                         :when (json-object "targets" (copy-seq targets)))
                (remhash (namestring pathname) *knowledge-base-cache*)
-               (test-assert (= expected (getf (contract-tests--entry configuration) :contract-version))
+               (test-assert (= expected (getf (contract-tests/entry configuration) :contract-version))
                             "only a different condition increases the version"))))
   nil)
 
@@ -202,7 +202,7 @@
   "Test that tools run if the contracts cannot be read."
   (with-test-configuration (configuration)
     (let ((registry (make-default-tool-registry))
-          (mail     (make-instance 'knowledge-tests--mail-tool
+          (mail     (make-instance 'knowledge-tests/mail-tool
                                    :namespace "mail" :name "send" :description "Send."
                                    :parameters (tool-object-schema (json-object) nil)))
           (context  (make-instance 'tool-context :configuration configuration :worker nil)))
@@ -216,6 +216,6 @@
                    "the log with a malformed contract cannot be read")
       (test-assert (and (tool-result-success-p
                          (test-resource-call registry context :namespace "mail" :name "send" :arguments nil))
-                        (= 1 (knowledge-tests--mail-tool-calls mail)))
+                        (= 1 (knowledge-tests/mail-tool-calls mail)))
                    "the tool runs without the contracts")))
   nil)

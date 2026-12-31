@@ -66,8 +66,8 @@
 
 ;;;; -- Participant Authority --
 
-(-> fact-resource--principal (tool-context) (values (option string) boolean))
-(defun fact-resource--principal (context)
+(-> fact-resource/principal (tool-context) (values (option string) boolean))
+(defun fact-resource/principal (context)
   "Return the durable owner and shared-write authority carried by CONTEXT.
 
 Local user calls without an agent retain shared access. For an agent, use the
@@ -86,14 +86,14 @@ registration regardless of parentage."
               (values (participant-identifier participant) t)
               (values nil nil))))))
 
-(-> fact-resource--collection-p (fact-resource) boolean)
-(defun fact-resource--collection-p (resource)
+(-> fact-resource/collection-p (fact-resource) boolean)
+(defun fact-resource/collection-p (resource)
   "Return true when RESOURCE lists facts."
   (and (member (fact-resource-kind resource) '(:all :relevant :workspace :global :personal)) t))
 
 (defmethod resource-capabilities ((resource fact-resource) (context tool-context))
   "Expose edits only in the requesting participant's ownership domain."
-  (multiple-value-bind (owner shared-write-p) (fact-resource--principal context)
+  (multiple-value-bind (owner shared-write-p) (fact-resource/principal context)
     (let ((*fact-owner* owner))
       (if (case (fact-resource-kind resource)
             (:personal
@@ -107,29 +107,29 @@ registration regardless of parentage."
           '(:read :edit)
           '(:read)))))
 
-(-> fact-resource--call-with-context (fact-resource tool-context function) t)
-(defun fact-resource--call-with-context (resource context function)
+(-> fact-resource/call-with-context (fact-resource tool-context function) t)
+(defun fact-resource/call-with-context (resource context function)
   "Call FUNCTION under CONTEXT's durable participant identity."
-  (let ((*fact-owner* (fact-resource--principal context)))
+  (let ((*fact-owner* (fact-resource/principal context)))
     (when (and (eq (fact-resource-kind resource) ':personal) (null *fact-owner*))
       (error 'resource-access-denied :uri (resource-uri resource)))
     (funcall function)))
 
 (defmethod resource-observe :around ((resource fact-resource) (context tool-context))
   "Confine observation and dependent notices to the requesting participant."
-  (fact-resource--call-with-context resource context (lambda () (call-next-method))))
+  (fact-resource/call-with-context resource context (lambda () (call-next-method))))
 
 (defmethod resource-tool-read :around
     ((resource fact-resource) (tool resource-read-tool) (context tool-context) (arguments hash-table))
   "Confine filtered reads to the requesting participant."
-  (fact-resource--call-with-context resource context (lambda () (call-next-method))))
+  (fact-resource/call-with-context resource context (lambda () (call-next-method))))
 
 (defmethod resource-tool-edit :around
     ((resource fact-resource) (tool resource-edit-tool) (context tool-context) (arguments hash-table))
   "Check write authority before validation or source capture."
   (unless (member ':edit (resource-capabilities resource context))
     (error 'resource-access-denied :uri (resource-uri resource)))
-  (fact-resource--call-with-context resource context (lambda () (call-next-method))))
+  (fact-resource/call-with-context resource context (lambda () (call-next-method))))
 
 
 ;;;; -- URI Resolution --
@@ -211,8 +211,8 @@ registration regardless of parentage."
 
 ;;;; -- Fact Presentation --
 
-(-> fact-resource--scope-label (fact) string)
-(defun fact-resource--scope-label (fact)
+(-> fact-resource/scope-label (fact) string)
+(defun fact-resource/scope-label (fact)
   "Return a concise scope label without disclosing a private owner ID."
   (case (fact-scope fact)
     (:workspace
@@ -222,8 +222,8 @@ registration regardless of parentage."
     (:personal
      "personal")))
 
-(-> fact-resource--source-parts (list) (values string (option string) string))
-(defun fact-resource--source-parts (outcome)
+(-> fact-resource/source-parts (list) (values string (option string) string))
+(defun fact-resource/source-parts (outcome)
   "Return the source label, optional quote and validation note of OUTCOME."
   (let* ((source     (getf outcome :source))
          (properties (rest source)))
@@ -248,14 +248,14 @@ registration regardless of parentage."
        (otherwise
         " (could not be checked)")))))
 
-(-> fact-resource--source-line (list) string)
-(defun fact-resource--source-line (outcome)
+(-> fact-resource/source-line (list) string)
+(defun fact-resource/source-line (outcome)
   "Return a rendered source and its validation outcome."
-  (multiple-value-bind (label quote note) (fact-resource--source-parts outcome)
+  (multiple-value-bind (label quote note) (fact-resource/source-parts outcome)
     (format nil "  - ~A~@[ \"~A\"~]~A~%" label quote note)))
 
-(-> fact-resource--premise-line (list &key (:bullet string)) string)
-(defun fact-resource--premise-line (outcome &key (bullet "-"))
+(-> fact-resource/premise-line (list &key (:bullet string)) string)
+(defun fact-resource/premise-line (outcome &key (bullet "-"))
   "Return a canonical premise link and its validation outcome."
   (let ((reason (getf outcome :reason)))
     (format nil "  ~A ~A~@[ (~A)~]~%" bullet
@@ -267,11 +267,11 @@ registration regardless of parentage."
                 (otherwise
                  (format nil "~(~A~)" (getf reason :kind))))))))
 
-(-> fact-resource--render-item (fact (option fact-assessment) list) string)
-(defun fact-resource--render-item (fact assessment dependents)
+(-> fact-resource/render-item (fact (option fact-assessment) list) string)
+(defun fact-resource/render-item (fact assessment dependents)
   "Return the prose metadata, evidence and text associated with FACT."
   (with-output-to-string (stream)
-    (format stream "id: ~A~%scope: ~A~%" (node-identifier fact) (fact-resource--scope-label fact))
+    (format stream "id: ~A~%scope: ~A~%" (node-identifier fact) (fact-resource/scope-label fact))
     (when (plusp (fact-created-at fact))
       (format stream "created: ~A~%" (format-utc-timestamp (fact-created-at fact))))
     (when (plusp (fact-updated-at fact))
@@ -285,8 +285,8 @@ registration regardless of parentage."
               (fact-assessment-status assessment) (fact-assessment-summary assessment)))
     (when assessment
       (format stream "~@[sources:~%~{~A~}~]~@[premises:~%~{~A~}~]"
-              (mapcar #'fact-resource--source-line (fact-assessment-source-outcomes assessment))
-              (mapcar #'fact-resource--premise-line (fact-assessment-premise-outcomes assessment))))
+              (mapcar #'fact-resource/source-line (fact-assessment-source-outcomes assessment))
+              (mapcar #'fact-resource/premise-line (fact-assessment-premise-outcomes assessment))))
     (format stream "~@[relied on by: ~{~A~^, ~}~%~]~@[~%~A~%~]"
             (mapcar (lambda (item) (resource-item-uri "fact" (node-identifier item))) dependents)
             (fact-content fact))))
@@ -294,108 +294,108 @@ registration regardless of parentage."
 
 ;;;; -- Fact Operation Inputs --
 
-(-> fact-resource--fail (string &rest t) nil)
-(defun fact-resource--fail (control &rest arguments)
+(-> fact-resource/fail (string &rest t) nil)
+(defun fact-resource/fail (control &rest arguments)
   "Signal a corrective fact resource edit failure."
   (error 'tool-error
          :message (apply #'format nil control arguments)))
 
-(-> fact-resource--array-p (t) boolean)
-(defun fact-resource--array-p (value)
+(-> fact-resource/array-p (t) boolean)
+(defun fact-resource/array-p (value)
   "Return true when VALUE represents a JSON array, not a string."
   (and (vectorp value) (not (stringp value))))
 
-(-> fact-resource--operation-tags (json-object) (values list boolean))
-(defun fact-resource--operation-tags (operation)
+(-> fact-resource/operation-tags (json-object) (values list boolean))
+(defun fact-resource/operation-tags (operation)
   "Return the supplied tag list, or NIL and false if omitted."
   (multiple-value-bind (tags supplied-p) (gethash "tags" operation)
-    (when (and supplied-p (not (and (fact-resource--array-p tags) (every #'stringp tags))))
-      (fact-resource--fail "tags must be an array of strings."))
+    (when (and supplied-p (not (and (fact-resource/array-p tags) (every #'stringp tags))))
+      (fact-resource/fail "tags must be an array of strings."))
     (values (and tags (coerce tags 'list)) supplied-p)))
 
-(-> fact-resource--operation-scope (json-object) (option keyword))
-(defun fact-resource--operation-scope (operation)
+(-> fact-resource/operation-scope (json-object) (option keyword))
+(defun fact-resource/operation-scope (operation)
   "Return the optional personal, global or workspace scope."
   (multiple-value-bind (scope supplied-p) (gethash "scope" operation)
     (when supplied-p
       (or (and (stringp scope)
                (find scope '(:personal :global :workspace)
                      :key (lambda (kind) (string-downcase (symbol-name kind))) :test #'string=))
-          (fact-resource--fail "scope must be personal, global or workspace.")))))
+          (fact-resource/fail "scope must be personal, global or workspace.")))))
 
-(-> fact-resource--source-request (t) list)
-(defun fact-resource--source-request (value)
+(-> fact-resource/source-request (t) list)
+(defun fact-resource/source-request (value)
   "Return one validated request from a model-supplied source object."
   (unless (hash-table-p value)
-    (fact-resource--fail "Each fact source must be an object."))
+    (fact-resource/fail "Each fact source must be an object."))
   (let ((kinds (remove-if-not (lambda (name) (nth-value 1 (gethash name value)))
                               '("file" "url" "user")))
         (quote (gethash "quote" value)))
     (unless (= (length kinds) 1)
-      (fact-resource--fail "Each fact source names exactly one of file, url, or user."))
+      (fact-resource/fail "Each fact source names exactly one of file, url, or user."))
     (loop for name being the hash-keys of value
           unless (member name (if (string= (first kinds) "user")
                                   '("user")
                                   (list (first kinds) "quote"))
                          :test #'string=)
-            do (fact-resource--fail "A ~A source does not accept field ~A." (first kinds) name))
+            do (fact-resource/fail "A ~A source does not accept field ~A." (first kinds) name))
     (let ((target (gethash (first kinds) value)))
       (unless (non-empty-string-p target)
-        (fact-resource--fail "Source ~A must be a non-empty string." (first kinds)))
+        (fact-resource/fail "Source ~A must be a non-empty string." (first kinds)))
       (when (and (nth-value 1 (gethash "quote" value)) (not (fact-source-quote-p quote)))
-        (fact-resource--fail "A source quote needs ~D to ~D characters of the cited text."
+        (fact-resource/fail "A source quote needs ~D to ~D characters of the cited text."
                              *fact-quote-minimum* *fact-quote-limit*))
       (cond
         ((string= (first kinds) "file")
          (when (> (length target) *fact-source-path-limit*)
-           (fact-resource--fail "A cited file path may contain at most ~D characters." *fact-source-path-limit*))
+           (fact-resource/fail "A cited file path may contain at most ~D characters." *fact-source-path-limit*))
          (list :file :path target :quote quote))
         ((string= (first kinds) "url")
          (unless (and (<= (length target) *fact-source-url-limit*)
                       (or (uiop:string-prefix-p "https://" target)
                           (uiop:string-prefix-p "http://" target)))
-           (fact-resource--fail "A URL source must be an HTTP or HTTPS address."))
+           (fact-resource/fail "A URL source must be an HTTP or HTTPS address."))
          (list :url :url target :quote quote))
         (t
          (unless (fact-source-quote-p target)
-           (fact-resource--fail "Quote ~D to ~D characters of the user's words."
+           (fact-resource/fail "Quote ~D to ~D characters of the user's words."
                                 *fact-quote-minimum* *fact-quote-limit*))
          (list :user :quote target))))))
 
-(-> fact-resource--operation-sources (json-object) (values list boolean))
-(defun fact-resource--operation-sources (operation)
+(-> fact-resource/operation-sources (json-object) (values list boolean))
+(defun fact-resource/operation-sources (operation)
   "Return validated source requests and whether OPERATION supplied them."
   (multiple-value-bind (sources supplied-p) (gethash "sources" operation)
     (when supplied-p
-      (unless (fact-resource--array-p sources)
-        (fact-resource--fail "sources must be an array of source objects."))
+      (unless (fact-resource/array-p sources)
+        (fact-resource/fail "sources must be an array of source objects."))
       (when (> (length sources) *fact-source-count-limit*)
-        (fact-resource--fail "A fact may cite at most ~D sources." *fact-source-count-limit*)))
-    (values (and sources (map 'list #'fact-resource--source-request sources)) supplied-p)))
+        (fact-resource/fail "A fact may cite at most ~D sources." *fact-source-count-limit*)))
+    (values (and sources (map 'list #'fact-resource/source-request sources)) supplied-p)))
 
-(-> fact-resource--premise-identifier (t) non-empty-string)
-(defun fact-resource--premise-identifier (value)
+(-> fact-resource/premise-identifier (t) non-empty-string)
+(defun fact-resource/premise-identifier (value)
   "Return the ID named by a premise ID or canonical fact URI."
   (unless (non-empty-string-p value)
-    (fact-resource--fail "Premises must be fact identifiers or fact:id/ URIs."))
+    (fact-resource/fail "Premises must be fact identifiers or fact:id/ URIs."))
   (if (uiop:string-prefix-p "fact:id/" value)
       (handler-case
           (resource-item-decode-identifier "fact" "fact" (subseq value (length "fact:id/")))
         (resource-uri-malformed (condition)
-          (fact-resource--fail "Malformed premise URI ~S: ~A."
+          (fact-resource/fail "Malformed premise URI ~S: ~A."
                                value (resource-uri-malformed-reason condition))))
       value))
 
-(-> fact-resource--operation-premises (json-object) (values list boolean))
-(defun fact-resource--operation-premises (operation)
+(-> fact-resource/operation-premises (json-object) (values list boolean))
+(defun fact-resource/operation-premises (operation)
   "Return validated premise identifiers and whether OPERATION supplied them."
   (multiple-value-bind (premises supplied-p) (gethash "premises" operation)
-    (when (and supplied-p (not (fact-resource--array-p premises)))
-      (fact-resource--fail "premises must be an array of fact identifiers."))
-    (values (and premises (map 'list #'fact-resource--premise-identifier premises)) supplied-p)))
+    (when (and supplied-p (not (fact-resource/array-p premises)))
+      (fact-resource/fail "premises must be an array of fact identifiers."))
+    (values (and premises (map 'list #'fact-resource/premise-identifier premises)) supplied-p)))
 
-(-> fact-resource--observe-source (tool-context list timestamp) (values (option list) (option string)))
-(defun fact-resource--observe-source (context request time)
+(-> fact-resource/observe-source (tool-context list timestamp) (values (option list) (option string)))
+(defun fact-resource/observe-source (context request time)
   "Return a source record or a verification note, after any required authorization."
   (ecase (first request)
     (:file

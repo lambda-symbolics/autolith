@@ -25,7 +25,7 @@
            (let ((handoff-pathname (merge-pathnames "handoff.sexp" root)))
              (dolist (enabled-p '(nil t))
                (let ((arguments
-                       (world-startup--arguments
+                       (world-startup/arguments
                         configuration handoff-pathname
                         :permission-mode ':auto
                         :immutable-p     enabled-p
@@ -120,12 +120,12 @@
         (destructuring-bind (launch-id old-pid running-p status accepted-p) case
           (test-call-with-function-replacements
            (list (list 'world-server-running-p (constantly running-p))
-                 (list 'world-startup--locator-status
+                 (list 'world-startup/locator-status
                        (lambda (published)
                          (test-assert (equal published locator) "Probe the published locator.")
                          status)))
            (lambda ()
-             (test-assert (equal (world-startup--wait-for-fresh configuration launch-id old-pid)
+             (test-assert (equal (world-startup/wait-for-fresh configuration launch-id old-pid)
                                  (and accepted-p locator))
                           "Readiness requires a live replacement with the owned launch ID.")))))))
   nil)
@@ -141,16 +141,16 @@
                   (nil nil nil nil nil)))
       (destructuring-bind (root-alive-p launcher-pid replacement-pid live-pids expected) case
         (test-call-with-function-replacements
-         (list (list 'world-startup--process-object-alive-p
+         (list (list 'world-startup/process-object-alive-p
                      (lambda (process) (declare (ignore process)) root-alive-p))
                (list 'image-daemon:handoff-ticket-launcher-pid
                      (lambda (pathname) (declare (ignore pathname)) launcher-pid))
                (list 'image-daemon:handoff-ticket-replacement-pid
                      (lambda (pathname &key validate)
                        (declare (ignore pathname validate)) replacement-pid))
-               (list 'world-startup--pid-alive-p
+               (list 'world-startup/pid-alive-p
                      (lambda (pid) (not (null (member pid live-pids))))))
          (lambda ()
-           (test-assert (eq (world-startup--replacement-alive-p ':process #P"handoff") expected)
+           (test-assert (eq (world-startup/replacement-alive-p ':process #P"handoff") expected)
                         "Launch ownership includes the process, launcher and replacement groups.")))))
   nil)

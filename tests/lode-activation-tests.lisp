@@ -2,34 +2,34 @@
 
 ;;;; -- Lode Activation Tests --
 
-(-> lode-activation-tests--fixture-directory (string) pathname)
-(defun lode-activation-tests--fixture-directory (name)
+(-> lode-activation-tests/fixture-directory (string) pathname)
+(defun lode-activation-tests/fixture-directory (name)
   "Return the directory of the lode fixture NAME."
   (merge-pathnames (format nil "tests/fixtures/~A/" name)
                    (asdf:system-source-directory :autolith)))
 
-(-> lode-activation-tests--register-fixture (string) string)
-(defun lode-activation-tests--register-fixture (name)
+(-> lode-activation-tests/register-fixture (string) string)
+(defun lode-activation-tests/register-fixture (name)
   "Make ASDF find the lode fixture NAME. LODE-ACTIVATE loads it."
-  (pushnew (lode-activation-tests--fixture-directory name)
+  (pushnew (lode-activation-tests/fixture-directory name)
            asdf:*central-registry*
            :test #'equal)
   name)
 
-(-> lode-activation-tests--installed-skill (string) (option lode-installed-skill))
-(defun lode-activation-tests--installed-skill (name)
+(-> lode-activation-tests/installed-skill (string) (option lode-installed-skill))
+(defun lode-activation-tests/installed-skill (name)
   "Return the skill NAME that was installed by a lode, or NIL."
   (values (gethash name *lode-skill-registry*)))
 
-(-> lode-activation-tests--active-runs () list)
-(defun lode-activation-tests--active-runs ()
+(-> lode-activation-tests/active-runs () list)
+(defun lode-activation-tests/active-runs ()
   "Return the active runs of the lode manager."
   (remove ':active (autolith-manager:manager-runs *lode-manager*)
           :key      #'autolith-manager:run-status
           :test-not #'eq))
 
-(-> lode-activation-tests--fixture-symbol (string string) symbol)
-(defun lode-activation-tests--fixture-symbol (package-name name)
+(-> lode-activation-tests/fixture-symbol (string string) symbol)
+(defun lode-activation-tests/fixture-symbol (package-name name)
   "Return the symbol NAME in the loaded fixture PACKAGE-NAME."
   (let ((package (find-package package-name)))
     (unless package
@@ -39,10 +39,10 @@
         (error "The fixture package ~A holds no ~A." package-name name))
       symbol)))
 
-(-> lode-activation-tests--fixture-value (string string) t)
-(defun lode-activation-tests--fixture-value (package-name name)
+(-> lode-activation-tests/fixture-value (string string) t)
+(defun lode-activation-tests/fixture-value (package-name name)
   "Return the current value of the fixture variable NAME in PACKAGE-NAME."
-  (symbol-value (lode-activation-tests--fixture-symbol package-name name)))
+  (symbol-value (lode-activation-tests/fixture-symbol package-name name)))
 
 (-> test-lode-activation-contributes () null)
 (defun test-lode-activation-contributes ()
@@ -51,11 +51,11 @@
         (*lode-runs*           (make-hash-table :test #'equal))
         (*lode-installations*  (make-hash-table :test #'eq))
         (*lode-skill-registry* (make-hash-table :test #'equal)))
-      (lode-activation-tests--register-fixture "lode-basic")
+      (lode-activation-tests/register-fixture "lode-basic")
     (let* ((source
             (lode-source-fetch
              (list ':file
-                   (namestring (lode-activation-tests--fixture-directory
+                   (namestring (lode-activation-tests/fixture-directory
                                 "lode-basic")))))
            (registry (make-instance 'tool-registry))
            (run      (lode-activate "lode-basic" :registry registry)))
@@ -69,7 +69,7 @@
                    "the runtime records the run by system name")
       (test-assert (tool-registry-find registry "lode-basic" "echo")
                    "activation installs the lode tool")
-      (test-assert (lode-activation-tests--installed-skill "lode-basic.greeting")
+      (test-assert (lode-activation-tests/installed-skill "lode-basic.greeting")
                    "activation installs the lode skill")
       (let ((late (make-instance 'tool-registry)))
         (lode-apply-installations late)
@@ -80,7 +80,7 @@
                    "deactivation finishes the run")
       (test-assert (null (tool-registry-find registry "lode-basic" "echo"))
                    "deactivation removes the lode tool")
-      (test-assert (null (lode-activation-tests--installed-skill "lode-basic.greeting"))
+      (test-assert (null (lode-activation-tests/installed-skill "lode-basic.greeting"))
                    "deactivation removes the lode skill")
       (test-assert (zerop (hash-table-count *lode-installations*))
                    "deactivation leaves no installation behind")
@@ -94,18 +94,18 @@
         (*lode-runs*           (make-hash-table :test #'equal))
         (*lode-installations*  (make-hash-table :test #'eq))
         (*lode-skill-registry* (make-hash-table :test #'equal)))
-      (lode-activation-tests--register-fixture "lode-broken")
+      (lode-activation-tests/register-fixture "lode-broken")
     (let* ((registry (make-instance 'tool-registry))
            (run      (lode-activate "lode-broken" :registry registry)))
       (test-assert (eq (autolith-manager:run-status run) ':failed)
                    "a failing entry point finishes the run as failed")
-      (test-assert (equal (lode-activation-tests--fixture-value "LODE-BROKEN" "*UNWINDS*") '(:tool))
+      (test-assert (equal (lode-activation-tests/fixture-value "LODE-BROKEN" "*UNWINDS*") '(:tool))
                  "the manager unwinds the tracked registration")
       (test-assert (null (autolith-manager:run-handle run))
                    "a failed run has no cleanup handle")
       (test-assert (null (tool-registry-find registry "lode-broken" "explode"))
                    "a failed activation installs no tool")
-      (test-assert (null (lode-activation-tests--installed-skill "lode-broken.greeting"))
+      (test-assert (null (lode-activation-tests/installed-skill "lode-broken.greeting"))
                    "a failed activation installs no skill")
       (test-assert (zerop (hash-table-count *lode-installations*))
                    "a failed activation leaves no installation behind")
@@ -119,21 +119,21 @@
         (*lode-runs*           (make-hash-table :test #'equal))
         (*lode-installations*  (make-hash-table :test #'eq))
         (*lode-skill-registry* (make-hash-table :test #'equal)))
-      (lode-activation-tests--register-fixture "lode-basic")
+      (lode-activation-tests/register-fixture "lode-basic")
     (let* ((registry (make-instance 'tool-registry))
            (run      (lode-activate "lode-basic" :registry registry))
            (failures (lode-deactivate run :registry registry)))
       (test-assert (null failures)
                    "deactivation reports no cleanup failure")
-      (test-assert (equal (lode-activation-tests--fixture-value "LODE-BASIC" "*UNWINDS*") '(:tool))
+      (test-assert (equal (lode-activation-tests/fixture-value "LODE-BASIC" "*UNWINDS*") '(:tool))
                  "deactivation drains the tracked registration")
-      (test-assert (equal (lode-activation-tests--fixture-value "LODE-BASIC" "*CLEANUPS*") '(:cleanup))
+      (test-assert (equal (lode-activation-tests/fixture-value "LODE-BASIC" "*CLEANUPS*") '(:cleanup))
                  "deactivation runs the cleanup handle")
       (test-assert (eq (autolith-manager:run-status run) ':done)
                    "deactivation finishes the run")
       (test-assert (null (tool-registry-find registry "lode-basic" "echo"))
                    "deactivation removes the lode tool")
-      (test-assert (null (lode-activation-tests--installed-skill "lode-basic.greeting"))
+      (test-assert (null (lode-activation-tests/installed-skill "lode-basic.greeting"))
                    "deactivation removes the lode skill")
       (test-assert (zerop (hash-table-count *lode-installations*))
                    "deactivation leaves no installation behind"))))
@@ -147,14 +147,14 @@
            (first                  (make-default-tool-registry :configuration configuration))
            (second                 (make-default-tool-registry :configuration other))
            (registries             (list first second))
-           (name                   (lode-activation-tests--register-fixture "lode-native"))
+           (name                   (lode-activation-tests/register-fixture "lode-native"))
            (source                 (lode-registration-source name))
            (scheme                 "lode-native-fixture"))
       (labels ((check-registrations (owner)
                  (dolist (registry registries)
                    (let ((tool (tool-registry-find registry scheme "test")))
                      (fiveam:is (eq owner (and tool (tool-registry-source registry tool))))
-                     (fiveam:is (eq owner (gethash scheme (tool-registry--resolver-sources registry)))))))
+                     (fiveam:is (eq owner (gethash scheme (tool-registry/resolver-sources registry)))))))
 
                (configurations ()
                  (symbol-value '*lode-native-fixture-configurations*)))

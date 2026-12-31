@@ -54,8 +54,8 @@
   "Share one shutdown owner across shell lifecycle operations."
   (shell-session-tool-pool tool))
 
-(-> shell-session--close-pool (shell-session-pool) null)
-(defun shell-session--close-pool (pool)
+(-> shell-session/close-pool (shell-session-pool) null)
+(defun shell-session/close-pool (pool)
   "Remove this pool's sessions and stop every supervised process tree."
   (let ((sessions nil))
     (with-lock-held (*shell-session-lock*)
@@ -67,27 +67,27 @@
         (maphash (lambda (key value)
                    (when (eq value session) (remhash key *shell-sessions*)))
                  *shell-sessions*)))
-    (dolist (session sessions) (shell-session--stop session)))
+    (dolist (session sessions) (shell-session/stop session)))
   nil)
 
 (defmethod tool-runtime-close ((tool shell-run-tool))
   "Terminate persistent shell state when its owning registry closes."
   (when (shell-run-session-pool tool)
-    (shell-session--close-pool (shell-run-session-pool tool))))
+    (shell-session/close-pool (shell-run-session-pool tool))))
 
 (defmethod tool-runtime-close ((tool shell-session-tool))
   "Terminate persistent shell state once for this shared runtime."
-  (shell-session--close-pool (shell-session-tool-pool tool)))
+  (shell-session/close-pool (shell-session-tool-pool tool)))
 
-(-> shell-session--key (tool-context string) list)
-(defun shell-session--key (context name)
+(-> shell-session/key (tool-context string) list)
+(defun shell-session/key (context name)
   "Return a key that never shares shells between agents or conversations."
   (list (tool-registry-runtime-binding (tool-context-registry context) 'shell-session-pool)
         (conversation-identifier (tool-context-conversation context))
         (tool-context-agent context) name))
 
-(-> shell-session--scope (tool-context keyword) list)
-(defun shell-session--scope (context authorization)
+(-> shell-session/scope (tool-context keyword) list)
+(defun shell-session/scope (context authorization)
   "Snapshot every permission and filesystem scope governing a shell lifetime."
   (let ((configuration (tool-context-configuration context)))
     (list :authorization   authorization
@@ -97,24 +97,24 @@
           :mount-proc-p    (and (eq authorization ':sandboxed)
                                 (platform-sandbox-mount-proc-p configuration)))))
 
-(-> shell-session--find (tool-context string) (option shell-session))
-(defun shell-session--find (context name)
+(-> shell-session/find (tool-context string) (option shell-session))
+(defun shell-session/find (context name)
   "Find an owner-local session without allocating a process."
   (with-lock-held (*shell-session-lock*)
-    (gethash (shell-session--key context name) *shell-sessions*)))
+    (gethash (shell-session/key context name) *shell-sessions*)))
 
-(-> shell-session--fail (string) nil)
-(defun shell-session--fail (message)
+(-> shell-session/fail (string) nil)
+(defun shell-session/fail (message)
   "Signal a typed reusable shell lifecycle or scope failure."
   (error 'tool-error :message message))
 
-(-> shell-session--path (shell-session string) pathname)
-(defun shell-session--path (session name)
+(-> shell-session/path (shell-session string) pathname)
+(defun shell-session/path (session name)
   "Return a private protocol path belonging to SESSION."
   (merge-pathnames name (shell-session-temporary session)))
 
-(-> shell-session--write (shell-session pathname string) null)
-(defun shell-session--write (session path text)
+(-> shell-session/write (shell-session pathname string) null)
+(defun shell-session/write (session path text)
   "Publish atomically from trusted staging, never opening or chmodding shell-planted links."
   (let* ((directory (platform-make-temporary-directory
                      *platform* (shell-session-staging session) "publish-"))
@@ -129,9 +129,9 @@
       (platform-shell-session-delete-directory *platform* directory)))
   nil)
 
-(-> shell-session--await-native-cleanup
+(-> shell-session/await-native-cleanup
     (shell-session cl-exec-sandbox:sandbox-process-cleanup-error) null)
-(defun shell-session--await-native-cleanup (session condition)
+(defun shell-session/await-native-cleanup (session condition)
   "Retain native cleanup ownership inside the sandbox scope until reaping is proved."
   (setf (shell-session-cleanup-condition session) condition)
   (cl-exec-sandbox:sandbox-cleanup-wait
@@ -139,8 +139,8 @@
   (setf (shell-session-cleanup-condition session) nil)
   nil)
 
-(-> shell-session--stop (shell-session) null)
-(defun shell-session--stop (session)
+(-> shell-session/stop (shell-session) null)
+(defun shell-session/stop (session)
   "Request cancellation, then join proven cleanup before marking dead or deleting paths."
   (setf (shell-session-stop-p session) t)
   (with-recursive-lock-held ((shell-session-lock session))
@@ -153,8 +153,8 @@
         (platform-shell-session-delete-directory *platform* directory))))
   nil)
 
-(-> shell-session--start (shell-session) null)
-(defun shell-session--start (session)
+(-> shell-session/start (shell-session) null)
+(defun shell-session/start (session)
   "Start a supervised shell with the captured sandbox scope of SESSION."
   (let* ((scope         (shell-session-scope session))
          (authorization (getf scope :authorization))
@@ -174,8 +174,8 @@
                        (or (pathname-within-p staging root)
                            (pathname-within-p (uiop:pathname-parent-directory-pathname temporary) root)))
                      roots))
-      (shell-session--stop session)
-      (shell-session--fail "Named-shell private directories overlap a writable root; use a narrower workspace or a temporary directory outside its write scopes."))
+      (shell-session/stop session)
+      (shell-session/fail "Named-shell private directories overlap a writable root; use a narrower workspace or a temporary directory outside its write scopes."))
     (setf (shell-session-thread session)
           (sb-thread:make-thread
            (lambda ()
@@ -192,7 +192,7 @@
                                              :output-limit 1000 :error-output-limit 1000
                                              :cancel-function   (lambda () (shell-session-stop-p session)))
                                           (cl-exec-sandbox:sandbox-process-cleanup-error (condition)
-                                            (shell-session--await-native-cleanup session condition)
+                                            (shell-session/await-native-cleanup session condition)
                                             (or (cl-exec-sandbox:sandbox-execution-error-result condition)
                                                 (error condition))))))
                                   (setf exit-code (sandbox-result-exit-code result)
@@ -212,52 +212,52 @@
                     (error (condition)
                       (setf (shell-session-diagnostic session)
                             (bounded-string (princ-to-string condition) :limit 1000))))
-              (unless (probe-file (shell-session--path session "status"))
-                (shell-session--write session (shell-session--path session "status")
+              (unless (probe-file (shell-session/path session "status"))
+                (shell-session/write session (shell-session/path session "status")
                                       (princ-to-string (or exit-code 1))))
               (setf (shell-session-dead-p session) t)))
            :name (format nil "shell session ~A" (shell-session-name session))))
-    (loop until (probe-file (shell-session--path session "ready"))
+    (loop until (probe-file (shell-session/path session "ready"))
           do (when (shell-session-dead-p session)
-               (shell-session--stop session)
-               (shell-session--fail (or (shell-session-diagnostic session)
+               (shell-session/stop session)
+               (shell-session/fail (or (shell-session-diagnostic session)
                                        "Reusable shell exited before startup.")))
              (sleep 0.02)))
   nil)
 
-(-> shell-session--execute
+(-> shell-session/execute
     (shell-session tool-context string
      &key (:directory pathname) (:authorization keyword)
           (:merge-output-p boolean) (:output-limit (integer 0))
           (:change-directory-p boolean)) tool-result)
-(defun shell-session--execute
+(defun shell-session/execute
     (session context command
      &key directory authorization merge-output-p output-limit change-directory-p)
   "Run one serialized command without replay, using normal retained shell logs."
   (with-recursive-lock-held ((shell-session-lock session))
-    (unless (equal (shell-session-scope session) (shell-session--scope context authorization))
-      (shell-session--fail "Shell permissions or sandbox settings changed. Use shell.reset."))
+    (unless (equal (shell-session-scope session) (shell-session/scope context authorization))
+      (shell-session/fail "Shell permissions or sandbox settings changed. Use shell.reset."))
     (when (or (shell-session-dead-p session) (shell-session-stop-p session))
-      (shell-session--fail "Shell is dead; use shell.reset before running another command."))
+      (shell-session/fail "Shell is dead; use shell.reset before running another command."))
     (unless (or change-directory-p (equal directory (shell-session-directory session)))
-      (shell-session--fail "Shell directory changed while this command was queued; retry for authorization."))
+      (shell-session/fail "Shell directory changed while this command was queued; retry for authorization."))
     (unless (shell-session-thread session)
-      (shell-session--start session))
+      (shell-session/start session))
     (let ((complete-p nil)
           (status     nil))
       (unwind-protect
            (progn
              (dolist (name '("status" "cwd"))
-               (let ((path (shell-session--path session name)))
+               (let ((path (shell-session/path session name)))
                  (when (probe-file path) (delete-file path))))
-            (shell-session--write session (shell-session--path session "command") command)
-            (shell-session--write
-             session (shell-session--path session "frame")
+            (shell-session/write session (shell-session/path session "command") command)
+            (shell-session/write
+             session (shell-session/path session "frame")
              (platform-shell-session-frame *platform* (shell-session-temporary session)
                                            (and change-directory-p directory)
                                            :programs       (shell-session-programs session)
                                            :merge-output-p merge-output-p))
-            (shell-session--write session (shell-session--path session "go") "")
+            (shell-session/write session (shell-session/path session "go") "")
             (let ((result
                     (workspace-tool-run-shell-command
                      (platform-shell-session-reader-command
@@ -268,33 +268,33 @@
                      :context context :merge-output-p merge-output-p
                      :cancel-function (lambda ()
                                         (and (shell-session-dead-p session)
-                                             (not (probe-file (shell-session--path session "status")))))
+                                             (not (probe-file (shell-session/path session "status")))))
                      :result-function (lambda (result)
                                         (setf status (cl-exec-sandbox:sandbox-result-status result))))))
               (when (and (not (shell-session-dead-p session))
-                         (probe-file (shell-session--path session "status")))
-               (let ((cwd (platform-shell-session-read-record *platform* (shell-session--path session "cwd") 16384)))
+                         (probe-file (shell-session/path session "status")))
+               (let ((cwd (platform-shell-session-read-record *platform* (shell-session/path session "cwd") 16384)))
                   (setf (shell-session-directory session)
                         (uiop:ensure-directory-pathname
                          (subseq cwd 0 (max 0 (1- (length cwd))))))))
              (setf complete-p (and (eq status ':exited)
                                    (not (shell-session-dead-p session))
-                                   (probe-file (shell-session--path session "status"))))
+                                   (probe-file (shell-session/path session "status"))))
              result))
-        (unless complete-p (shell-session--stop session))))))
+        (unless complete-p (shell-session/stop session))))))
 
 (-> shell-session-run (tool-context hash-table) tool-result)
 (defun shell-session-run (context arguments)
   "Authorize the current cwd, pin lifetime scopes, and invoke one named command."
   (let* ((name               (tool-argument arguments "session" :required t))
          (command            (tool-argument arguments "command" :required t))
-         (session            (shell-session--find context name))
+         (session            (shell-session/find context name))
          (explicit-directory (tool-argument arguments "directory"))
          (directory          (if (and session (null explicit-directory))
                                  (tool-path-blacklist-check (shell-session-directory session))
                                 (workspace-tool-resolve-path context explicit-directory))))
     (unless (and (non-empty-string-p name) (non-empty-string-p command))
-      (shell-session--fail "Named shells require a nonempty session name and command."))
+      (shell-session/fail "Named shells require a nonempty session name and command."))
     (multiple-value-bind (authorization denial)
         (tool-context-authorize-command context command directory)
       (when (eq authorization ':deny)
@@ -303,16 +303,16 @@
         (workspace-tool-confined-path context (uiop:native-namestring directory)))
       (with-lock-held (*shell-session-lock*)
         (setf session
-              (values (ensure-gethash (shell-session--key context name) *shell-sessions*
+              (values (ensure-gethash (shell-session/key context name) *shell-sessions*
                                       (make-instance 'shell-session :name name :directory directory
-                                                     :scope (shell-session--scope context authorization))))))
+                                                     :scope (shell-session/scope context authorization))))))
       (tool-execution-invoke
        (tool-context-execution-runtime context) (tool-context-agent context)
        :tool-name "shell.run" :description (tool-argument arguments "description")
        :summary (format nil "~A in shell ~A" command name)
        :operation-function
        (lambda ()
-         (shell-session--execute session context command :directory directory :authorization authorization
+         (shell-session/execute session context command :directory directory :authorization authorization
                                  :merge-output-p     (not (tool-boolean-argument arguments "separate-output"))
                                  :output-limit       *shell-maximum-output-characters*
                                  :change-directory-p (not (null explicit-directory))))
@@ -327,18 +327,18 @@
         (with-output-to-string (stream)
           (with-lock-held (*shell-session-lock*)
             (maphash (lambda (key session)
-                       (when (equal (subseq key 0 3) (subseq (shell-session--key context "") 0 3))
+                       (when (equal (subseq key 0 3) (subseq (shell-session/key context "") 0 3))
                          (format stream "~A ~A ~A~%" (shell-session-name session)
                                  (if (shell-session-dead-p session) "dead" "live")
                                  (shell-session-directory session))))
                      *shell-sessions*)))))
       ((:close :reset)
        (unless (non-empty-string-p name)
-         (shell-session--fail "A session name is required."))
-       (when-let ((session (shell-session--find context name)))
-         (shell-session--stop session)
+         (shell-session/fail "A session name is required."))
+       (when-let ((session (shell-session/find context name)))
+         (shell-session/stop session)
          (with-lock-held (*shell-session-lock*)
-           (remhash (shell-session--key context name) *shell-sessions*)))
+           (remhash (shell-session/key context name) *shell-sessions*)))
        (if (eq (shell-session-tool-operation tool) ':reset)
            (shell-session-run context (json-object "session" name "command" ":"
                                                     "directory" (tool-argument arguments "directory")))

@@ -23,10 +23,10 @@
   "Return IDENTIFIER as one canonical percent-encoded URI path segment."
   (resource-uri-encode identifier #'resource-uri-unreserved-octet-p))
 
-(-> resource-item--malformed-identifier
+(-> resource-item/malformed-identifier
     (string string non-empty-string)
     null)
-(defun resource-item--malformed-identifier (scheme encoded reason)
+(defun resource-item/malformed-identifier (scheme encoded reason)
   "Signal that ENCODED cannot identify one exact SCHEME item because of REASON."
   (error 'resource-uri-malformed
          :uri    (format nil "~A:id/~A" scheme encoded)
@@ -36,7 +36,7 @@
 (defun resource-item-decode-identifier (scheme noun encoded)
   "Decode one percent-encoded exact-item path segment from ENCODED."
   (when (zerop (length encoded))
-    (resource-item--malformed-identifier
+    (resource-item/malformed-identifier
      scheme encoded
      (format nil "the exact ~A identifier must not be empty" noun)))
   (let ((identifier
@@ -49,7 +49,7 @@
                   (resource-uri-unreserved-octet-p
                    (char-code character)))))))
     (unless (non-empty-string-p identifier)
-      (resource-item--malformed-identifier
+      (resource-item/malformed-identifier
        scheme encoded
        (format nil "the exact ~A identifier must not be empty" noun)))
     identifier))

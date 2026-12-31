@@ -23,8 +23,8 @@
   "already-reported: this problem is already active as the report above; nothing new was recorded, so do not report it again."
   "The acknowledgement line telling the model its report repeated an active one.")
 
-(-> papercut-tool--result (papercut boolean) string)
-(defun papercut-tool--result (papercut duplicate-p)
+(-> papercut-tool/result (papercut boolean) string)
+(defun papercut-tool/result (papercut duplicate-p)
   "Return the bounded acknowledgement, noting whether PAPERCUT was already active."
   (format nil
           "papercut-id: ~A~%title: ~A~@[~%~A~]"
@@ -54,8 +54,8 @@ existing report instead."
          :title      title
          :content    content
          :diagnostic (tool-argument arguments "diagnostic")
-         :issue-kind (papercut--issue-kind (or (tool-argument arguments "issue-kind") ':other))
+         :issue-kind (papercut/issue-kind (or (tool-argument arguments "issue-kind") ':other))
          :tool       (tool-argument arguments "tool")
          :source-conversation
          (conversation-identifier (tool-context-conversation context)))
-      (tool-success (papercut-tool--result papercut duplicate-p)))))
+      (tool-success (papercut-tool/result papercut duplicate-p)))))

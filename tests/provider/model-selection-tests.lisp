@@ -2,16 +2,16 @@
 
 ;;;; -- Provider-qualified Model Selection --
 
-(-> provider-selection-tests--factory
+(-> provider-selection-tests/factory
     (configuration &key (:reasoning-summaries-p boolean)) model-provider)
-(defun provider-selection-tests--factory (configuration &key reasoning-summaries-p)
+(defun provider-selection-tests/factory (configuration &key reasoning-summaries-p)
   "Construct an offline provider using the standard subscription lifecycle."
   (provider-family-create ':codex configuration :reasoning-summaries-p reasoning-summaries-p))
 
-(-> provider-selection-tests--with-providers (function) null)
-(defun provider-selection-tests--with-providers (function)
+(-> provider-selection-tests/with-providers (function) null)
+(defun provider-selection-tests/with-providers (function)
   "Run FUNCTION with colliding, slash-containing offline provider catalogs."
-  (let ((snapshot (provider--registry-snapshot)))
+  (let ((snapshot (provider/registry-snapshot)))
     (unwind-protect
          (progn
            (dolist (spec '(("selection-a" 11000 "low" "high")
@@ -25,17 +25,17 @@
                                                    "deepseek/v4")
                                    collect (list :name model :context-window window
                                                  :reasoning-efforts efforts))
-                :factory     #'provider-selection-tests--factory)))
+                :factory     #'provider-selection-tests/factory)))
            (register-provider "deepseek" :family ':codex :models '("v4")
-                              :factory #'provider-selection-tests--factory)
+                              :factory #'provider-selection-tests/factory)
            (funcall function))
-      (provider--registry-restore snapshot)))
+      (provider/registry-restore snapshot)))
   nil)
 
 (-> test-provider-qualified-model-resolution () null)
 (defun test-provider-qualified-model-resolution ()
   "Resolve duplicate and slash IDs without changing the factory's model ID."
-  (provider-selection-tests--with-providers
+  (provider-selection-tests/with-providers
    (lambda ()
      (dolist (case '(("shared" nil "shared" "selection-b")
                      ("selection-a/shared" nil "shared" "selection-a")
@@ -93,7 +93,7 @@
                           (fallback                   (configuration-copy configuration :reasoning-effort "unknown")))
                      (test-assert
                       (equal (config :reasoning-effort fallback)
-                             (first (configuration--reasoning-efforts-for "shared" name)))
+                             (first (configuration/reasoning-efforts-for "shared" name)))
                       "The first model effort is used if the default is unavailable."))
                    (let ((same  (configuration-copy configuration :model "shared"))
                          (other (configuration-copy configuration :model (config :model base)))
@@ -115,7 +115,7 @@
                                 "deferred configuration retains an undiscovered model/provider pair")
                    (test-assert (= (config :context-window configuration) *default-context-window*)
                                 "undiscovered models use the default context window")
-                   (test-assert (equal (configuration--reasoning-efforts-for model name)
+                   (test-assert (equal (configuration/reasoning-efforts-for model name)
                                        *supported-reasoning-efforts*)
                                 "undiscovered models use default reasoning options")
                    (test-assert (equal (provider-model-endpoint model :provider name)
@@ -132,7 +132,7 @@
 (-> test-provider-qualified-model-application () null)
 (defun test-provider-qualified-model-application ()
   "Test that the channel and the default can use the same model ID from different providers."
-  (provider-selection-tests--with-providers
+  (provider-selection-tests/with-providers
    (lambda ()
      (let* ((configuration (test-configuration))
             (root          (test-configuration-root configuration))
@@ -166,12 +166,12 @@
                              "invalid model changes signal a typed failure")
                 (test-assert (eq before (application-configuration application))
                              "invalid selections do not replace the runtime"))
-              (let ((items (append (application--model-items application :provider "selection-a")
-                                   (application--model-items application :provider "selection-b"))))
+              (let ((items (append (application/model-items application :provider "selection-a")
+                                   (application/model-items application :provider "selection-b"))))
                 (test-assert (= (count "shared" items :key (lambda (item) (getf item :model)) :test #'equal) 2)
                              "both providers' duplicate IDs are offered")
                 (test-assert (every (lambda (item) (equal (getf item :provider) "selection-a"))
-                                    (application--model-items application :provider "selection-a"))
+                                    (application/model-items application :provider "selection-a"))
                              "the model picker filters by provider"))
               (let ((start (length (test-client-notices application))))
                 (application-operation-call application "models" :provider "selection-a")
@@ -182,7 +182,7 @@
               (application-set-model application "hf:zai-org/GLM-5.3-Flash" :provider "selection-a")
               (let* ((saved    (preferences-load-values configuration))
                      (loaded   (apply #'make-configuration saved))
-                     (restored (application--configuration-for-conversation
+                     (restored (application/configuration-for-conversation
                                 (world-server-configuration server) conversation)))
                 (test-assert (equal (configuration-model-selection-id loaded) "selection-b/shared")
                              "The default model and provider can be reloaded from the preferences.")
@@ -190,7 +190,7 @@
                              "The recorded model and provider take precedence over the new default."))
               (conversation-append-user-message conversation "hello")
               (let* ((loaded   (conversation-load (conversation-pathname conversation)))
-                     (restored (application--configuration-for-conversation configuration loaded)))
+                     (restored (application/configuration-for-conversation configuration loaded)))
                 (test-assert (and (equal (conversation-model loaded) "hf:zai-org/GLM-5.3-Flash")
                                   (equal (conversation-model-provider loaded) "selection-a")
                                   (equal (config :model-provider restored) "selection-a"))
@@ -206,20 +206,20 @@
                   (dolist (effort '("medium" "unknown" "low" "high"))
                     (conversation-append-record child
                                                 (list :configuration :model "shared" :model-provider provider :reasoning-effort effort))
-                    (let ((restored (application--configuration-for-conversation
+                    (let ((restored (application/configuration-for-conversation
                                      parent (conversation-load (conversation-pathname child)))))
                       (test-assert
                        (and (equal (config :model restored) "shared")
                             (equal (config :model-provider restored) provider)
                             (equal (config :reasoning-effort restored)
-                                   (if (member effort (configuration--reasoning-efforts-for
+                                   (if (member effort (configuration/reasoning-efforts-for
                                                        "shared" provider) :test #'string=)
                                        effort
                                        "high")))
                        "A child restores its model with a supported recorded or fallback effort.")))))
               (application-set-model application "deepseek/v4" :provider "selection-b")
               (let* ((loaded   (conversation-load (conversation-pathname conversation)))
-                     (restored (application--configuration-for-conversation configuration loaded)))
+                     (restored (application/configuration-for-conversation configuration loaded)))
                 (test-assert (and (equal (config :model restored) "deepseek/v4")
                                   (equal (config :model-provider restored) "selection-b"))
                              "configuration records retain explicit slash-ID collisions"))

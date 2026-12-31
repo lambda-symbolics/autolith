@@ -17,8 +17,8 @@
 (defparameter *lisp-apropos-token-minimum* 3
   "The shortest hyphen-separated name token that counts toward a near miss.")
 
-(-> lisp-apropos--tracked-path (symbol list configuration) (option string))
-(defun lisp-apropos--tracked-path (symbol kinds configuration)
+(-> lisp-apropos/tracked-path (symbol list configuration) (option string))
+(defun lisp-apropos/tracked-path (symbol kinds configuration)
   "Return SYMBOL's defining file relative to the tracked source root, if it lies there."
   (let ((pathname    (symbol-definition-pathname symbol kinds))
         (source-root (config :source-root configuration)))
@@ -45,7 +45,7 @@
              do (format stream "~%~A  ~{~(~A~)~^, ~}~@[  ~A~]~%"
                         (symbol-label symbol package)
                         kinds
-                        (lisp-apropos--tracked-path symbol kinds configuration))
+                        (lisp-apropos/tracked-path symbol kinds configuration))
                 (let ((lambda-list   (and (intersection kinds '(:function :macro :generic-function))
                                           (symbol-lambda-list symbol)))
                       (documentation (symbol-documentation-line
@@ -57,8 +57,8 @@
                             (and lambda-list documentation)
                             documentation))))))))
 
-(-> lisp-apropos--kind-argument (t) (option keyword))
-(defun lisp-apropos--kind-argument (value)
+(-> lisp-apropos/kind-argument (t) (option keyword))
+(defun lisp-apropos/kind-argument (value)
   "Return the definition kind keyword named by tool argument VALUE, or NIL for all kinds."
   (cond
     ((null value)
@@ -81,7 +81,7 @@
       (error 'tool-error
              :message "lisp.apropos requires a non-empty query string."))
     (let* ((package (self-resolve-package (tool-argument arguments "package")))
-           (kind    (lisp-apropos--kind-argument (tool-argument arguments "kind")))
+           (kind    (lisp-apropos/kind-argument (tool-argument arguments "kind")))
            (limit   (tool-integer-argument
                      arguments "limit"
                      :fallback *lisp-apropos-default-limit*

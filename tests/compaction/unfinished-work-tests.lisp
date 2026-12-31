@@ -19,9 +19,9 @@
     (when (and compaction-p (compaction-tests-provider-arrival provider))
       (funcall (compaction-tests-provider-arrival provider)))))
 
-(-> compaction-tests--provider
+(-> compaction-tests/provider
     (&key (:configuration configuration) (:arrival (option function))) compaction-tests-provider)
-(defun compaction-tests--provider (&key configuration arrival)
+(defun compaction-tests/provider (&key configuration arrival)
   "Return a provider that answers one compaction request with a usable checkpoint."
   (make-instance
    'compaction-tests-provider :configuration configuration :arrival arrival
@@ -30,14 +30,14 @@
                         (list (agent-test-checkpoint-call))
                         :turn-completion ':end))))
 
-(-> compaction-tests--call (string) json-object)
-(defun compaction-tests--call (identifier)
+(-> compaction-tests/call (string) json-object)
+(defun compaction-tests/call (identifier)
   "Return a provider function call whose side effect must never be retried."
   (json-object "type" "function_call" "call_id" identifier "namespace" "test"
                "name" "effect" "arguments" "{}"))
 
-(-> compaction-tests--outputs (conversation string) list)
-(defun compaction-tests--outputs (conversation identifier)
+(-> compaction-tests/outputs (conversation string) list)
+(defun compaction-tests/outputs (conversation identifier)
   "Return correlated tool outputs from CONVERSATION's current projection."
   (remove-if-not
    (lambda (item)
@@ -45,13 +45,13 @@
           (equal identifier (json-get item "call_id"))))
    (conversation-input-items conversation)))
 
-(-> compaction-tests--contains-p (list string) boolean)
-(defun compaction-tests--contains-p (items text)
+(-> compaction-tests/contains-p (list string) boolean)
+(defun compaction-tests/contains-p (items text)
   "Return whether an item projection contains the fixture's distinctive content."
   (not (null (find-if (lambda (item) (search text (json-encode item))) items))))
 
-(-> compaction-tests--checkpoint (conversation) list)
-(defun compaction-tests--checkpoint (conversation)
+(-> compaction-tests/checkpoint (conversation) list)
+(defun compaction-tests/checkpoint (conversation)
   "Read the latest checkpoint from durable storage."
   (find :summary (rest (test-conversation-records (conversation-pathname conversation)))
         :key #'first :from-end t))
@@ -63,7 +63,7 @@
     (declare (ignore root))
     (let ((conversation (conversation-create configuration)))
       (conversation-append-user-message conversation "captured question")
-      (conversation-append-provider-item conversation (compaction-tests--call "late-call"))
+      (conversation-append-provider-item conversation (compaction-tests/call "late-call"))
       (let* ((capture  (conversation-compaction-capture conversation))
              (cutoff   (conversation-compaction-cutoff-sequence capture))
              (view     (conversation-compaction-view capture))
@@ -83,7 +83,7 @@
                                        (make-continuation :intent "Portable handoff."
                                                           :title  "Obsolete title")
                                        :compaction capture)
-          (let ((record (compaction-tests--checkpoint conversation)))
+          (let ((record (compaction-tests/checkpoint conversation)))
             (test-assert (= cutoff (getf (rest record) :cutoff-seq)) "checkpoint records the request cutoff")
             (test-assert (not (getf (rest record) :title))
                          "a stale proposal is not committed over a newer title")
@@ -93,19 +93,19 @@
           (test-assert (and (string= (conversation-title projection) "Newer generated title")
                             (eq (conversation-title-source projection) ':generated))
                        "the newer title survives publication and replay")
-          (let ((outputs (compaction-tests--outputs projection "late-call")))
+          (let ((outputs (compaction-tests/outputs projection "late-call")))
             (test-assert (= 1 (length outputs)) "live and restarted history contain one correlated output")
             (test-assert (equal "actual late result" (json-get (first outputs) "output"))
                          "actual output wins over a pure interrupted repair"))
-          (test-assert (compaction-tests--contains-p (conversation-input-items projection) "late steering instruction")
+          (test-assert (compaction-tests/contains-p (conversation-input-items projection) "late steering instruction")
                        "steering after the capture survives compaction and replay")
-          (test-assert (compaction-tests--contains-p
+          (test-assert (compaction-tests/contains-p
                         (conversation-input-items-for-family projection ':codex) "private-late-reasoning")
                        "producing family retains its late private context")
           (let ((portable (conversation-input-items-for-family projection ':grok)))
-            (test-assert (not (compaction-tests--contains-p portable "private-late-reasoning"))
+            (test-assert (not (compaction-tests/contains-p portable "private-late-reasoning"))
                          "private late context never leaks across provider families")
-            (test-assert (compaction-tests--contains-p portable "Portable handoff.")
+            (test-assert (compaction-tests/contains-p portable "Portable handoff.")
                          "the other family receives a portable summary"))))))
   nil)
 
@@ -116,10 +116,10 @@
     (declare (ignore root))
     (let ((conversation (conversation-create configuration)))
       (conversation-append-user-message conversation "uncertain work")
-      (conversation-append-provider-item conversation (compaction-tests--call "uncertain-call"))
+      (conversation-append-provider-item conversation (compaction-tests/call "uncertain-call"))
       (conversation-append-summary conversation (make-continuation :intent "The outcome is unknown."))
       (dolist (projection (list conversation (conversation-load (conversation-pathname conversation))))
-        (let ((outputs (compaction-tests--outputs projection "uncertain-call")))
+        (let ((outputs (compaction-tests/outputs projection "uncertain-call")))
           (test-assert (= 1 (length outputs)) "uncertain calls receive exactly one correlated repair")
           (test-assert (equal *conversation-interrupted-tool-output* (json-get (first outputs) "output"))
                        "harness repair truthfully reports interruption rather than success")))
@@ -129,7 +129,7 @@
         (conversation-append-summary conversation (make-continuation :intent "The actual outcome is now known.")
                                      :compaction capture))
       (dolist (projection (list conversation (conversation-load (conversation-pathname conversation))))
-        (let ((outputs (compaction-tests--outputs projection "uncertain-call")))
+        (let ((outputs (compaction-tests/outputs projection "uncertain-call")))
           (test-assert (= 1 (length outputs)) "a tolerated late result does not duplicate protocol output")
           (test-assert (equal *conversation-interrupted-tool-output* (json-get (first outputs) "output"))
                        "published truthful repair retains its established protocol meaning")))))
@@ -141,7 +141,7 @@
   (with-test-configuration (configuration root)
     (declare (ignore root))
     (let* ((conversation (conversation-create configuration))
-           (provider     (compaction-tests--provider
+           (provider     (compaction-tests/provider
                           :configuration configuration
                           :arrival       (lambda ()
                                              (conversation-append-tool-result
@@ -151,20 +151,20 @@
            (agent        (agent-create :configuration configuration :conversation conversation
                                        :provider provider :tool-registry (agent-test-registry) :worker nil)))
       (conversation-append-user-message conversation "before provider request")
-      (conversation-append-provider-item conversation (compaction-tests--call "during-request"))
+      (conversation-append-provider-item conversation (compaction-tests/call "during-request"))
       (let ((cutoff (1- (conversation-next-sequence conversation))))
         (agent-compact-conversation agent (make-instance 'agent-observer))
-        (test-assert (= cutoff (getf (rest (compaction-tests--checkpoint conversation)) :cutoff-seq))
+        (test-assert (= cutoff (getf (rest (compaction-tests/checkpoint conversation)) :cutoff-seq))
                      "agent captures its cutoff before issuing the compaction request"))
-      (test-assert (not (compaction-tests--contains-p
+      (test-assert (not (compaction-tests/contains-p
                          (first (scripted-provider-input-snapshots provider))
                          "steering during provider request"))
                    "summary input remains tied to the original cutoff")
       (dolist (projection (list conversation (conversation-load (conversation-pathname conversation))))
-        (test-assert (compaction-tests--contains-p (conversation-input-items projection)
+        (test-assert (compaction-tests/contains-p (conversation-input-items projection)
                                                  "steering during provider request")
                      "provider-stage steering survives publication and restart")
-        (let ((outputs (compaction-tests--outputs projection "during-request")))
+        (let ((outputs (compaction-tests/outputs projection "during-request")))
           (test-assert (= 1 (length outputs)) "one correlated result survives provider-stage arrivals")
           (test-assert (equal "result during provider request" (json-get (first outputs) "output"))
                        "provider-stage actual output supersedes speculative repair")))))
@@ -182,7 +182,7 @@
            (agent        (agent-create :configuration configuration :conversation conversation
                                        :provider provider :tool-registry (agent-test-registry) :worker nil)))
       (conversation-append-user-message conversation "failure must retain this work")
-      (conversation-append-provider-item conversation (compaction-tests--call "failure-call"))
+      (conversation-append-provider-item conversation (compaction-tests/call "failure-call"))
       (let ((items    (copy-list (conversation-input-items conversation)))
             (sequence (conversation-next-sequence conversation)))
         (test-assert (handler-case
@@ -207,12 +207,12 @@
                         "checkpoint failure is propagated")))
         (test-assert (equal items (conversation-input-items conversation)) "publication failure preserves the projection")
         (test-assert (= sequence (conversation-next-sequence conversation)) "publication failure consumes no sequence")
-        (test-assert (null (compaction-tests--checkpoint conversation)) "failed publication leaves no durable checkpoint")
+        (test-assert (null (compaction-tests/checkpoint conversation)) "failed publication leaves no durable checkpoint")
         (dolist (projection (list conversation (conversation-load (conversation-pathname conversation))))
           (test-assert (and (string= (conversation-title projection) "Failure must retain this work")
                             (eq (conversation-title-source projection) ':initial))
                        "a failed checkpoint leaves the live and durable titles unchanged"))
-        (test-assert (compaction-tests--contains-p
+        (test-assert (compaction-tests/contains-p
                       (conversation-input-items (conversation-load (conversation-pathname conversation)))
                       "failure must retain this work")
                      "restart retains the original durable history"))))
@@ -228,7 +228,7 @@
                  (lambda (&rest arguments)
                    (apply generate :timestamp 3994000000 arguments))))
      (lambda ()
-       (job-completion-tests--fixture
+       (job-completion-tests/fixture
         (lambda (parent runtime configuration)
           (let* ((registry     (agent-tool-registry parent))
                  (conversation (agent-conversation parent))
@@ -257,7 +257,7 @@
                            :operation-function (lambda () (tool-execute barrier context (json-object)))
                             :detached-p        t))
                    (test-assert
-                    (task-tests--wait-until
+                    (task-tests/wait-until
                      (lambda ()
                        (with-lock-held ((task-test-blocking-tool-lock barrier))
                          (task-test-blocking-tool-started-p barrier)))
@@ -282,23 +282,23 @@
                                        (session-job-execution-identifier shell)))
                            (not (equal (first paths) (second paths)))
                            (equal (mapcar (lambda (path)
-                                            (getf (task-continuity--read path) :kind)) paths)
+                                            (getf (task-continuity/read path) :kind)) paths)
                                   '(:tool :tool)))
                       "forced tool candidates receive distinct identities and storage"))
                    (task-completion-watch child parent)
                    (task-completion-watch shell parent)
                    (let ((identifiers (mapcar #'session-job-execution-identifier (list child shell))))
                      (setf (agent-provider parent)
-                           (compaction-tests--provider :configuration configuration))
+                           (compaction-tests/provider :configuration configuration))
                     (agent-compact-conversation parent (make-instance 'agent-observer))
-                    (let ((snapshot (getf (rest (compaction-tests--checkpoint conversation)) :unfinished-work)))
+                    (let ((snapshot (getf (rest (compaction-tests/checkpoint conversation)) :unfinished-work)))
                       (test-assert (= 2 (getf snapshot :total)) "checkpoint contains authoritative outstanding-job identities")
                       (dolist (identifier identifiers)
                         (test-assert (find identifier (getf snapshot :jobs)
                                            :key (lambda (row) (getf row :execution-id)) :test #'equal)
                                     "both tool execution identities survive compaction")))
                     (test-assert (not (probe-file effects)) "compaction does not release or reexecute the shell")
-                    (task-tests--release-blocking-tool barrier)
+                    (task-tests/release-blocking-tool barrier)
                     (with-open-file (stream release :direction ':output :if-exists ':supersede)
                       (write-line "release" stream))
                     (dolist (job (list child shell))
@@ -306,30 +306,30 @@
                         (declare (ignore snapshot))
                         (test-assert terminal-p "the original job completes after test release")))
                     (cl-jobpond:completion-subscription-refresh
-                     (task-completion-service-subscription (task-completion--service parent)))
-                    (let ((fresh (job-completion-tests--fresh-agent parent configuration)))
+                     (task-completion-service-subscription (task-completion/service parent)))
+                    (let ((fresh (job-completion-tests/fresh-agent parent configuration)))
                       (unwind-protect
                            (progn
                              (task-completion-restore fresh)
                              (test-assert (= 2 (length (task-completion-deliver fresh)))
                                           "restart delivers each original outcome exactly once")
                              (dolist (identifier identifiers)
-                               (test-assert (task-completion--delivered-p (agent-conversation fresh) identifier)
+                               (test-assert (task-completion/delivered-p (agent-conversation fresh) identifier)
                                             "both stable execution receipts are durable"))
                              (test-assert (null (task-completion-deliver fresh))
                                           "a repeated safe boundary does not redeliver either outcome")
                              (conversation-append-summary (agent-conversation fresh) (make-continuation :intent "Delivered both original jobs."))
-                             (let ((again (job-completion-tests--fresh-agent fresh configuration)))
+                             (let ((again (job-completion-tests/fresh-agent fresh configuration)))
                                (unwind-protect
                                     (progn
                                       (task-completion-restore again)
                                       (test-assert (null (task-completion-deliver again))
                                                    "recompaction and another restart retain exactly-once receipts"))
-                                 (task-orchestrator-close (task-completion--runtime again)))))
-                        (task-orchestrator-close (task-completion--runtime fresh))))
+                                 (task-orchestrator-close (task-completion/runtime again)))))
+                        (task-orchestrator-close (task-completion/runtime fresh))))
                     (test-assert (= 1 (length (uiop:read-file-lines effects)))
                                  "the actual shell side effect ran once across compaction and restarts")))
-              (task-tests--release-blocking-tool barrier)
+              (task-tests/release-blocking-tool barrier)
               (with-open-file (stream release :direction ':output :if-exists ':supersede)
                 (write-line "cleanup release" stream))
               (dolist (job (remove nil (list child shell)))
@@ -344,7 +344,7 @@
     (dolist (corruption '(:cutoff :missing-cutoff :duplicate-output :family :wire-json))
       (let ((conversation (conversation-create configuration)))
         (conversation-append-user-message conversation "checkpoint corruption fixture")
-        (conversation-append-provider-item conversation (compaction-tests--call "corruption-call"))
+        (conversation-append-provider-item conversation (compaction-tests/call "corruption-call"))
         (conversation-append-summary conversation (make-continuation :intent "Unknown result retained."))
         (let* ((pathname   (conversation-log-pathname conversation))
                (records    (copy-tree (test-conversation-records pathname)))
@@ -382,7 +382,7 @@
 (-> test-agent-compaction-completed-during-request () null)
 (defun test-agent-compaction-completed-during-request ()
   "Refresh terminal shell state and artifacts at checkpoint publication, then deliver once after restart."
-  (job-completion-tests--fixture
+  (job-completion-tests/fixture
    (lambda (parent runtime configuration)
      (let* ((conversation (agent-conversation parent))
             (registry     (agent-tool-registry parent))
@@ -409,7 +409,7 @@
               (task-completion-watch job parent)
               (test-assert (not (job-terminal-p job)) "the actual shell job is outstanding at capture")
               (setf (agent-provider parent)
-                    (compaction-tests--provider
+                    (compaction-tests/provider
                      :configuration configuration
                      :arrival       (lambda ()
                                      (with-open-file (stream release :direction ':output :if-exists ':supersede)
@@ -418,16 +418,16 @@
                                        (declare (ignore snapshot))
                                        (test-assert terminal-p "shell finishes before compaction provider returns"))
                                      (cl-jobpond:completion-subscription-refresh
-                                      (task-completion-service-subscription (task-completion--service parent))))))
+                                      (task-completion-service-subscription (task-completion/service parent))))))
               (agent-compact-conversation parent (make-instance 'agent-observer))
-              (let* ((work (getf (rest (compaction-tests--checkpoint conversation)) :unfinished-work))
+              (let* ((work (getf (rest (compaction-tests/checkpoint conversation)) :unfinished-work))
                      (row  (find identifier (getf work :jobs)
                                  :key (lambda (entry) (getf entry :execution-id)) :test #'equal)))
                 (test-assert (eq ':completed (getf row :status)) "checkpoint refreshes state completed during a provider request")
                 (test-assert (eq ':undelivered (getf row :delivery)) "compaction does not acknowledge terminal outcomes")
                 (test-assert (and (getf row :artifact-path) (probe-file (getf row :artifact-path)))
                              "checkpoint retains an inspectable terminal artifact")
-                (let ((fresh (job-completion-tests--fresh-agent parent configuration)))
+                (let ((fresh (job-completion-tests/fresh-agent parent configuration)))
                   (unwind-protect
                        (progn
                          (let* ((snapshot (task-unfinished-work-snapshot fresh))
@@ -440,11 +440,11 @@
                          (task-completion-restore fresh)
                          (test-assert (= 1 (length (task-completion-deliver fresh)))
                                       "the completion during summarization is delivered after restart")
-                         (test-assert (task-completion--delivered-p (agent-conversation fresh) identifier)
+                         (test-assert (task-completion/delivered-p (agent-conversation fresh) identifier)
                                       "the original execution receives its durable receipt")
                          (test-assert (null (task-completion-deliver fresh))
                                       "subsequent boundaries do not redeliver the same completion"))
-                    (task-orchestrator-close (task-completion--runtime fresh))))))
+                    (task-orchestrator-close (task-completion/runtime fresh))))))
          (with-open-file (stream release :direction ':output :if-exists ':supersede)
            (write-line "cleanup release" stream))
          (session-job-await job 10)))))
@@ -457,7 +457,7 @@
     (declare (ignore root))
     (let* ((conversation (conversation-create configuration))
            (agent        (agent-create :configuration configuration :conversation conversation
-                                       :provider (compaction-tests--provider
+                                       :provider (compaction-tests/provider
                                                   :configuration configuration)
                                        :tool-registry (agent-test-registry) :worker nil))
            (events       nil)

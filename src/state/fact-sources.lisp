@@ -81,8 +81,8 @@ BABEL-UTF8-P preserves the encoding of keys originally written with Babel."
 
 ;;;; -- Record Validation --
 
-(-> fact-source--optional-quote-p (t) boolean)
-(defun fact-source--optional-quote-p (value)
+(-> fact-source/optional-quote-p (t) boolean)
+(defun fact-source/optional-quote-p (value)
   "Return true when VALUE is absent or a valid quoted passage."
   (or (null value) (fact-source-quote-p value)))
 
@@ -99,13 +99,13 @@ BABEL-UTF8-P preserves the encoding of keys originally written with Babel."
                    (and (non-empty-string-p path)
                         (<= (length path) *fact-source-path-limit*)
                         (member (getf properties :relative) '(nil t))
-                        (fact-source--optional-quote-p (getf properties :quote))
+                        (fact-source/optional-quote-p (getf properties :quote))
                         (fact-source-digest-p (getf properties :digest)))))
                 (:url
                  (let ((url (getf properties :url)))
                    (and (non-empty-string-p url)
                         (<= (length url) *fact-source-url-limit*)
-                        (fact-source--optional-quote-p (getf properties :quote)))))
+                        (fact-source/optional-quote-p (getf properties :quote)))))
                 (:user
                  (let ((conversation (getf properties :conversation)))
                    (and (fact-source-quote-p (getf properties :quote))

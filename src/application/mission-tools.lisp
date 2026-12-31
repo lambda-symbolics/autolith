@@ -43,10 +43,10 @@
   (handler-case
       (let* ((mission     (mission-context-find (tool-context-conversation context)))
              (application (and mission (mission-context-application mission))))
-        (unless mission (mission--reject ':missing "No mission is set."))
+        (unless mission (mission/reject ':missing "No mission is set."))
         (unless (or (eq (tool-operation tool) ':status)
                     (eq (tool-context-conversation context) (application-conversation application)))
-          (mission--reject ':authority "Only the primary agent may change mission state."))
+          (mission/reject ':authority "Only the primary agent may change mission state."))
         (case (tool-operation tool)
           (:verify
            (application-mission-verify application))
@@ -59,7 +59,7 @@
               ((equal (tool-argument arguments "status") "failed")
                ':failed)
               (t
-               (mission--reject ':invalid "Stop status must be blocked or failed.")))
+               (mission/reject ':invalid "Stop status must be blocked or failed.")))
             (tool-argument arguments "evidence" :required t)))
           (:invalidate
            (application-mission-invalidate application
@@ -73,8 +73,8 @@
     (mission-error (condition)
       (tool-failure (princ-to-string condition) :code (tool-failure-code condition)))))
 
-(-> mission--read-data (string) t)
-(defun mission--read-data (text)
+(-> mission/read-data (string) t)
+(defun mission/read-data (text)
   "Read exactly one bounded mission data form."
   (handler-case
       (sexp-config:read-source
@@ -86,12 +86,12 @@
     (sexp-config:sexp-config-error (condition)
       (case (sexp-config:sexp-config-error-kind condition)
         ((:no-form :multiple-forms)
-         (mission--reject ':invalid "Expected exactly one mission data form."))
+         (mission/reject ':invalid "Expected exactly one mission data form."))
         (otherwise
-         (mission--reject ':invalid "Invalid mission data form."))))))
+         (mission/reject ':invalid "Invalid mission data form."))))))
 
-(-> mission--command-specification-p (t) boolean)
-(defun mission--command-specification-p (specification)
+(-> mission/command-specification-p (t) boolean)
+(defun mission/command-specification-p (specification)
   "Check for proper lists and valid property lists before policy validation."
   (labels ((plist-p (value)
              (and (proper-list-p value) (evenp (length value))
@@ -118,13 +118,13 @@
                   (null arguments))
                  (:start
                   (and (= (length arguments) 1)
-                       (mission--command-specification-p (first arguments))))
+                       (mission/command-specification-p (first arguments))))
                  (:cancel
                   (or (null arguments)
                       (and (= (length arguments) 1) (non-empty-string-p (first arguments)))))
                  ((:accept :invalidate)
                   (and (= (length arguments) 2) (every #'non-empty-string-p arguments)))))
-    (mission--reject ':invalid "Invalid mission action or arguments."))
+    (mission/reject ':invalid "Invalid mission action or arguments."))
   (case action
     (:status
      (application-present-document
@@ -138,8 +138,8 @@
     (:run
      (let ((goal (application-goal application)))
        (unless (and (mission-goal-p goal) (eq (getf goal :status) ':active))
-         (mission--reject ':invalid "No active mission. Use (mission :resume) for paused or blocked missions."))
-       (application--start-goal-work application)))
+         (mission/reject ':invalid "No active mission. Use (mission :resume) for paused or blocked missions."))
+       (application/start-goal-work application)))
     (:verify
      (application-mission-verify application))
     (:pause
@@ -157,7 +157,7 @@
      (application-mission-invalidate application (first arguments) (second arguments))))
   nil)
 
-(define-application-command application--builtin-mission-command
+(define-application-command application/builtin-mission-command
     (:name              "mission"
      :argument          "[OPERATION DATA]"
      :description       "configure, run and verify an explicitly budgeted session mission"

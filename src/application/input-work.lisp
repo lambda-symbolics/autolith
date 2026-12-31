@@ -6,8 +6,8 @@
 ;; their portable payload has no snapshot or conversation identity. Controllers
 ;; own locks and publication, while this model owns classification and codecs.
 
-(-> input-work--copy-native-value (t) t)
-(defun input-work--copy-native-value (value)
+(-> input-work/copy-native-value (t) t)
+(defun input-work/copy-native-value (value)
   "Copy bounded native literal trees, retaining pathname and string types."
   (portable-value-map
    value
@@ -135,8 +135,8 @@
     (t
      nil)))
 
-(-> input-work--form-shape-p (t) boolean)
-(defun input-work--form-shape-p (form)
+(-> input-work/form-shape-p (t) boolean)
+(defun input-work/form-shape-p (form)
   "Return true for a work form with optional validated submission provenance."
   (and (consp form) (consp (rest form))
        (member (first form) '(:message :lisp :native-lisp))
@@ -163,7 +163,7 @@
 (-> input-work-from-form (t) (option list))
 (defun input-work-from-form (form)
   "Return one validated in-memory work item restored from durable FORM."
-  (when (input-work--form-shape-p form)
+  (when (input-work/form-shape-p form)
     (when-let ((input (input-value-from-form (second form))))
       (append (list (first form) input) (copy-tree (nthcdr 2 form))))))
 
@@ -176,10 +176,10 @@
                 :input      (input-value->form (agent-steering-input-content entry)))
           (when (agent-steering-input-operation-request entry)
             (list :operation-request
-                  (input-work--copy-native-value (agent-steering-input-operation-request entry))))))
+                  (input-work/copy-native-value (agent-steering-input-operation-request entry))))))
 
-(-> input-steering--form-shape-p (t) boolean)
-(defun input-steering--form-shape-p (form)
+(-> input-steering/form-shape-p (t) boolean)
+(defun input-steering/form-shape-p (form)
   "Return true for a durable steering envelope with an identifier."
   (and (record-check form :properties-p t
                      :fields            '((:indicator :identifier :required t)
@@ -194,7 +194,7 @@
 (defun input-steering-from-form (form)
   "Return one validated identified steering entry restored from FORM."
   (handler-case
-      (when (input-steering--form-shape-p form)
+      (when (input-steering/form-shape-p form)
         (let ((identifier (getf form :identifier))
               (input      (input-value-from-form (getf form :input)))
               (request    (getf form :operation-request)))
@@ -202,7 +202,7 @@
             (agent-steering-input-create
              :identifier        (copy-seq identifier)
              :content           input
-             :operation-request (input-work--copy-native-value request)))))
+             :operation-request (input-work/copy-native-value request)))))
     (error ()
       nil)))
 

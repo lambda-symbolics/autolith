@@ -10,7 +10,7 @@
     :documentation "Trusted renderer writes captured in reverse chronological order."))
   (:documentation "A deterministic interactive terminal used by terminal seam tests."))
 
-(defmethod terminal--write ((terminal recording-terminal) (text string))
+(defmethod terminal/write ((terminal recording-terminal) (text string))
   "Capture trusted TEXT written through TERMINAL."
   (push text (recording-terminal-chunks terminal))
   nil)
@@ -25,32 +25,32 @@
   (unless (terminal-started-p terminal)
     (setf (terminal-started-p terminal) t
           (terminal-interactive-p terminal) t)
-    (terminal--write terminal (terminal-bracketed-paste-enable-sequence)))
+    (terminal/write terminal (terminal-bracketed-paste-enable-sequence)))
   terminal)
 
 (defmethod terminal-stop ((terminal recording-terminal))
   "Stop TERMINAL and emulate only bracketed paste deactivation."
   (when (terminal-started-p terminal)
-    (terminal--write terminal (terminal-bracketed-paste-disable-sequence))
+    (terminal/write terminal (terminal-bracketed-paste-disable-sequence))
     (setf (terminal-started-p terminal) nil
           (terminal-interactive-p terminal) nil))
   terminal)
 
 (defmethod terminal-screen-enter ((terminal recording-terminal))
   "Record acquisition of the fixture's alternate screen."
-  (terminal--write terminal (alternate-screen-enter-sequence))
+  (terminal/write terminal (alternate-screen-enter-sequence))
   ':active)
 
 (defmethod terminal-screen-leave ((terminal recording-terminal))
   "Record release of the fixture's alternate screen."
-  (terminal--write terminal (alternate-screen-leave-sequence)))
+  (terminal/write terminal (alternate-screen-leave-sequence)))
 
 (defmethod terminal-screen-paint
     ((terminal recording-terminal) painter rows
      &key (cursor-row 0) (cursor-column 0) (cursor-visible-p t) whole-screen-p)
   "Record physical frame controls without a native state owner."
   (declare (ignore whole-screen-p))
-  (terminal--paint-frame terminal painter rows :cursor-row      cursor-row
+  (terminal/paint-frame terminal painter rows :cursor-row       cursor-row
                                               :cursor-column    cursor-column
                                               :cursor-visible-p cursor-visible-p))
 
@@ -85,7 +85,7 @@
     :documentation "Whether the next trusted write should signal a terminal failure."))
   (:documentation "A recording terminal with one explicitly injected write failure."))
 
-(defmethod terminal--write ((terminal failing-recording-terminal) (text string))
+(defmethod terminal/write ((terminal failing-recording-terminal) (text string))
   "Fail or capture trusted TEXT according to TERMINAL's injection state."
   (if (failing-recording-terminal-fail-next-write-p terminal)
       (progn
@@ -152,21 +152,21 @@
                        :actions       ((:id :choose :label "Choose") (:id :cancel :label "Dismiss"))
                        :answer-schema ((:action :choose :schema (:type :string :enum ("allow")))
                                        (:action :cancel :schema (:type :null))))))))
-               (test-assert (channel-view--read-input view) "The client reads the detach key.")
+               (test-assert (channel-view/read-input view) "The client reads the detach key.")
                (test-assert (equal (channel-view-exit view) '(:detached))
                             "Both keys detach before the composer or an approval consumes input."))
           (world-terminal-client-screen-release screen)))))
   nil)
 
-(-> terminal-tests--csi-final-index (string integer) (option integer))
-(defun terminal-tests--csi-final-index (text start)
+(-> terminal-tests/csi-final-index (string integer) (option integer))
+(defun terminal-tests/csi-final-index (text start)
   "Return the final-byte index for a CSI in TEXT beginning at START."
   (loop for index from start below (length text)
         when (<= #x40 (char-code (char text index)) #x7e)
           return index))
 
-(-> terminal-tests--private-mode-parameters-p (string integer integer) boolean)
-(defun terminal-tests--private-mode-parameters-p (text start end)
+(-> terminal-tests/private-mode-parameters-p (string integer integer) boolean)
+(defun terminal-tests/private-mode-parameters-p (text start end)
   "Return true when TEXT parameters between START and END select an alternate screen."
   (and (< start end)
        (char= (char text start) #\?)
@@ -183,8 +183,8 @@
              while (< separator end)
              do (setf parameter-start (1+ separator)))))
 
-(-> terminal-tests--forbidden-control-p (string) boolean)
-(defun terminal-tests--forbidden-control-p (text)
+(-> terminal-tests/forbidden-control-p (string) boolean)
+(defun terminal-tests/forbidden-control-p (text)
   "Return true when TEXT enters an alternate screen or erases a display or scrollback."
   (block nil
     (loop with index = 0
@@ -204,13 +204,13 @@
                                             (1+ index)
                                             (+ index 2)))
                        (final-index
-                         (terminal-tests--csi-final-index text parameter-start)))
+                         (terminal-tests/csi-final-index text parameter-start)))
                   (unless final-index
                     (return t))
                   (let ((final (char text final-index)))
                     (when (or (char= final #\J)
                               (and (member final '(#\h #\l))
-                                   (terminal-tests--private-mode-parameters-p
+                                   (terminal-tests/private-mode-parameters-p
                                     text parameter-start final-index)))
                       (return t)))
                   (setf index final-index)))
@@ -245,7 +245,7 @@
                              live-output))
                 "live repaint does not replay finalized transcript text"))
       (test-assert
-       (not (terminal-tests--forbidden-control-p live-output))
+       (not (terminal-tests/forbidden-control-p live-output))
        "live repaint and resize preserve terminal scrollback"))
     (terminal-ui-stop ui))
   nil)
@@ -299,7 +299,7 @@
                                 do (condition-wait condition state-lock :timeout 2)))))
                     :name "Autolith resize lock holder"))
              (test-assert
-              (task-tests--wait-until
+              (task-tests/wait-until
                (lambda () (with-lock-held (state-lock) held-p)) 1)
               "the resize fixture holds the presentation lock in another thread")
              (setf reader
@@ -314,7 +314,7 @@
                         (condition-notify condition)))
                     :name "Autolith nonblocking resize reader"))
              (test-assert
-              (task-tests--wait-until
+              (task-tests/wait-until
                (lambda () (with-lock-held (state-lock) returned-p)) 1)
               "the reader returns before the publisher releases the presentation lock")
              (test-assert
@@ -378,7 +378,7 @@
     (test-assert
      (and (string= (line-editor-text editor) "draft")
           (= (line-editor-cursor editor) 5)
-          (not (terminal-ui--editor-history-navigating-p editor)))
+          (not (terminal-ui/editor-history-navigating-p editor)))
      "history loading restores the draft and leaves obsolete traversal")
     (terminal-ui-process-event ui :left)
     (terminal-ui-load-history ui '("alpha" "beta"))
@@ -425,7 +425,7 @@
     (let* ((terminal (make-instance 'recording-terminal :columns 40))
            (editor   (line-editor-create :history '("prior")))
            (ui       (terminal-ui-create :terminal terminal :editor editor))
-           (event    (terminal--decode-editing-event
+           (event    (terminal/decode-editing-event
                       (make-string-input-stream (string #\Return)))))
       (multiple-value-bind (action payload)
           (terminal-ui-process-event ui event :queue-completion-p running-p)
@@ -455,8 +455,8 @@
          (ui            (terminal-ui-create :terminal terminal :editor editor)))
     (unwind-protect
          (progn
-           (test-conversation--write-tiny-png first-image)
-           (test-conversation--write-tiny-png second-image)
+           (test-conversation/write-tiny-png first-image)
+           (test-conversation/write-tiny-png second-image)
            (with-terminal-ui (active-ui ui)
              (terminal-ui-process-event
               active-ui
@@ -522,8 +522,8 @@
                  "the paste consumes exactly its buffered input"))
   nil)
 
-(-> test-terminal--context-colors (terminal-ui keyword integer) null)
-(defun test-terminal--context-colors (ui theme width)
+(-> test-terminal/context-colors (terminal-ui keyword integer) null)
+(defun test-terminal/context-colors (ui theme width)
   "Test that only the used count changes color in THEME at WIDTH cells."
   (let ((table (terminal-theme-style-table (terminal-theme-find theme))))
     (labels ((foreground (span)
@@ -533,7 +533,7 @@
              (used-color (used)
                "Check the window color and return the color of the USED count."
                (terminal-ui-set-context-usage ui :used used :window 272000 :compaction-limit 200000)
-               (destructuring-bind (count suffix) (last (terminal-ui--status-row-at ui 0 width) 2)
+               (destructuring-bind (count suffix) (last (terminal-ui/status-row-at ui 0 width) 2)
                  (test-assert (equal (foreground suffix) '(188 188 188))
                               "The window and separator are gray.")
                  (foreground count))))
@@ -555,9 +555,9 @@
     (with-terminal-ui (active-ui ui)
       (flet ((row-text (width)
                "Return the modeline text at WIDTH cells."
-               (terminal-ui--raw-spans-text (terminal-ui--status-row-at active-ui 0 width))))
+               (terminal-ui/raw-spans-text (terminal-ui/status-row-at active-ui 0 width))))
         (terminal-ui-set-context-usage active-ui :used 0 :window 1050000 :compaction-limit 840000)
-        (test-assert (and (terminal-ui--status-row-visible-p active-ui)
+        (test-assert (and (terminal-ui/status-row-visible-p active-ui)
                           (string= (string-left-trim " " (row-text 120)) "LIVE  0 / 1.05M used"))
                      "An idle modeline shows both counts without a track.")
         (terminal-ui-set-idle-status-details active-ui (list (terminal-span ':status-model "model")))
@@ -580,7 +580,7 @@
                      "The gap narrows by one cell before the activity disappears.")
         (dolist (theme '(:autolith :almighty))
           (dolist (width '(9 120))
-            (test-terminal--context-colors active-ui theme width))))))
+            (test-terminal/context-colors active-ui theme width))))))
   nil)
 
 (-> test-terminal-async-lisp-prompt () null)
@@ -609,7 +609,7 @@
          (ui       (terminal-ui-create :terminal terminal :prompt "❯ ")))
     (terminal-ui-set-input ui "? (+ 1 2)")
     (multiple-value-bind (rows cursor)
-        (terminal-ui--prompt-content ui)
+        (terminal-ui/prompt-content ui)
       (let ((text (terminal-rendered-row-text rows)))
         (test-assert (search "? (+ 1 2)" text)
                      "async Lisp renders a question-mark prompt and visible form")
@@ -647,7 +647,7 @@
                              do (condition-wait condition state-lock)))))
                   :name "Autolith notice lock holder"))
            (test-assert
-            (task-tests--wait-until
+            (task-tests/wait-until
              (lambda ()
                (with-lock-held (state-lock) ui-lock-held-p))
              1)
@@ -662,7 +662,7 @@
                       (condition-notify condition)))
                   :name "Autolith nonblocking notice setter"))
            (test-assert
-            (task-tests--wait-until
+            (task-tests/wait-until
              (lambda ()
                (with-lock-held (state-lock) notice-call-returned-p))
              1)
@@ -704,12 +704,12 @@
       (test-assert
        (= (length (recording-terminal-chunks terminal)) 1)
        "starting compaction repaints")
-      (let ((rows (terminal-ui--prompt-prefix-rows active-ui 0)))
+      (let ((rows (terminal-ui/prompt-prefix-rows active-ui 0)))
         (test-assert (and (= 2 (length rows))
-                          (search "COMPACTING" (terminal--spans-text (second rows))))
+                          (search "COMPACTING" (terminal/spans-text (second rows))))
                      "compaction uses the modeline without adding a prompt row"))
       (test-assert (string= "COMPACT"
-                            (terminal--spans-text (terminal-ui--status-row-at active-ui 0 7)))
+                            (terminal/spans-text (terminal-ui/status-row-at active-ui 0 7)))
                    "a narrow modeline clips its compaction label to one row")
       (recording-terminal-reset terminal)
       (let ((calls-before-repeat clock-calls))
@@ -737,7 +737,7 @@
       (test-assert
        (= (length (recording-terminal-chunks terminal)) 1)
        "clearing compaction repaints")
-      (let ((text (terminal--spans-text (terminal-ui--status-row-at active-ui clock 60))))
+      (let ((text (terminal/spans-text (terminal-ui/status-row-at active-ui clock 60))))
         (test-assert (and (search "20 / 100 used" text) (not (search "COMPACTING" text)))
                      "clearing compaction restores the context meter"))
       (recording-terminal-reset terminal)
@@ -769,7 +769,7 @@
         (flet ((matching-names ()
                  "Return the names of the completions matching the input."
                  (mapcar (lambda (entry) (getf entry :name))
-                         (terminal-ui--matching-completions active-ui))))
+                         (terminal-ui/matching-completions active-ui))))
           (terminal-ui-set-input active-ui "(")
           (test-assert
            (equal (matching-names) '("(help)" "(resume" "(rollback" "(quit)"))
@@ -858,7 +858,7 @@
                      "escape hides the completion menu")
         (test-assert (string= (line-editor-text editor) "(hel")
                      "escape restores the recalled history entry")
-        (test-assert (terminal-ui--editor-history-navigating-p editor)
+        (test-assert (terminal-ui/editor-history-navigating-p editor)
                      "escape restores history traversal after completion")
         (terminal-ui-process-event active-ui :down)
         (test-assert (string= (line-editor-text editor) "(quit)")
@@ -975,7 +975,7 @@
         (test-assert (and (string= (line-editor-text editor) "(resource.read )")
                           (= (line-editor-cursor editor) 15))
                      "tool completion inserts the canonical Lisp function name before the paired closer")
-        (terminal-ui--cancel-completion active-ui)
+        (terminal-ui/cancel-completion active-ui)
         (terminal-ui-set-input active-ui "")
         (terminal-ui-process-event active-ui '(:insert "(h"))
         (multiple-value-bind (action payload)
@@ -990,15 +990,15 @@
           (test-assert (string= payload "(help)")
                        "accepted Lisp completion includes its closing parenthesis"))
         (terminal-ui-set-input active-ui " (h")
-        (test-assert (null (terminal-ui--matching-completions active-ui))
+        (test-assert (null (terminal-ui/matching-completions active-ui))
                      "leading whitespace preserves prose without Lisp completion")
         (terminal-ui-set-input active-ui "(resource.read :uri")
-        (test-assert (null (terminal-ui--matching-completions active-ui))
+        (test-assert (null (terminal-ui/matching-completions active-ui))
                      "operation completion stops after the function name")
         (flet ((matching-names ()
                  "Return the names of the completions matching the input."
                  (mapcar (lambda (entry) (getf entry :name))
-                         (terminal-ui--matching-completions active-ui))))
+                         (terminal-ui/matching-completions active-ui))))
           (terminal-ui-set-input active-ui "/h")
           (test-assert (null (matching-names)) "a leading slash does not offer command completion")
           (terminal-ui-set-input active-ui "(p")
@@ -1090,12 +1090,12 @@
                (terminal-ui-set-input active-ui "(h")
                (test-assert
                 (find "(help)"
-                      (terminal-ui--matching-completions active-ui)
+                      (terminal-ui/matching-completions active-ui)
                       :key  (lambda (entry) (getf entry :name))
                       :test #'string=)
                 "parenthesized input offers its operation completion")
                (terminal-ui-set-input active-ui "/docs/docu")
-               (test-assert (null (terminal-ui--matching-completions active-ui))
+               (test-assert (null (terminal-ui/matching-completions active-ui))
                             "/docs/docu without @ is not a file mention")
                (terminal-ui-set-input active-ui "read @docs/gde and stop")
                (line-editor-set-text
@@ -1105,14 +1105,14 @@
                (test-assert
                 (equal '("docs/guide.org")
                        (mapcar (lambda (entry) (getf entry :name))
-                               (terminal-ui--matching-completions active-ui)))
+                               (terminal-ui/matching-completions active-ui)))
                 "non-contiguous @ paths complete in the middle of a draft")
                (terminal-ui-process-event active-ui :complete)
                (test-assert
                 (string= (line-editor-text (terminal-ui-editor active-ui))
                          "read docs/guide.org and stop")
                 "accepting an @ mention drops @ and keeps the rest")
-               (terminal-ui--end-completion active-ui)
+               (terminal-ui/end-completion active-ui)
                (selector-set-items (terminal-ui-completion-selector active-ui) nil)
                (let ((source "(channel.send :text \"read @docs/gde\")"))
                 (line-editor-set-text
@@ -1122,7 +1122,7 @@
                 (test-assert
                  (equal '("docs/guide.org")
                         (mapcar (lambda (entry) (getf entry :name))
-                                (terminal-ui--matching-completions active-ui)))
+                                (terminal-ui/matching-completions active-ui)))
                  "@ mentions complete inside a Lisp prompt form")
                 (terminal-ui-process-event active-ui :complete)
                 (test-assert
@@ -1130,7 +1130,7 @@
                           "(channel.send :text \"read docs/guide.org\")")
                  "accepting @ inside Lisp drops @ and keeps the quotes"))
                (terminal-ui-set-input active-ui "(resource.read :uri")
-               (test-assert (null (terminal-ui--matching-completions active-ui))
+               (test-assert (null (terminal-ui/matching-completions active-ui))
                             "operation arguments still do not complete as paths"))))
       (platform-delete-directory-tree *platform* root
                                       :validate          t
@@ -1158,7 +1158,7 @@
          (line-editor-set-text (terminal-ui-editor active) "read @gde and stop" :cursor 8)
          (test-assert (equal '("docs/guide.org" "src/guided-engine.lisp")
                              (mapcar (lambda (entry) (getf entry :name))
-                                     (terminal-ui--matching-completions active)))
+                                     (terminal-ui/matching-completions active)))
                       "The indexed @ UI accepts non-contiguous matches in source order.")
          (test-assert (equal '("docs/guide.org")
                              (application-path-search-files application "gde" :limit 1))
@@ -1178,9 +1178,9 @@
          (test-assert (string= "read docs/guide.org and stop"
                                (line-editor-text (terminal-ui-editor active)))
                       "Indexed fuzzy completion replaces only the @ token.")
-         (terminal-ui--end-completion active)
+         (terminal-ui/end-completion active)
          (terminal-ui-set-input active "read @zzq")
-         (test-assert (null (terminal-ui--matching-completions active))
+         (test-assert (null (terminal-ui/matching-completions active))
                       "The indexed @ UI rejects candidates without an ordered match.")))))
   nil)
 
@@ -1201,7 +1201,7 @@
          (editor   (terminal-ui-editor ui)))
     (setf (terminal-interactive-p terminal) t)
     (line-editor-set-text editor "ask @fr" :cursor 7)
-    (let ((matches (terminal-ui--matching-completions ui)))
+    (let ((matches (terminal-ui/matching-completions ui)))
       (test-assert (and (= (length matches) 1)
                         (string= (getf (first matches) :name) "@frob")
                         (eq (getf (first matches) :kind) ':mention)
@@ -1209,16 +1209,16 @@
                         (eql (getf (first matches) :token-end) 7)
                         (not (getf (first matches) :submit-p)))
                    "an @ token offers the participants starting with it, spliced over the token")
-      (terminal-ui--accept-completion ui (first matches))
+      (terminal-ui/accept-completion ui (first matches))
       (test-assert (string= (line-editor-text editor) "ask @frob ")
                    "accepting a mention keeps the @ and the rest of the draft"))
     (line-editor-set-text editor "@" :cursor 1)
-    (test-assert (= 2 (count ':mention (terminal-ui--matching-completions ui)
+    (test-assert (= 2 (count ':mention (terminal-ui/matching-completions ui)
                              :key (lambda (entry) (getf entry :kind))))
                  "a bare @ offers every participant")
     (line-editor-set-text editor "see @docs/g" :cursor 11)
     (test-assert (notany (lambda (entry) (eq (getf entry :kind) ':mention))
-                         (terminal-ui--matching-completions ui))
+                         (terminal-ui/matching-completions ui))
                  "a token with a slash is a path, never a participant"))
   (let* ((terminal (make-instance 'recording-terminal :columns 80))
          (ui       (terminal-ui-create
@@ -1279,18 +1279,18 @@
       (test-assert
        (equal '("hit-g")
               (mapcar (lambda (entry) (getf entry :name))
-                      (terminal-ui--matching-completions active-ui)))
+                      (terminal-ui/matching-completions active-ui)))
        "recalled @ tokens still search workspace files")
       (terminal-ui-process-event active-ui :up)
       (test-assert (string= (line-editor-text editor) "see docs")
                    "arrows keep moving through history while @ completion is passive")
       (terminal-ui-process-event active-ui '(:insert " @g"))
-      (test-assert (not (terminal-ui--editor-history-navigating-p editor))
+      (test-assert (not (terminal-ui/editor-history-navigating-p editor))
                    "typing on a recalled draft leaves history traversal")
       (test-assert
        (equal '("hit-g")
               (mapcar (lambda (entry) (getf entry :name))
-                      (terminal-ui--matching-completions active-ui)))
+                      (terminal-ui/matching-completions active-ui)))
        "@ completion works after editing a recalled draft")
       (terminal-ui-process-event active-ui :complete)
       (test-assert (string= (line-editor-text editor) "see docs hit-g ")
@@ -1302,16 +1302,16 @@
   "Test that a filtered picker keeps the styles of a hint and selects the explicit value of a candidate."
   (let* ((terminal (make-instance 'scripted-terminal :columns 40))
          (ui       (terminal-ui-create :terminal terminal))
-         (session  (terminal-ui--picker-session '((:name "alpha" :description "" :value "value-a")
-                                                  (:name "beta" :description "" :value "value-b"))
+         (session  (terminal-ui/picker-session '((:name "alpha" :description "" :value "value-a")
+                                                 (:name "beta" :description "" :value "value-b"))
                                                 :search-p t)))
     (with-terminal-ui (active-ui ui)
-      (terminal-ui--show-picker active-ui session
+      (terminal-ui/show-picker active-ui session
                                 :title "choose"
                                 :hint  (list (terminal-span ':legend-accent "Key")
                                              (terminal-span ':legend-dim " action")))
       (test-assert (equal '(:legend-accent :legend-dim)
-                          (last (mapcar #'terminal-span-style (first (terminal-ui--composer-rows active-ui))) 2))
+                          (last (mapcar #'terminal-span-style (first (terminal-ui/composer-rows active-ui))) 2))
                    "picker hints preserve distinct key and description styles")
       (clinedi:selection-session-handle-event session '(:insert "beta"))
       (test-assert (string= "value-b" (clinedi:selection-session-selected-id session))
@@ -1327,18 +1327,18 @@
            (items    (loop for index below 30
                            collect (list :name        (format nil "provider-~2,'0D" index)
                                          :description "registered provider")))
-           (session  (terminal-ui--picker-session items :visible-count 20)))
+           (session  (terminal-ui/picker-session items :visible-count 20)))
       (with-terminal-ui (active-ui ui)
         (loop repeat 25
               do (clinedi:selection-session-handle-event session ':down))
         (dolist (rows (list height 12 40))
           (terminal-ui-resize active-ui 100 :rows rows)
-          (terminal-ui--show-picker active-ui session :title "providers" :visible-count 20)
+          (terminal-ui/show-picker active-ui session :title "providers" :visible-count 20)
           (test-assert (= (min 20 (- rows 4))
                           (length (clinedi:selector-window (clinedi:selection-session-selector session))))
                        "the candidate window fits the available height")
           (test-assert (some (lambda (row) (search "provider-25" row))
-                             (terminal-ui-fullscreen--frame active-ui nil))
+                             (terminal-ui-fullscreen/frame active-ui nil))
                        "the selected provider is visible after scrolling or resizing"))
         (test-assert (string= "provider-25" (clinedi:selection-session-selected-id session))
                      "navigation and resizing preserve the selected provider"))))
@@ -1353,7 +1353,7 @@
       '((:name "Boot screen waits for Space" :group "terminal" :detail "yes" :description "durable")
         (:name "Theme" :group "terminal" :detail "autolith" :description "default")
         (:name "Model" :group "model" :detail "gpt-6.1-sol" :description "environment")))
-    (let* ((rows (mapcar #'terminal--spans-text (terminal-ui--choice-rows selector 80)))
+    (let* ((rows (mapcar #'terminal/spans-text (terminal-ui/choice-rows selector 80)))
            (row  (lambda (label) (find-if (lambda (text) (search label text)) rows))))
       (test-assert (and (find "terminal" rows :test #'search)
                         (find "model" rows :test #'search))
@@ -1411,7 +1411,7 @@
                 (lambda ()
                   (error "Injected deferred UI-lock interrupt.")))))))
          (lambda ()
-           (terminal-ui--call-with-lock-if-available
+           (terminal-ui/call-with-lock-if-available
             ui
             (lambda ()
               (setf function-ran-p t)))))
@@ -1457,7 +1457,7 @@
                  "defined styles keep their controls")
     (dolist (style '(:plain :surface))
       (test-assert (string= "text"
-                            (terminal--render-spans
+                            (terminal/render-spans
                              terminal (list (terminal-span style "text"))))
                    "a span without styling adds no reset")))
   nil)
@@ -1471,8 +1471,8 @@
          (reset    *terminal-style-reset*)
          (fill     (terminal-style-sequence ':surface t)))
     (setf (terminal-styled-p terminal) t)
-    (let ((plain   (terminal--render-spans terminal spans))
-          (surface (terminal--render-spans terminal spans :background ':surface)))
+    (let ((plain   (terminal/render-spans terminal spans))
+          (surface (terminal/render-spans terminal spans :background ':surface)))
       (test-assert (plusp (length fill))
                    "the surface style paints a background")
       (test-assert (not (search fill plain))
@@ -1489,6 +1489,6 @@
                    "the rendered row ends with a reset"))
     (setf (terminal-styled-p terminal) nil)
     (test-assert (string= "abcd"
-                          (terminal--render-spans terminal spans :background ':surface))
+                          (terminal/render-spans terminal spans :background ':surface))
                  "an unstyled terminal receives text without background controls"))
   nil)

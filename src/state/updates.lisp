@@ -81,8 +81,8 @@
   (:documentation
    "A startup installation identity derived from environment and immutable layout."))
 
-(-> installation--canonical-directory ((or pathname string)) (option pathname))
-(defun installation--canonical-directory (value)
+(-> installation/canonical-directory ((or pathname string)) (option pathname))
+(defun installation/canonical-directory (value)
   "Return VALUE's canonical existing directory, or NIL."
   (handler-case
       (let ((directory (uiop:ensure-directory-pathname (pathname value))))
@@ -91,14 +91,14 @@
     (error ()
       nil)))
 
-(-> installation--same-directory-p
+(-> installation/same-directory-p
     ((or pathname string) (or pathname string))
     boolean)
-(defun installation--same-directory-p (left right)
+(defun installation/same-directory-p (left right)
   "Return true if LEFT and RIGHT refer to the same existing directory."
   (flet ((directory-identity (value)
            "Return VALUE's directory identity, or NIL when it is not an existing directory."
-           (let ((directory (installation--canonical-directory value)))
+           (let ((directory (installation/canonical-directory value)))
              (and directory
                   (handler-case
                       (platform-file-status-identity
@@ -113,8 +113,8 @@
            (equal left-identity right-identity)
            t))))
 
-(-> installation--release-platform-p (t) boolean)
-(defun installation--release-platform-p (value)
+(-> installation/release-platform-p (t) boolean)
+(defun installation/release-platform-p (value)
   "Return true when VALUE is a release platform identifier such as x86_64-netbsd."
   (and (non-empty-string-p value)
        (every (lambda (character)
@@ -124,15 +124,15 @@
               value)
        t))
 
-(-> installation--release-directory-name-p
+(-> installation/release-directory-name-p
     (string string string)
     boolean)
-(defun installation--release-directory-name-p (name tag platform)
+(defun installation/release-directory-name-p (name tag platform)
   "Return true if NAME is the directory for TAG on PLATFORM."
   (string= name (format nil "~A-~A" tag platform)))
 
-(-> installation--release-fields (pathname) list)
-(defun installation--release-fields (pathname)
+(-> installation/release-fields (pathname) list)
+(defun installation/release-fields (pathname)
   "Return the fields of the release record at PATHNAME, or NIL for an invalid record."
   (handler-case
       (let ((fields nil))
@@ -141,18 +141,18 @@
             (unless (and separator
                          (plusp separator)
                          (< separator (1- (length line))))
-              (return-from installation--release-fields nil))
+              (return-from installation/release-fields nil))
             (let ((key   (subseq line 0 separator))
                   (value (subseq line (1+ separator))))
               (when (assoc key fields :test #'string=)
-                (return-from installation--release-fields nil))
+                (return-from installation/release-fields nil))
               (push (cons key value) fields))))
         (let ((version  (rest (assoc "version" fields :test #'string=)))
               (tag      (rest (assoc "tag" fields :test #'string=)))
               (commit   (rest (assoc "commit" fields :test #'string=)))
               (platform (rest (assoc "platform" fields :test #'string=))))
           (and (= (length fields) 4)
-               (installation--release-platform-p platform)
+               (installation/release-platform-p platform)
                version
                tag
                (release-tag-valid-p tag)
@@ -162,25 +162,25 @@
     (error ()
       nil)))
 
-(-> installation--release-provenance
+(-> installation/release-provenance
     (configuration (option string) (option string))
     (option installation-provenance))
-(defun installation--release-provenance (configuration kind release-root-value)
+(defun installation/release-provenance (configuration kind release-root-value)
   "Return validated packaged release provenance, or NIL."
   (block nil
     (unless (and (string= (or kind "") "release")
                  (non-empty-string-p release-root-value))
       (return nil))
     (let* ((release-root
-             (installation--canonical-directory release-root-value))
+             (installation/canonical-directory release-root-value))
            (source-root
-             (installation--canonical-directory
+             (installation/canonical-directory
               (config :source-root configuration)))
            (record-path (and release-root
                              (merge-pathnames "RELEASE" release-root)))
            (fields      (and record-path
                              (probe-file record-path)
-                             (installation--release-fields record-path)))
+                             (installation/release-fields record-path)))
            (tag         (and fields (rest (assoc "tag" fields :test #'string=))))
            (version
              (and fields (rest (assoc "version" fields :test #'string=))))
@@ -200,43 +200,43 @@
                  tag
                  (string= version *autolith-version*)
                  (stringp release-directory-name)
-                 (installation--release-directory-name-p
+                 (installation/release-directory-name-p
                   release-directory-name tag platform)
                  (every (lambda (program)
                           (platform-executable-file-p *platform* (merge-pathnames program release-root)))
                         '("bin/autolith" "bin/autolithd"))
-                 (installation--same-directory-p
+                 (installation/same-directory-p
                   source-root
                   (merge-pathnames "libexec/autolith/" release-root))
-                 (installation--same-directory-p current release-root))
+                 (installation/same-directory-p current release-root))
         (make-instance 'installation-provenance
                        :method       ':release
                        :current-tag  tag
                        :release-root release-root)))))
 
-(-> installation--nix-store-directory-p (pathname) boolean)
-(defun installation--nix-store-directory-p (directory)
+(-> installation/nix-store-directory-p (pathname) boolean)
+(defun installation/nix-store-directory-p (directory)
   "Return true when DIRECTORY is a concrete Nix store path."
   (let ((name (namestring directory)))
     (and (uiop:string-prefix-p "/nix/store/" name)
          (> (length name) (length "/nix/store/"))
          t)))
 
-(-> installation--nix-provenance
+(-> installation/nix-provenance
     (configuration (option string) (option string))
     (option installation-provenance))
-(defun installation--nix-provenance (configuration kind nix-source-root-value)
+(defun installation/nix-provenance (configuration kind nix-source-root-value)
   "Return validated Nix provenance, or NIL."
   (let ((source-root
-          (installation--canonical-directory
+          (installation/canonical-directory
            (config :source-root configuration)))
         (nix-source-root
           (and (non-empty-string-p nix-source-root-value)
-               (installation--canonical-directory nix-source-root-value))))
+               (installation/canonical-directory nix-source-root-value))))
     (when (and (string= (or kind "") "nix")
                source-root
                nix-source-root
-               (installation--nix-store-directory-p source-root)
+               (installation/nix-store-directory-p source-root)
                (equal source-root nix-source-root))
       (make-instance 'installation-provenance
                      :method      ':nix
@@ -253,8 +253,8 @@
                      (release-root (uiop:getenv "AUTOLITH_RELEASE_ROOT"))
                      (nix-source-root (uiop:getenv "AUTOLITH_NIX_SOURCE_ROOT")))
   "Return structurally validated installation provenance for CONFIGURATION."
-  (or (installation--release-provenance configuration kind release-root)
-      (installation--nix-provenance configuration kind nix-source-root)
+  (or (installation/release-provenance configuration kind release-root)
+      (installation/nix-provenance configuration kind nix-source-root)
       (make-instance 'installation-provenance :method ':source)))
 
 
@@ -287,19 +287,19 @@
 (defvar *update-check-fetch-function* nil
   "Optional test replacement for the bounded newest-release request.")
 
-(-> update-state--optional-time-p (t) boolean)
-(defun update-state--optional-time-p (value)
+(-> update-state/optional-time-p (t) boolean)
+(defun update-state/optional-time-p (value)
   "Return true when VALUE is NIL or a nonnegative integer timestamp."
   (or (null value) (typep value '(integer 0))))
 
-(-> update-state--optional-tag-p (t) boolean)
-(defun update-state--optional-tag-p (value)
+(-> update-state/optional-tag-p (t) boolean)
+(defun update-state/optional-tag-p (value)
   "Return true when VALUE is NIL or a strict release tag."
   (or (null value)
       (and (stringp value) (release-tag-valid-p value))))
 
-(-> update-state--form->state (list) update-state)
-(defun update-state--form->state (form)
+(-> update-state/form->state (list) update-state)
+(defun update-state/form->state (form)
   "Return the validated update state represented by FORM."
   (let ((properties (rest form)))
     (make-instance 'update-state
@@ -307,8 +307,8 @@
                    :last-success-at (getf properties :last-success-at)
                    :latest-tag      (getf properties :latest-tag))))
 
-(-> update-state--state->form (update-state) list)
-(defun update-state--state->form (state)
+(-> update-state/state->form (update-state) list)
+(defun update-state/state->form (state)
   "Return the complete readable form for STATE."
   (list :update-state
         :version *update-state-version*
@@ -320,32 +320,32 @@
 (defun update-state-load (configuration)
   "Return cached update state, using empty state after absence or corruption."
   (handler-case
-      (update-state--form->state
+      (update-state/form->state
        (snapshot-read-record
         (configuration-update-state-path configuration)
         :tag              ':update-state
         :versions         (list *update-state-version*)
         :fields           (list (list :indicator ':last-attempt-at
-                                      :validate  #'update-state--optional-time-p
+                                      :validate  #'update-state/optional-time-p
                                       :required  t)
                                 (list :indicator ':last-success-at
-                                      :validate  #'update-state--optional-time-p
+                                      :validate  #'update-state/optional-time-p
                                       :required  t)
                                 (list :indicator ':latest-tag
-                                      :validate  #'update-state--optional-tag-p
+                                      :validate  #'update-state/optional-tag-p
                                       :required  t)
                                 ;; Version 1 records from the update picker can include this field.
                                 (list :indicator ':dismissed-tag
-                                      :validate  #'update-state--optional-tag-p))
+                                      :validate  #'update-state/optional-tag-p))
         :allow-other-keys nil))
     (error ()
       (make-instance 'update-state))))
 
-(-> update-state--write (configuration update-state) null)
-(defun update-state--write (configuration state)
+(-> update-state/write (configuration update-state) null)
+(defun update-state/write (configuration state)
   "Atomically write validated private update STATE."
   (snapshot-write (configuration-update-state-path configuration)
-                  (update-state--state->form state))
+                  (update-state/state->form state))
   nil)
 
 (-> update-state-check-due-p
@@ -360,12 +360,12 @@
         (< now last-attempt)
         (>= (- now last-attempt) interval))))
 
-(-> update-state--mark-attempt (configuration integer) null)
-(defun update-state--mark-attempt (configuration now)
+(-> update-state/mark-attempt (configuration integer) null)
+(defun update-state/mark-attempt (configuration now)
   "Record a release request attempt at NOW while preserving cached data."
   (with-lock-held (*update-state-lock*)
     (let ((state (update-state-load configuration)))
-      (update-state--write
+      (update-state/write
        configuration
        (make-instance 'update-state
                       :last-attempt-at now
@@ -373,15 +373,15 @@
                       :latest-tag      (update-state-latest-tag state)))))
   nil)
 
-(-> update-state--record-success (configuration integer string) null)
-(defun update-state--record-success (configuration now latest-tag)
+(-> update-state/record-success (configuration integer string) null)
+(defun update-state/record-success (configuration now latest-tag)
   "Record valid LATEST-TAG fetched successfully at NOW."
   (unless (release-tag-valid-p latest-tag)
     (error 'configuration-error
            :message (format nil "The release service returned malformed tag ~S."
                             latest-tag)))
   (with-lock-held (*update-state-lock*)
-    (update-state--write
+    (update-state/write
      configuration
      (make-instance 'update-state
                     :last-attempt-at now
@@ -422,8 +422,8 @@
                      :tag    latest-tag
                      :method method))))
 
-(-> update-check--tag-from-uri (t) (option string))
-(defun update-check--tag-from-uri (uri)
+(-> update-check/tag-from-uri (t) (option string))
+(defun update-check/tag-from-uri (uri)
   "Return a strict release tag from final response URI, or NIL."
   (handler-case
       (let* ((path      (uri-path uri))
@@ -434,8 +434,8 @@
     (error ()
       nil)))
 
-(-> update-check--fetch-latest-tag () string)
-(defun update-check--fetch-latest-tag ()
+(-> update-check/fetch-latest-tag () string)
+(defun update-check/fetch-latest-tag ()
   "Return the newest release tag through one bounded HTTPS redirect request."
   (multiple-value-bind (body status headers final-uri)
       (dexador:get (or (uiop:getenv "AUTOLITH_RELEASE_LATEST_URL")
@@ -446,18 +446,18 @@
                    :force-string    t)
     (declare (ignore body headers))
     (let ((tag (and (= status 200)
-                    (update-check--tag-from-uri final-uri))))
+                    (update-check/tag-from-uri final-uri))))
       (unless tag
         (error 'configuration-error
                :message "The release service did not identify a valid release."))
       tag)))
 
-(-> update-check--fetch () string)
-(defun update-check--fetch ()
+(-> update-check/fetch () string)
+(defun update-check/fetch ()
   "Invoke the configured bounded newest-release request effect."
   (if *update-check-fetch-function*
       (funcall *update-check-fetch-function*)
-      (update-check--fetch-latest-tag)))
+      (update-check/fetch-latest-tag)))
 
 (-> update-check-start
     (configuration installation-provenance)
@@ -474,13 +474,13 @@
         (return nil))
       (handler-case
           (progn
-            (update-state--mark-attempt configuration now)
+            (update-state/mark-attempt configuration now)
             (make-thread
              (lambda ()
                (handler-bind ((warning #'muffle-warning))
                  (handler-case
-                     (update-state--record-success
-                      configuration now (update-check--fetch))
+                     (update-state/record-success
+                      configuration now (update-check/fetch))
                    (serious-condition ()
                      nil))))
              :name "Autolith release availability"))

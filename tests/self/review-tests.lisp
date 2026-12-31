@@ -2,10 +2,10 @@
 
 ;;;; -- Periodic Self-Modification Review Tests --
 
-(-> self-review-tests--request
+(-> self-review-tests/request
     (configuration conversation &key (:compaction-p boolean))
     request-context)
-(defun self-review-tests--request
+(defun self-review-tests/request
     (configuration conversation &key compaction-p)
   "Return one request snapshot for the review gate tests."
   (make-instance 'request-context
@@ -41,7 +41,7 @@
                        (conversation-working-seconds conversation) worked)
                  (test-assert
                   (eq (not (null (self-review-context
-                                  (self-review-tests--request configuration
+                                  (self-review-tests/request configuration
                                                               conversation))))
                       expected)
                   (format nil "review gates: ~A" description)))))
@@ -49,43 +49,43 @@
                  (conversation-working-seconds conversation) 700)
            (test-assert
             (not (null (self-review-context
-                        (self-review-tests--request configuration
+                        (self-review-tests/request configuration
                                                     conversation))))
             "the reminder fires when both gates pass")
            (test-assert
             (not (null (self-review-context
-                        (self-review-tests--request configuration
+                        (self-review-tests/request configuration
                                                     conversation))))
             "the reminder repeats through its whole trigger turn")
            (setf (conversation-user-turn-count conversation) 11)
            (test-assert
             (null (self-review-context
-                   (self-review-tests--request configuration conversation)))
+                   (self-review-tests/request configuration conversation)))
             "the reminder stays silent after its trigger turn")
            (setf (conversation-user-turn-count conversation) 22
                  (conversation-working-seconds conversation) 1200)
            (test-assert
             (null (self-review-context
-                   (self-review-tests--request configuration conversation)))
+                   (self-review-tests/request configuration conversation)))
             "a repeat reminder requires more working time since the last one")
            (setf (conversation-working-seconds conversation) 1300)
            (test-assert
             (not (null (self-review-context
-                        (self-review-tests--request configuration
+                        (self-review-tests/request configuration
                                                     conversation))))
             "a repeat reminder fires once both period gates pass again")
            (setf (conversation-user-turn-count conversation) 34
                  (conversation-working-seconds conversation) 2000)
            (test-assert
             (null (self-review-context
-                   (self-review-tests--request configuration
+                   (self-review-tests/request configuration
                                                conversation
                                                :compaction-p t)))
             "a compaction request never carries the reminder")
            (let ((*self-review-enabled-p* nil))
              (test-assert
               (null (self-review-context
-                     (self-review-tests--request configuration conversation)))
+                     (self-review-tests/request configuration conversation)))
               "the disabled reminder stays silent"))
            (let ((immutable
                    (configuration-create
@@ -95,7 +95,7 @@
                     :immutable-p       t)))
              (test-assert
               (null (self-review-context
-                     (self-review-tests--request immutable conversation)))
+                     (self-review-tests/request immutable conversation)))
               "an immutable session never carries the reminder"))
            (setf (conversation-user-turn-count conversation) 46
                  (conversation-working-seconds conversation) 2600)

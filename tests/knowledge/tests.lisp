@@ -2,8 +2,8 @@
 
 ;;;; -- Structured Knowledge Tests --
 
-(-> knowledge-tests--error-code (function) (option keyword))
-(defun knowledge-tests--error-code (function)
+(-> knowledge-tests/error-code (function) (option keyword))
+(defun knowledge-tests/error-code (function)
   "Return the KNOWLEDGE-ERROR code FUNCTION signals, or NIL when it returns."
   (handler-case
       (progn
@@ -12,8 +12,8 @@
     (knowledge-error (condition)
       (knowledge-error-code condition))))
 
-(-> knowledge-tests--event-schema () list)
-(defun knowledge-tests--event-schema ()
+(-> knowledge-tests/event-schema () list)
+(defun knowledge-tests/event-schema ()
   "Return a schema keyed by its event, so one event has one start."
   (knowledge-make-schema :predicate "event.start"
                          :arguments '((:name "event" :type :entity)
@@ -24,7 +24,7 @@
 (-> test-knowledge-claim-identity () null)
 (defun test-knowledge-claim-identity ()
   "Test that claim identifiers depend on scope and use canonical terms."
-  (let* ((schema (knowledge-tests--event-schema))
+  (let* ((schema (knowledge-tests/event-schema))
          (start  (knowledge-make-proposition schema '("review" "2026-10-22T15:00+02:00")))
          (same   (knowledge-make-proposition schema '("review" "2026-10-22T13:00:00Z")))
          (denied (knowledge-make-proposition schema '("review" "2026-10-22T13:00:00Z") :negated t)))
@@ -37,15 +37,15 @@
                  "one proposition in one scope is one claim"))
   nil)
 
-(-> knowledge-tests--statement (string) list)
-(defun knowledge-tests--statement (quote)
+(-> knowledge-tests/statement (string) list)
+(defun knowledge-tests/statement (quote)
   "Return evidence that the user said QUOTE in a test conversation."
   (knowledge-make-evidence :source      (list :user :quote quote :conversation "test")
                            :observed-at 1
                            :adapter     "test/1"))
 
-(-> knowledge-tests--reread (configuration) knowledge-base)
-(defun knowledge-tests--reread (configuration)
+(-> knowledge-tests/reread (configuration) knowledge-base)
+(defun knowledge-tests/reread (configuration)
   "Return CONFIGURATION's knowledge base folded again from its log, as after a restart."
   (clrhash *knowledge-base-cache*)
   (knowledge-base-read configuration))
@@ -55,24 +55,24 @@
   "Test that a new process continues the fold of the log from the saved state."
   (with-test-configuration (configuration)
     (let ((*knowledge-state-write-distance* 1)
-          (schema                           (knowledge-tests--event-schema))
+          (schema                           (knowledge-tests/event-schema))
           (positions                        nil)
-          (fold                             (symbol-function 'knowledge--fold-from)))
+          (fold                             (symbol-function 'knowledge/fold-from)))
       (flet ((claims ()
                "Return the sorted claim identifiers of the log, as after a restart."
                (sort (alexandria:hash-table-keys
-                      (knowledge-base-claims (knowledge-tests--reread configuration)))
+                      (knowledge-base-claims (knowledge-tests/reread configuration)))
                      #'string<))
 
              (assert-time (time)
                "Assert that the review takes place at TIME."
                (knowledge-assert configuration (knowledge-make-proposition schema (list "review" time))
-                                 :evidence (knowledge-tests--statement time)
+                                 :evidence (knowledge-tests/statement time)
                                  :basis    ':user-assertion)))
         (knowledge-define-schema configuration schema)
         (assert-time "2026-10-22T13:00:00Z")
         (test-call-with-function-replacements
-         (list (list 'knowledge--fold-from
+         (list (list 'knowledge/fold-from
                      (lambda (pathname base position)
                        (push position positions)
                        (funcall fold pathname base position))))
@@ -97,32 +97,32 @@
 (defun test-knowledge-store ()
   "Test knowledge persistence, support identity, retraction, schemas, and log tolerance."
   (with-test-configuration (configuration)
-    (let* ((schema   (knowledge-tests--event-schema))
+    (let* ((schema   (knowledge-tests/event-schema))
            (thirteen (knowledge-make-proposition schema '("review" "2026-10-22T13:00:00Z"))))
-      (test-assert (eq (knowledge-tests--error-code
+      (test-assert (eq (knowledge-tests/error-code
                         (lambda ()
                           (knowledge-assert configuration thirteen
-                                            :evidence (knowledge-tests--statement "it is at one")
+                                            :evidence (knowledge-tests/statement "it is at one")
                                             :basis    ':user-assertion)))
                        ':unknown-predicate)
                    "claims need a defined predicate")
       (knowledge-define-schema configuration schema)
-      (test-assert (eq (knowledge-tests--error-code
+      (test-assert (eq (knowledge-tests/error-code
                         (lambda ()
                           (knowledge-assert configuration thirteen
                                             :scope    ':global
-                                            :evidence (knowledge-tests--statement "it is at one")
+                                            :evidence (knowledge-tests/statement "it is at one")
                                             :basis    ':user-assertion)))
                        ':unknown-predicate)
                    "a global claim needs a global predicate")
       (multiple-value-bind (claim support)
           (knowledge-assert configuration thirteen
-                            :evidence (knowledge-tests--statement "the review is at one")
+                            :evidence (knowledge-tests/statement "the review is at one")
                             :basis    ':user-assertion)
         (let ((revision (knowledge-base-revision (knowledge-base-read configuration))))
           (multiple-value-bind (same-claim same-support)
               (knowledge-assert configuration thirteen
-                                :evidence (knowledge-tests--statement "the review is at one")
+                                :evidence (knowledge-tests/statement "the review is at one")
                                 :basis    ':user-assertion)
             (test-assert (and (string= claim same-claim)
                               (string= support same-support)
@@ -131,9 +131,9 @@
                          "asserting the same support twice writes nothing")))
         (multiple-value-bind (second-claim second-support)
             (knowledge-assert configuration thirteen
-                              :evidence (knowledge-tests--statement "review moved to one")
+                              :evidence (knowledge-tests/statement "review moved to one")
                               :basis    ':user-assertion)
-          (let ((entry (knowledge-base-claim (knowledge-tests--reread configuration) claim)))
+          (let ((entry (knowledge-base-claim (knowledge-tests/reread configuration) claim)))
             (test-assert (and (string= claim second-claim)
                               (string/= support second-support)
                               (= 2 (length (getf entry :supports))))
@@ -142,7 +142,7 @@
                                                       :reason "misheard")
                               (list second-support))
                        "one support can be retracted")
-          (let ((base (knowledge-tests--reread configuration)))
+          (let ((base (knowledge-tests/reread configuration)))
             (test-assert (and (getf (knowledge-base-support base second-support) :retracted-at)
                               (equal (getf (knowledge-base-support base second-support)
                                            :retraction-reason)
@@ -160,7 +160,7 @@
                                                          assumption-support)
                                  :evidence))
                      "an assumption needs no evidence"))
-      (test-assert (eq (knowledge-tests--error-code
+      (test-assert (eq (knowledge-tests/error-code
                         (lambda ()
                           (knowledge-assert configuration thirteen :basis ':observation)))
                        ':invalid-claim)
@@ -172,7 +172,7 @@
                                                 :template  "{event} begins {time}")))
         (test-assert (= 2 (nth-value 1 (knowledge-define-schema configuration retemplated)))
                      "changing a template redefines the schema as version 2")
-        (test-assert (eq (knowledge-tests--error-code
+        (test-assert (eq (knowledge-tests/error-code
                           (lambda ()
                             (knowledge-define-schema
                              configuration
@@ -183,7 +183,7 @@
                      "changing arguments of a predicate in use is refused"))
       (let* ((pathname (configuration-fact-path configuration))
              (forms    (sexp-store:log-read pathname))
-             (base     (knowledge-tests--reread configuration))
+             (base     (knowledge-tests/reread configuration))
              (revision (knowledge-base-revision base)))
         (test-assert (eq base (knowledge-base-read configuration))
                      "a warm read returns the shared fold")
@@ -193,10 +193,10 @@
         (let ((base (knowledge-base-read configuration)))
           (test-assert (= (knowledge-base-revision base) (1+ revision))
                        "a replaced log is refolded through its last complete record"))
-        (knowledge-tests--said configuration "event.start" '("standup" "2026-10-22T09:00:00Z")
+        (knowledge-tests/said configuration "event.start" '("standup" "2026-10-22T09:00:00Z")
                                :quote "standup is at nine sharp")
         (test-assert (and (null (nth-value 1 (sexp-store:log-read pathname)))
-                          (view-holds (knowledge-tests--view configuration)
+                          (view-holds (knowledge-tests/view configuration)
                                       '("event.start" "standup" "?t")))
                      "the next write repairs the interrupted record before appending"))))
   nil)
@@ -209,8 +209,8 @@
       (with-test-configuration (configuration)
         (let* ((*knowledge-state-write-distance* 1)
                (pathname                         (configuration-fact-path configuration)))
-          (knowledge-define-schema configuration (knowledge-tests--event-schema))
-          (knowledge-tests--said configuration "event.start" '("review" "2026-10-22T13:00:00Z")
+          (knowledge-define-schema configuration (knowledge-tests/event-schema))
+          (knowledge-tests/said configuration "event.start" '("review" "2026-10-22T13:00:00Z")
                                  :quote "A valid résumé survives.")
           (sexp-store:log-append pathname '(:future-kind :version 9))
           (let* ((revision (knowledge-base-revision (knowledge-base-read configuration)))
@@ -232,9 +232,9 @@
                                 (equalp (sb-ext:string-to-octets suffix :external-format ':utf-8)
                                         (read-file-into-byte-vector (first quarantines))))
                            "The complete removed tail is quarantined beside the ledger.")
-              (knowledge-tests--said configuration "event.start" '("standup" "2026-10-22T09:00:00Z")
+              (knowledge-tests/said configuration "event.start" '("standup" "2026-10-22T09:00:00Z")
                                      :quote "The next write succeeds.")
-              (test-assert (= 2 (hash-table-count (knowledge-base-claims (knowledge-tests--reread configuration))))
+              (test-assert (= 2 (hash-table-count (knowledge-base-claims (knowledge-tests/reread configuration))))
                            "The recovered ledger supports durable appends.")))))))
   (dolist (tail (append '("(:claim-asserted :private \"secret tail\") (:future-kind :version 9)"
                           "(:claim-asserted) ("
@@ -245,12 +245,12 @@
                              (format nil "(:claim-asserted) ~S"
                                      (list sexp-store::*store-batch-tag* :version 1 :records nil)))))
     (with-test-configuration (configuration)
-      (knowledge-define-schema configuration (knowledge-tests--event-schema))
+      (knowledge-define-schema configuration (knowledge-tests/event-schema))
       (let ((pathname (configuration-fact-path configuration)))
         (with-open-file (stream pathname :direction ':output :if-exists ':append)
           (write-string tail stream))
         (let ((before    (read-file-into-byte-vector pathname))
-              (condition (handler-case (knowledge-tests--reread configuration)
+              (condition (handler-case (knowledge-tests/reread configuration)
                            (knowledge-ledger-error (condition) condition))))
           (test-assert (and (typep condition 'knowledge-ledger-error)
                             (search (namestring pathname) (princ-to-string condition))
@@ -259,7 +259,7 @@
                             (null (directory (pathname (format nil "~A.damaged-*" pathname)))))
                        "Interior, transaction and unreadable damage requires manual repair without data loss.")))))
   (with-test-configuration (configuration)
-    (knowledge-define-schema configuration (knowledge-tests--event-schema))
+    (knowledge-define-schema configuration (knowledge-tests/event-schema))
     (let ((pathname (configuration-fact-path configuration)))
       (with-open-file (stream pathname :direction ':output :if-exists ':append)
         (write-string ":garbage" stream))
@@ -270,21 +270,21 @@
                        (declare (ignore octets require-absent))
                        (error 'sexp-store:store-error :pathname path :operation ':write :message "Fixture denial."))))
          (lambda ()
-           (test-assert (eq ':storage (knowledge-tests--error-code (lambda () (knowledge-base-read configuration))))
+           (test-assert (eq ':storage (knowledge-tests/error-code (lambda () (knowledge-base-read configuration))))
                         "A failed quarantine prevents recovery.")))
         (test-assert (equalp before (read-file-into-byte-vector pathname))
                      "Quarantine failure leaves the damaged ledger untouched."))))
   (with-test-configuration (configuration)
-    (knowledge-define-schema configuration (knowledge-tests--event-schema))
+    (knowledge-define-schema configuration (knowledge-tests/event-schema))
     (let* ((pathname (configuration-fact-path configuration))
            (before   (read-file-into-byte-vector pathname)))
       (test-call-with-function-replacements
-       (list (list 'knowledge--reduce
+       (list (list 'knowledge/reduce
                    (lambda (pathname base form)
                      (declare (ignore pathname base form))
                      (error 'simple-error :format-control "Fixture reducer failure."))))
        (lambda ()
-         (test-assert (handler-case (progn (knowledge-tests--reread configuration) nil)
+         (test-assert (handler-case (progn (knowledge-tests/reread configuration) nil)
                         (simple-error () t))
                       "A reducer failure propagates without being classified as ledger damage.")))
       (test-assert (and (equalp before (read-file-into-byte-vector pathname))
@@ -297,7 +297,7 @@
   "Test that retracted claims can be explained and that their evidence and schema are still used."
   (dolist (replace-p '(nil t))
     (with-test-configuration (configuration)
-      (let* ((schema      (knowledge-tests--event-schema))
+      (let* ((schema      (knowledge-tests/event-schema))
              (proposition (knowledge-make-proposition schema '("review" "2026-10-22T13:00:00Z")))
              (old         (knowledge-make-evidence :source '(:user :quote "the review is at one")
                                                    :observed-at 1 :valid-until 100 :adapter "test/1"))
@@ -307,7 +307,7 @@
         (let ((claim (knowledge-assert configuration proposition :evidence old :basis ':user-assertion)))
           (knowledge-assert configuration proposition :evidence new :basis ':user-assertion)
           (test-knowledge-retract configuration claim)
-          (test-assert (eq (knowledge-tests--error-code
+          (test-assert (eq (knowledge-tests/error-code
                             (lambda ()
                               (knowledge-define-schema
                                configuration
@@ -320,15 +320,15 @@
               (knowledge-replace-observation configuration proposition old)
               (knowledge-assert configuration proposition :evidence old :basis ':user-assertion))
           (dolist (base (list (knowledge-base-read configuration)
-                              (knowledge-tests--reread configuration)))
+                              (knowledge-tests/reread configuration)))
             (let ((evidence (knowledge-base-evidence-record base (getf (rest old) :id))))
               (test-assert (and (= (getf evidence :observed-at) 2)
                                 (= (getf evidence :valid-until) 200))
                            "an older observation does not replace the renewed evidence")))
           (fact-forget configuration claim)
-          (let* ((view  (knowledge-tests--view configuration))
+          (let* ((view  (knowledge-tests/view configuration))
                  (tree  (first (knowledge-explain view claim)))
-                 (cause (first (knowledge--withdrawal-causes view (list :claim claim)))))
+                 (cause (first (knowledge/withdrawal-causes view (list :claim claim)))))
             (test-assert (and (eq (getf tree :applicability) ':retracted)
                               (= (length (getf tree :supports)) 2)
                               (every (lambda (support) (eq (getf support :state) ':retracted))
@@ -336,9 +336,9 @@
                               (every (lambda (support) (getf support :observed-at)) (getf tree :supports)))
                          "a forgotten claim is explained by its retracted supports and their evidence")
             (test-assert (and cause
-                              (not (equal (knowledge--withdrawal-causes
+                              (not (equal (knowledge/withdrawal-causes
                                            view (list :claim "derived" :premises (list claim)))
-                                          (knowledge--withdrawal-causes
+                                          (knowledge/withdrawal-causes
                                            view (list :claim "derived" :premises '("unknown"))))))
                          "a withdrawal has the retraction of the claim or premise as its cause")
             (knowledge-assert configuration proposition :evidence new :basis ':user-assertion)
@@ -346,8 +346,8 @@
                          "later assertions do not change the explanation of an older view"))))))
   nil)
 
-(-> knowledge-tests--evidence-state (evidence-check list) keyword)
-(defun knowledge-tests--evidence-state (check evidence)
+(-> knowledge-tests/evidence-state (evidence-check list) keyword)
+(defun knowledge-tests/evidence-state (check evidence)
   "Return EVIDENCE's applicability under CHECK, from its plist."
   (values (evidence-check-evidence check (rest evidence))))
 
@@ -356,7 +356,7 @@
   "Test when evidence and supports apply: files, expiry, facts, retraction, validity."
   (with-test-configuration (base root)
     (multiple-value-bind (configuration workspace)
-        (fact-source-tests--workspace base root)
+        (fact-source-tests/workspace base root)
       (declare (ignore configuration))
       (let* ((schedule (test-write-text
                         (merge-pathnames "schedule.txt" workspace)
@@ -382,32 +382,32 @@
         (flet ((check (now)
                  (knowledge-view-check
                   (knowledge-evaluate (knowledge-base-read base)
-                                      :workspace (knowledge--workspace base)
+                                      :workspace (knowledge/workspace base)
                                       :check     (evidence-check-create :now now)))))
           (let ((check (check 2000)))
             (test-assert (every (lambda (evidence)
-                                  (eq (knowledge-tests--evidence-state check evidence)
+                                  (eq (knowledge-tests/evidence-state check evidence)
                                       ':current))
                                 (list quoted whole page said cited))
                          "fresh evidence of every kind applies"))
-          (test-assert (and (eq (knowledge-tests--evidence-state
+          (test-assert (and (eq (knowledge-tests/evidence-state
                                  (check (+ 1001 *knowledge-url-lifetime*)) page)
                                 ':expired)
-                            (eq (knowledge-tests--evidence-state
+                            (eq (knowledge-tests/evidence-state
                                  (check (+ 1001 *knowledge-url-lifetime*)) said)
                                 ':current))
                        "a web observation expires while a statement does not")
           (test-write-text schedule (format nil "Review at 13:00 in room 5.~%"))
           (let ((check (check 2000)))
-            (test-assert (and (eq (knowledge-tests--evidence-state check quoted) ':changed)
-                              (eq (knowledge-tests--evidence-state check whole) ':changed))
+            (test-assert (and (eq (knowledge-tests/evidence-state check quoted) ':changed)
+                              (eq (knowledge-tests/evidence-state check whole) ':changed))
                          "a surviving quotation cannot establish applicability after a source edit"))
           (delete-file schedule)
-          (test-assert (eq (knowledge-tests--evidence-state (check 2000) quoted) ':missing)
+          (test-assert (eq (knowledge-tests/evidence-state (check 2000) quoted) ':missing)
                        "a deleted file no longer supports anything")
           (fact-remember base :identifier (node-identifier fact)
                                 :title "Room" :content "Room 5.")
-          (test-assert (eq (knowledge-tests--evidence-state (check 2000) cited) ':changed)
+          (test-assert (eq (knowledge-tests/evidence-state (check 2000) cited) ':changed)
                        "a replaced fact no longer supports what cited it")
           (let ((store (make-instance 'knowledge-base)))
             (setf (gethash (getf (rest said) :id) (knowledge-base-evidence store))
@@ -449,7 +449,7 @@
       (knowledge-assert configuration '("report.ready" "q3")
                   :evidence observed :basis ':observation)
       (flet ((gate (pattern)
-               (mission--fact-gate-support (list :kind :fact :pattern pattern
+               (mission/fact-gate-support (list :kind :fact :pattern pattern
                                                 :accepted '(:observation :user-assertion)) context)))
         (test-assert (gate '("report.sendable" "q3"))
                      "the original current section supports a derived fact gate")
@@ -470,7 +470,7 @@
                             :evidence refreshed :basis ':observation))
         (test-assert (gate '(:not ("report.ready" "q3")))
                      "an explicit observation of the new status supports the corrected fact")
-        (let* ((store      (knowledge-tests--reread configuration))
+        (let* ((store      (knowledge-tests/reread configuration))
                (historical (knowledge-base-evidence-record store (getf (rest observed) :id))))
           (test-assert (equal historical (rest observed))
                        "replay preserves the original quotation, source digest, and time")
@@ -478,8 +478,8 @@
                        "replaying provenance does not refresh its applicability")))))
   nil)
 
-(-> knowledge-tests--define-appointments (configuration) null)
-(defun knowledge-tests--define-appointments (configuration)
+(-> knowledge-tests/define-appointments (configuration) null)
+(defun knowledge-tests/define-appointments (configuration)
   "Define the appointment vocabulary used by rule and evaluation tests."
   (dolist (definition
            '(("event.start" ((:name "event" :type :entity) (:name "time" :type :instant))
@@ -500,8 +500,8 @@
                                                       :template  template))))
   nil)
 
-(-> knowledge-tests--departure-rule (&key (:id string)) list)
-(defun knowledge-tests--departure-rule (&key (id "departure"))
+(-> knowledge-tests/departure-rule (&key (:id string)) list)
+(defun knowledge-tests/departure-rule (&key (id "departure"))
   "Return the departure rule's input fields as keyword arguments."
   (list :id         id
         :premises   '(("event.start" "?event" "?start")
@@ -511,8 +511,8 @@
         :bindings   '(("?leave" ("-" "?start" ("+" "?travel" "?buffer"))))
         :conclusion '("event.departure" "?event" "?leave")))
 
-(-> knowledge-tests--view (configuration &key (:now timestamp)) knowledge-view)
-(defun knowledge-tests--view (configuration &key (now (get-universal-time)))
+(-> knowledge-tests/view (configuration &key (:now timestamp)) knowledge-view)
+(defun knowledge-tests/view (configuration &key (now (get-universal-time)))
   "Return CONFIGURATION's knowledge evaluated from its workspace at NOW."
   (knowledge-evaluate (knowledge-base-read configuration)
                       :workspace (namestring (config :working-directory configuration))
@@ -520,8 +520,8 @@
                                   :now   now
                                   :facts (fact-list configuration :visibility ':all))))
 
-(-> knowledge-tests--claim (configuration string list &key (:negated boolean)) list)
-(defun knowledge-tests--claim (configuration predicate inputs &key negated)
+(-> knowledge-tests/claim (configuration string list &key (:negated boolean)) list)
+(defun knowledge-tests/claim (configuration predicate inputs &key negated)
   "Return the proposition PREDICATE makes of INPUTS under CONFIGURATION's schema."
   (knowledge-make-proposition
    (knowledge-base-schema (knowledge-base-read configuration) predicate
@@ -529,19 +529,19 @@
    inputs
    :negated negated))
 
-(-> knowledge-tests--said
+(-> knowledge-tests/said
     (configuration string list &key (:quote string) (:negated boolean))
     (values string string))
-(defun knowledge-tests--said (configuration predicate inputs &key quote negated)
+(defun knowledge-tests/said (configuration predicate inputs &key quote negated)
   "Assert PREDICATE of INPUTS as something the user said in QUOTE."
   (knowledge-assert configuration
-                    (knowledge-tests--claim configuration predicate inputs :negated negated)
+                    (knowledge-tests/claim configuration predicate inputs :negated negated)
                     :evidence (knowledge-observe :source  (list :user :quote quote)
                                                  :adapter "user/1")
                     :basis    ':user-assertion))
 
-(-> knowledge-tests--departures (knowledge-view) list)
-(defun knowledge-tests--departures (view)
+(-> knowledge-tests/departures (knowledge-view) list)
+(defun knowledge-tests/departures (view)
   "Return the departure times VIEW supports, as canonical instant text."
   (mapcar (lambda (node)
             (second (third (node-proposition node))))
@@ -552,8 +552,8 @@
   "Test the appointment fixture: a changed source recomputes the departure locally."
   (with-test-configuration (base root)
     (multiple-value-bind (configuration workspace)
-        (fact-source-tests--workspace base root)
-      (knowledge-tests--define-appointments configuration)
+        (fact-source-tests/workspace base root)
+      (knowledge-tests/define-appointments configuration)
       (test-define-rule configuration
                         :id         "departure"
                         :premises   '(("event.start" "?event" "?start")
@@ -565,20 +565,20 @@
                        (merge-pathnames "schedule.txt" workspace)
                        (format nil "Design review at 13:00 UTC on 22 October.~%"))))
        (knowledge-assert configuration
-                         (knowledge-tests--claim configuration "event.start"
+                         (knowledge-tests/claim configuration "event.start"
                                                  '("review" "2026-10-22T13:00:00Z"))
                          :evidence (knowledge-observe-file schedule
                                                            :quote     "review at 13:00"
                                                            :workspace (namestring workspace))
                          :basis    ':observation)
-       (knowledge-tests--said configuration "event.travel" '("review" "PT30M")
+       (knowledge-tests/said configuration "event.travel" '("review" "PT30M")
                               :quote "it takes half an hour to get there")
-       (knowledge-tests--said configuration "event.buffer" '("review" "PT10M")
+       (knowledge-tests/said configuration "event.buffer" '("review" "PT10M")
                               :quote "be there ten minutes early")
-       (let* ((view          (knowledge-tests--view configuration))
+       (let* ((view          (knowledge-tests/view configuration))
               (node          (first (view-holds view '("event.departure" "review" "?t"))))
               (justification (first (node-justifications node))))
-         (test-assert (equal (knowledge-tests--departures view) '("2026-10-22T12:20:00Z"))
+         (test-assert (equal (knowledge-tests/departures view) '("2026-10-22T12:20:00Z"))
                       "the departure is derived from start, travel, and buffer")
          (test-assert (and (equal (getf justification :rule) "departure")
                            (= (getf justification :version) 1)
@@ -592,34 +592,34 @@
                       "the derived claim keeps the bases of its premises"))
        (test-write-text schedule
                                    (format nil "Design review at 14:00 UTC on 22 October.~%"))
-       (let ((view (knowledge-tests--view configuration)))
-         (test-assert (null (knowledge-tests--departures view))
+       (let ((view (knowledge-tests/view configuration)))
+         (test-assert (null (knowledge-tests/departures view))
                       "a changed schedule withdraws the departure before the new time is known")
          (test-assert (eq (fact-applicability
                            (view-node
                             view
                             (knowledge-claim-identifier
-                             (knowledge-tests--claim configuration "event.start"
+                             (knowledge-tests/claim configuration "event.start"
                                                      '("review" "2026-10-22T13:00:00Z"))
                              :scope ':workspace :workspace (namestring workspace))))
                           ':stale)
                       "the old start is stale because its source changed"))
        (knowledge-assert configuration
-                         (knowledge-tests--claim configuration "event.start"
+                         (knowledge-tests/claim configuration "event.start"
                                                  '("review" "2026-10-22T14:00:00Z"))
                          :evidence (knowledge-observe-file schedule
                                                            :quote     "review at 14:00"
                                                            :workspace (namestring workspace))
                          :basis    ':observation)
-       (test-assert (equal (knowledge-tests--departures (knowledge-tests--view configuration))
+       (test-assert (equal (knowledge-tests/departures (knowledge-tests/view configuration))
                            '("2026-10-22T13:20:00Z"))
                     "recording the new start recomputes the departure without a model")
        (multiple-value-bind (old-buffer)
-           (knowledge-tests--said configuration "event.buffer" '("review" "PT10M")
+           (knowledge-tests/said configuration "event.buffer" '("review" "PT10M")
                                   :quote "be there ten minutes early")
-         (knowledge-tests--said configuration "event.buffer" '("review" "PT20M")
+         (knowledge-tests/said configuration "event.buffer" '("review" "PT20M")
                                 :quote "make it twenty minutes early")
-         (let ((view (knowledge-tests--view configuration)))
+         (let ((view (knowledge-tests/view configuration)))
            (test-assert (and (= 2 (length (view-holds
                                            view '("event.buffer" "review" "?b"))))
                              (every (lambda (node)
@@ -627,17 +627,17 @@
                                     (view-holds view '("event.departure" "review" "?t"))))
                         "two buffers both hold and their departures conflict, with no winner chosen"))
          (test-knowledge-retract configuration old-buffer :reason "superseded")
-         (test-assert (equal (knowledge-tests--departures (knowledge-tests--view configuration))
+         (test-assert (equal (knowledge-tests/departures (knowledge-tests/view configuration))
                              '("2026-10-22T13:10:00Z"))
                       "retracting the old buffer leaves one departure")))))
   nil)
 
-(-> knowledge-tests--admit-departure (configuration &key (:negation boolean)) null)
-(defun knowledge-tests--admit-departure (configuration &key negation)
+(-> knowledge-tests/admit-departure (configuration &key (:negation boolean)) null)
+(defun knowledge-tests/admit-departure (configuration &key negation)
   "Admit the departure rule, requiring an explicit not-cancelled claim when NEGATION."
   (apply #'test-define-rule configuration
          (if negation
-             (knowledge-tests--departure-rule)
+             (knowledge-tests/departure-rule)
              (list :id         "departure"
                    :premises   '(("event.start" "?event" "?start")
                                  ("event.travel" "?event" "?travel")
@@ -646,18 +646,18 @@
                    :conclusion '("event.departure" "?event" "?leave"))))
   nil)
 
-(-> knowledge-tests--review (configuration &key (:travel-basis knowledge-basis)) null)
-(defun knowledge-tests--review (configuration &key (travel-basis ':user-assertion))
+(-> knowledge-tests/review (configuration &key (:travel-basis knowledge-basis)) null)
+(defun knowledge-tests/review (configuration &key (travel-basis ':user-assertion))
   "Assert the review's start, buffer, and travel, the travel with TRAVEL-BASIS."
-  (knowledge-tests--said configuration "event.start" '("review" "2026-10-22T13:00:00Z")
+  (knowledge-tests/said configuration "event.start" '("review" "2026-10-22T13:00:00Z")
                          :quote "the review starts at one")
-  (knowledge-tests--said configuration "event.buffer" '("review" "PT10M")
+  (knowledge-tests/said configuration "event.buffer" '("review" "PT10M")
                          :quote "be there ten minutes early")
   (if (eq travel-basis ':assumption)
       (knowledge-assert configuration
-                        (knowledge-tests--claim configuration "event.travel" '("review" "PT30M"))
+                        (knowledge-tests/claim configuration "event.travel" '("review" "PT30M"))
                         :basis ':assumption)
-      (knowledge-tests--said configuration "event.travel" '("review" "PT30M")
+      (knowledge-tests/said configuration "event.travel" '("review" "PT30M")
                              :quote "half an hour to get there"))
   nil)
 
@@ -665,51 +665,51 @@
 (defun test-knowledge-justifications-and-conflicts ()
   "Test alternative support paths, explicit negation, conflicts, and assumption bases."
   (with-test-configuration (configuration)
-    (knowledge-tests--define-appointments configuration)
-    (knowledge-tests--admit-departure configuration :negation t)
-    (knowledge-tests--review configuration)
-    (test-assert (null (knowledge-tests--departures (knowledge-tests--view configuration)))
+    (knowledge-tests/define-appointments configuration)
+    (knowledge-tests/admit-departure configuration :negation t)
+    (knowledge-tests/review configuration)
+    (test-assert (null (knowledge-tests/departures (knowledge-tests/view configuration)))
                  "a missing cancellation claim does not satisfy a negated premise")
-    (knowledge-tests--said configuration "event.cancelled" '("review")
+    (knowledge-tests/said configuration "event.cancelled" '("review")
                            :quote "the review is definitely still on" :negated t)
-    (test-assert (equal (knowledge-tests--departures (knowledge-tests--view configuration))
+    (test-assert (equal (knowledge-tests/departures (knowledge-tests/view configuration))
                         '("2026-10-22T12:20:00Z"))
                  "an explicit not-cancelled claim satisfies it")
     (multiple-value-bind (stated)
-        (knowledge-tests--said configuration "event.departure" '("review" "2026-10-22T12:20:00Z")
+        (knowledge-tests/said configuration "event.departure" '("review" "2026-10-22T12:20:00Z")
                                :quote "I will leave at twenty past twelve")
-      (let ((node (view-node (knowledge-tests--view configuration) stated)))
+      (let ((node (view-node (knowledge-tests/view configuration) stated)))
         (test-assert (and (node-derived-p node)
                           (find ':current (fact-supports node)
                                 :key (lambda (support) (getf support :state))))
                      "a stated departure the rule also derives has two independent paths"))
       (test-knowledge-retract configuration stated)
       (test-assert (node-supported-p
-                    (view-node (knowledge-tests--view configuration) stated))
+                    (view-node (knowledge-tests/view configuration) stated))
                    "retracting the statement leaves the derivation supporting it"))
     (multiple-value-bind (cancelled)
-        (knowledge-tests--said configuration "event.cancelled" '("review")
+        (knowledge-tests/said configuration "event.cancelled" '("review")
                                :quote "the review got cancelled after all")
-      (let ((view (knowledge-tests--view configuration)))
+      (let ((view (knowledge-tests/view configuration)))
         (test-assert (eq (node-status view (view-node view cancelled))
                          ':conflicted)
                      "a claim and its explicit negation both supported conflict")
-        (test-assert (equal (knowledge-tests--departures view) '("2026-10-22T12:20:00Z"))
+        (test-assert (equal (knowledge-tests/departures view) '("2026-10-22T12:20:00Z"))
                      "conflicting evidence is shown, not resolved by picking a winner"))
       (test-knowledge-retract configuration cancelled))
-    (knowledge-tests--said configuration "event.departure" '("review" "2026-10-22T12:00:00Z")
+    (knowledge-tests/said configuration "event.departure" '("review" "2026-10-22T12:00:00Z")
                            :quote "I am leaving at noon")
-    (let* ((view       (knowledge-tests--view configuration))
+    (let* ((view       (knowledge-tests/view configuration))
            (departures (view-holds view '("event.departure" "review" "?t"))))
       (test-assert (and (= 2 (length departures))
                         (every (lambda (node) (eq (node-status view node) ':conflicted))
                                departures))
                    "two departure times for one event conflict through the schema key")))
   (with-test-configuration (configuration)
-    (knowledge-tests--define-appointments configuration)
-    (knowledge-tests--admit-departure configuration)
-    (knowledge-tests--review configuration :travel-basis ':assumption)
-    (let ((node (first (view-holds (knowledge-tests--view configuration)
+    (knowledge-tests/define-appointments configuration)
+    (knowledge-tests/admit-departure configuration)
+    (knowledge-tests/review configuration :travel-basis ':assumption)
+    (let ((node (first (view-holds (knowledge-tests/view configuration)
                                    '("event.departure" "review" "?t")))))
       (test-assert (and (equal (node-bases node) '((:user-assertion :assumption)))
                         (not (fact-observed-p node)))
@@ -721,55 +721,55 @@
   "Test expiry, visibility, refused computations, goals, and incomplete evaluation."
   (with-test-configuration (base root)
     (multiple-value-bind (configuration workspace)
-        (fact-source-tests--workspace base root)
+        (fact-source-tests/workspace base root)
       (declare (ignore workspace))
-      (knowledge-tests--define-appointments configuration)
-      (knowledge-tests--admit-departure configuration)
-      (knowledge-tests--said configuration "event.start" '("review" "2026-10-22T13:00:00Z")
+      (knowledge-tests/define-appointments configuration)
+      (knowledge-tests/admit-departure configuration)
+      (knowledge-tests/said configuration "event.start" '("review" "2026-10-22T13:00:00Z")
                              :quote "the review starts at one")
-      (knowledge-tests--said configuration "event.buffer" '("review" "PT10M")
+      (knowledge-tests/said configuration "event.buffer" '("review" "PT10M")
                              :quote "be there ten minutes early")
       (knowledge-assert configuration
-                        (knowledge-tests--claim configuration "event.travel" '("review" "PT30M"))
+                        (knowledge-tests/claim configuration "event.travel" '("review" "PT30M"))
                         :evidence (knowledge-observe
                                    :source '(:url :url "https://maps.example.com/route")
                                    :adapter "web/1" :time 1000)
                         :basis    ':observation)
-      (test-assert (knowledge-tests--departures
-                    (knowledge-tests--view configuration :now 2000))
+      (test-assert (knowledge-tests/departures
+                    (knowledge-tests/view configuration :now 2000))
                    "a fresh route estimate supports the departure")
-      (let ((view (knowledge-tests--view configuration
+      (let ((view (knowledge-tests/view configuration
                                          :now (+ 1001 *knowledge-url-lifetime*))))
-        (test-assert (and (null (knowledge-tests--departures view))
+        (test-assert (and (null (knowledge-tests/departures view))
                           (eq (fact-applicability
                                (view-node
                                 view
                                 (knowledge-claim-identifier
-                                 (knowledge-tests--claim configuration "event.travel"
+                                 (knowledge-tests/claim configuration "event.travel"
                                                          '("review" "PT30M"))
                                  :scope     ':workspace
                                  :workspace (namestring (config :working-directory
                                                                 configuration)))))
                               ':expired))
                      "an expired route estimate no longer supports the departure"))
-      (let ((other (fact-tests--configuration-in-workspace
+      (let ((other (fact-tests/configuration-in-workspace
                     base (merge-pathnames "other/" root))))
         (ensure-directories-exist (merge-pathnames "other/" root))
-        (test-assert (null (view-holds (knowledge-tests--view other)
+        (test-assert (null (view-holds (knowledge-tests/view other)
                                        '("event.start" "?e" "?t")))
                      "another workspace sees none of this workspace's claims"))
-      (knowledge-tests--said configuration "event.start" '("standup" "2026-10-22T09:00:00Z")
+      (knowledge-tests/said configuration "event.start" '("standup" "2026-10-22T09:00:00Z")
                              :quote "standup is at nine")
-      (knowledge-tests--said configuration "event.buffer" '("standup" "PT0S")
+      (knowledge-tests/said configuration "event.buffer" '("standup" "PT0S")
                              :quote "no need to be early for standup")
-      (knowledge-tests--said configuration "event.travel" '("standup" "PT5M")
+      (knowledge-tests/said configuration "event.travel" '("standup" "PT5M")
                              :quote "standup is five minutes away")
       (let ((*match-limit* 1))
-        (let ((view (knowledge-tests--view configuration :now 2000)))
-          (test-assert (and (= 1 (length (knowledge-tests--departures view)))
+        (let ((view (knowledge-tests/view configuration :now 2000)))
+          (test-assert (and (= 1 (length (knowledge-tests/departures view)))
                             (equal (view-incomplete view) '("departure")))
                        "a reached work limit marks the rule incomplete instead of denying the rest")))
-      (test-assert (null (knowledge-tests--departures
+      (test-assert (null (knowledge-tests/departures
                           (knowledge-evaluate (knowledge-base-read configuration)
                                               :workspace (namestring (config :working-directory
                                                                              configuration))
@@ -787,21 +787,21 @@
                                       ("event.buffer" "?event" "?buffer"))
                         :bindings   '(("?ratio" ("/" "?travel" "?buffer")))
                         :conclusion '("event.pace" "?event" "?ratio"))
-      (let ((view (knowledge-tests--view configuration :now 2000)))
+      (let ((view (knowledge-tests/view configuration :now 2000)))
        (test-assert (and (= 1 (length (view-holds view '("event.pace" "?e" "?r"))))
                          (search "Division by zero"
                                  (getf (first (view-errors view)) :message)))
                     "a computation refused for one match is reported and the others still derive"))))
   nil)
 
-(-> knowledge-tests--schedule-review (configuration pathname string) pathname)
-(defun knowledge-tests--schedule-review (configuration workspace time)
+(-> knowledge-tests/schedule-review (configuration pathname string) pathname)
+(defun knowledge-tests/schedule-review (configuration workspace time)
   "Write the schedule with the review at TIME and record the start it states."
   (let ((schedule (test-write-text
                    (merge-pathnames "schedule.txt" workspace)
                    (format nil "Design review at ~A UTC on 22 October.~%" time))))
     (knowledge-assert configuration
-                      (knowledge-tests--claim configuration "event.start"
+                      (knowledge-tests/claim configuration "event.start"
                                               (list "review"
                                                     (format nil "2026-10-22T~A:00Z" time)))
                       :evidence (knowledge-observe-file
@@ -816,15 +816,15 @@
   "Test bounded, paged explanation trees of derived claims."
   (with-test-configuration (base root)
     (multiple-value-bind (configuration workspace)
-        (fact-source-tests--workspace base root)
-      (knowledge-tests--define-appointments configuration)
-      (knowledge-tests--admit-departure configuration)
-      (knowledge-tests--schedule-review configuration workspace "13:00")
-      (knowledge-tests--said configuration "event.buffer" '("review" "PT10M")
+        (fact-source-tests/workspace base root)
+      (knowledge-tests/define-appointments configuration)
+      (knowledge-tests/admit-departure configuration)
+      (knowledge-tests/schedule-review configuration workspace "13:00")
+      (knowledge-tests/said configuration "event.buffer" '("review" "PT10M")
                              :quote "be there ten minutes early")
-      (knowledge-tests--said configuration "event.travel" '("review" "PT30M")
+      (knowledge-tests/said configuration "event.travel" '("review" "PT30M")
                              :quote "half an hour to get there")
-      (let* ((view          (knowledge-tests--view configuration))
+      (let* ((view          (knowledge-tests/view configuration))
              (departure     (node-identifier
                              (first (view-holds view '("event.departure" "?e" "?t")))))
              (tree          (first (knowledge-explain view departure)))
@@ -858,20 +858,20 @@
   "Test what changed between a snapshot and a later view, with causes."
   (with-test-configuration (base root)
     (multiple-value-bind (configuration workspace)
-        (fact-source-tests--workspace base root)
-      (knowledge-tests--define-appointments configuration)
-      (knowledge-tests--admit-departure configuration)
-      (knowledge-tests--schedule-review configuration workspace "13:00")
-      (knowledge-tests--said configuration "event.buffer" '("review" "PT10M")
+        (fact-source-tests/workspace base root)
+      (knowledge-tests/define-appointments configuration)
+      (knowledge-tests/admit-departure configuration)
+      (knowledge-tests/schedule-review configuration workspace "13:00")
+      (knowledge-tests/said configuration "event.buffer" '("review" "PT10M")
                              :quote "be there ten minutes early")
       (multiple-value-bind (travel)
-          (knowledge-tests--said configuration "event.travel" '("review" "PT30M")
+          (knowledge-tests/said configuration "event.travel" '("review" "PT30M")
                                  :quote "half an hour to get there")
-        (let ((snapshot (knowledge-view-snapshot (knowledge-tests--view configuration))))
-          (test-assert (null (knowledge-view-changes snapshot (knowledge-tests--view configuration)))
+        (let ((snapshot (knowledge-view-snapshot (knowledge-tests/view configuration))))
+          (test-assert (null (knowledge-view-changes snapshot (knowledge-tests/view configuration)))
                        "an unchanged view reports no changes")
-          (knowledge-tests--schedule-review configuration workspace "14:00")
-          (let* ((changes   (knowledge-view-changes snapshot (knowledge-tests--view configuration)))
+          (knowledge-tests/schedule-review configuration workspace "14:00")
+          (let* ((changes   (knowledge-view-changes snapshot (knowledge-tests/view configuration)))
                  (departure (find "leave for review at 2026-10-22 13:20 UTC" changes
                                   :key (lambda (change) (getf change :to)) :test #'equal)))
             (test-assert (and departure
@@ -883,10 +883,10 @@
                                     (search "schedule.txt \"review at 13:00\" changed" cause))
                                   (getf departure :causes))
                          "the move names the changed file behind it"))
-          (let ((moved (knowledge-view-snapshot (knowledge-tests--view configuration))))
+          (let ((moved (knowledge-view-snapshot (knowledge-tests/view configuration))))
             (test-knowledge-retract configuration travel :reason "taking a taxi")
             (let ((withdrawn (find ':withdrawn (knowledge-view-changes
-                                                moved (knowledge-tests--view configuration))
+                                                moved (knowledge-tests/view configuration))
                                    :key (lambda (change) (getf change :kind)))))
               (test-assert (and withdrawn
                                 (search "you said \"half an hour to get there\" was retracted"
@@ -899,25 +899,25 @@
   "Test prose facts derived from structured claims, stored and derived."
   (with-test-configuration (base root)
     (multiple-value-bind (configuration workspace)
-        (fact-source-tests--workspace base root)
-      (knowledge-tests--define-appointments configuration)
-      (knowledge-tests--admit-departure configuration)
-      (knowledge-tests--schedule-review configuration workspace "13:00")
-      (knowledge-tests--said configuration "event.buffer" '("review" "PT10M")
+        (fact-source-tests/workspace base root)
+      (knowledge-tests/define-appointments configuration)
+      (knowledge-tests/admit-departure configuration)
+      (knowledge-tests/schedule-review configuration workspace "13:00")
+      (knowledge-tests/said configuration "event.buffer" '("review" "PT10M")
                              :quote "be there ten minutes early")
-      (knowledge-tests--said configuration "event.travel" '("review" "PT30M")
+      (knowledge-tests/said configuration "event.travel" '("review" "PT30M")
                              :quote "half an hour to get there")
       (let* ((departure (node-identifier
-                         (first (view-holds (knowledge-tests--view configuration)
+                         (first (view-holds (knowledge-tests/view configuration)
                                             '("event.departure" "?e" "?t")))))
              (note      (fact-remember configuration
                                          :title    "Review logistics"
                                          :content  "Book the 12:15 bus to the review."
                                          :premises (list departure))))
         (test-assert (and (equal (getf (first (fact-premises note)) :id) departure)
-                          (eq (fact-source-tests--status configuration note) ':current))
+                          (eq (fact-source-tests/status configuration note) ':current))
                      "a fact derived from a derived fact is current while the fact holds")
-        (test-assert (eq (fact-source-tests--error-p
+        (test-assert (eq (fact-source-tests/error-p
                           (lambda ()
                             (fact-remember configuration
                                              :scope    ':global
@@ -926,8 +926,8 @@
                                              :premises (list departure))))
                          t)
                      "a global fact cannot rely on a workspace fact")
-        (knowledge-tests--schedule-review configuration workspace "14:00")
-        (multiple-value-bind (status reasons) (fact-source-tests--status configuration note)
+        (knowledge-tests/schedule-review configuration workspace "14:00")
+        (multiple-value-bind (status reasons) (fact-source-tests/status configuration note)
           (test-assert (and (eq status ':stale) (equal reasons '(:missing)))
                        "the fact goes stale when its fact is no longer derived"))
         (let ((summary (fact-assessment-summary
@@ -937,8 +937,8 @@
                        "the reason identifies the recorded premise even after it disappears")))))
   nil)
 
-(-> knowledge-tests--recall (configuration conversation) list)
-(defun knowledge-tests--recall (configuration conversation)
+(-> knowledge-tests/recall (configuration conversation) list)
+(defun knowledge-tests/recall (configuration conversation)
   "Return the contributions fact recall makes for CONVERSATION's latest input."
   (let ((*context-contributors*        nil)
         (*context-resolver*            (cl-llm-provider-api:make-context-resolver))
@@ -948,8 +948,8 @@
                                   :source ':built-in)
     (context-delivery-contributions (context-resolve-request configuration conversation #()))))
 
-(-> knowledge-tests--contribution (list string) (option context-contribution))
-(defun knowledge-tests--contribution (contributions identifier)
+(-> knowledge-tests/contribution (list string) (option context-contribution))
+(defun knowledge-tests/contribution (contributions identifier)
   "Return the contribution IDENTIFIER among CONTRIBUTIONS."
   (find identifier contributions :key #'context-contribution-identifier :test #'string=))
 
@@ -958,22 +958,22 @@
   "Test recall of complete current facts and once-only explanation of their changes."
   (with-test-configuration (base root)
     (multiple-value-bind (configuration workspace)
-        (fact-source-tests--workspace base root)
-      (knowledge-tests--define-appointments configuration)
-      (knowledge-tests--admit-departure configuration)
-      (knowledge-tests--schedule-review configuration workspace "13:00")
-      (knowledge-tests--said configuration "event.buffer" '("review" "PT10M")
+        (fact-source-tests/workspace base root)
+      (knowledge-tests/define-appointments configuration)
+      (knowledge-tests/admit-departure configuration)
+      (knowledge-tests/schedule-review configuration workspace "13:00")
+      (knowledge-tests/said configuration "event.buffer" '("review" "PT10M")
                              :quote "be there ten minutes early")
-      (knowledge-tests--said configuration "event.travel" '("review" "PT30M")
+      (knowledge-tests/said configuration "event.travel" '("review" "PT30M")
                              :quote "half an hour to get there")
       (let ((conversation (conversation-create configuration)))
         (conversation-append-user-message conversation "When should I leave for the review?")
-        (let* ((contributions (knowledge-tests--recall configuration conversation))
-               (advice        (knowledge-tests--contribution contributions "related-facts")))
+        (let* ((contributions (knowledge-tests/recall configuration conversation))
+               (advice        (knowledge-tests/contribution contributions "related-facts")))
           (test-assert (and advice
                             (search "\"excerpt\":\"leave for review at 2026-10-22 12:20 UTC\""
                                     (context-contribution-evidence advice))
-                            (null (knowledge-tests--contribution contributions "knowledge-changes")))
+                            (null (knowledge-tests/contribution contributions "knowledge-changes")))
                        "recall offers the derived departure as a complete current fact"))
         (fact-remember configuration :title "Travel note" :content "event.departure review")
         (dolist (query '("event.departure" "review"))
@@ -986,18 +986,18 @@
           (let* ((request (make-instance 'request-context :configuration configuration
                                         :conversation conversation :tool-namespaces #()
                                         :goal-context                    (and (eq source ':goal) "event.departure")))
-                 (advice  (knowledge-tests--contribution (fact-related-context request) "related-facts")))
+                 (advice  (knowledge-tests/contribution (fact-related-context request) "related-facts")))
             (test-assert (and advice (search "leave for review" (context-contribution-evidence advice)))
                          "short follow-ups recall typed facts from the goal or active plan step")))
         (plan-clear configuration)
-        (knowledge-tests--schedule-review configuration workspace "14:00")
-        (test-assert (null (knowledge-tests--contribution
-                            (knowledge-tests--recall configuration conversation)
+        (knowledge-tests/schedule-review configuration workspace "14:00")
+        (test-assert (null (knowledge-tests/contribution
+                            (knowledge-tests/recall configuration conversation)
                             "knowledge-changes"))
                      "changes wait for the next turn")
         (conversation-append-user-message conversation "Ok, anything else?")
-        (let* ((changes (knowledge-tests--contribution
-                         (knowledge-tests--recall configuration conversation)
+        (let* ((changes (knowledge-tests/contribution
+                         (knowledge-tests/recall configuration conversation)
                          "knowledge-changes")))
           (test-assert (and changes
                             (search "changed: leave for review at 2026-10-22 13:20 UTC, was leave for review at 2026-10-22 12:20 UTC"
@@ -1009,36 +1009,36 @@
                               (= (knowledge-change-event-count event)
                                  (length (knowledge-change-event-identifiers event)))
                               (eq event (context-contribution-provider-event
-                                         (context--copy-contribution changes "fixture" ':runtime)))
+                                         (context/copy-contribution changes "fixture" ':runtime)))
                               (every #'non-empty-string-p
                                      (knowledge-change-event-identifiers event)))
                          "the presentation event names the changed fact for the person to look up"))
           (test-assert (equal (context-contribution-evidence changes)
                               (context-contribution-evidence
-                               (knowledge-tests--contribution
-                                (knowledge-tests--recall configuration conversation)
+                               (knowledge-tests/contribution
+                                (knowledge-tests/recall configuration conversation)
                                 "knowledge-changes")))
                        "later requests in the same turn offer the same explanation"))
         (conversation-append-user-message conversation "Thanks.")
-        (test-assert (null (knowledge-tests--contribution
-                            (knowledge-tests--recall configuration conversation)
+        (test-assert (null (knowledge-tests/contribution
+                            (knowledge-tests/recall configuration conversation)
                             "knowledge-changes"))
                      "each change is explained once")
         (let ((notice (terminal-document-entry
                        (make-instance 'transcript-presenter)
-                       (application--knowledge-changes-notice 2 :ids '("c-1234567890" "c-abcdefghij")))))
-           (test-assert (search "2" (terminal--spans-text notice))
+                       (application/knowledge-changes-notice 2 :ids '("c-1234567890" "c-abcdefghij")))))
+           (test-assert (search "2" (terminal/spans-text notice))
                         "the notice counts changed facts")
           (test-assert (equal (remove-duplicates
                                (mapcar #'termdown:widget-action
                                        (remove-if-not #'termdown:widget-p notice))
                                :test #'equal)
                               (list (list ':insert (format nil "(fact ~S)"
-                                                           (application-fact--short "c-1234567890")))
+                                                           (application-fact/short "c-1234567890")))
                                     (list ':insert (format nil "(fact ~S)"
-                                                           (application-fact--short "c-abcdefghij")))))
+                                                           (application-fact/short "c-abcdefghij")))))
                        "a click on a lookup puts it in the composer"))
-        (test-assert (search "1" (document-text (application--knowledge-changes-notice 1)))
+        (test-assert (search "1" (document-text (application/knowledge-changes-notice 1)))
                      "the notice counts changes even without identifiers"))))
   nil)
 
@@ -1047,25 +1047,25 @@
   "Test listing, explaining, and forgetting facts, and listing and retiring rules."
   (with-test-configuration (base root)
     (multiple-value-bind (configuration workspace)
-        (fact-source-tests--workspace base root)
+        (fact-source-tests/workspace base root)
       (let ((application (make-instance 'application
                                         :configuration configuration
                                         :conversation  (conversation-create configuration))))
         (flet ((text (document)
                  "Return the plain text of DOCUMENT."
                  (document-text document)))
-          (knowledge-tests--define-appointments configuration)
-          (knowledge-tests--admit-departure configuration)
-          (knowledge-tests--schedule-review configuration workspace "13:00")
-          (knowledge-tests--said configuration "event.buffer" '("review" "PT10M")
+          (knowledge-tests/define-appointments configuration)
+          (knowledge-tests/admit-departure configuration)
+          (knowledge-tests/schedule-review configuration workspace "13:00")
+          (knowledge-tests/said configuration "event.buffer" '("review" "PT10M")
                                  :quote "be there ten minutes early")
           (multiple-value-bind (travel)
-              (knowledge-tests--said configuration "event.travel" '("review" "PT30M")
+              (knowledge-tests/said configuration "event.travel" '("review" "PT30M")
                                      :quote "half an hour to get there")
             (test-assert (search "leave for review at 2026-10-22 12:20 UTC"
                                  (text (application-facts-document application)))
                          "(facts) lists the derived departure")
-            (knowledge-tests--schedule-review configuration workspace "14:00")
+            (knowledge-tests/schedule-review configuration workspace "14:00")
             (let* ((view      (knowledge-view-current configuration))
                    (departure (first (view-holds view '("event.departure" "review" "?time"))))
                    (reference (subseq (node-identifier departure) 0 7))
@@ -1091,8 +1091,8 @@
                          "an unknown rule points to (rules)"))))))
   nil)
 
-(-> knowledge-tests--tool-surface (configuration) (values string string (vector string)))
-(defun knowledge-tests--tool-surface (configuration)
+(-> knowledge-tests/tool-surface (configuration) (values string string (vector string)))
+(defun knowledge-tests/tool-surface (configuration)
   "Return the serialized resource schemas, the read description, and the edit operation enum."
   (let* ((registry (make-default-tool-registry :configuration configuration))
          (reader   (tool-provider-schema (tool-registry-find registry "resource" "read")))
@@ -1107,30 +1107,30 @@
   "Test that passive and off modes withhold formal operations and recall."
   (with-test-configuration (base root)
     (multiple-value-bind (configuration workspace)
-        (fact-source-tests--workspace base root)
+        (fact-source-tests/workspace base root)
       (let ((off     (configuration-copy configuration :knowledge-mode ':off))
             (passive (configuration-copy configuration :knowledge-mode ':passive)))
-        (knowledge-tests--define-appointments configuration)
-        (knowledge-tests--admit-departure configuration)
-        (knowledge-tests--schedule-review configuration workspace "13:00")
-        (knowledge-tests--said configuration "event.buffer" '("review" "PT10M")
+        (knowledge-tests/define-appointments configuration)
+        (knowledge-tests/admit-departure configuration)
+        (knowledge-tests/schedule-review configuration workspace "13:00")
+        (knowledge-tests/said configuration "event.buffer" '("review" "PT10M")
                                :quote "be there ten minutes early")
-        (knowledge-tests--said configuration "event.travel" '("review" "PT30M")
+        (knowledge-tests/said configuration "event.travel" '("review" "PT30M")
                                :quote "half an hour to get there")
-        (multiple-value-bind (active-surface active-read active-operations) (knowledge-tests--tool-surface configuration)
+        (multiple-value-bind (active-surface active-read active-operations) (knowledge-tests/tool-surface configuration)
           (declare (ignore active-surface))
-          (multiple-value-bind (off-surface off-read off-operations) (knowledge-tests--tool-surface off)
+          (multiple-value-bind (off-surface off-read off-operations) (knowledge-tests/tool-surface off)
             (test-assert (and (find "predicate-define" active-operations :test #'string=)
                               (search "fact:predicates" active-read))
                          "active mode offers formal operations and views")
             (test-assert (and (not (find "predicate-define" off-operations :test #'string=))
                               (not (search "fact:predicates" off-read))
-                              (string= off-surface (knowledge-tests--tool-surface passive)))
+                              (string= off-surface (knowledge-tests/tool-surface passive)))
                          "passive and off modes offer the earlier tool surface")))
         (dolist (mode (list off passive))
           (let ((conversation (conversation-create mode)))
             (conversation-append-user-message conversation "When should I leave for the review?")
-            (test-assert (null (knowledge-tests--recall mode conversation))
+            (test-assert (null (knowledge-tests/recall mode conversation))
                          (format nil "~(~A~) mode recalls no facts" (config :knowledge-mode mode)))))
         (test-assert (and (knowledge-capture-p passive)
                           (not (knowledge-capture-p off))
@@ -1138,13 +1138,13 @@
                      "passive mode records observations without offering them"))))
   nil)
 
-(-> knowledge-tests--mission-facts (configuration) list)
-(defun knowledge-tests--mission-facts (configuration)
+(-> knowledge-tests/mission-facts (configuration) list)
+(defun knowledge-tests/mission-facts (configuration)
   "Return the sentences of mission facts holding under CONFIGURATION, sorted."
   (sort (mapcar #'fact-text
-                (append (view-holds (knowledge-tests--view configuration)
+                (append (view-holds (knowledge-tests/view configuration)
                                     '("autolith.mission.status" "?m" "?s"))
-                        (view-holds (knowledge-tests--view configuration)
+                        (view-holds (knowledge-tests/view configuration)
                                     '("autolith.mission.gate" "?m" "?g" "?s"))))
         #'string<))
 
@@ -1154,19 +1154,19 @@
   (dolist (mode '(:active :off))
     (with-test-configuration (base root)
       (let* ((configuration (configuration-copy base :working-directory root :knowledge-mode mode))
-             (application   (mission-test--application configuration))
+             (application   (mission-test/application configuration))
              (gates         '((:id "first" :kind :artifact :path "first")
                               (:id "second" :kind :artifact :path "second" :attempt-limit 1))))
-        (application-mission-start application (mission-test--specification :gates gates))
+        (application-mission-start application (mission-test/specification :gates gates))
         (test-call-with-function-replacements
-         (list (list 'application-tool-context (lambda (app) (mission-test--context app)))
+         (list (list 'application-tool-context (lambda (app) (mission-test/context app)))
                (list 'mission-gate-execute
                      (lambda (gate context)
                        (declare (ignore context))
                        (values (equal (getf gate :id) "first") "bounded test evidence"))))
          (lambda ()
            (application-mission-verify application)))
-        (let ((facts   (knowledge-tests--mission-facts configuration))
+        (let ((facts   (knowledge-tests/mission-facts configuration))
               (mission (format nil "mission/~A/~D"
                                (conversation-identifier (application-conversation application))
                                (getf (application-goal application) :created-at))))
@@ -1185,11 +1185,11 @@
   "Test that current views are reused only while nothing they depend on changed."
   (with-test-configuration (base root)
     (multiple-value-bind (configuration workspace)
-        (fact-source-tests--workspace base root)
-      (knowledge-tests--define-appointments configuration)
-      (let ((schedule (knowledge-tests--schedule-review configuration workspace "13:00")))
+        (fact-source-tests/workspace base root)
+      (knowledge-tests/define-appointments configuration)
+      (let ((schedule (knowledge-tests/schedule-review configuration workspace "13:00")))
         (knowledge-assert configuration
-                          (knowledge-tests--claim configuration "event.travel" '("review" "PT30M"))
+                          (knowledge-tests/claim configuration "event.travel" '("review" "PT30M"))
                           :evidence (knowledge-observe
                                      :source  '(:url :url "https://maps.example.com/route")
                                      :adapter "web/1")
@@ -1207,7 +1207,7 @@
             (test-assert (null (view-holds (knowledge-view-current configuration)
                                            '("event.travel" "?e" "?d")))
                          "passing an expiry boundary evaluates again"))
-          (knowledge-tests--said configuration "event.buffer" '("review" "PT10M")
+          (knowledge-tests/said configuration "event.buffer" '("review" "PT10M")
                                  :quote "be there ten minutes early")
           (test-assert (view-holds (knowledge-view-current configuration)
                                    '("event.buffer" "?e" "?d"))
@@ -1221,7 +1221,7 @@
             (test-assert (<= (structlisp:fifo-cache-count *knowledge-view-cache*) 3)
                          "views for many task worktrees stay within the cache limit"))))))
   (with-test-configuration (configuration)
-    (knowledge-tests--define-appointments configuration)
+    (knowledge-tests/define-appointments configuration)
     (let* ((*knowledge-view-cache-limit* 2)
            (*knowledge-view-cache*       (make-hash-table :test 'equal)))
       (let* ((view              (knowledge-view-current configuration))
@@ -1234,7 +1234,7 @@
                             (not (eq view (knowledge-view-current configuration))))
                        "a zero limit returns evaluations without retaining entries")))))
   (with-test-configuration (configuration root)
-    (knowledge-tests--define-appointments configuration)
+    (knowledge-tests/define-appointments configuration)
     (let* ((cache   (structlisp:make-fifo-cache :test 'equal :maximum-count 3))
            (threads nil))
       (with-lock-held (*knowledge-view-cache-lock*)
@@ -1263,19 +1263,19 @@
   "Test plan steps that depend on facts: filled text, blocking, repair, and receipts."
   (with-test-configuration (base root)
     (multiple-value-bind (configuration workspace)
-        (fact-source-tests--workspace base root)
-      (knowledge-tests--define-appointments configuration)
+        (fact-source-tests/workspace base root)
+      (knowledge-tests/define-appointments configuration)
       (knowledge-define-schema configuration
                                (knowledge-make-schema
                                 :predicate "event.room"
                                 :arguments '((:name "event" :type :entity)
                                              (:name "room" :type :string))
                                 :key       '("event")))
-      (knowledge-tests--admit-departure configuration)
-      (knowledge-tests--schedule-review configuration workspace "13:00")
-      (knowledge-tests--said configuration "event.buffer" '("review" "PT10M")
+      (knowledge-tests/admit-departure configuration)
+      (knowledge-tests/schedule-review configuration workspace "13:00")
+      (knowledge-tests/said configuration "event.buffer" '("review" "PT10M")
                              :quote "be there ten minutes early")
-      (knowledge-tests--said configuration "event.travel" '("review" "PT30M")
+      (knowledge-tests/said configuration "event.travel" '("review" "PT30M")
                              :quote "half an hour to get there")
       (let* ((registry (make-default-tool-registry :configuration configuration))
              (context  (make-instance 'tool-context
@@ -1309,11 +1309,11 @@
                                       planned)
                               (search "3. [pending] Book a taxi" planned))
                          "steps fill their text from facts and show what blocks them"))
-          (knowledge-tests--schedule-review configuration workspace "14:00")
+          (knowledge-tests/schedule-review configuration workspace "14:00")
           (test-assert (search "1. [pending] Leave at 2026-10-22 13:20 UTC" (listing))
                        "a pending step follows a recomputed fact without replanning")
           (update (leave "done") (room-step))
-          (knowledge-tests--schedule-review configuration workspace "15:00")
+          (knowledge-tests/schedule-review configuration workspace "15:00")
           (test-assert (search "1. [done] Leave at 2026-10-22 13:20 UTC (done; it relied on leave for review at 2026-10-22 13:20 UTC, which no longer holds)"
                                (listing))
                        "a done step keeps what it was done with and reports the change")
@@ -1331,15 +1331,15 @@
                          "an undefined predicate in a step is refused correctively"))))))
   nil)
 
-(-> knowledge-tests--plan-advice (configuration conversation) (option context-contribution))
-(defun knowledge-tests--plan-advice (configuration conversation)
+(-> knowledge-tests/plan-advice (configuration conversation) (option context-contribution))
+(defun knowledge-tests/plan-advice (configuration conversation)
   "Return the plan change advice a request for CONVERSATION carries, if any."
   (let ((*context-contributors*        nil)
         (*context-resolver*            (cl-llm-provider-api:make-context-resolver))
         (*context-last-deliveries*     (make-hash-table :test #'equal))
         (*context-last-delivery-order* nil))
     (register-context-contributor "plan-changes" 'plan-changes-context :source ':built-in)
-    (knowledge-tests--contribution
+    (knowledge-tests/contribution
      (context-delivery-contributions (context-resolve-request configuration conversation #()))
      "plan-changes")))
 
@@ -1348,13 +1348,13 @@
   "Test that changes to fact-dependent plan steps are explained once, after delivery."
   (with-test-configuration (base root)
     (multiple-value-bind (configuration workspace)
-        (fact-source-tests--workspace base root)
-      (knowledge-tests--define-appointments configuration)
-      (knowledge-tests--admit-departure configuration)
-      (knowledge-tests--schedule-review configuration workspace "13:00")
-      (knowledge-tests--said configuration "event.buffer" '("review" "PT10M")
+        (fact-source-tests/workspace base root)
+      (knowledge-tests/define-appointments configuration)
+      (knowledge-tests/admit-departure configuration)
+      (knowledge-tests/schedule-review configuration workspace "13:00")
+      (knowledge-tests/said configuration "event.buffer" '("review" "PT10M")
                              :quote "be there ten minutes early")
-      (knowledge-tests--said configuration "event.travel" '("review" "PT30M")
+      (knowledge-tests/said configuration "event.travel" '("review" "PT30M")
                              :quote "half an hour to get there")
       (let* ((conversation (conversation-create configuration))
              (registry     (make-default-tool-registry :configuration configuration))
@@ -1368,17 +1368,17 @@
          :arguments (list "steps" (vector (json-object "step" "Leave at {?leave}" "status" "pending" "id" "leave"
                                                        "requires" #(#("event.departure" "review" "?leave"))))))
         (conversation-append-user-message conversation "Anything to adjust?")
-        (test-assert (null (knowledge-tests--plan-advice configuration conversation))
+        (test-assert (null (knowledge-tests/plan-advice configuration conversation))
                      "a plan the model just saw needs no advice")
-        (knowledge-tests--schedule-review configuration workspace "14:00")
+        (knowledge-tests/schedule-review configuration workspace "14:00")
         (conversation-append-user-message conversation "And now?")
-        (let ((advice (knowledge-tests--plan-advice configuration conversation)))
+        (let ((advice (knowledge-tests/plan-advice configuration conversation)))
           (test-assert (and advice
                             (search "step 1 now reads \"Leave at 2026-10-22 13:20 UTC\" and is ready, was \"Leave at 2026-10-22 12:20 UTC\""
                                     (context-contribution-evidence advice)))
                        "the next turn explains how the step changed with its facts"))
         (conversation-append-user-message conversation "Thanks.")
-        (test-assert (null (knowledge-tests--plan-advice configuration conversation))
+        (test-assert (null (knowledge-tests/plan-advice configuration conversation))
                      "each plan change is explained once"))))
   nil)
 
@@ -1389,17 +1389,17 @@
     (destructuring-bind (travel-basis expected) case
       (with-test-configuration (base root)
         (let* ((configuration (configuration-copy base :working-directory root))
-               (application   (mission-test--application configuration)))
-          (knowledge-tests--define-appointments configuration)
-          (knowledge-tests--admit-departure configuration)
-          (knowledge-tests--review configuration :travel-basis travel-basis)
+               (application   (mission-test/application configuration)))
+          (knowledge-tests/define-appointments configuration)
+          (knowledge-tests/admit-departure configuration)
+          (knowledge-tests/review configuration :travel-basis travel-basis)
           (application-mission-start
            application
-           (mission-test--specification
+           (mission-test/specification
             :gates '((:id "departure-known" :kind :fact
                       :pattern ("event.departure" "review" "?t")))))
           (test-call-with-function-replacements
-           (list (list 'application-tool-context (lambda (app) (mission-test--context app))))
+           (list (list 'application-tool-context (lambda (app) (mission-test/context app))))
            (lambda () (application-mission-verify application)))
           (let ((gate (first (getf (application-goal application) :gates))))
             (test-assert (eq (getf gate :status) expected)
@@ -1439,7 +1439,7 @@
                            (knowledge-claim-identifier
                             '("price.listed" "lamp" 40)
                             :scope     ':workspace
-                            :workspace (knowledge--workspace configuration))))))
+                            :workspace (knowledge/workspace configuration))))))
         (observe)
         (setf now until)
         (test-assert (eq (state) ':current) "an observation applies until its last second")
@@ -1481,7 +1481,7 @@
                           :id         "eligible"
                           :premises   '(("report.ready" "?r"))
                           :conclusion '("report.eligible" "?r"))
-        (knowledge-tests--said configuration "report.known" '("q3") :quote "q3 is known")
+        (knowledge-tests/said configuration "report.known" '("q3") :quote "q3 is known")
         (test-define-rule configuration
                           :id         "blocked"
                           :premises   '(("report.known" "?r") (:not ("report.ready" "?r")))
@@ -1507,7 +1507,7 @@
                          "each visible opposite has a symmetric conflict edge")))
         (dolist (pattern (list positive negative '("report.eligible" "q3")
                               '("report.blocked" "q3")))
-          (test-assert (not (mission--fact-gate-support
+          (test-assert (not (mission/fact-gate-support
                              (list :kind :fact :pattern pattern
                                    :accepted '(:observation :user-assertion)) context))
                        "neither disputed premise nor its conclusion satisfies a fact gate")
@@ -1517,7 +1517,7 @@
                         configuration
                         (knowledge-contracts-for-call configuration "mail.send" (json-object "report" "q3")))
                        "a disputed fact does not meet the requirement of a contract"))
-        (test-assert (mission--fact-gate-support
+        (test-assert (mission/fact-gate-support
                       (list :kind :fact :pattern global
                             :accepted '(:observation :user-assertion)) other-context)
                      "the other workspace can use the unopposed global claim")
@@ -1548,17 +1548,17 @@
                         :id         "readiness"
                         :premises   '(("item.exists" "?x") (:not ("item.blocked" "?x")))
                         :conclusion '("item.ready" "?x"))
-      (knowledge-tests--said configuration "item.exists" '("a") :quote "a exists")
+      (knowledge-tests/said configuration "item.exists" '("a") :quote "a exists")
       (knowledge-assert configuration
-                        (knowledge-tests--claim configuration "item.blocked" '("a") :negated t)
+                        (knowledge-tests/claim configuration "item.blocked" '("a") :negated t)
                         :basis ':assumption)
-      (knowledge-tests--said configuration "item.exists" '("b") :quote "b exists")
-      (knowledge-tests--said configuration "item.blocked" '("b") :quote "b is not blocked" :negated t)
-      (knowledge-tests--said configuration "item.paid" '("c") :quote "c is paid")
-      (knowledge-tests--said configuration "item.paid" '("c") :quote "c is not paid" :negated t)
-      (knowledge-tests--said configuration "item.exists" '("d") :quote "d exists")
-      (knowledge-tests--said configuration "item.blocked" '("d") :quote "d is not blocked" :negated t)
-      (knowledge-tests--said configuration "item.blocked" '("d") :quote "d is blocked")
+      (knowledge-tests/said configuration "item.exists" '("b") :quote "b exists")
+      (knowledge-tests/said configuration "item.blocked" '("b") :quote "b is not blocked" :negated t)
+      (knowledge-tests/said configuration "item.paid" '("c") :quote "c is paid")
+      (knowledge-tests/said configuration "item.paid" '("c") :quote "c is not paid" :negated t)
+      (knowledge-tests/said configuration "item.exists" '("d") :quote "d exists")
+      (knowledge-tests/said configuration "item.blocked" '("d") :quote "d is not blocked" :negated t)
+      (knowledge-tests/said configuration "item.blocked" '("d") :quote "d is blocked")
       (let* ((view    (knowledge-view-current configuration))
              (ready-a (first (view-holds view '("item.ready" "a")))))
         (test-assert (and ready-a
@@ -1576,7 +1576,7 @@
               (("item.ready" "d") nil "a conclusion with a conflicted negative premise fails the gate")
               ((:not ("item.paid" "c")) nil "a disputed negation fails the gate"))
             do (test-assert (eq expected
-                                (and (mission--fact-gate-support
+                                (and (mission/fact-gate-support
                                       (list :kind :fact :pattern pattern
                                             :accepted '(:observation :user-assertion))
                                       context)
@@ -1598,9 +1598,9 @@
                         :id         "send"
                         :premises   '(("item.ready" "?x"))
                         :conclusion '("item.sent" "?x"))
-      (knowledge-tests--said configuration "item.exists" '("a") :quote "a exists")
-      (knowledge-tests--said configuration "item.exists" '("a") :quote "a does not exist" :negated t)
-      (knowledge-tests--said configuration "item.exists" '("b") :quote "b exists")
+      (knowledge-tests/said configuration "item.exists" '("a") :quote "a exists")
+      (knowledge-tests/said configuration "item.exists" '("a") :quote "a does not exist" :negated t)
+      (knowledge-tests/said configuration "item.exists" '("b") :quote "b exists")
       (knowledge-assert configuration '("item.exists" "b") :basis ':assumption)
       (let* ((view (knowledge-view-current configuration))
              (node (first (view-holds view '("item.sent" "b")))))
@@ -1608,12 +1608,12 @@
                           (member '(:user-assertion) (node-bases node) :test #'equal))
                      "an indirect derivation preserves incomparable alternative bases")
         (dolist (basis '(:user-assertion :assumption))
-          (test-assert (mission--fact-gate-support
+          (test-assert (mission/fact-gate-support
                         (list :kind :fact :pattern '("item.sent" "b")
                               :accepted (list basis)) context)
                        "either independent basis can satisfy a policy explicitly accepting it")))
       (flet ((passes (predicate)
-               (and (mission--fact-gate-support
+               (and (mission/fact-gate-support
                      (list :kind :fact :pattern (list predicate "a")
                            :accepted '(:observation :user-assertion))
                      context)
@@ -1626,25 +1626,25 @@
                        "a conclusion from a conflicted premise fails the gate")
           (test-assert (not (passes "item.sent"))
                        "conflict in an indirect premise also fails the gate"))
-        (knowledge-tests--said configuration "item.ready" '("a") :quote "a is independently ready")
+        (knowledge-tests/said configuration "item.ready" '("a") :quote "a is independently ready")
         (test-assert (passes "item.sent")
                      "an independent clean support path can justify the conclusion"))))
   (dolist (bases '((:assumption :user-assertion) (:user-assertion :assumption)))
     (with-test-configuration (base root)
       (let* ((configuration (configuration-copy base :working-directory root))
              (context       (make-instance 'tool-context :configuration configuration :worker nil)))
-        (knowledge-tests--define-appointments configuration)
-        (knowledge-tests--admit-departure configuration)
-        (knowledge-tests--said configuration "event.start" '("review" "2026-10-22T13:00:00Z")
+        (knowledge-tests/define-appointments configuration)
+        (knowledge-tests/admit-departure configuration)
+        (knowledge-tests/said configuration "event.start" '("review" "2026-10-22T13:00:00Z")
                                :quote "the review starts at one")
-        (knowledge-tests--said configuration "event.buffer" '("review" "PT10M")
+        (knowledge-tests/said configuration "event.buffer" '("review" "PT10M")
                                :quote "be there ten minutes early")
         (dolist (basis bases)
           (if (eq basis ':user-assertion)
-              (knowledge-tests--said configuration "event.travel" '("review" "PT30M")
+              (knowledge-tests/said configuration "event.travel" '("review" "PT30M")
                                      :quote "half an hour to get there")
               (knowledge-assert configuration
-                                (knowledge-tests--claim configuration "event.travel"
+                                (knowledge-tests/claim configuration "event.travel"
                                                         '("review" "PT30M"))
                                 :basis basis)))
         (let* ((view      (knowledge-view-current configuration))
@@ -1652,19 +1652,19 @@
           (test-assert (and (member '(:user-assertion) (node-bases departure) :test #'equal)
                             (fact-observed-p departure))
                        "the derivation preserves its independent stated support path")
-          (test-assert (mission--fact-gate-support
+          (test-assert (mission/fact-gate-support
                         '(:kind :fact :pattern ("event.departure" "review" "?t")
                           :accepted (:user-assertion)) context)
                        "the clean path passes regardless of support insertion order"))
         (let* ((*match-limit* 0)
-               (view          (knowledge-tests--view configuration)))
+               (view          (knowledge-tests/view configuration)))
           (test-assert (view-incomplete view) "a bounded view reports unfinished inference")
           (test-call-with-function-replacements
            (list (list 'knowledge-view-current (lambda (&rest arguments)
                                                 (declare (ignore arguments))
                                                 view)))
            (lambda ()
-             (test-assert (null (mission--fact-gate-support
+             (test-assert (null (mission/fact-gate-support
                                  '(:kind :fact :pattern ("event.start" "review" "?t")
                                    :accepted (:user-assertion)) context))
                           "even stored evidence cannot satisfy a gate in an incomplete view")))))))
@@ -1680,12 +1680,12 @@
                         :premises   '(("item.exists" "?x"))
                         :bindings   '(("?unused" ("/" 1 0)))
                         :conclusion '(:not ("item.ready" "?x")))
-      (knowledge-tests--said configuration "item.exists" '("a") :quote "a exists")
+      (knowledge-tests/said configuration "item.exists" '("a") :quote "a exists")
       (let ((source (test-write-text (merge-pathnames "ready.txt" root) "a is ready")))
         (knowledge-assert configuration '("item.ready" "a") :basis ':observation
                           :evidence                                (knowledge-observe-file source :quote "a is ready"
                                                                                            :workspace    (namestring root))))
-      (let* ((view (knowledge-tests--view configuration))
+      (let* ((view (knowledge-tests/view configuration))
              (node (first (view-holds view '("item.ready" "a")))))
         (test-assert (and node (fact-observed-p node :accepted '(:observation)))
                      "the decision node retains its independent observed support")
@@ -1705,13 +1705,13 @@
                         :id         "negative-alternatives"
                         :premises   '(("item.exists" "?x") (:not ("item.blocked" "?x")))
                         :conclusion '("item.ready" "?x"))
-      (knowledge-tests--said configuration "item.exists" '("a") :quote "a exists")
+      (knowledge-tests/said configuration "item.exists" '("a") :quote "a exists")
       ;; Distinct visible scopes provide independent proofs of the same negation.
       (dolist (reverse-p '(nil t))
-        (let* ((view (knowledge-tests--view configuration))
+        (let* ((view (knowledge-tests/view configuration))
                (negations
                  (loop for (scope basis) in '((:global :observation) (:workspace :model-proposal))
-                       collect (let ((node (knowledge--view-node
+                       collect (let ((node (knowledge/view-node
                                             view (symbol-name scope)
                                             :proposition '(:not ("item.blocked" "a"))
                                             :scope       scope
@@ -1723,7 +1723,7 @@
                                  node))))
           (dolist (node (if reverse-p (reverse negations) negations))
             (seed-node view node))
-          (knowledge--evaluate-rules view nil)
+          (knowledge/evaluate-rules view nil)
           (let ((ready (first (view-holds view '("item.ready" "a")))))
             (test-assert (= 2 (length (node-justifications ready)))
                          "each matching negative fact supplies an independent justification")
@@ -1742,22 +1742,22 @@
                            "negative alternatives obey the solution limit")))))))
   nil)
 
-(defclass knowledge-tests--mail-tool (tool)
+(defclass knowledge-tests/mail-tool (tool)
   ((calls
     :initform      0
-    :accessor      knowledge-tests--mail-tool-calls
+    :accessor      knowledge-tests/mail-tool-calls
     :documentation "How many times the tool ran.")
    (handoff-p
     :initform      nil
-    :accessor      knowledge-tests--mail-tool-handoff-p
+    :accessor      knowledge-tests/mail-tool-handoff-p
     :documentation "Whether the tool hands its call off to a background job."))
   (:documentation "A mail tool answering with a JSON receipt, for contract tests."))
 
-(defmethod tool-execute ((tool knowledge-tests--mail-tool) (context tool-context) (arguments hash-table))
+(defmethod tool-execute ((tool knowledge-tests/mail-tool) (context tool-context) (arguments hash-table))
   "Count the call and answer with a JSON receipt, or with a background handoff."
   (declare (ignore context arguments))
-  (incf (knowledge-tests--mail-tool-calls tool))
-  (if (knowledge-tests--mail-tool-handoff-p tool)
+  (incf (knowledge-tests/mail-tool-calls tool))
+  (if (knowledge-tests/mail-tool-handoff-p tool)
       (task-tool-result "Job exec:9 runs in the background."
                         (list :tool-execution :handed-off-p t :handoff-reason ':requested
                               :job (list :id "exec:9" :state ':running)))
@@ -1769,7 +1769,7 @@
   (with-test-configuration (base root)
     (let* ((configuration (configuration-copy base :working-directory root))
            (registry      (make-default-tool-registry :configuration configuration))
-           (mail          (make-instance 'knowledge-tests--mail-tool
+           (mail          (make-instance 'knowledge-tests/mail-tool
                                          :namespace "mail" :name "send" :description "Send a report."
                                          :parameters (tool-object-schema
                                                       (json-object "report" (tool-string-property "Report."))
@@ -1813,7 +1813,7 @@
     (with-test-configuration (base root)
       (let* ((configuration (configuration-copy base :working-directory root :knowledge-mode mode))
              (registry      (make-default-tool-registry :configuration configuration))
-             (mail          (make-instance 'knowledge-tests--mail-tool
+             (mail          (make-instance 'knowledge-tests/mail-tool
                                            :namespace "mail" :name "send" :description "Send a report."
                                            :parameters (tool-object-schema
                                                         (json-object "report" (tool-string-property "Report."))
@@ -1856,7 +1856,7 @@
                (holding (pattern)
                  (view-holds (knowledge-view-current configuration) pattern)))
           (test-assert (and (tool-result-success-p (send))
-                            (= 1 (knowledge-tests--mail-tool-calls mail))
+                            (= 1 (knowledge-tests/mail-tool-calls mail))
                             (unmet-p))
                        "the call runs if a required fact is missing")
           (knowledge-assert configuration '("report.ready" "q3") :basis ':model-proposal)
@@ -1869,11 +1869,11 @@
                             :id         "draft-ready"
                             :premises   '(("report.drafted" "?report"))
                             :conclusion '("report.ready" "?report"))
-          (knowledge-tests--said configuration "report.drafted" '("q3") :quote "q3 is drafted")
-          (knowledge-tests--said configuration "report.drafted" '("q3") :quote "q3 is not drafted" :negated t)
+          (knowledge-tests/said configuration "report.drafted" '("q3") :quote "q3 is drafted")
+          (knowledge-tests/said configuration "report.drafted" '("q3") :quote "q3 is not drafted" :negated t)
           (test-assert (unmet-p) "a fact derived from a disputed premise does not meet the requirement")
           (let ((warned (send)))
-            (knowledge-tests--said configuration "report.ready" '("q3") :quote "the q3 report is ready")
+            (knowledge-tests/said configuration "report.ready" '("q3") :quote "the q3 report is ready")
             (let ((result (send)))
               (test-assert (and (not (unmet-p))
                                 (tool-result-success-p result)
@@ -1889,8 +1889,8 @@
                               (equal (third (node-proposition message)) "msg-1")
                               (fact-observed-p message))
                          "the result's id is observed through the contract"))
-          (knowledge-tests--said configuration "report.ready" '("q4") :quote "the q4 report is ready")
-          (setf (knowledge-tests--mail-tool-handoff-p mail) t)
+          (knowledge-tests/said configuration "report.ready" '("q4") :quote "the q4 report is ready")
+          (setf (knowledge-tests/mail-tool-handoff-p mail) t)
           (test-assert (and (tool-result-success-p
                              (test-resource-call registry context
                                                           :namespace "mail"

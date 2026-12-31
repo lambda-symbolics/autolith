@@ -42,8 +42,8 @@ prompt instead of the full Autolith persona.")
 (defparameter *request-context-agenda-limit* 64000
   "The maximum characters of complete agenda rows in request context.")
 
-(-> system-prompt--instruction-paths (pathname) list)
-(defun system-prompt--instruction-paths (working-directory)
+(-> system-prompt/instruction-paths (pathname) list)
+(defun system-prompt/instruction-paths (working-directory)
   "Return AGENTS.md paths from the project root down to WORKING-DIRECTORY."
   (let* ((root (workspace-project-root working-directory))
          (directories
@@ -60,11 +60,11 @@ prompt instead of the full Autolith persona.")
           when (uiop:file-exists-p path)
             collect path)))
 
-(-> system-prompt--workspace-instructions (configuration) (option string))
-(defun system-prompt--workspace-instructions (configuration)
+(-> system-prompt/workspace-instructions (configuration) (option string))
+(defun system-prompt/workspace-instructions (configuration)
   "Return the concatenated AGENTS.md instructions along the workspace path."
   (let ((sections
-          (loop for path in (system-prompt--instruction-paths
+          (loop for path in (system-prompt/instruction-paths
                              (config :working-directory configuration))
                 for contents = (handler-case
                                    (uiop:read-file-string path)
@@ -72,7 +72,7 @@ prompt instead of the full Autolith persona.")
                                    nil))
                 when (non-empty-string-p contents)
                   collect (format nil "From ~A:~2%~A"
-                                  (system-prompt--context-value
+                                  (system-prompt/context-value
                                    (namestring path))
                                   contents))))
     (when sections
@@ -84,8 +84,8 @@ prompt instead of the full Autolith persona.")
                   "AGENTS.md")
               sections))))
 
-(-> system-prompt--current-date () string)
-(defun system-prompt--current-date ()
+(-> system-prompt/current-date () string)
+(defun system-prompt/current-date ()
   "Return the current local date as an ISO-8601 calendar day."
   (multiple-value-bind (second minute hour date month year)
       (decode-universal-time (get-universal-time))
@@ -98,18 +98,18 @@ prompt instead of the full Autolith persona.")
   (let ((process-id (current-process-id)))
     (unless (eql (first *system-prompt-session-date*) process-id)
       (setf *system-prompt-session-date*
-            (cons process-id (system-prompt--current-date))))
+            (cons process-id (system-prompt/current-date))))
     (rest *system-prompt-session-date*)))
 
 (-> system-prompt-date-update () (option string))
 (defun system-prompt-date-update ()
   "Return today's local date when it differs from the system prompt's session date, or NIL."
-  (let ((today (system-prompt--current-date)))
+  (let ((today (system-prompt/current-date)))
     (and (string/= today (system-prompt-session-date))
          today)))
 
-(-> system-prompt--context-value ((option string)) string)
-(defun system-prompt--context-value (value)
+(-> system-prompt/context-value ((option string)) string)
+(defun system-prompt/context-value (value)
   "Return VALUE as a bounded JSON string literal for untrusted prompt context."
   (let* ((text         (if (non-empty-string-p value) value "unknown"))
          (marker       *system-prompt-context-truncation-marker*)
@@ -122,13 +122,13 @@ prompt instead of the full Autolith persona.")
                                         marker))))
     (json-encode bounded)))
 
-(-> system-prompt--environment-value (string) string)
-(defun system-prompt--environment-value (name)
+(-> system-prompt/environment-value (string) string)
+(defun system-prompt/environment-value (name)
   "Return environment variable NAME as bounded untrusted prompt data."
-  (system-prompt--context-value (uiop:getenv name)))
+  (system-prompt/context-value (uiop:getenv name)))
 
-(-> system-prompt--template-path () pathname)
-(defun system-prompt--template-path ()
+(-> system-prompt/template-path () pathname)
+(defun system-prompt/template-path ()
   "Return the Org system-prompt template shipped with Autolith."
   (let ((path (asdf:system-relative-pathname
                :autolith *system-prompt-template-relative-path*)))
@@ -136,8 +136,8 @@ prompt instead of the full Autolith persona.")
       (error "Autolith system prompt template is missing: ~A" path))
     path))
 
-(-> request-context--template-path () pathname)
-(defun request-context--template-path ()
+(-> request-context/template-path () pathname)
+(defun request-context/template-path ()
   "Return the Org mutable request-context template shipped with Autolith."
   (let ((path (asdf:system-relative-pathname
                :autolith *request-context-template-relative-path*)))
@@ -145,47 +145,47 @@ prompt instead of the full Autolith persona.")
       (error "Autolith request-context template is missing: ~A" path))
     path))
 
-(-> system-prompt--template () string)
-(defun system-prompt--template ()
+(-> system-prompt/template () string)
+(defun system-prompt/template ()
   "Return the cached Org system-prompt template text."
   (or *system-prompt-template-cache*
       (setf *system-prompt-template-cache*
-            (uiop:read-file-string (system-prompt--template-path)))))
+            (uiop:read-file-string (system-prompt/template-path)))))
 
-(-> request-context--template () string)
-(defun request-context--template ()
+(-> request-context/template () string)
+(defun request-context/template ()
   "Return the cached Org mutable request-context template text."
   (or *request-context-template-cache*
       (setf *request-context-template-cache*
-            (uiop:read-file-string (request-context--template-path)))))
+            (uiop:read-file-string (request-context/template-path)))))
 
-(-> system-prompt--config
+(-> system-prompt/config
     (configuration &key (:web-run-p boolean) (:hosted-web-search-p boolean)) hash-table)
-(defun system-prompt--config (configuration &key web-run-p hosted-web-search-p)
+(defun system-prompt/config (configuration &key web-run-p hosted-web-search-p)
   "Return the stable org-templater bindings for CONFIGURATION and the search tools."
   (dict 'eq :hosted-web-search-p hosted-web-search-p :web-run-p
         (and web-run-p (not hosted-web-search-p)) :rlm-available t :knowledge-active-p
         (knowledge-active-p configuration) :diagnosis-available
         (and (knowledge-active-p configuration) (config :diagnosis-p configuration) t)
-        :user (system-prompt--environment-value "USER") :os
-        (system-prompt--context-value (software-type)) :os-version
-        (system-prompt--context-value (software-version)) :arch
-        (system-prompt--context-value (string-downcase (machine-type))) :shell
-        (system-prompt--environment-value "SHELL") :term
-        (system-prompt--environment-value "TERM") :lisp
-        (system-prompt--context-value (lisp-implementation-type)) :lisp-version
-        (system-prompt--context-value (lisp-implementation-version)) :lang
-        (system-prompt--environment-value "LANG") :immutable-p
+        :user (system-prompt/environment-value "USER") :os
+        (system-prompt/context-value (software-type)) :os-version
+        (system-prompt/context-value (software-version)) :arch
+        (system-prompt/context-value (string-downcase (machine-type))) :shell
+        (system-prompt/environment-value "SHELL") :term
+        (system-prompt/environment-value "TERM") :lisp
+        (system-prompt/context-value (lisp-implementation-type)) :lisp-version
+        (system-prompt/context-value (lisp-implementation-version)) :lang
+        (system-prompt/environment-value "LANG") :immutable-p
         (config :immutable-p configuration) :source-root
-        (system-prompt--context-value (namestring (config :source-root configuration)))
+        (system-prompt/context-value (namestring (config :source-root configuration)))
         :workspace
-        (system-prompt--context-value
+        (system-prompt/context-value
          (namestring (config :working-directory configuration)))
         :session-date (system-prompt-session-date) :workspace-instructions
-        (system-prompt--workspace-instructions configuration)))
+        (system-prompt/workspace-instructions configuration)))
 
-(-> request-context--bounded-complete-lines (string integer) string)
-(defun request-context--bounded-complete-lines (text limit)
+(-> request-context/bounded-complete-lines (string integer) string)
+(defun request-context/bounded-complete-lines (text limit)
   "Bound TEXT to LIMIT without splitting a line, adding a truncation marker."
   (if (<= (length text) limit)
       text
@@ -203,18 +203,18 @@ prompt instead of the full Autolith persona.")
                          marker)
             marker))))
 
-(-> request-context--config (configuration) hash-table)
-(defun request-context--config (configuration)
+(-> request-context/config (configuration) hash-table)
+(defun request-context/config (configuration)
   "Return mutable request-local org-templater bindings for CONFIGURATION."
   (let* ((agenda (or (agenda-prompt-item-lines configuration) ""))
          (image-entries
-           (request-context--bounded-complete-lines
+           (request-context/bounded-complete-lines
             (lisp-image-prompt-entries configuration)
             *request-context-lisp-image-limit*)))
     (dict 'eq
           :lisp-image-entries image-entries
           :agenda
-          (request-context--bounded-complete-lines
+          (request-context/bounded-complete-lines
            agenda *request-context-agenda-limit*)
           :agenda-p           (plusp (length agenda)))))
 
@@ -222,8 +222,8 @@ prompt instead of the full Autolith persona.")
 (defun request-context-session-state (configuration)
   "Render mutable session state for delivery behind conversation history."
   (org-templater:render
-   :template       (request-context--template)
-   :config         (request-context--config configuration)
+   :template       (request-context/template)
+   :config         (request-context/config configuration)
    :output-profile ':prompt))
 
 (-> system-prompt
@@ -232,7 +232,7 @@ prompt instead of the full Autolith persona.")
   "Render the system prompt for CONFIGURATION, the session date, and the search tools."
   (or *system-prompt-override*
       (org-templater:render
-       :template       (system-prompt--template)
-       :config         (system-prompt--config configuration :web-run-p         web-run-p
+       :template       (system-prompt/template)
+       :config         (system-prompt/config configuration :web-run-p          web-run-p
                                                           :hosted-web-search-p hosted-web-search-p)
        :output-profile ':prompt)))

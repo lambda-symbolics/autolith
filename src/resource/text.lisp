@@ -120,7 +120,7 @@ Signal RESOURCE-REVISION-STALE if RESOURCE has another revision."))
 
 (defmethod text-resource-edit-state ((resource text-resource) conversation revision)
   "Require a conversation-local observation of this exact URI."
-  (text-resource--find-state conversation (resource-uri resource) revision))
+  (text-resource/find-state conversation (resource-uri resource) revision))
 
 (defmethod text-resource-source-pathname ((observation text-resource-observation))
   "Omit source annotations when the backend has no pathname."
@@ -141,12 +141,12 @@ Signal RESOURCE-REVISION-STALE if RESOURCE has another revision."))
 (defun text-resource-observation-lines (observation)
   "Return supplied logical lines or split the exact snapshot lazily."
   (or (text-resource-observation-stored-lines observation)
-      (text--split-lines (resource-observation-content observation))))
+      (text/split-lines (resource-observation-content observation))))
 
-(-> text-resource--find-state
+(-> text-resource/find-state
     (conversation non-empty-string non-empty-string &key (:overrides (option hash-table)))
     text-resource-observation-state)
-(defun text-resource--find-state (conversation uri revision &key overrides)
+(defun text-resource/find-state (conversation uri revision &key overrides)
   "Find a revision of URI, optionally using one guarded proposal's baselines."
   (let ((state (or (and overrides (gethash (list conversation uri revision) overrides))
                    (resource-observation-state-find (conversation-resource-observations conversation) revision
@@ -155,9 +155,9 @@ Signal RESOURCE-REVISION-STALE if RESOURCE has another revision."))
       (error 'resource-revision-stale :uri uri :expected-revision revision :actual-revision nil))
     state))
 
-(-> text-resource--check-revision
+(-> text-resource/check-revision
     (text-resource text-resource-observation-state text-resource-observation) text-resource-observation)
-(defun text-resource--check-revision (resource state observation)
+(defun text-resource/check-revision (resource state observation)
   "Return OBSERVATION if it has the revision of STATE.
 Otherwise signal RESOURCE-REVISION-STALE for RESOURCE."
   (let ((expected (text-resource-observation-state-revision state))
@@ -167,26 +167,26 @@ Otherwise signal RESOURCE-REVISION-STALE for RESOURCE."
              :uri (resource-uri resource) :expected-revision expected :actual-revision actual))
     observation))
 
-(-> text-resource--read-result
+(-> text-resource/read-result
     (text-resource-observation-state text-resource-observation
      &key (:body string) (:total-lines (integer 0)) (:next (option (integer 1)))) string)
-(defun text-resource--read-result (state observation &key body total-lines next)
+(defun text-resource/read-result (state observation &key body total-lines next)
   "Render the revision, visible ranges and BODY. Give the first omitted line in NEXT."
   (let* ((ranges   (text-resource-observation-state-visible-ranges state))
-         (elisions (text-resource--elisions total-lines ranges (not (null next))))
+         (elisions (text-resource/elisions total-lines ranges (not (null next))))
          (header   (format nil "URI: ~A~%Revision: ~A~%~A~@[Next start-line: ~D~%~]"
                            (resource-observation-uri observation) (resource-observation-state-alias state)
                            (text-resource-observation-annotations observation) next))
          (summary  (format nil "Visible lines: ~A of ~D~%Elided: ~A~%"
-                           (text-resource--format-ranges ranges) total-lines
+                           (text-resource/format-ranges ranges) total-lines
                            (if elisions (format nil "~{~A~^; ~}" elisions) "none"))))
     ;; Sparse ranges can take more space than the lines. Keep complete source rows ahead of a long summary.
     (when (> (+ (length header) (length summary) (length body) (length "Content:") 1) 8000)
       (setf summary (format nil "Total lines: ~D~%" total-lines)))
     (format nil "~A~AContent:~%~A" header summary body)))
 
-(-> text-resource--read-details (text-resource-observation vector &key (:ranges list) (:next (option integer))) list)
-(defun text-resource--read-details (observation lines &key ranges next)
+(-> text-resource/read-details (text-resource-observation vector &key (:ranges list) (:next (option integer))) list)
+(defun text-resource/read-details (observation lines &key ranges next)
   "Return the source rows and gaps for this read, independent of earlier reads."
   (when ranges
     (let ((visible (structlisp:make-integer-interval-set
@@ -197,18 +197,18 @@ Otherwise signal RESOURCE-REVISION-STALE for RESOURCE."
                                   append (loop for number from start to end
                                                for text = (aref lines (1- number))
                                                collect (list number (cl-hashline:line-anchor text) text)))
-                  :elisions (text-resource--elisions (length lines) visible (not (null next))))))))
+                  :elisions (text-resource/elisions (length lines) visible (not (null next))))))))
 
-(-> text-resource--window-result
+(-> text-resource/window-result
     (tool-context text-resource-observation vector
      &key (:start-line (integer 1)) (:line-count (integer 1)) (:carried list) (:reading-p boolean)
           (:selection (option bit-vector)) (:max-chars (option (integer 1))))
     (values string list &optional))
-(defun text-resource--window-result (context observation lines &key start-line line-count carried reading-p selection max-chars)
+(defun text-resource/window-result (context observation lines &key start-line line-count carried reading-p selection max-chars)
   "Render the selected window and return its source metadata for reads.
 A read that starts with an overlong line fails before retaining its snapshot."
   (multiple-value-bind (body ranges next)
-      (text--numbered-line-window
+      (text/numbered-line-window
        lines :start-line start-line :line-count line-count :selection selection
        :maximum-characters
        (or max-chars
@@ -222,9 +222,9 @@ A read that starts with an overlong line fails before retaining its snapshot."
                               next)))
     (let ((state (resource-observation-state-ensure
                   (tool-context-conversation context) observation :visible-ranges (append carried ranges))))
-      (values (text-resource--read-result state observation :body body :total-lines (length lines) :next next)
+      (values (text-resource/read-result state observation :body body :total-lines (length lines) :next next)
               (when reading-p
-                (text-resource--read-details observation lines :ranges ranges :next next))))))
+                (text-resource/read-details observation lines :ranges ranges :next next))))))
 
 (defmethod resource-apply-operations
     ((resource text-resource) (context tool-context) &key base-revision operations)
@@ -234,17 +234,17 @@ A read that starts with an overlong line fails before retaining its snapshot."
       (let* ((state (text-resource-edit-state resource conversation base-revision))
              (base  (text-resource-check-edit-base resource context state)))
         (multiple-value-bind (content normalized)
-            (text-resource--edit-text
+            (text-resource/edit-text
              (resource-observation-content base)
-             (if (listp operations) (mapcar #'text-resource--json-operation operations) operations)
+             (if (listp operations) (mapcar #'text-resource/json-operation operations) operations)
              (text-resource-observation-state-visible-ranges state))
           (values (text-resource-commit resource context :base base :content content) normalized
-                  (text-resource--carried-visible-ranges
+                  (text-resource/carried-visible-ranges
                    (text-resource-observation-state-visible-ranges state)
                    (resource-observation-content base) content)))))))
 
-(-> text-resource--selection (vector json-object) (option bit-vector))
-(defun text-resource--selection (lines arguments)
+(-> text-resource/selection (vector json-object) (option bit-vector))
+(defun text-resource/selection (lines arguments)
   "Return the union of the selected lines and literal matches with context, or NIL for a window."
   (let ((selectors (tool-argument arguments "select"))
         (radius    (tool-argument arguments "context")))
@@ -304,7 +304,7 @@ A read that starts with an overlong line fails before retaining its snapshot."
       (let* ((observation (resource-observe resource context))
              (lines       (text-resource-observation-lines observation))
              (max-chars   (tool-integer-argument arguments "max-chars" :minimum 1))
-             (selection   (text-resource--selection lines arguments))
+             (selection   (text-resource/selection lines arguments))
              (start       (if selection
                               start-line
                               (text-resource-read-start resource :start-line  start-line
@@ -313,7 +313,7 @@ A read that starts with an overlong line fails before retaining its snapshot."
         (when (and selection end-line (< end-line (length selection)))
           (fill selection 0 :start end-line))
         (multiple-value-bind (content details)
-            (text-resource--window-result context observation lines
+            (text-resource/window-result context observation lines
                                           :start-line start :line-count line-count :max-chars max-chars
                                           :selection selection :reading-p t)
           (text-resource-read-tool-result observation content :details details))))))
@@ -343,12 +343,12 @@ A read that starts with an overlong line fails before retaining its snapshot."
                 (resource-apply-operations resource context :base-revision base-revision :operations (coerce operation-array 'list)))
           (let ((lines (text-resource-observation-lines observation)))
             (multiple-value-bind (start-line line-count)
-                (text-resource--operation-window normalized (length lines))
+                (text-resource/operation-window normalized (length lines))
               (let* ((summary (format nil "Applied ~{~A~^; ~}."
                                       (mapcar (lambda (operation) (getf operation :summary)) normalized)))
                      (result  (format nil "~A~A~%~A"
                                       summary (text-resource-edit-notice resource)
-                                      (text-resource--window-result context observation lines
+                                      (text-resource/window-result context observation lines
                                                                     :start-line start-line
                                                                     :line-count line-count
                                                                     :carried    carried)))
@@ -357,7 +357,7 @@ A read that starts with an overlong line fails before retaining its snapshot."
                                          "" path (resource-observation-content observation)))))
                 (tool-success (if warning (concatenate 'string result warning) result)
                               :details (list :resource-edit
-                                             (list :summary             (resource-tool--detail-text summary)
+                                             (list :summary             (resource-tool/detail-text summary)
                                                    :delimiter-warning-p (and warning (plusp (length warning))))))))))
       (resource-revision-stale ()
         (if create-new
@@ -366,7 +366,7 @@ A read that starts with an overlong line fails before retaining its snapshot."
             (tool-failure
              (format nil "Resource revision ~A is stale, expired, or was not observed in this conversation. Reread ~A with resource.read and retry against the returned revision."
                      base-revision uri)
-             :details (resource-tool--stale-edit-details base-revision)))))))
+             :details (resource-tool/stale-edit-details base-revision)))))))
 
 (defmethod resource-edited-lines ((resource text-resource) (context tool-context) (arguments hash-table))
   "Resolve the operations against the observed revision that they edit."
@@ -376,12 +376,12 @@ A read that starts with an overlong line fails before retaining its snapshot."
     (when revision
       (with-recursive-lock-held ((conversation-resource-observation-lock conversation))
         (let* ((state       (text-resource-edit-state resource conversation revision))
-               (observation (text-resource--check-revision
+               (observation (text-resource/check-revision
                              resource state (text-resource-current-observation resource context)))
                (lines       (text-resource-observation-lines observation))
-               (edits       (nth-value 1 (text-resource--edit-text
+               (edits       (nth-value 1 (text-resource/edit-text
                                           (resource-observation-content observation)
-                                          (map 'list #'text-resource--json-operation operations)
+                                          (map 'list #'text-resource/json-operation operations)
                                           (text-resource-observation-state-visible-ranges state)))))
           (loop for edit in (sort (copy-list edits) #'< :key (lambda (edit) (getf edit :input-index)))
                 for start = (getf edit :start)
@@ -393,8 +393,8 @@ A read that starts with an overlong line fails before retaining its snapshot."
 
 ;;;; -- Line Operation Mechanics --
 
-(-> text-resource--format-ranges (structlisp:integer-interval-set) string)
-(defun text-resource--format-ranges (ranges)
+(-> text-resource/format-ranges (structlisp:integer-interval-set) string)
+(defun text-resource/format-ranges (ranges)
   "Return inclusive visible ranges in concise form."
   (if (structlisp:integer-interval-set-empty-p ranges)
       "none"
@@ -404,8 +404,8 @@ A read that starts with an overlong line fails before retaining its snapshot."
                     for end = (1- (structlisp:integer-interval-end range))
                     collect (if (= start end) (format nil "~D" start) (format nil "~D-~D" start end))))))
 
-(-> text-resource--elisions ((integer 0) structlisp:integer-interval-set boolean) list)
-(defun text-resource--elisions (total-lines ranges truncated-p)
+(-> text-resource/elisions ((integer 0) structlisp:integer-interval-set boolean) list)
+(defun text-resource/elisions (total-lines ranges truncated-p)
   "Return gaps outside the accumulated visible ranges."
   (let* ((complete (structlisp:make-integer-interval-set :intervals (list (cons 1 (1+ total-lines)))))
          (gaps     (structlisp:integer-interval-set-difference complete ranges))
@@ -424,8 +424,8 @@ A read that starts with an overlong line fails before retaining its snapshot."
       (setf elisions (append elisions (list "current result truncated"))))
     elisions))
 
-(-> text-resource--operation-window (list (integer 0)) (values (integer 1) (integer 1)))
-(defun text-resource--operation-window (operations total-lines)
+(-> text-resource/operation-window (list (integer 0)) (values (integer 1) (integer 1)))
+(defun text-resource/operation-window (operations total-lines)
   "Return a bounded nearby window covering the edited lines."
   (let* ((first-line (reduce #'min operations :key (lambda (operation) (getf operation :start))))
          (last-line  (reduce #'max operations :key (lambda (operation) (getf operation :end))))
@@ -445,8 +445,8 @@ A read that starts with an overlong line fails before retaining its snapshot."
                    "content" (json-object "type" "string")))
            t)))
 
-(-> text-resource--json-operation (t) list)
-(defun text-resource--json-operation (operation)
+(-> text-resource/json-operation (t) list)
+(defun text-resource/json-operation (operation)
   "Translate JSON operation fields into cl-hashline keyword data."
   (unless (json-object-p operation)
     (error 'tool-argument-error :message "Resource edit operations must be JSON objects."))
@@ -474,13 +474,13 @@ A read that starts with an overlong line fails before retaining its snapshot."
      operation)
     result))
 
-(-> text-resource--edit-text (string t structlisp:integer-interval-set) (values string list &optional))
-(defun text-resource--edit-text (content operations visible-ranges)
+(-> text-resource/edit-text (string t structlisp:integer-interval-set) (values string list &optional))
+(defun text-resource/edit-text (content operations visible-ranges)
   "Return the edited content and normalized operations, translating hashline refusals."
   (handler-case
       (cl-hashline:edit-text content operations
                             :visible-lines         visible-ranges
-                            :split-lines           #'text--split-lines
+                            :split-lines           #'text/split-lines
                             :anchor-maximum-offset *workspace-file-resource-anchor-maximum-offset*
                             :include-coordinates-p t)
     (cl-hashline:invalid-operation (condition)
@@ -488,11 +488,11 @@ A read that starts with an overlong line fails before retaining its snapshot."
     (cl-hashline:hashline-error (condition)
       (error 'tool-error :message (princ-to-string condition)))))
 
-(-> text-resource--carried-visible-ranges (structlisp:integer-interval-set string string) list)
-(defun text-resource--carried-visible-ranges (ranges old-content new-content)
+(-> text-resource/carried-visible-ranges (structlisp:integer-interval-set string string) list)
+(defun text-resource/carried-visible-ranges (ranges old-content new-content)
   "Carry visible unchanged prefix and suffix lines into the edited revision."
-  (let* ((old       (coerce (text--split-lines old-content) 'vector))
-         (new       (coerce (text--split-lines new-content) 'vector))
+  (let* ((old       (coerce (text/split-lines old-content) 'vector))
+         (new       (coerce (text/split-lines new-content) 'vector))
          (limit     (min (length old) (length new)))
          (prefix    (or (mismatch old new :test #'string= :end1 limit :end2 limit) limit))
          (suffix    (loop for count from 0 below (- limit prefix)

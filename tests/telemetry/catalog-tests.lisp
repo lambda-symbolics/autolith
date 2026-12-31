@@ -1,14 +1,14 @@
 (in-package #:autolith)
 
-(-> test-model-catalog--refresh (telemetry-controller integer (option function)) t)
-(defun test-model-catalog--refresh (controller epoch fetch)
+(-> test-model-catalog/refresh (telemetry-controller integer (option function)) t)
+(defun test-model-catalog/refresh (controller epoch fetch)
   "Exercise catalog publication with a specific telemetry consent epoch."
-  (model-catalog--refresh controller
-                          (telemetry--make-run :controller controller :epoch epoch :active t)
+  (model-catalog/refresh controller
+                          (telemetry/make-run :controller controller :epoch epoch :active t)
                           fetch))
 
-(-> test-model-catalog--await (telemetry-controller) t)
-(defun test-model-catalog--await (controller)
+(-> test-model-catalog/await (telemetry-controller) t)
+(defun test-model-catalog/await (controller)
   "Wait for a bounded fixture refresh, without holding the controller lock."
   (let ((thread (bt:with-lock-held ((telemetry-controller-lock controller))
                   (model-catalog-thread controller))))
@@ -17,7 +17,7 @@
 (-> test-model-catalog-idle-refresh () null)
 (defun test-model-catalog-idle-refresh ()
   "Refresh an expired cache without new runs and synchronously stop the idle timer."
-  (test-telemetry--call
+  (test-telemetry/call
    (lambda (configuration)
      (let ((*model-catalog-poll-seconds* 0.01)
            (refreshed                    (sb-thread:make-semaphore))
@@ -27,10 +27,10 @@
                  (declare (ignore run source))
                  (incf calls)
                  (when (> calls 1) (sb-thread:signal-semaphore refreshed))
-                 (test-model-catalog--fixture '("idle-public-model")))))
+                 (test-model-catalog/fixture '("idle-public-model")))))
          (setf (config :telemetry-enabled-p configuration) t)
          (telemetry-attach configuration)
-         (test-model-catalog--await *telemetry-controller*)
+         (test-model-catalog/await *telemetry-controller*)
          (let* ((controller *telemetry-controller*)
                 (timer      (model-catalog-timer controller)))
            (bt:with-lock-held ((telemetry-controller-lock controller))
@@ -47,7 +47,7 @@
 (-> test-model-catalog-cache () null)
 (defun test-model-catalog-cache ()
   "Exercise cold offline, refresh, backoff, stale preservation and cache reload."
-  (test-telemetry--call
+  (test-telemetry/call
    (lambda (configuration)
      (let ((calls 0) (response nil))
         (let ((*model-catalog-fetch-function*
@@ -58,49 +58,49 @@
                   response)))
          (setf (config :telemetry-enabled-p configuration) t)
          (telemetry-attach configuration)
-         (test-model-catalog--await *telemetry-controller*)
+         (test-model-catalog/await *telemetry-controller*)
          (let* ((controller *telemetry-controller*)
-                (path       (model-catalog--path controller)))
+                (path       (model-catalog/path controller)))
            (test-assert (= calls 1) "Cold startup attempts one background refresh.")
-           (test-assert (eq (telemetry--model controller "new-public-model") ':custom)
+           (test-assert (eq (telemetry/model controller "new-public-model") ':custom)
                         "Cold offline uses a category until public membership is available.")
-           (test-assert (null (telemetry--model controller nil)) "Missing stays absent.")
+           (test-assert (null (telemetry/model controller nil)) "Missing stays absent.")
            (test-assert (null (probe-file path)) "Failure does not create a cache.")
-           (dotimes (index 5) (telemetry--ensure-model-catalog controller))
+           (dotimes (index 5) (telemetry/ensure-model-catalog controller))
            (test-assert (= calls 1) "Failures use five-minute backoff.")
-           (setf response (test-model-catalog--fixture '("new-public-model"))
+           (setf response (test-model-catalog/fixture '("new-public-model"))
                  (model-catalog-attempt-at controller) (- (get-universal-time) 301))
-           (telemetry--ensure-model-catalog controller)
-           (test-model-catalog--await controller)
+           (telemetry/ensure-model-catalog controller)
+           (test-model-catalog/await controller)
            (test-assert (= calls 2) "An expired backoff permits refresh.")
-           (test-assert (equal (telemetry--model controller "new-public-model") "new-public-model")
+           (test-assert (equal (telemetry/model controller "new-public-model") "new-public-model")
                         "A new public ID becomes reportable without an AL release.")
            (test-assert (probe-file path) "Successful refresh publishes a cache.")
-           (telemetry--ensure-model-catalog controller)
+           (telemetry/ensure-model-catalog controller)
            (test-assert (= calls 2) "A fresh catalog needs no network request.")
            (let ((saved (uiop:read-file-string path)))
              (setf response "{broken"
                    (model-catalog-fetched-at controller) (- (get-universal-time) 86401)
                    (model-catalog-attempt-at controller) (- (get-universal-time) 301))
-             (telemetry--ensure-model-catalog controller)
-             (test-model-catalog--await controller)
+             (telemetry/ensure-model-catalog controller)
+             (test-model-catalog/await controller)
              (test-assert (= calls 3) "A stale catalog starts a refresh.")
-             (test-assert (equal (telemetry--model controller "new-public-model") "new-public-model")
+             (test-assert (equal (telemetry/model controller "new-public-model") "new-public-model")
                           "Invalid refresh keeps last-good membership.")
              (test-assert (equal saved (uiop:read-file-string path)) "Invalid refresh keeps disk data."))
            (telemetry-shutdown)
            (telemetry-attach configuration)
-           (test-assert (equal (telemetry--model *telemetry-controller* "new-public-model")
+           (test-assert (equal (telemetry/model *telemetry-controller* "new-public-model")
                                "new-public-model") "A new controller loads the validated cache.")
            (test-assert (= calls 3) "A fresh disk cache skips fetching.")
            (setf controller *telemetry-controller*
-                 response (test-model-catalog--fixture '("next-public-model"))
+                 response (test-model-catalog/fixture '("next-public-model"))
                  (model-catalog-fetched-at controller) (- (get-universal-time) 86401))
-           (telemetry--ensure-model-catalog controller)
-           (test-model-catalog--await controller)
-           (test-assert (equal (telemetry--model controller "next-public-model") "next-public-model")
+           (telemetry/ensure-model-catalog controller)
+           (test-model-catalog/await controller)
+           (test-assert (equal (telemetry/model controller "next-public-model") "next-public-model")
                         "A later catalog update replaces membership.")
-           (test-assert (equal (multiple-value-list (telemetry--model controller "new-public-model"))
+           (test-assert (equal (multiple-value-list (telemetry/model controller "new-public-model"))
                                '(:custom nil))
                         "Removed IDs return to the private-model category."))))))
   nil)
@@ -108,13 +108,13 @@
 (-> test-model-catalog-cache-rejection () null)
 (defun test-model-catalog-cache-rejection ()
   "Reject wrong cache metadata and invalid bodies, without adopting partial IDs."
-  (test-telemetry--call
+  (test-telemetry/call
    (lambda (configuration)
      (setf (config :telemetry-enabled-p configuration) t)
      (telemetry-attach configuration)
-     (test-model-catalog--await *telemetry-controller*)
-     (let ((path (model-catalog--path *telemetry-controller*))
-           (body (test-model-catalog--fixture '("public-model"))))
+     (test-model-catalog/await *telemetry-controller*)
+     (let ((path (model-catalog/path *telemetry-controller*))
+           (body (test-model-catalog/fixture '("public-model"))))
        (dolist (cache (list "{"
                            (json-encode (json-object "version" 2 "source" (first *model-catalog-sources*)
                                                      "fetched_at" 0 "body" body))
@@ -129,7 +129,7 @@
          (with-open-file (stream path :direction ':output :if-exists ':supersede)
            (write-string cache stream))
          (telemetry-attach configuration)
-         (test-model-catalog--await *telemetry-controller*)
+         (test-model-catalog/await *telemetry-controller*)
          (test-assert (null (model-catalog-identifiers *telemetry-controller*))
                       "Malformed cache metadata and bodies are rejected.")))))
   nil)
@@ -137,20 +137,20 @@
 (-> test-model-catalog-consent () null)
 (defun test-model-catalog-consent ()
   "Default-off reads no cache; revoked in-flight work cannot publish or survive saving."
-  (test-telemetry--call
+  (test-telemetry/call
    (lambda (configuration)
      (let ((calls 0))
        (let ((*model-catalog-fetch-function*
                 (lambda (run source) (declare (ignore run source)) (incf calls) nil)))
          (telemetry-attach configuration)
-         (telemetry--ensure-model-catalog *telemetry-controller*)
+         (telemetry/ensure-model-catalog *telemetry-controller*)
          (test-assert (zerop calls) "Default-off performs no fetch.")
          (test-assert (null (model-catalog-loaded *telemetry-controller*))
                       "Default-off does not read a cache.")
          (test-assert (null (model-catalog-thread *telemetry-controller*))
                       "Default-off starts no thread or subprocess.")))))
   (dolist (action '(disable shutdown))
-    (test-telemetry--call
+    (test-telemetry/call
      (lambda (configuration)
        (let ((entered  (sb-thread:make-semaphore))
              (release  (sb-thread:make-semaphore))
@@ -163,14 +163,14 @@
                    (incf calls)
                    (sb-thread:signal-semaphore entered)
                    (sb-thread:wait-on-semaphore release :timeout 10)
-                   (test-model-catalog--fixture '("late-public-model")))))
+                   (test-model-catalog/fixture '("late-public-model")))))
            (setf (config :telemetry-enabled-p configuration) t)
            (telemetry-attach configuration)
            (setf controller *telemetry-controller*)
            (unwind-protect
                 (progn
                   (test-assert (sb-thread:wait-on-semaphore entered :timeout 5) "Refresh entered its barrier.")
-                  (dotimes (index 10) (telemetry--ensure-model-catalog controller))
+                  (dotimes (index 10) (telemetry/ensure-model-catalog controller))
                   (test-assert (= calls 1) "Concurrent refresh triggers use one flight.")
                   (let ((original (symbol-function 'model-catalog-join)))
                     (test-call-with-function-replacements
@@ -193,7 +193,7 @@
                        (test-assert (sb-thread:wait-on-semaphore joining :timeout 5)
                                     "Revocation reached the join boundary.")
                        (test-assert
-                        (task-tests--wait-until
+                        (task-tests/wait-until
                          (lambda ()
                            (let ((available (bt:acquire-lock (telemetry-controller-lock controller) nil)))
                              (when available (bt:release-lock (telemetry-controller-lock controller)))
@@ -206,7 +206,7 @@
                        (bt:join-thread revoker))))
                   (test-assert (null (model-catalog-identifiers controller))
                                "Old consent epochs cannot adopt a late result.")
-                  (test-assert (null (probe-file (model-catalog--path controller)))
+                  (test-assert (null (probe-file (model-catalog/path controller)))
                                "Old consent epochs cannot publish a cache.")
                   (test-assert (null (model-catalog-retired-threads controller))
                                "Revoked threads are joined and removed."))
@@ -217,18 +217,18 @@
 (-> test-model-catalog-cache-failures () null)
 (defun test-model-catalog-cache-failures ()
   "Round-trip an escaped maximum body and retain last-good disk data on write failure."
-  (test-telemetry--call
+  (test-telemetry/call
    (lambda (configuration)
      (setf (config :telemetry-enabled-p configuration) t)
      (telemetry-attach configuration)
-     (test-model-catalog--await *telemetry-controller*)
+     (test-model-catalog/await *telemetry-controller*)
      (let* ((*model-catalog-maximum-bytes* 1024)
             (controller                    *telemetry-controller*)
-            (path                          (model-catalog--path controller))
-            (fixture                       (test-model-catalog--fixture '("padded-model")))
+            (path                          (model-catalog/path controller))
+            (fixture                       (test-model-catalog/fixture '("padded-model")))
             (body                          (concatenate 'string fixture
                                                         (make-string (- 1024 (length fixture)) :initial-element #\Newline))))
-       (test-model-catalog--refresh controller (telemetry-controller-epoch controller)
+       (test-model-catalog/refresh controller (telemetry-controller-epoch controller)
                                      (lambda (run source) (declare (ignore run source)) body))
        (test-assert (probe-file path) "A maximum body with escape expansion can be cached.")
        (telemetry-shutdown)
@@ -243,11 +243,11 @@
                         (declare (ignore from))
                         (error 'file-error :pathname to))))
           (lambda ()
-            (test-model-catalog--refresh
+            (test-model-catalog/refresh
              controller (telemetry-controller-epoch controller)
               (lambda (run source)
                 (declare (ignore run source))
-               (test-model-catalog--fixture '("memory-model"))))))
+               (test-model-catalog/fixture '("memory-model"))))))
          (test-assert (gethash "memory-model" (model-catalog-identifiers controller))
                       "A disk error does not discard validated in-memory membership.")
          (test-assert (equal saved (uiop:read-file-string path))
@@ -259,11 +259,11 @@
 (-> test-model-catalog-failure-completion () null)
 (defun test-model-catalog-failure-completion ()
   "Measure backoff from completion, including failures after a long fetch."
-  (test-telemetry--call
+  (test-telemetry/call
    (lambda (configuration)
      (setf (config :telemetry-enabled-p configuration) t)
      (telemetry-attach configuration)
-     (test-model-catalog--await *telemetry-controller*)
+     (test-model-catalog/await *telemetry-controller*)
      (let ((controller *telemetry-controller*) (calls 0) (completed (get-universal-time)))
        (setf (model-catalog-attempt-at controller) nil)
        (let ((*model-catalog-fetch-function*
@@ -275,23 +275,23 @@
                    (setf (model-catalog-attempt-at controller)
                          (- (get-universal-time) 600)))
                  nil)))
-        (telemetry--ensure-model-catalog controller)
-        (test-model-catalog--await controller)
+        (telemetry/ensure-model-catalog controller)
+        (test-model-catalog/await controller)
         (test-assert (>= (model-catalog-attempt-at controller) completed)
                      "Failure records its completion time.")
-        (telemetry--ensure-model-catalog controller)
-        (test-model-catalog--await controller)
+        (telemetry/ensure-model-catalog controller)
+        (test-model-catalog/await controller)
         (test-assert (= calls 1) "A slow failed attempt receives the full retry backoff.")))))
   nil)
 
 (-> test-model-catalog-shutdown-settings-race () null)
 (defun test-model-catalog-shutdown-settings-race ()
   "A settings callback cannot restart a controller while shutdown joins its workers."
-  (test-telemetry--call
+  (test-telemetry/call
    (lambda (configuration)
      (setf (config :telemetry-enabled-p configuration) t)
      (telemetry-attach configuration)
-     (test-model-catalog--await *telemetry-controller*)
+     (test-model-catalog/await *telemetry-controller*)
      (let ((controller *telemetry-controller*)
            (entered    (sb-thread:make-semaphore))
            (release    (sb-thread:make-semaphore))
@@ -327,11 +327,11 @@
 (-> test-model-catalog-process-cancellation () null)
 (defun test-model-catalog-process-cancellation ()
   "Revoke actual catalog child work and complete its I/O teardown."
-  (test-telemetry--call
+  (test-telemetry/call
    (lambda (configuration)
      (setf (config :telemetry-enabled-p configuration) t)
      (telemetry-attach configuration)
-     (test-model-catalog--await *telemetry-controller*)
+     (test-model-catalog/await *telemetry-controller*)
      (let ((original                     (symbol-function 'uiop:launch-program))
            (ready-path                   (merge-pathnames "catalog-stall.ready" (config :cache-root configuration)))
            (process                      nil)
@@ -341,14 +341,14 @@
                     (lambda (command &rest options)
                       (if (and (listp command) (member "--telemetry-worker" command :test #'equal))
                           (setf process
-                                (test-telemetry--launch-stalled-child original options ready-path))
+                                (test-telemetry/launch-stalled-child original options ready-path))
                           (apply original command options)))))
         (lambda ()
-          (let* ((run    (telemetry--begin-run configuration))
+          (let* ((run    (telemetry/begin-run configuration))
                  (thread (bt:make-thread
                           (lambda ()
                             (let ((*telemetry-process-function* nil))
-                              (telemetry--process run (list ':catalog (first *model-catalog-sources*)))))
+                              (telemetry/process run (list ':catalog (first *model-catalog-sources*)))))
                           :name "test inflight catalog")))
             (unwind-protect
                  (progn
@@ -358,7 +358,7 @@
                            do (return)
                          do (sleep 0.005))
                    (test-assert (and (probe-file ready-path) process (uiop:process-alive-p process))
-                                (test-telemetry--stalled-child-diagnostic process ready-path))
+                                (test-telemetry/stalled-child-diagnostic process ready-path))
                    (setf (config :telemetry-enabled-p configuration) nil)
                    (test-assert (not (uiop:process-alive-p process))
                                 "Consent revocation kills and reaps catalog work.")
@@ -373,7 +373,7 @@
   "Check anonymous bounded full-catalog requests and unknown-length body rejection."
   (with-test-configuration (configuration)
     (let* ((path (merge-pathnames "catalog-body.bin" (config :cache-root configuration)))
-           (body (test-model-catalog--fixture '("public-model")))
+           (body (test-model-catalog/fixture '("public-model")))
            (status 200) (opened nil))
       (ensure-directories-exist path)
       (with-open-file (stream path :direction ':output :element-type '(unsigned-byte 8))
@@ -392,16 +392,16 @@
                        (setf opened (cl:open path :element-type '(unsigned-byte 8)))
                        (values opened status))))
          (lambda ()
-            (test-assert (equal (model-catalog--http-fetch "https://models.dev/api.json") body)
+            (test-assert (equal (model-catalog/http-fetch "https://models.dev/api.json") body)
                          "Complete public body is returned.")
            (test-assert (not (open-stream-p opened)) "Successful request closes the response.")
            (setf status 302)
-           (test-assert (null (model-catalog--http-fetch "https://models.dev/api.json"))
+           (test-assert (null (model-catalog/http-fetch "https://models.dev/api.json"))
                         "Redirect status has no body result.")
            (test-assert (not (open-stream-p opened)) "Rejected status closes the response.")
            (setf status 200)
            (let ((*model-catalog-maximum-bytes* (1- (length body))))
-              (test-assert (handler-case (progn (model-catalog--http-fetch "https://models.dev/api.json") nil)
+              (test-assert (handler-case (progn (model-catalog/http-fetch "https://models.dev/api.json") nil)
                             (model-catalog-invalid () t))
                           "Unknown-length responses have a hard streaming byte bound."))
            (test-assert (not (open-stream-p opened)) "Oversized response closes the stream."))))))
@@ -410,16 +410,16 @@
 (-> test-model-catalog-network-fallback () null)
 (defun test-model-catalog-network-fallback ()
   "A trickling or unreachable HTTP source leaves last-good cache and membership intact."
-  (test-telemetry--call
+  (test-telemetry/call
    (lambda (configuration)
      (setf (config :telemetry-enabled-p configuration) t)
      (telemetry-attach configuration)
-     (test-model-catalog--await *telemetry-controller*)
+     (test-model-catalog/await *telemetry-controller*)
      (let* ((controller *telemetry-controller*)
             (epoch      (telemetry-controller-epoch controller))
-            (body       (test-model-catalog--fixture '("cached-model")))
-            (path       (model-catalog--path controller)))
-       (test-model-catalog--refresh controller epoch
+            (body       (test-model-catalog/fixture '("cached-model")))
+            (path       (model-catalog/path controller)))
+       (test-model-catalog/refresh controller epoch
                                     (lambda (run source) (declare (ignore run source)) body))
        (let ((saved      (uiop:read-file-string path))
              (fetched-at (model-catalog-fetched-at controller)))
@@ -454,10 +454,10 @@
                         (usocket:socket-close listener))
                     (let* ((source                  (format nil "http://127.0.0.1:~D/api.json" port))
                            (*model-catalog-sources* (list source)))
-                      (test-model-catalog--refresh controller epoch
+                      (test-model-catalog/refresh controller epoch
                                                    (lambda (run source)
                                                      (declare (ignore run))
-                                                     (model-catalog--http-fetch source))))
+                                                     (model-catalog/http-fetch source))))
                     (test-assert (gethash "cached-model" (model-catalog-identifiers controller))
                                  "Network failure retains cached membership.")
                     (test-assert (= fetched-at (model-catalog-fetched-at controller))

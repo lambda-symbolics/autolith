@@ -6,8 +6,8 @@
   "A persistent isolated process managed by sbcl-workers."
   'sbcl-worker)
 
-(-> lisp-repl--validate-name (string) string)
-(defun lisp-repl--validate-name (name)
+(-> lisp-repl/validate-name (string) string)
+(defun lisp-repl/validate-name (name)
   "Return valid REPL NAME or signal WORKER-ERROR."
   (unless (sbcl-worker-name-p name)
     (error 'worker-error
@@ -17,8 +17,8 @@
                    name)))
   name)
 
-(-> lisp-worker--call (function) t)
-(defun lisp-worker--call (function)
+(-> lisp-worker/call (function) t)
+(defun lisp-worker/call (function)
   "Call FUNCTION with stderr suppressed and translate library conditions."
   (let ((*error-output* (make-broadcast-stream)))
     (handler-case
@@ -39,17 +39,17 @@
     (configuration &key (name "default")
                         (image-identifier (pristine-lisp-image-identifier)))
   "Create a stopped named worker based on IMAGE-IDENTIFIER."
-  (lisp-worker--call
+  (lisp-worker/call
    (lambda ()
      (sbcl-worker-create
-      (lisp-worker--environment configuration)
+      (lisp-worker/environment configuration)
       :name             name
       :image-identifier image-identifier))))
 
 (-> lisp-worker-start (lisp-worker) lisp-worker)
 (defun lisp-worker-start (worker)
   "Start WORKER when necessary and verify its protocol handshake."
-  (lisp-worker--call
+  (lisp-worker/call
    (lambda ()
      (sbcl-worker-start worker))))
 
@@ -62,7 +62,7 @@
 (defun lisp-worker-request (worker operation arguments)
   "Send OPERATION to WORKER, cancelling only an interrupted protocol request."
   (handler-case
-      (lisp-worker--call
+      (lisp-worker/call
        (lambda ()
          (sbcl-worker-request worker operation arguments)))
     (job-aborted (condition)
@@ -75,10 +75,10 @@
 (-> lisp-worker-pool-create (configuration) sbcl-worker-pool)
 (defun lisp-worker-pool-create (configuration)
   "Create an empty named Lisp worker pool for CONFIGURATION."
-  (lisp-worker--call
+  (lisp-worker/call
    (lambda ()
      (sbcl-worker-pool-create
-      (lisp-worker--environment configuration)))))
+      (lisp-worker/environment configuration)))))
 
 ;;; A manager is one worker, a named pool, or NIL; sbcl-workers' manager
 ;;; protocol addresses all three, and these wrappers translate its failures.
@@ -86,54 +86,54 @@
 (-> lisp-worker-manager-change-working-directory (t configuration) t)
 (defun lisp-worker-manager-change-working-directory (manager configuration)
   "Set the working directory for MANAGER's current and future REPLs to CONFIGURATION's workspace."
-  (lisp-worker--call
+  (lisp-worker/call
    (lambda ()
      (sbcl-worker-manager-change-working-directory
-      manager (lisp-worker--environment configuration)))))
+      manager (lisp-worker/environment configuration)))))
 
 (-> lisp-worker-manager-stop (t) null)
 (defun lisp-worker-manager-stop (manager)
   "Stop every live worker represented by MANAGER."
-  (lisp-worker--call (lambda () (sbcl-worker-manager-stop manager)))
+  (lisp-worker/call (lambda () (sbcl-worker-manager-stop manager)))
   nil)
 
 (-> lisp-worker-manager-worker (t string) lisp-worker)
 (defun lisp-worker-manager-worker (manager name)
   "Return named REPL NAME represented by MANAGER."
-  (lisp-worker--call (lambda () (sbcl-worker-manager-worker manager name))))
+  (lisp-worker/call (lambda () (sbcl-worker-manager-worker manager name))))
 
 (-> lisp-worker-manager-reset (t string string) lisp-worker)
 (defun lisp-worker-manager-reset (manager name image-identifier)
   "Reset named REPL NAME represented by MANAGER from IMAGE-IDENTIFIER."
-  (lisp-worker--call
+  (lisp-worker/call
    (lambda () (sbcl-worker-manager-reset manager name image-identifier))))
 
 (-> lisp-worker-manager-start (t string string) lisp-worker)
 (defun lisp-worker-manager-start (manager name image-identifier)
   "Start named REPL NAME through MANAGER from IMAGE-IDENTIFIER."
-  (lisp-worker--call
+  (lisp-worker/call
    (lambda () (sbcl-worker-manager-start manager name image-identifier))))
 
 (-> lisp-worker-manager-stop-worker (t string) null)
 (defun lisp-worker-manager-stop-worker (manager name)
   "Stop and forget named REPL NAME represented by MANAGER."
-  (lisp-worker--call (lambda () (sbcl-worker-manager-stop-worker manager name)))
+  (lisp-worker/call (lambda () (sbcl-worker-manager-stop-worker manager name)))
   nil)
 
 (-> lisp-worker-manager-render (t) string)
 (defun lisp-worker-manager-render (manager)
   "Return a concise model-visible inventory for MANAGER."
-  (lisp-worker--call (lambda () (sbcl-worker-manager-render manager))))
+  (lisp-worker/call (lambda () (sbcl-worker-manager-render manager))))
 
 (-> lisp-worker-save-image
     (configuration lisp-worker &key (:identifier string) (:note string))
     lisp-image)
 (defun lisp-worker-save-image (configuration worker &key identifier note)
   "Save WORKER as immutable IDENTIFIER with durable NOTE."
-  (lisp-worker--call
+  (lisp-worker/call
    (lambda ()
      (sbcl-worker-save-image
-      (lisp-worker--environment configuration)
+      (lisp-worker/environment configuration)
       worker
       :identifier identifier
       :note       note))))
@@ -179,8 +179,8 @@ An empty :VALUES string denotes zero values; a returned NIL is printed as NIL."
     (when (non-empty-string-p (getf evaluation :backtrace))
       (format stream "~%~%Backtrace:~%~A" (getf evaluation :backtrace)))))
 
-(-> worker-response--failure-code (list) keyword)
-(defun worker-response--failure-code (properties)
+(-> worker-response/failure-code (list) keyword)
+(defun worker-response/failure-code (properties)
   "Project worker condition metadata through fixed categories, never class names or reports."
   (or (loop for (name code) in '(("DIVISION-BY-ZERO" :division-by-zero)
                                  ("TYPE-ERROR" :type-error)
@@ -219,13 +219,13 @@ An empty :VALUES string denotes zero values; a returned NIL is printed as NIL."
                (backtrace      (bounded-string (or backtrace "") :limit *evaluation-section-character-limit*))
                (evaluation     (list :condition condition-text :output output :backtrace backtrace)))
           (tool-failure (evaluation-failure-text evaluation)
-                        :code    (worker-response--failure-code properties)
+                        :code    (worker-response/failure-code properties)
                         :details (list :evaluation evaluation))))))
 
 (-> lisp-tool-repl-name (hash-table) string)
 (defun lisp-tool-repl-name (arguments)
   "Return the validated REPL selected by tool ARGUMENTS."
-  (lisp-repl--validate-name
+  (lisp-repl/validate-name
    (or (tool-argument arguments "repl") "default")))
 
 (-> lisp-tool-asd-pathname
@@ -261,7 +261,7 @@ An empty :VALUES string denotes zero values; a returned NIL is printed as NIL."
    (tool-context-agent context)
    :tool-name          tool-name
    :summary            summary
-   :operation-function (worker-host--bound-function operation-function :context context)
+   :operation-function (worker-host/bound-function operation-function :context context)
    :async-p            (tool-boolean-argument arguments "async")
    :parent-call-id     (tool-context-call-id context)))
 
@@ -296,7 +296,7 @@ that worker, while cancellation after a completed request leaves the REPL intact
   (let ((forms (tool-forms-argument arguments))
         (compile-p
           (tool-boolean-argument arguments "compile")))
-    (multiple-value-bind (tools enabled-p) (worker-host--allowlist context arguments)
+    (multiple-value-bind (tools enabled-p) (worker-host/allowlist context arguments)
       (lisp-tool-invoke-execution
        context arguments
        :tool-name "lisp.eval"
@@ -336,8 +336,8 @@ that worker, while cancellation after a completed request leaves the REPL intact
          (list :system       system
                :asd-pathname (and asd-pathname (namestring asd-pathname)))))))))
 
-(-> lisp-tool--active-target-p (hash-table string) boolean)
-(defun lisp-tool--active-target-p (arguments tool-name)
+(-> lisp-tool/active-target-p (hash-table string) boolean)
+(defun lisp-tool/active-target-p (arguments tool-name)
   "Return true for a self target, rejecting unknown targets."
   (let ((target (or (tool-argument arguments "target") "worker")))
     (cond
@@ -361,7 +361,7 @@ that worker, while cancellation after a completed request leaves the REPL intact
   "Describe the required designator in a worker or the active image."
   (declare (ignore tool))
   (let ((designator (tool-argument arguments "designator" :required t)))
-    (if (lisp-tool--active-target-p arguments "lisp.describe")
+    (if (lisp-tool/active-target-p arguments "lisp.describe")
         (lisp-describe-active-image context arguments)
         (lisp-tool-invoke-execution
          context arguments
@@ -380,7 +380,7 @@ that worker, while cancellation after a completed request leaves the REPL intact
   (declare (ignore tool))
   (let ((name (tool-argument arguments "name" :required t))
         (kind (tool-argument arguments "kind")))
-    (if (lisp-tool--active-target-p arguments "lisp.source")
+    (if (lisp-tool/active-target-p arguments "lisp.source")
         (lisp-source-active-image context arguments)
         (lisp-tool-invoke-execution
          context arguments
@@ -501,7 +501,7 @@ that worker, while cancellation after a completed request leaves the REPL intact
    :protocol-tag                     ':autolith-worker
    :protocol-version                 *lisp-worker-protocol-version*
    :source-root-environment-variable "AUTOLITH_SBCL_SOURCE_ROOT")
-  (lisp-worker--call
+  (lisp-worker/call
    (lambda ()
      (sbcl-worker-source name kind))))
 

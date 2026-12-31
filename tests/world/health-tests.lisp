@@ -3,12 +3,12 @@
 (-> test-world-host-health () null)
 (defun test-world-host-health ()
   "Test that snapshots contain the health of unavailable hosts and that reservations block opens."
-  (world-server-tests--call
+  (world-server-tests/call
    (lambda (server configuration root)
      (declare (ignore configuration))
-     (let* ((workspace  (world-tests--workspace root "health"))
+     (let* ((workspace  (world-tests/workspace root "health"))
             (identifier (getf (world-server-open server (list :directory workspace)) :channel-id))
-            (host       (world-server--find-host server identifier))
+            (host       (world-server/find-host server identifier))
             (owner      (world-host-thread host))
             (dead       (make-thread (constantly nil) :name "Finished health fixture")))
        (join-thread dead)
@@ -27,16 +27,16 @@
                               (constantly (make-condition 'simple-error))))))
                (lambda ()
                  (let* ((health (world-host-health host))
-                        (status (find identifier (world-server--channel-snapshots server)
+                        (status (find identifier (world-server/channel-snapshots server)
                                       :key  (lambda (snapshot) (getf snapshot :session-id))
                                       :test #'equal)))
                    (test-assert (and (not (world-host-live-p host))
                                      (eq (getf status :host-health) health)
                                      (world-host-reserved-p host)
-                                     (eq host (world-server--find-host server identifier)))
+                                     (eq host (world-server/find-host server identifier)))
                                 "the snapshot contains the health of the reserved host")
                    (test-assert
-                    (handler-case (progn (world-server--check-host-opening host) nil)
+                    (handler-case (progn (world-server/check-host-opening host) nil)
                       (world-error () t))
                     "an unavailable retained host refuses opens")))))
          (setf (world-host-thread host) owner
@@ -48,12 +48,12 @@
 (-> test-world-host-cleanup-retry () null)
 (defun test-world-host-cleanup-retry ()
   "Test that a host retains the lease until mandatory cleanup succeeds."
-  (world-server-tests--call
+  (world-server-tests/call
    (lambda (server configuration root)
      (declare (ignore configuration))
-     (let* ((workspace   (world-tests--workspace root "cleanup-retry"))
+     (let* ((workspace   (world-tests/workspace root "cleanup-retry"))
             (identifier  (getf (world-server-open server (list :directory workspace)) :channel-id))
-            (host        (world-server--find-host server identifier))
+            (host        (world-server/find-host server identifier))
             (application (world-host-application host))
             (lease       (application-conversation-lease application))
             (registry    (application-tool-registry application))
@@ -69,21 +69,21 @@
         (lambda ()
           (unwind-protect
                (progn
-                 (world-server--close-host host)
-                 (test-assert (task-tests--wait-until
+                 (world-server/close-host host)
+                 (test-assert (task-tests/wait-until
                                (lambda () (not (thread-alive-p (world-host-thread host)))) 30)
                               "the serving thread exits despite a failed cleanup stage")
-                 (test-assert (and (eq host (world-server--find-host server identifier))
+                 (test-assert (and (eq host (world-server/find-host server identifier))
                                    (conversation-lease-held-p lease)
                                    (eq cause (world-host-failure host))
                                    (not (world-host-live-p host)))
                               "failed cleanup retains routing, the actual lease and the original cause")
                  (setf fail-p nil)
-                 (world-server--close-host host)
+                 (world-server/close-host host)
                  (test-assert (and (eq (world-host-state host) ':retired)
                                    (not (conversation-lease-held-p lease))
-                                   (null (world-server--find-host server identifier)))
+                                   (null (world-server/find-host server identifier)))
                               "retry retires the host only after mandatory cleanup and lease release"))
             (setf fail-p nil)
-            (world-server--close-host host)))))))
+            (world-server/close-host host)))))))
   nil)

@@ -2,10 +2,10 @@
 
 ;;;; -- Resumed Conversation Notice Tests --
 
-(-> resume-context-tests--contribution
+(-> resume-context-tests/contribution
     (configuration conversation)
     (option context-contribution))
-(defun resume-context-tests--contribution (configuration conversation)
+(defun resume-context-tests/contribution (configuration conversation)
   "Return the resumed-conversation contribution for CONVERSATION, if active."
   (find "resumed-conversation"
         (context-delivery-contributions
@@ -38,7 +38,7 @@
           (test-assert (null (context-delivery-contributions
                               (context-resolve-request configuration loaded #() :compaction-p t)))
                        "Compaction does not deliver the resume notice.")
-          (let ((notice (resume-context-tests--contribution configuration loaded)))
+          (let ((notice (resume-context-tests/contribution configuration loaded)))
             (test-assert (if (eq phase ':fresh)
                              (null notice)
                              (and notice (eq (context-contribution-lifetime notice) ':next-request)))
@@ -52,6 +52,6 @@
                                                :tool-name "job.continuity"
                                                :output    "[]"
                                                :success-p t)
-              (test-assert (null (resume-context-tests--contribution configuration loaded))
+              (test-assert (null (resume-context-tests/contribution configuration loaded))
                            "A successful tool call must not repeat the notice.")))))))
   nil)

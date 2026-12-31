@@ -17,8 +17,8 @@
       (error 'application-client-operation-unavailable))
     operation))
 
-(-> application-client-operation--invoke-presented (application-operation application t) t)
-(defun application-client-operation--invoke-presented (operation application arguments)
+(-> application-client-operation/invoke-presented (application-operation application t) t)
+(defun application-client-operation/invoke-presented (operation application arguments)
   "Invoke OPERATION with ARGUMENTS. Enable command interactions if available to the owner."
   (let ((*application-command-interactive-p*
           (and *application-interaction-owner*
@@ -30,16 +30,16 @@
                                   :context (and (typep operation 'application-tool-operation)
                                                 (application-tool-context application)))))
 
-(-> application-client-operation--native-result (application-operation application t) t)
-(defun application-client-operation--native-result (operation application arguments)
+(-> application-client-operation/native-result (application-operation application t) t)
+(defun application-client-operation/native-result (operation application arguments)
   "Invoke OPERATION with ARGUMENTS and return a result for the native client."
-  (let ((result (application-client-operation--invoke-presented operation application arguments)))
+  (let ((result (application-client-operation/invoke-presented operation application arguments)))
     (cond
       ((and result (json-false-p result))
        ':false)
       ((or (and result (typep operation 'application-tool-operation))
            (typep result '(or hash-table (and vector (not string)))))
-       (handler-case (application-client--json-data result)
+       (handler-case (application-client/json-data result)
          ((or application-client-invalid-argument portable-value-error) ()
            '(:error (:message "The operation result cannot be sent.")))))
       (t
@@ -48,4 +48,4 @@
 (-> application-client-permission-modes nil list)
 (defun application-client-permission-modes ()
   "Return the available channel permission mode IDs in catalogue order."
-  (mapcar #'first (application--permission-mode-catalogue)))
+  (mapcar #'first (application/permission-mode-catalogue)))

@@ -2,12 +2,12 @@
 
 ;;;; -- World Client --
 
-(-> world-client--open-call (t list (option function)) list)
-(defun world-client--open-call (connection fields progress-function)
+(-> world-client/open-call (t list (option function)) list)
+(defun world-client/open-call (connection fields progress-function)
   "Call :OPEN. If PROGRESS-FUNCTION is supplied, pass it the step and description
 of each progress event for this operation."
   (unless progress-function
-    (return-from world-client--open-call (world-mux-call connection ':open :fields fields)))
+    (return-from world-client/open-call (world-mux-call connection ':open :fields fields)))
   (let* ((lock      (make-lock "Autolith open progress"))
          (operation nil)
          (route     (world-mux-subscribe
@@ -46,7 +46,7 @@ of each progress event for this operation."
                                     :switch-p        switch-p
                                     :inbox-p         inbox-p
                                     :latest-p        latest-p)))
-         (result      (world-client--open-call connection fields progress-function))
+         (result      (world-client/open-call connection fields progress-function))
          (channel-id  (getf result :channel-id))
          (incarnation (getf result :incarnation)))
     (unless (and (non-empty-string-p channel-id) (non-empty-string-p incarnation))

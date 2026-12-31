@@ -33,21 +33,21 @@
 (defvar *debug-argument-schema* nil
   "Field contracts bound for the currently executing debug tool.")
 
-(-> debug--argument (hash-table string) t)
-(defun debug--argument (arguments name)
+(-> debug/argument (hash-table string) t)
+(defun debug/argument (arguments name)
   "Read one checked/defaulted field, translating payload-free diagnostics."
   (multiple-value-bind (value supplied-p diagnostic)
       (cl-llm-provider-api:provider-schema-argument-value
        *debug-argument-schema* arguments name)
     (declare (ignore supplied-p))
     (when diagnostic
-      (debug--fail ':invalid-arguments
+      (debug/fail ':invalid-arguments
                    (format nil "Invalid ~A argument (~A)." name
                            (cl-llm-provider-api:provider-argument-diagnostic-code diagnostic))))
     value))
 
-(-> debug--validate-arguments (debug-tool hash-table) null)
-(defun debug--validate-arguments (tool arguments)
+(-> debug/validate-arguments (debug-tool hash-table) null)
+(defun debug/validate-arguments (tool arguments)
   "Check used fields before session reservation, approval or adapter effects."
   (let* ((operation             (debug-tool-operation tool))
          (startup-p             (member operation '(:launch :attach)))
@@ -69,61 +69,61 @@
                          (equal name "wait-for")))
                   (and (eq operation ':evaluate) (equal name "frame")
                        (not (tool-argument arguments name))))
-        (debug--argument arguments name)))
+        (debug/argument arguments name)))
      properties))
   nil)
 
-(-> debug--breakpoints
+(-> debug/breakpoints
     (tool-context hash-table &key (:path-name string) (:lines-name string)) (values json-object vector))
-(defun debug--breakpoints (context arguments &key (path-name "path") (lines-name "lines"))
+(defun debug/breakpoints (context arguments &key (path-name "path") (lines-name "lines"))
   "Authorize a source path and validate a bounded semantic line breakpoint set."
   (tool-argument arguments lines-name :required t)
-  (let ((lines (debug--argument arguments lines-name))
+  (let ((lines (debug/argument arguments lines-name))
         (path  (workspace-tool-path context (tool-argument arguments path-name :required t) :tool-name "debug")))
     (values (json-object "path" (uiop:native-namestring path))
             (map 'vector (lambda (line) (json-object "line" line)) lines))))
 
-(-> debug--events (debug-session-entry hash-table &key (:cancel-p function)) t)
-(defun debug--events (entry arguments &key cancel-p)
+(-> debug/events (debug-session-entry hash-table &key (:cancel-p function)) t)
+(defun debug/events (entry arguments &key cancel-p)
   "Present a bounded page or named event after checking its encoded size."
   (let ((session (debug-session-entry-session entry))
-        (name    (when (tool-argument arguments "wait-for") (debug--argument arguments "wait-for"))))
+        (name    (when (tool-argument arguments "wait-for") (debug/argument arguments "wait-for"))))
     (if name
         (daphne:session-wait-event session name :cancel-p cancel-p
-                                   :accept                #'debug--bounded-json)
+                                   :accept                #'debug/bounded-json)
         (let ((page nil))
           (daphne:session-events-page
-           session (debug--argument arguments "count")
+           session (debug/argument arguments "count")
            :accept (lambda (events remaining)
                      (setf page (json-object "events" (coerce events 'vector)
                                              "bufferedRemaining" remaining))
-                     (debug--bounded-json page)))
+                     (debug/bounded-json page)))
           page))))
 
-(-> debug--start (debug-tool tool-context hash-table) json-object)
-(defun debug--start (tool context arguments)
+(-> debug/start (debug-tool tool-context hash-table) json-object)
+(defun debug/start (tool context arguments)
   "Authorize exact launch/attach arguments, reserve admission and initialize one adapter."
   (let* ((manager           (debug-tool-manager tool))
          (operation         (debug-tool-operation tool))
          (program           (debug-tool-program tool))
-         (configuration     (debug--configuration context (tool-argument arguments "configuration" :required t)))
+         (configuration     (debug/configuration context (tool-argument arguments "configuration" :required t)))
          (source            nil)
          (breakpoints       nil)
          (breakpoint-result nil))
     (when (or (gethash "breakpoint-path" arguments) (gethash "breakpoint-lines" arguments))
       (multiple-value-setq (source breakpoints)
-        (debug--breakpoints context arguments :path-name "breakpoint-path" :lines-name "breakpoint-lines")))
-    (unless program (debug--fail ':unavailable "Debug adapter is disabled; configure an explicit executable."))
+        (debug/breakpoints context arguments :path-name "breakpoint-path" :lines-name "breakpoint-lines")))
+    (unless program (debug/fail ':unavailable "Debug adapter is disabled; configure an explicit executable."))
     (let* ((path      (workspace-tool-path context program :tool-name "debug"))
            (directory (config :working-directory (tool-context-configuration context))))
       (unless (uiop:file-exists-p path)
-        (debug--fail ':unavailable "Configured debug adapter executable is unavailable."))
-      (debug--authorize context operation configuration)
-      (debug--authorize context ':adapter
+        (debug/fail ':unavailable "Configured debug adapter executable is unavailable."))
+      (debug/authorize context operation configuration)
+      (debug/authorize context ':adapter
                         (json-object "program" (uiop:native-namestring path)
                                      "arguments" (coerce (debug-tool-arguments tool) 'vector)
                                      "directory" (namestring directory)))
-      (let ((entry (debug--reserve manager context)) (completed-p nil))
+      (let ((entry (debug/reserve manager context)) (completed-p nil))
         (unwind-protect
              (progn
                (when (and (debug-tool-cancel-p tool) (funcall (debug-tool-cancel-p tool)))
@@ -131,14 +131,14 @@
                (with-lock-held ((debug-session-manager-lock manager))
                  (when (or (debug-session-manager-closed-p manager)
                            (debug-session-entry-cancelled-p entry))
-                   (debug--fail ':cancelled "Debug startup was cancelled before adapter execution."))
+                   (debug/fail ':cancelled "Debug startup was cancelled before adapter execution."))
                  (setf (debug-session-entry-session entry)
                        (daphne:start-adapter (uiop:native-namestring path) (debug-tool-arguments tool)
                                              :directory directory :max-body *debug-result-byte-limit*
                                              :max-events 128 :max-pending 4 :stderr-limit 4096)))
-               (let ((cancel  (lambda () (debug--cancel-p manager entry (debug-tool-cancel-p tool))))
+               (let ((cancel  (lambda () (debug/cancel-p manager entry (debug-tool-cancel-p tool))))
                      (session (debug-session-entry-session entry)))
-                 (when (funcall cancel) (debug--fail ':cancelled "Debug startup was cancelled."))
+                 (when (funcall cancel) (debug/fail ':cancelled "Debug startup was cancelled."))
                  (daphne:session-initialize session :cancel-p cancel)
                  (daphne:session-start session (if (eq operation ':launch) ':launch ':attach)
                                        configuration :cancel-p cancel
@@ -151,53 +151,53 @@
                                             "state" (string-downcase (symbol-name (daphne:session-state session)))
                                           "capabilities" (daphne:session-capabilities session)
                                           "breakpoints" breakpoint-result)))
-                   (debug--bounded-json result)
+                   (debug/bounded-json result)
                    (setf completed-p t)
                    result)))
           (with-lock-held ((debug-session-manager-lock manager))
             (setf (debug-session-entry-busy-p entry) nil))
-          (unless completed-p (debug--remove manager entry)))))))
+          (unless completed-p (debug/remove manager entry)))))))
 
-(-> debug--operation (debug-tool tool-context hash-table &key (:entry debug-session-entry)) t)
-(defun debug--operation (tool context arguments &key entry)
+(-> debug/operation (debug-tool tool-context hash-table &key (:entry debug-session-entry)) t)
+(defun debug/operation (tool context arguments &key entry)
   "Run one semantic operation against an exclusively reserved session."
   (let* ((session   (debug-session-entry-session entry))
          (operation (debug-tool-operation tool))
-         (cancel    (lambda () (debug--cancel-p (debug-tool-manager tool) entry (debug-tool-cancel-p tool))))
+         (cancel    (lambda () (debug/cancel-p (debug-tool-manager tool) entry (debug-tool-cancel-p tool))))
          (options   (list :cancel-p cancel)))
     (when (funcall cancel)
       (error 'daphne:dap-cancelled :message "Debug operation was cancelled before execution."))
     (case operation
       (:events
-       (debug--events entry arguments :cancel-p cancel))
+       (debug/events entry arguments :cancel-p cancel))
       (:breakpoints
-       (multiple-value-bind (source breakpoints) (debug--breakpoints context arguments)
+       (multiple-value-bind (source breakpoints) (debug/breakpoints context arguments)
          (apply #'daphne:session-set-breakpoints session source breakpoints options)))
       (:threads
        (apply #'daphne:session-threads session options))
       (:stack
-       (apply #'daphne:session-stack-trace session (debug--argument arguments "thread")
-              :start-frame (debug--argument arguments "start")
-              :levels      (debug--argument arguments "count") options))
+       (apply #'daphne:session-stack-trace session (debug/argument arguments "thread")
+              :start-frame (debug/argument arguments "start")
+              :levels      (debug/argument arguments "count") options))
       (:scopes
-       (apply #'daphne:session-scopes session (debug--argument arguments "frame") options))
+       (apply #'daphne:session-scopes session (debug/argument arguments "frame") options))
       (:variables
-       (apply #'daphne:session-variables session (debug--argument arguments "reference")
-              :start (debug--argument arguments "start")
-              :count (debug--argument arguments "count") options))
+       (apply #'daphne:session-variables session (debug/argument arguments "reference")
+              :start (debug/argument arguments "start")
+              :count (debug/argument arguments "count") options))
       (:evaluate
-       (let ((expression (debug--argument arguments "expression"))
-             (frame      (when (tool-argument arguments "frame") (debug--argument arguments "frame"))))
-         (debug--authorize context ':evaluate (json-object "session" (debug-session-entry-identifier entry)
+       (let ((expression (debug/argument arguments "expression"))
+             (frame      (when (tool-argument arguments "frame") (debug/argument arguments "frame"))))
+         (debug/authorize context ':evaluate (json-object "session" (debug-session-entry-identifier entry)
                                                           "expression" expression "frame" frame))
          (apply #'daphne:session-evaluate session expression :frame-id frame options)))
       (:continue
-       (apply #'daphne:session-continue session (debug--argument arguments "thread") options))
+       (apply #'daphne:session-continue session (debug/argument arguments "thread") options))
       (:pause
-       (apply #'daphne:session-pause session (debug--argument arguments "thread") options))
+       (apply #'daphne:session-pause session (debug/argument arguments "thread") options))
       (:step
-       (let ((kind (debug--argument arguments "kind")))
-         (apply #'daphne:session-step session (debug--argument arguments "thread")
+       (let ((kind (debug/argument arguments "kind")))
+         (apply #'daphne:session-step session (debug/argument arguments "thread")
                 (cond ((equal kind "in")
                        ':in)
                       ((equal kind "over")
@@ -206,13 +206,13 @@
                        ':out)) options)))
       (:terminate
        (apply #'daphne:session-terminate session :disconnect t
-              :terminate-debuggee                            (json-true-p (debug--argument arguments "terminate-debuggee")) options)
+              :terminate-debuggee                            (json-true-p (debug/argument arguments "terminate-debuggee")) options)
        (json-object "terminated" t))
       (otherwise
-       (debug--fail ':unknown-operation "Unknown debug operation.")))))
+       (debug/fail ':unknown-operation "Unknown debug operation.")))))
 
-(-> debug--execute (debug-tool tool-context hash-table) t)
-(defun debug--execute (tool context arguments)
+(-> debug/execute (debug-tool tool-context hash-table) t)
+(defun debug/execute (tool context arguments)
   "Dispatch capability inspection, startup, cancellation or bounded session operations."
   (let ((operation (debug-tool-operation tool)) (manager (debug-tool-manager tool)))
     (case operation
@@ -221,23 +221,23 @@
                     "sessionLimit" *debug-session-limit* "conversationSessionLimit" *debug-conversation-session-limit*
                     "resultByteLimit" *debug-result-byte-limit* "executionAuthority" "full-access"))
       ((:launch :attach)
-       (debug--start tool context arguments))
+       (debug/start tool context arguments))
       (otherwise
        (let* ((cancel-p (eq operation ':cancel))
-              (entry    (debug--find manager context (tool-argument arguments "session" :required t) :reserve-p (not cancel-p))))
+              (entry    (debug/find manager context (tool-argument arguments "session" :required t) :reserve-p (not cancel-p))))
          (if cancel-p
              (progn
                (with-lock-held ((debug-session-manager-lock manager))
                  (setf (debug-session-entry-cancelled-p entry) t))
                (when-let ((session (debug-session-entry-session entry)))
                  (daphne:session-close session (make-condition 'daphne:dap-cancelled :message "Debug session cancelled.")))
-               (unless (debug-session-entry-busy-p entry) (debug--remove manager entry))
+               (unless (debug-session-entry-busy-p entry) (debug/remove manager entry))
                (json-object "cancelled" t))
              (let ((completed-p nil))
                (unwind-protect
                    (handler-case
-                     (let ((body (debug--operation tool context arguments :entry entry)))
-                         (debug--bounded-json body)
+                     (let ((body (debug/operation tool context arguments :entry entry)))
+                         (debug/bounded-json body)
                          (setf completed-p t)
                          body)
                      (tool-error (condition)
@@ -253,19 +253,19 @@
                    (setf (debug-session-entry-busy-p entry) nil))
                  (when (or (not completed-p) (eq operation ':terminate)
                            (member (daphne:session-state (debug-session-entry-session entry)) '(:closed :failed)))
-                   (debug--remove manager entry))))))))))
+                   (debug/remove manager entry))))))))))
 
 (defmethod tool-execute ((tool debug-tool) (context tool-context) (arguments hash-table))
   "Invoke semantic debug operations and translate library failures to product errors."
   (let ((*debug-argument-schema* (tool-parameters tool)))
     (handler-case
         (progn
-          (debug--validate-arguments tool arguments)
-          (tool-success (debug--bounded-json (debug--execute tool context arguments))))
-      (daphne:dap-error (condition) (debug--translate condition)))))
+          (debug/validate-arguments tool arguments)
+          (tool-success (debug/bounded-json (debug/execute tool context arguments))))
+      (daphne:dap-error (condition) (debug/translate condition)))))
 
-(-> debug--properties (keyword) (values json-object list))
-(defun debug--properties (operation)
+(-> debug/properties (keyword) (values json-object list))
+(defun debug/properties (operation)
   "Build precise schemas for semantic debugger tools."
   (let ((properties (json-object)) (required nil))
     (labels ((string-field (name description &optional required-p)
@@ -331,13 +331,13 @@ Adapter arguments are literal strings. Session operations are scoped to their
 conversation. Cancellation closes and reaps the owned adapter."
   (unless (and (or (null program) (non-empty-string-p program))
                (listp arguments) (<= (length arguments) 64) (every #'stringp arguments))
-    (debug--fail ':invalid-arguments "Adapter configuration requires an executable path and at most 64 literal string arguments."))
+    (debug/fail ':invalid-arguments "Adapter configuration requires an executable path and at most 64 literal string arguments."))
   (let ((old     (tool-registry-find registry "debug" "status"))
         (manager (make-instance 'debug-session-manager)))
     (when old (tool-runtime-close old))
     (dolist (operation '(:status :launch :attach :breakpoints :continue :pause :step :threads :stack
                          :scopes :variables :evaluate :events :terminate :cancel))
-      (multiple-value-bind (properties required) (debug--properties operation)
+      (multiple-value-bind (properties required) (debug/properties operation)
         (tool-registry-register
          registry (make-instance 'debug-tool :namespace "debug" :name (string-downcase operation)
                                  :operation  operation

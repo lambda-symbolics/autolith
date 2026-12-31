@@ -29,18 +29,18 @@
             (copilot-auto-provider-preferred-model provider)))
     replacement))
 
-(-> copilot-auto--session (copilot-auto-provider oauth-credentials) json-object)
-(defun copilot-auto--session (provider credentials)
+(-> copilot-auto/session (copilot-auto-provider oauth-credentials) json-object)
+(defun copilot-auto/session (provider credentials)
   "Request an Auto session without retaining secrets in errors."
   (handler-case
       (multiple-value-bind (body status)
           (provider-call-with-response-deadline
            30 (lambda ()
                 (dexador:request
-                 (concatenate 'string (copilot--base-url credentials) "/models/session")
+                 (concatenate 'string (copilot/base-url credentials) "/models/session")
                  :method  ':post
                  :headers (append
-                           (copilot--headers (oauth-credentials-access-token credentials))
+                           (copilot/headers (oauth-credentials-access-token credentials))
                            (list (cons "Content-Type" "application/json")
                                  (cons "X-GitHub-Api-Version" "2026-06-01")
                                  (cons "X-Client-Session-Id" (provider-session-id provider))))
@@ -65,12 +65,12 @@
     (http-request-failed (condition)
       (provider--signal-http-status-failure provider (response-status condition)))))
 
-(-> copilot-auto--catalog (configuration) json-object)
-(defun copilot-auto--catalog (configuration)
+(-> copilot-auto/catalog (configuration) json-object)
+(defun copilot-auto/catalog (configuration)
   "Read secret-free metadata for hidden Auto models."
   (handler-case
-      (let* ((catalog  (read-portable-form (copilot--catalog-path configuration)))
-             (document (and (equal (getf catalog :domain) (copilot--domain))
+      (let* ((catalog  (read-portable-form (copilot/catalog-path configuration)))
+             (document (and (equal (getf catalog :domain) (copilot/domain))
                             (getf catalog :document))))
         (unless (stringp document)
           (error 'configuration-error
@@ -81,19 +81,19 @@
       (error 'configuration-error
              :message "Copilot Auto route cache is invalid; refresh with (models)."))))
 
-(-> copilot-auto--model
+(-> copilot-auto/model
     (copilot-auto-provider json-object &key (:vision-p boolean)) (values list string))
-(defun copilot-auto--model (provider session &key vision-p)
+(defun copilot-auto/model (provider session &key vision-p)
   "Select an authorized model, refreshing a stale catalog once."
   (let ((configuration (provider-configuration provider)))
     (labels ((resolve-model ()
                (copilot-auto-session-model
-                session (copilot-auto--catalog configuration)
+                session (copilot-auto/catalog configuration)
                 :model-prefix "copilot/" :vision-p vision-p
                 :preferred-model (copilot-auto-provider-preferred-model provider))))
       (handler-case (resolve-model)
         (cl-llm-provider-api:provider-error ()
-          (copilot--fetch-models configuration :enable-p nil)
+          (copilot/fetch-models configuration :enable-p nil)
           (handler-case (resolve-model)
             (cl-llm-provider-api:provider-error ()
               (error 'configuration-error
@@ -104,15 +104,15 @@
      &key conversation)
   "Call FUNCTION with the selected protocol adapter and request-scoped credentials."
   (multiple-value-bind (model token)
-      (copilot-auto--model
-       provider (copilot-auto--session provider credentials)
+      (copilot-auto/model
+       provider (copilot-auto/session provider credentials)
        :vision-p (copilot-vision-request-p
                   (conversation-input-items-for-family conversation ':copilot)))
     (let* ((name                   (getf model :name))
            (configuration          (configuration-copy
                                     (provider-configuration provider) :model name
                                     :reasoning-effort "none" :provider-validation-p nil))
-           (adapter                (copilot-provider--make
+           (adapter                (copilot-provider/make
                                     configuration (provider-credential-manager provider)
                                     (provider-session-id provider)
                                     :registration (model-provider-registration provider)

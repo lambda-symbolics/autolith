@@ -869,10 +869,10 @@
   test-self-review-reminder)
 
 (define-test-suite skill
-  skill-tests--roots-and-rendering
-  skill-tests--extra-root-setting
-  skill-tests--extra-root-discovery
-  skill-tests--lode-skill-catalog)
+  skill-tests/roots-and-rendering
+  skill-tests/extra-root-setting
+  skill-tests/extra-root-discovery
+  skill-tests/lode-skill-catalog)
 
 (define-test-suite skill-tool
   test-skill-load-tool
@@ -1025,10 +1025,10 @@
   test-grok-authentication)
 
 (define-test-suite nous-authentication
-  nous-authentication-test--manager-loading
-  nous-authentication-test--refresh-validation
-  nous-authentication-test--serialized-refresh
-  nous-authentication-test--refresh-redaction)
+  nous-authentication-test/manager-loading
+  nous-authentication-test/refresh-validation
+  nous-authentication-test/serialized-refresh
+  nous-authentication-test/refresh-redaction)
 
 (define-test-suite provider-usage-export
   test-provider-usage-export-opt-in
@@ -1071,11 +1071,11 @@
   test-provider-truncation-recovery)
 
 (define-test-suite grok-provider
-  grok-provider-test--selection
-  grok-provider-test--item-normalization
-  grok-provider-test--doom-loop-recovery
-  grok-provider-test--request-shape
-  grok-provider-test--transport-headers)
+  grok-provider-test/selection
+  grok-provider-test/item-normalization
+  grok-provider-test/doom-loop-recovery
+  grok-provider-test/request-shape
+  grok-provider-test/transport-headers)
 
 (define-test-suite openai-compatible-provider
   test-openai-compatible-provider-environment-key
@@ -1093,54 +1093,54 @@
   test-openai-compatible-provider)
 
 (define-test-suite anthropic-provider
-  anthropic-provider-test--selection
-  anthropic-provider-test--tool-schemas
-  anthropic-provider-test--thinking-continuation
-  anthropic-provider-test--credential-source
-  anthropic-provider-test--ephemeral-cache-boundary
-  anthropic-provider-test--inherited-reference-order
-  anthropic-provider-test--compaction-request
-  anthropic-provider-test--forced-submission
-  anthropic-provider-test--transport)
+  anthropic-provider-test/selection
+  anthropic-provider-test/tool-schemas
+  anthropic-provider-test/thinking-continuation
+  anthropic-provider-test/credential-source
+  anthropic-provider-test/ephemeral-cache-boundary
+  anthropic-provider-test/inherited-reference-order
+  anthropic-provider-test/compaction-request
+  anthropic-provider-test/forced-submission
+  anthropic-provider-test/transport)
 
 (define-test-suite vertex-provider
-  vertex-test--selection-and-projection
-  vertex-test--credential-scope-and-streaming)
+  vertex-test/selection-and-projection
+  vertex-test/credential-scope-and-streaming)
 
 (define-test-suite nous-provider
-  nous-provider-test--registration-and-discovery
-  nous-provider-test--transport)
+  nous-provider-test/registration-and-discovery
+  nous-provider-test/transport)
 
 (define-test-suite kimi-code-provider
-  kimi-code-provider-test--registration-and-discovery
-  kimi-code-provider-test--configured-endpoint
-  kimi-code-provider-test--redirects
-  kimi-code-provider-test--request-and-transport)
+  kimi-code-provider-test/registration-and-discovery
+  kimi-code-provider-test/configured-endpoint
+  kimi-code-provider-test/redirects
+  kimi-code-provider-test/request-and-transport)
 
 (define-test-suite copilot-provider
-  copilot-test--authentication
-  copilot-test--failures
-  copilot-test--discovery-and-transport
-  copilot-test--model-policies
-  copilot-test--login-selects-backend
-  copilot-test--domain-validation
-  copilot-test--route-cache-validation
-  copilot-test--authentication-repairs-route-cache
-  copilot-test--auto-routing
-  copilot-test--auto-session-boundary
-  copilot-test--request-failure-context)
+  copilot-test/authentication
+  copilot-test/failures
+  copilot-test/discovery-and-transport
+  copilot-test/model-policies
+  copilot-test/login-selects-backend
+  copilot-test/domain-validation
+  copilot-test/route-cache-validation
+  copilot-test/authentication-repairs-route-cache
+  copilot-test/auto-routing
+  copilot-test/auto-session-boundary
+  copilot-test/request-failure-context)
 
 (define-test-suite opencode-provider
-  opencode-provider-test--selection
-  opencode-provider-test--credential-source
-  opencode-provider-test--login
-  opencode-provider-test--authentication-bootstrap
-  opencode-provider-test--request-model
-  opencode-provider-test--rejected-request-size
-  opencode-provider-test--session-header
-  opencode-provider-test--discovery
-  opencode-provider-test--builtin-registration
-  opencode-provider-test--tiers
+  opencode-provider-test/selection
+  opencode-provider-test/credential-source
+  opencode-provider-test/login
+  opencode-provider-test/authentication-bootstrap
+  opencode-provider-test/request-model
+  opencode-provider-test/rejected-request-size
+  opencode-provider-test/session-header
+  opencode-provider-test/discovery
+  opencode-provider-test/builtin-registration
+  opencode-provider-test/tiers
   test-provider-catalog-opencode-tiers)
 
 (define-test-suite openrouter-provider
@@ -1280,24 +1280,24 @@
   test-recovery-pristine-source-boot)
 
 (define-test-suite device-authentication
-  device-authentication-test--complete-flow
-  device-authentication-test--injected-poll
-  device-authentication-test--timeout
-  device-authentication-test--error-echo-containment
-  device-authentication-test--declined
-  device-authentication-test--protected-login
-  device-authentication-test--missing-account)
+  device-authentication-test/complete-flow
+  device-authentication-test/injected-poll
+  device-authentication-test/timeout
+  device-authentication-test/error-echo-containment
+  device-authentication-test/declined
+  device-authentication-test/protected-login
+  device-authentication-test/missing-account)
 
 (define-test-suite nous-device-authentication
-  nous-device-test--complete-flow
-  nous-device-test--rejections
-  nous-device-test--secret-redaction)
+  nous-device-test/complete-flow
+  nous-device-test/rejections
+  nous-device-test/secret-redaction)
 
 (define-test-suite kimi-code-device-authentication
-  kimi-code-device-test--complete-flow
-  kimi-code-device-test--reject-incomplete-authorization
-  kimi-code-device-test--preserve-consistency-on-failure
-  kimi-code-device-test--region-change-requires-login)
+  kimi-code-device-test/complete-flow
+  kimi-code-device-test/reject-incomplete-authorization
+  kimi-code-device-test/preserve-consistency-on-failure
+  kimi-code-device-test/region-change-requires-login)
 
 (define-test-suite agent
   test-agent-portable-value
@@ -1642,7 +1642,7 @@
   test-help-dynamic-discovery-and-completion
   test-help-public-invocation
   test-help-markdown-rendering
-  help-tests--lodes-section)
+  help-tests/lodes-section)
 
 (define-test-suite recovery-input-vault
   test-recovery-input-vault-corruption

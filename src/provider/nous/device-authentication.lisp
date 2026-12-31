@@ -27,7 +27,7 @@
       (device-authentication-fail
        :stage   ':credentials
        :message "The Nous device flow did not return an access JWT."))
-    (unless (nous-authentication--access-token-scope-p
+    (unless (nous-authentication/access-token-scope-p
              access-token
              *nous-oauth-scope*)
       (device-authentication-fail

@@ -70,20 +70,20 @@
   (declare (ignore resolver))
   (text-resource-edit-schema))
 
-(-> skill-source--check-entry (pathname symbol) null)
-(defun skill-source--check-entry (pathname kind)
+(-> skill-source/check-entry (pathname symbol) null)
+(defun skill-source/check-entry (pathname kind)
   "Require a missing entry or an entry of KIND, without following a final link."
   (let ((status (platform-path-status *platform* pathname :follow-links-p nil)))
     (when (and status (not (eq kind (platform-file-status-kind status))))
       (error 'tool-error :message "A global skill source must be a regular file in its own skill directory, without symbolic links.")))
   nil)
 
-(-> skill-source--check-directory (pathname pathname) null)
-(defun skill-source--check-directory (directory root)
+(-> skill-source/check-directory (pathname pathname) null)
+(defun skill-source/check-directory (directory root)
   "Check caller-owned directory confinement before probing source entries."
-  (skill-source--check-entry root ':directory)
-  (skill-source--check-entry directory ':directory)
-  (unless (workspace-tool--read-path-allowed-p directory (list root))
+  (skill-source/check-entry root ':directory)
+  (skill-source/check-entry directory ':directory)
+  (unless (workspace-tool/read-path-allowed-p directory (list root))
     (error 'tool-error :message "A global skill source must be in its configured skill root."))
   nil)
 
@@ -93,7 +93,7 @@
     (error 'tool-error :message "Use a skill name of 1-64 lowercase ASCII letters, digits or single internal hyphens."))
   (let* ((root      (skill-global-root (tool-context-configuration context)))
          (directory (merge-pathnames (format nil "~A/" identifier) root)))
-    (skill-source--check-directory directory root)
+    (skill-source/check-directory directory root)
     (multiple-value-bind (selected markdown) (cl-skills:skill-directory-source-pathname directory)
       (let ((resource (make-instance 'skill-source-resource
                                      :name     identifier
@@ -112,9 +112,9 @@
   (let* ((path      (workspace-file-resource-pathname resource))
          (directory (uiop:pathname-directory-pathname path))
          (root      (first (workspace-file-resource-access-roots resource context))))
-    (skill-source--check-directory directory root)
-    (skill-source--check-entry path ':file)
-    (unless (workspace-tool--read-path-allowed-p path (list root))
+    (skill-source/check-directory directory root)
+    (skill-source/check-entry path ':file)
+    (unless (workspace-tool/read-path-allowed-p path (list root))
       (error 'tool-error :message "A global skill source must be in its configured skill root."))
     (multiple-value-bind (selected markdown) (cl-skills:skill-directory-source-pathname directory)
       (unless (equal path (or selected markdown))
@@ -149,7 +149,7 @@
   "Require a fresh observation when native precedence changes the source pathname."
   (unless (equal (workspace-file-resource-pathname resource)
                  (getf (resource-observation-metadata base) :pathname))
-    (workspace-file--signal-stale resource base))
+    (workspace-file/signal-stale resource base))
   (call-next-method))
 
 (defmethod text-resource-commit ((resource skill-source-resource) (context tool-context) &key base content)

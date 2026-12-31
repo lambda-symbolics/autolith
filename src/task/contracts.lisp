@@ -13,8 +13,8 @@
   (:documentation
    "A task request, child run, or task job violated its contract."))
 
-(-> task--trim (string) string)
-(defun task--trim (text)
+(-> task/trim (string) string)
+(defun task/trim (text)
   "Return TEXT without surrounding horizontal or line whitespace."
   (serapeum:trim-whitespace text))
 
@@ -55,8 +55,8 @@
       (error 'task-error
                         :message "Could not decode the JSON value."))))
 
-(-> task--character-strings (t &key (:account (option function))) t)
-(defun task--character-strings (value &key account)
+(-> task/character-strings (t &key (:account (option function))) t)
+(defun task/character-strings (value &key account)
   "Copy string leaves in a bounded acyclic cons tree into fresh character strings.
 
 Fresh strings avoid implementation array syntax and shared-string reader labels.
@@ -74,21 +74,21 @@ Repeated subtrees are copied independently; cyclic conses signal TASK-ERROR."
       (error 'task-error
              :message "Task result data is cyclic or exceeds its structural bounds."))))
 
-(-> task--write-readable-sexp (t &key (:pretty-p boolean)) string)
-(defun task--write-readable-sexp (value &key pretty-p)
+(-> task/write-readable-sexp (t &key (:pretty-p boolean)) string)
+(defun task/write-readable-sexp (value &key pretty-p)
   "Return VALUE as one portable readable s-expression."
   (with-standard-io-syntax
-    (write-to-string (task--character-strings value)
+    (write-to-string (task/character-strings value)
                      :readably t
                      :escape   t
                      :circle   nil
                      :pretty   pretty-p)))
 
-(-> task--bounded-readable-sexp (t integer &key (:pretty-p boolean)) (option string))
-(defun task--bounded-readable-sexp (value limit &key pretty-p)
+(-> task/bounded-readable-sexp (t integer &key (:pretty-p boolean)) (option string))
+(defun task/bounded-readable-sexp (value limit &key pretty-p)
   "Return VALUE as a readable s-expression if it fits in LIMIT characters."
   (let* ((remaining limit)
-         (copy      (task--character-strings
+         (copy      (task/character-strings
                      value :account
                      (lambda (item child)
                        (decf remaining
@@ -103,7 +103,7 @@ Repeated subtrees are copied independently; cyclic conses signal TASK-ERROR."
                                (t
                                 1)))
                        (when (minusp remaining)
-                         (return-from task--bounded-readable-sexp nil))
+                         (return-from task/bounded-readable-sexp nil))
                        (cond
                          ((and (arrayp item) (not (stringp item)))
                           (dotimes (index (array-total-size item))

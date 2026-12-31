@@ -2,8 +2,8 @@
 
 ;;;; -- Parallel Recursive Inference --
 
-(-> rlm-map--normalize-task (t) list)
-(defun rlm-map--normalize-task (element)
+(-> rlm-map/normalize-task (t) list)
+(defun rlm-map/normalize-task (element)
   "Return ELEMENT as a validated (:task ... :context ...) plist."
   (let ((item (typecase element
                 (string
@@ -19,7 +19,7 @@
                           with a non-empty :TASK, not ~S." element)))
     item))
 
-(-> rlm-map--run-item
+(-> rlm-map/run-item
     (list &key (:context t)
                (:contract t)
                (:budget rlm-budget)
@@ -31,7 +31,7 @@
                (:total (integer 1))
                (:activity-callback (option function)))
     list)
-(defun rlm-map--run-item
+(defun rlm-map/run-item
     (item &key context contract budget capabilities provider configuration
             source-registry index total activity-callback)
   "Run one map ITEM's frame and return its result or captured failure."
@@ -39,20 +39,20 @@
          (item-activity-callback
            (and activity-callback
                 (lambda (activity)
-                  (rlm--note-activity
+                  (rlm/note-activity
                    activity-callback
                    (format nil "frame ~D/~D · ~A"
                            (1+ index) total activity))))))
     (handler-case
         (multiple-value-bind (value trace-identifier tokens-spent)
             (multiple-value-bind (model effort routed-configuration)
-                (rlm--child-route configuration (getf item ':model) (getf item ':effort))
+                (rlm/child-route configuration (getf item ':model) (getf item ':effort))
               (infer task
                      :model             model
                      :model-provider    (and model (config :model-provider routed-configuration))
                      :effort            effort
-                     :context           (append (rlm--context-designators context)
-                                                (rlm--context-designators
+                     :context           (append (rlm/context-designators context)
+                                                (rlm/context-designators
                                                  (getf item ':context)))
                      :contract          contract
                      :budget            budget
@@ -69,8 +69,8 @@
       (error (condition)
         (list ':task task ':error (format nil "~A" condition))))))
 
-(-> rlm-map--job-result (list job) list)
-(defun rlm-map--job-result (item job)
+(-> rlm-map/job-result (list job) list)
+(defun rlm-map/job-result (item job)
   "Await JOB and return its frame outcome, including supervised failures."
   (let ((snapshot (job-await job)))
     (case (getf snapshot :state)
@@ -83,8 +83,8 @@
                                 (getf snapshot :state)
                                 (getf snapshot :cancellation-reason))))))))
 
-(-> rlm-map--close-pool (job-pool) null)
-(defun rlm-map--close-pool (pool)
+(-> rlm-map/close-pool (job-pool) null)
+(defun rlm-map/close-pool (pool)
   "Stop POOL, retaining it in a recoverable condition if shutdown times out."
   (loop
     (when (job-pool-close pool)
@@ -123,19 +123,19 @@ frame and request descriptions. Results keep TASKS' order; each is
 :tokens carrying the frame's settled billable spend. Budget exhaustion returns
 (:task ... :status :incomplete :trace ... :partial-items ...); other failures
 return (:task ... :error ...). Finished siblings are never discarded."
-  (let ((items (map 'vector #'rlm-map--normalize-task tasks)))
+  (let ((items (map 'vector #'rlm-map/normalize-task tasks)))
     (when (zerop (length items))
       (return-from rlm-map nil))
-    (rlm--note-activity
+    (rlm/note-activity
      activity-callback
      (format nil "starting ~D frame~:P" (length items)))
     (multiple-value-bind (provider configuration)
-        (rlm--resolve-environment :model model :effort effort
+        (rlm/resolve-environment :model model :effort effort
                                   :provider provider :configuration configuration)
       (let* ((source-registry
                (or source-registry
                    (when (eq capabilities ':read)
-                     (rlm--environment-registry))))
+                     (rlm/environment-registry))))
              (budget       (or budget (rlm-budget-create)))
              (worker-count (max 1 (min concurrency
                                        *rlm-map-maximum-concurrency*
@@ -163,7 +163,7 @@ return (:task ... :error ...). Finished siblings are never discarded."
                                :function
                                (lambda (job)
                                  (declare (ignore job))
-                                 (rlm-map--run-item
+                                 (rlm-map/run-item
                                   item
                                   :context           context
                                   :contract          contract
@@ -177,8 +177,8 @@ return (:task ... :error ...). Finished siblings are never discarded."
                                   :activity-callback activity-callback))))))))
                (loop for item across items
                      for job in jobs
-                     collect (rlm-map--job-result item job)))
-          (rlm-map--close-pool pool))))))
+                     collect (rlm-map/job-result item job)))
+          (rlm-map/close-pool pool))))))
 
 
 ;;;; -- Shutdown Failure --

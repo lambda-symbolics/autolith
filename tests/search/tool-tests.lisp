@@ -2,19 +2,19 @@
 
 ;;;; -- Native Search Tests --
 
-(-> search-tests--configuration (pathname) configuration)
-(defun search-tests--configuration (workspace)
+(-> search-tests/configuration (pathname) configuration)
+(defun search-tests/configuration (workspace)
   "Return an isolated search configuration rooted beside WORKSPACE."
   (configuration-copy (test-configuration) :working-directory workspace))
 
-(-> search-tests--write-file (pathname string) null)
-(defun search-tests--write-file (pathname content)
+(-> search-tests/write-file (pathname string) null)
+(defun search-tests/write-file (pathname content)
   "Write CONTENT to PATHNAME for one native search fixture."
   (test-write-text pathname content)
   nil)
 
-(-> search-tests--bootstrap-source-commit (configuration) string)
-(defun search-tests--bootstrap-source-commit (configuration)
+(-> search-tests/bootstrap-source-commit (configuration) string)
+(defun search-tests/bootstrap-source-commit (configuration)
   "Return the fff revision selected by CONFIGURATION's bootstrap source."
   (string-trim
    '(#\Space #\Tab #\Newline #\Return)
@@ -50,7 +50,7 @@
            (test-assert (probe-file library)
                         "bootstrap installs the private fff library")
            (test-assert
-            (string= (search-tests--bootstrap-source-commit
+            (string= (search-tests/bootstrap-source-commit
                       default-configuration)
                      *fff-source-commit*)
             "bootstrap and runtime use one pinned fff source revision")
@@ -60,16 +60,16 @@
               "bootstrap installs a manifest matching the pinned fff source"))
            (platform-setenv "AUTOLITH_FFF_LIBRARY" (namestring library))
            (ensure-directories-exist workspace-root)
-           (search-tests--write-file
+           (search-tests/write-file
             (merge-pathnames "src/model-selection.lisp" workspace-root)
             (format nil "first context line~%AUTOLITH_FFF_PRIMARY~%last context line~%"))
-           (search-tests--write-file
+           (search-tests/write-file
             (merge-pathnames "docs/search-guide.org" workspace-root)
             (format nil "AUTOLITH_FFF_SECONDARY~%"))
-           (search-tests--write-file
+           (search-tests/write-file
             (merge-pathnames "src/specials.lisp" workspace-root)
             (format nil "(defvar *autolith-fff-special* 1)~%"))
-           (setf configuration (search-tests--configuration workspace-root)
+           (setf configuration (search-tests/configuration workspace-root)
                  registry (make-default-tool-registry))
            (let* ((conversation
                     (conversation-create configuration :identifier "fff-search"))

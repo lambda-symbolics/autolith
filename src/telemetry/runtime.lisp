@@ -16,7 +16,7 @@
     value))
 
 (defstruct (telemetry-controller (:include model-catalog)
-                               (:constructor telemetry--make-controller))
+                               (:constructor telemetry/make-controller))
   "Process-local consent, bounded projected spans and supervised subprocesses."
   owner roots library listener
   (privacy-lock (bt:make-lock "telemetry privacy"))
@@ -24,7 +24,7 @@
   upload-thread upload-now-p retired-upload-threads worker-unavailable-p worker-early-exit-p
   (upload-wakeup (bt:make-condition-variable :name "telemetry uploads")))
 
-(defstruct (telemetry-run (:constructor telemetry--make-run))
+(defstruct (telemetry-run (:constructor telemetry/make-run))
   "Fresh run identity and counters; never holds prompts, arguments or native handles."
   controller epoch trace-id span-id start (tools 0) (models 0) previous-digest active upload-p
   model-identity model-role ending-p owner error-code
@@ -32,7 +32,7 @@
   (repair-ids (make-hash-table :test #'equal)))
 
 (defstruct (telemetry-process (:include supervised-process)
-                              (:constructor telemetry--make-process))
+                              (:constructor telemetry/make-process))
   "One consent-owned child. KIND identifies the request, and SOURCE-P identifies a source boot."
   completed-p kind source-p)
 
@@ -51,19 +51,19 @@
 (defvar *telemetry-process-function* nil
   "Test-only scoped replacement of the supervised subprocess transport.")
 
-(-> telemetry--id ((integer 1)) string)
-(defun telemetry--id (bytes)
+(-> telemetry/id ((integer 1)) string)
+(defun telemetry/id (bytes)
   "Return a fresh cryptographically random lowercase hexadecimal identifier."
   (string-downcase (format nil "~{~2,'0X~}" (coerce (ironclad:random-data bytes) 'list))))
 
-(-> telemetry--now () (integer 0))
-(defun telemetry--now ()
+(-> telemetry/now () (integer 0))
+(defun telemetry/now ()
   "Return decimal Unix nanoseconds with wall-clock microsecond precision."
   (multiple-value-bind (seconds microseconds) (sb-ext:get-time-of-day)
     (+ (* seconds 1000000000) (* microseconds 1000))))
 
-(-> telemetry--report-id-p (t) boolean)
-(defun telemetry--report-id-p (value)
+(-> telemetry/report-id-p (t) boolean)
+(defun telemetry/report-id-p (value)
   "Accept only a nonzero 128-bit hexadecimal correlation identifier."
   (and (stringp value) (= (length value) 32)
        (every (lambda (char) (digit-char-p char 16)) value)
@@ -74,21 +74,21 @@
   "Allocate an issue identity only inside a live consented run."
   (when *telemetry-run*
     (bt:with-lock-held ((telemetry-controller-lock (telemetry-run-controller *telemetry-run*)))
-      (when (telemetry--live-p *telemetry-run*) (telemetry--id 16)))))
+      (when (telemetry/live-p *telemetry-run*) (telemetry/id 16)))))
 
 (-> telemetry-mutation-report-id (t) (option string))
 (defun telemetry-mutation-report-id (identifier)
   "Correlate one mutation's transitions within a run, without exporting its local ID."
   (when (and *telemetry-run* (stringp identifier))
     (bt:with-lock-held ((telemetry-controller-lock (telemetry-run-controller *telemetry-run*)))
-      (when (telemetry--live-p *telemetry-run*)
+      (when (telemetry/live-p *telemetry-run*)
         (values (ensure-gethash identifier (telemetry-run-repair-ids *telemetry-run*)
-                                (telemetry--id 16)))))))
+                                (telemetry/id 16)))))))
 
-(-> telemetry--live-p ((option telemetry-run)) boolean)
-(defun telemetry--live-p (run)
+(-> telemetry/live-p ((option telemetry-run)) boolean)
+(defun telemetry/live-p (run)
   "Check RUN's generation while holding its controller lock."
-  (and run (telemetry-run-active run) (not (telemetry--do-not-track-p))
+  (and run (telemetry-run-active run) (not (telemetry/do-not-track-p))
        (let ((controller (telemetry-run-controller run)))
          (and (eq controller *telemetry-controller*)
               (telemetry-controller-enabled controller)
@@ -98,32 +98,32 @@
 
 (defmethod model-catalog-context-active-p ((context telemetry-run))
   "Keep model catalog I/O and publication inside this exact telemetry consent epoch."
-  (telemetry--live-p context))
+  (telemetry/live-p context))
 
 (defmethod model-catalog-context-fetch ((context telemetry-run) source)
   "Fetch SOURCE in telemetry's consent-supervised disposable process."
-  (telemetry--process context (list :catalog source)))
+  (telemetry/process context (list :catalog source)))
 
-(-> telemetry--ensure-model-catalog (telemetry-controller) null)
-(defun telemetry--ensure-model-catalog (controller)
+(-> telemetry/ensure-model-catalog (telemetry-controller) null)
+(defun telemetry/ensure-model-catalog (controller)
   "Supply the neutral catalog module with the current telemetry consent epoch."
   (let ((context (bt:with-lock-held ((telemetry-controller-lock controller))
-                   (telemetry--make-run :controller controller
+                   (telemetry/make-run :controller controller
                                         :epoch (telemetry-controller-epoch controller) :active t))))
     (model-catalog-ensure controller context)))
 
-(-> telemetry--stop-process (t) null)
-(defun telemetry--stop-process (process)
+(-> telemetry/stop-process (t) null)
+(defun telemetry/stop-process (process)
   "Kill and reap a supervised child without exposing its diagnostics."
   (supervised-process-terminate process))
 
-(-> telemetry--stop-process-once (telemetry-process) null)
-(defun telemetry--stop-process-once (record)
+(-> telemetry/stop-process-once (telemetry-process) null)
+(defun telemetry/stop-process-once (record)
   "Serialize RECORD's child teardown without holding the controller lock."
-  (supervised-process-stop record :terminate #'telemetry--stop-process))
+  (supervised-process-stop record :terminate #'telemetry/stop-process))
 
-(-> telemetry--complete-process (telemetry-controller telemetry-process) null)
-(defun telemetry--complete-process (controller record)
+(-> telemetry/complete-process (telemetry-controller telemetry-process) null)
+(defun telemetry/complete-process (controller record)
   "Remove RECORD only after its child and I/O thread have both stopped."
   (bt:with-lock-held ((telemetry-controller-lock controller))
     (setf (telemetry-controller-processes controller)
@@ -132,21 +132,21 @@
       (setf (telemetry-process-completed-p record) t)))
   nil)
 
-(-> telemetry--retire-process (telemetry-process) null)
-(defun telemetry--retire-process (record)
+(-> telemetry/retire-process (telemetry-process) null)
+(defun telemetry/retire-process (record)
   "Stop RECORD and wait for its owning operation to finish I/O cleanup."
-  (telemetry--stop-process-once record)
+  (telemetry/stop-process-once record)
   (loop until (bt:with-lock-held ((telemetry-process-lock record))
                 (telemetry-process-completed-p record))
         do (sleep 0.005))
   nil)
 
-(-> telemetry--purge (telemetry-controller) list)
-(defun telemetry--purge (controller)
+(-> telemetry/purge (telemetry-controller) list)
+(defun telemetry/purge (controller)
   "Revoke runs under the controller lock and return all outstanding operations.
 Keep records registered until teardown completes, including across concurrent purges."
   (model-catalog-retire controller)
-  (telemetry--retire-uploader controller)
+  (telemetry/retire-uploader controller)
   (incf (telemetry-controller-epoch controller))
   (dolist (run (telemetry-controller-runs controller))
     (clrhash (telemetry-run-tool-failures run))
@@ -157,8 +157,8 @@ Keep records registered until teardown completes, including across concurrent pu
         (telemetry-controller-runs controller) nil)
   (copy-list (telemetry-controller-processes controller)))
 
-(-> telemetry--settings-changed (configuration setting &key (:new t)) null)
-(defun telemetry--settings-changed (configuration setting &key new)
+(-> telemetry/settings-changed (configuration setting &key (:new t)) null)
+(defun telemetry/settings-changed (configuration setting &key new)
   "Adopt owner consent changes; attached secondary roots may revoke, never enable.
 
 NEW is SETTING's value after the change."
@@ -173,7 +173,7 @@ NEW is SETTING's value after the change."
                      (or (and owner-p (or (eq name ':active-image-core)
                                           (search "TELEMETRY-" (symbol-name name))))
                          (and consent-p (null new))))
-            (setf processes (telemetry--purge controller))
+            (setf processes (telemetry/purge controller))
             (case name
               (:telemetry-enabled-p
                (setf (telemetry-controller-enabled controller) (and owner-p (eq new t))
@@ -187,14 +187,14 @@ NEW is SETTING's value after the change."
       ;; Process termination may wait for an I/O thread. Never hold the
       ;; controller lock while performing that blocking teardown.
       (dolist (record processes)
-        (telemetry--retire-process record))
+        (telemetry/retire-process record))
       ;; Process consent is already revoked before synchronizing the durable owner.
       (when mirror
         ; mallet:suppress no-ignore-errors -- consent is already revoked in this process; persisting it is best effort
         (ignore-errors (setf (config mirror (telemetry-controller-owner controller)) nil)))
       (model-catalog-join controller)
-      (telemetry--join-uploader controller)
-      (telemetry--ensure-model-catalog controller)))
+      (telemetry/join-uploader controller)
+      (telemetry/ensure-model-catalog controller)))
   nil)
 
 (-> telemetry-consent-configuration (configuration) configuration)
@@ -210,16 +210,16 @@ Unregistered child copies retain their own local settings and cannot acquire own
 (defun telemetry-attach (configuration)
   "Attach the owner once, then register secondary roots for revocation only.
 Attaching a disabled root does not change existing process consent."
-  (when (telemetry--do-not-track-p)
+  (when (telemetry/do-not-track-p)
     (telemetry-shutdown :drain-p nil)
     (return-from telemetry-attach nil))
   (unless *telemetry-controller*
     (setf *telemetry-controller*
-          (telemetry--make-controller
+          (telemetry/make-controller
            :owner       configuration
            :listener    (lambda (root setting old new)
                           (declare (ignore old))
-                          (telemetry--settings-changed root setting :new new))
+                          (telemetry/settings-changed root setting :new new))
            :cache-root  (config :cache-root configuration)
            :library     (uiop:getenv "AUTOLITH_DEFINGERPRINTER_LIBRARY")
            :enabled     (eq (config :telemetry-enabled-p configuration) t)
@@ -229,7 +229,7 @@ Attaching a disabled root does not change existing process consent."
     (bt:with-lock-held ((telemetry-controller-lock controller))
       (pushnew configuration (telemetry-controller-roots controller) :test #'eq))
     (configuration-add-listener configuration (telemetry-controller-listener controller))
-    (telemetry--ensure-model-catalog controller))
+    (telemetry/ensure-model-catalog controller))
   nil)
 
 (-> telemetry-shutdown (&key (:drain-p boolean)) null)
@@ -239,45 +239,45 @@ Revocation always cancels immediately instead of draining."
   (when-let ((controller *telemetry-controller*))
     (when drain-p
       ; mallet:suppress no-ignore-errors -- failed final uploads must not prevent cleanup
-      (ignore-errors (telemetry--drain-uploads controller)))
+      (ignore-errors (telemetry/drain-uploads controller)))
     (let (processes)
       (bt:with-lock-held ((telemetry-controller-lock controller))
         (setf (telemetry-controller-stopped controller) t
               (telemetry-controller-enabled controller) nil
-              processes (telemetry--purge controller)))
+              processes (telemetry/purge controller)))
       (dolist (record processes)
-        (telemetry--retire-process record)))
+        (telemetry/retire-process record)))
     (model-catalog-join controller)
-    (telemetry--join-uploader controller)
+    (telemetry/join-uploader controller)
     (dolist (configuration (telemetry-controller-roots controller))
       (configuration-remove-listener configuration (telemetry-controller-listener controller)))
     (setf *telemetry-controller* nil))
   nil)
 
-(-> telemetry--log (keyword string) null)
-(defun telemetry--log (level message)
+(-> telemetry/log (keyword string) null)
+(defun telemetry/log (level message)
   "Write a bounded local lifecycle diagnostic without external context values."
   ; mallet:suppress no-ignore-errors -- a local diagnostic must never fail its caller
   (ignore-errors (format *error-output* "[telemetry ~A] ~A~%" level message))
   nil)
 
-(-> telemetry--begin-run ((option configuration)) (values (option telemetry-run) list))
-(defun telemetry--begin-run (configuration)
+(-> telemetry/begin-run ((option configuration)) (values (option telemetry-run) list))
+(defun telemetry/begin-run (configuration)
   "Create a consented root and return RUN and its opaque finish token as two values."
   (when-let ((controller *telemetry-controller*))
-    (telemetry--ensure-model-catalog controller)
+    (telemetry/ensure-model-catalog controller)
     (bt:with-lock-held ((telemetry-controller-lock controller))
-      (when (and (not (telemetry--do-not-track-p))
+      (when (and (not (telemetry/do-not-track-p))
                  (telemetry-controller-enabled controller)
                  (not (telemetry-controller-closing controller))
                  (or (member configuration (telemetry-controller-roots controller) :test #'eq)
                      (eq (config :telemetry-enabled-p configuration) t))
                  (< (length (telemetry-controller-runs controller)) 128))
         (let* ((token (list nil))
-               (run   (telemetry--make-run :controller controller :owner token
+               (run   (telemetry/make-run :controller controller :owner token
                                            :epoch (telemetry-controller-epoch controller)
-                                           :trace-id (telemetry--id 16) :span-id (telemetry--id 8)
-                                           :start (telemetry--now) :active t)))
+                                           :trace-id (telemetry/id 16) :span-id (telemetry/id 8)
+                                           :start (telemetry/now) :active t)))
           (push run (telemetry-controller-runs controller))
           (values run token))))))
 
@@ -289,7 +289,7 @@ Run-end upload is asynchronous and failure-isolated. Unreported exits are intern
       (funcall function)
       (multiple-value-bind (run token)
           ; mallet:suppress no-ignore-errors -- telemetry failures must never prevent the run itself
-          (ignore-errors (telemetry--begin-run configuration))
+          (ignore-errors (telemetry/begin-run configuration))
         (let ((*telemetry-run*  run)
               (failure-terminal nil)
               (returned-p       nil))
@@ -298,7 +298,7 @@ Run-end upload is asynchronous and failure-isolated. Unreported exits are intern
                                (lambda (condition)
                                  (setf failure-terminal
                                        (list :state      ':failed
-                                             :error-type (telemetry--condition-error-type condition))))))
+                                             :error-type (telemetry/condition-error-type condition))))))
                  (multiple-value-prog1 (funcall function)
                    (setf returned-p t)))
             ; mallet:suppress no-ignore-errors -- telemetry failures must never replace the run's own exit
@@ -382,8 +382,8 @@ OTHER is the provider's explicit terminal reason.")
     (:repair "repair") (:check "check") (:assessment "assessment") (:closure "closure"))
   "Kinds of recorded lifecycle events.")
 
-(-> telemetry--enum (t list) (option keyword))
-(defun telemetry--enum (value catalog)
+(-> telemetry/enum (t list) (option keyword))
+(defun telemetry/enum (value catalog)
   "Return a catalog keyword or NIL without retaining an arbitrary external value.
 Catalog rows contain a keyword, accepted spelling and optional exporter wire spelling."
   (cond ((keywordp value)
@@ -391,13 +391,13 @@ Catalog rows contain a keyword, accepted spelling and optional exporter wire spe
         ((stringp value)
          (first (find value catalog :key #'second :test #'string=)))))
 
-(-> telemetry--count (t) (option (integer 0 1000000000)))
-(defun telemetry--count (value)
+(-> telemetry/count (t) (option (integer 0 1000000000)))
+(defun telemetry/count (value)
   "Accept bounded nonnegative integer metadata."
   (and (typep value '(integer 0 1000000000)) value))
 
-(-> telemetry--model (telemetry-controller t) (values (or null string keyword) boolean))
-(defun telemetry--model (controller value)
+(-> telemetry/model (telemetry-controller t) (values (or null string keyword) boolean))
+(defun telemetry/model (controller value)
   "Return an explicit alias, exact public ID, or a fixed category with its known flag."
   (cond ((or (null value) (equal value ""))
          (values nil nil))
@@ -406,29 +406,29 @@ Catalog rows contain a keyword, accepted spelling and optional exporter wire spe
                                   (config :telemetry-model-aliases
                                           (telemetry-controller-owner controller))
                                   :test #'string=))))
-           (cond ((telemetry--alias-p alias)
+           (cond ((telemetry/alias-p alias)
                   (values alias t))
                  ((model-catalog-known-p controller value)
                   (values value t))
                  (t
-                  (values (or (telemetry--enum value *telemetry-model-categories*)
+                  (values (or (telemetry/enum value *telemetry-model-categories*)
                               ':custom) nil)))))
         (t
          (values nil nil))))
 
-(-> telemetry--model-identity
+(-> telemetry/model-identity
     (telemetry-controller &key (:provider t) (:request-model t) (:response-model t))
     telemetry-model)
-(defun telemetry--model-identity (controller &key provider request-model response-model)
+(defun telemetry/model-identity (controller &key provider request-model response-model)
   "Project both identities and independent known flags before retaining run metadata."
-  (multiple-value-bind (request request-known) (telemetry--model controller request-model)
-    (multiple-value-bind (response response-known) (telemetry--model controller response-model)
-      (make-telemetry-model :provider (telemetry--enum provider *telemetry-providers*)
+  (multiple-value-bind (request request-known) (telemetry/model controller request-model)
+    (multiple-value-bind (response response-known) (telemetry/model controller response-model)
+      (make-telemetry-model :provider (telemetry/enum provider *telemetry-providers*)
                             :request-model request :response-model response
                             :request-known-p request-known :response-known-p response-known))))
 
-(-> telemetry--run-model-identity (telemetry-run telemetry-model keyword) null)
-(defun telemetry--run-model-identity (run identity role)
+(-> telemetry/run-model-identity (telemetry-run telemetry-model keyword) null)
+(defun telemetry/run-model-identity (run identity role)
   "Aggregate primary agent identities, using helper requests only in helper-only runs.
 Different primary identities become mixed; missing response names never inherit requests."
   (cond ((or (null (telemetry-run-model-identity run))
@@ -465,31 +465,31 @@ Different primary identities become mixed; missing response names never inherit 
   (when run
     (let ((controller (telemetry-run-controller run)))
       (bt:with-lock-held ((telemetry-controller-lock controller))
-        (when (and (telemetry--live-p run) (not (telemetry-run-ending-p run)))
+        (when (and (telemetry/live-p run) (not (telemetry-run-ending-p run)))
           (incf (telemetry-run-models run))
-          (let* ((role     (telemetry--enum role *telemetry-request-roles*))
-                 (identity (telemetry--model-identity controller :provider     provider
+          (let* ((role     (telemetry/enum role *telemetry-request-roles*))
+                 (identity (telemetry/model-identity controller :provider      provider
                                                                :request-model  request-model
                                                                :response-model response-model)))
             (setf (telemetry-model-role identity) role
-                  (telemetry-model-outcome identity) (telemetry--enum outcome *telemetry-outcomes*)
+                  (telemetry-model-outcome identity) (telemetry/enum outcome *telemetry-outcomes*)
                   (telemetry-model-finish-reason identity)
-                  (telemetry--enum (if (stringp finish-reason) (string-downcase finish-reason) finish-reason)
-                                   *telemetry-finish-reasons*)
-                  (telemetry-model-error-type identity) (telemetry--enum error-type *telemetry-error-types*)
-                  (telemetry-model-input-tokens identity) (telemetry--count input-tokens)
-                  (telemetry-model-output-tokens identity) (telemetry--count output-tokens)
-                  (telemetry-model-cache-read-tokens identity) (telemetry--count cache-read-tokens)
-                  (telemetry-model-cache-write-tokens identity) (telemetry--count cache-write-tokens))
-            (telemetry--run-model-identity
+                  (telemetry/enum (if (stringp finish-reason) (string-downcase finish-reason) finish-reason)
+                                  *telemetry-finish-reasons*)
+                  (telemetry-model-error-type identity) (telemetry/enum error-type *telemetry-error-types*)
+                  (telemetry-model-input-tokens identity) (telemetry/count input-tokens)
+                  (telemetry-model-output-tokens identity) (telemetry/count output-tokens)
+                  (telemetry-model-cache-read-tokens identity) (telemetry/count cache-read-tokens)
+                  (telemetry-model-cache-write-tokens identity) (telemetry/count cache-write-tokens))
+            (telemetry/run-model-identity
              run identity
              ;; Unlabelled requests retain their historical primary grouping.
              (or role ':agent))
-            (telemetry--export-model run identity duration-ms))))))
+            (telemetry/export-model run identity duration-ms))))))
   nil)
 
-(-> telemetry--argument-digest (t t string) (option (vector (unsigned-byte 8))))
-(defun telemetry--argument-digest (arguments tool trace-id)
+(-> telemetry/argument-digest (t t string) (option (vector (unsigned-byte 8))))
+(defun telemetry/argument-digest (arguments tool trace-id)
   "Hash bounded canonical JSON with fresh run salt; retain only the local digest."
   (handler-case
       (let ((limits (make-json-limits :maximum-characters 65536 :maximum-depth 24
@@ -503,8 +503,8 @@ Different primary identities become mixed; missing response names never inherit 
           :encoding :utf-8)))
     (error () nil)))
 
-(-> telemetry--error-code (t) (option string))
-(defun telemetry--error-code (code)
+(-> telemetry/error-code (t) (option string))
+(defun telemetry/error-code (code)
   "Bound a supplied failure CODE to the collector's lowercase ASCII vocabulary."
   (when code
     (let ((name (and (keywordp code) (symbol-name code))))
@@ -518,22 +518,22 @@ Different primary identities become mixed; missing response names never inherit 
           (string-downcase name)
           "tool-failure"))))
 
-(-> telemetry--authority-denial-code-p (t) boolean)
-(defun telemetry--authority-denial-code-p (code)
+(-> telemetry/authority-denial-code-p (t) boolean)
+(defun telemetry/authority-denial-code-p (code)
   "Recognize tool failures caused by user or policy authority, excluding OS refusals."
   (not (null (member code '(:access-denied :permission-denied :authorization
                             :not-authorized :capability-denied :authority)))))
 
-(-> telemetry--permission-error-code-p (t) boolean)
-(defun telemetry--permission-error-code-p (code)
+(-> telemetry/permission-error-code-p (t) boolean)
+(defun telemetry/permission-error-code-p (code)
   "Recognize authority denials and OS permission failures for error classification."
-  (or (telemetry--authority-denial-code-p code)
+  (or (telemetry/authority-denial-code-p code)
       (eq code ':os-permission-denied)))
 
-(-> telemetry--outcome
+(-> telemetry/outcome
     (&key (:outcome (option keyword)) (:success-p boolean) (:error-type (option keyword))
           (:denied-p boolean) (:error-code t)) (option keyword))
-(defun telemetry--outcome (&key (outcome ':error) success-p error-type denied-p error-code)
+(defun telemetry/outcome (&key (outcome ':error) success-p error-type denied-p error-code)
   "Classify completion once, distinguishing authority denial from OS permission errors."
   (cond ((or success-p (eq outcome ':success))
          ':success)
@@ -541,20 +541,20 @@ Different primary identities become mixed; missing response names never inherit 
          ':cancelled)
         ((and (eq outcome ':error)
               (not (eq error-code ':os-permission-denied))
-              (or denied-p (telemetry--authority-denial-code-p error-code)))
+              (or denied-p (telemetry/authority-denial-code-p error-code)))
          ':permission-denied)
         (t
          outcome)))
 
-(-> telemetry--tool-error-type ((option keyword) t t) (option keyword))
-(defun telemetry--tool-error-type (outcome error-code error-type)
+(-> telemetry/tool-error-type ((option keyword) t t) (option keyword))
+(defun telemetry/tool-error-type (outcome error-code error-type)
   "Keep explicit failure metadata or infer a category from an observed tool failure."
   (unless (eq outcome ':success)
-    (or (telemetry--enum error-type *telemetry-error-types*)
+    (or (telemetry/enum error-type *telemetry-error-types*)
         (cond ((eq outcome ':cancelled)
                ':cancelled)
               ((or (eq outcome ':permission-denied)
-                   (telemetry--permission-error-code-p error-code))
+                   (telemetry/permission-error-code-p error-code))
                ':permission)
               ((member error-code '(:timeout :timed-out))
                ':timeout)
@@ -568,60 +568,60 @@ Different primary identities become mixed; missing response names never inherit 
 (defun telemetry-note-tool (&key (run *telemetry-run*) tool arguments outcome error-code exit-code error-type
                                 duration-ms corrects-previous)
   "Record a completed tool attempt. Equality is local; export only its boolean."
-  (setf outcome (telemetry--outcome :outcome  (telemetry--enum outcome *telemetry-tool-outcomes*)
+  (setf outcome (telemetry/outcome :outcome   (telemetry/enum outcome *telemetry-tool-outcomes*)
                                   :error-code error-code))
   (when run
     (let ((controller (telemetry-run-controller run)))
-      (unless (bt:with-lock-held ((telemetry-controller-lock controller)) (telemetry--live-p run))
+      (unless (bt:with-lock-held ((telemetry-controller-lock controller)) (telemetry/live-p run))
         (return-from telemetry-note-tool nil))
       (bt:with-lock-held ((telemetry-controller-privacy-lock controller))
         (bt:with-lock-held ((telemetry-controller-lock controller))
-          (when (and (telemetry--live-p run) (not (telemetry-run-ending-p run)))
-            (let* ((digest   (telemetry--argument-digest arguments tool (telemetry-run-trace-id run)))
+          (when (and (telemetry/live-p run) (not (telemetry-run-ending-p run)))
+            (let* ((digest   (telemetry/argument-digest arguments tool (telemetry-run-trace-id run)))
                    (previous (telemetry-run-previous-digest run))
                    (same     (and digest previous (equalp digest previous))))
               (incf (telemetry-run-tools run))
               (setf (telemetry-run-previous-digest run) digest)
               (let ((span
-                      (telemetry--export-tool
-                       run :tool (telemetry--tool tool) :outcome outcome
-                       :error-code  (telemetry--error-code error-code)
+                      (telemetry/export-tool
+                       run :tool (telemetry/tool tool) :outcome outcome
+                       :error-code  (telemetry/error-code error-code)
                        :exit-code   (when (typep exit-code '(signed-byte 32)) exit-code)
-                       :error-type  (telemetry--tool-error-type outcome error-code error-type)
+                       :error-type  (telemetry/tool-error-type outcome error-code error-type)
                        :same-p (not (null same)) :corrects-previous-p (eq corrects-previous t)
                        :duration-ms duration-ms)))
-                (when (and (stringp (telemetry--tool tool))
+                (when (and (stringp (telemetry/tool tool))
                            (member outcome '(:error :permission-denied)))
                   (setf (gethash tool (telemetry-run-tool-failures run))
                         (cons (json-get span "spanId") nil))))))))))
   nil)
 
-(-> telemetry--diagnostic (telemetry-run t t) (option string))
-(defun telemetry--diagnostic (run summary-function language)
+(-> telemetry/diagnostic (telemetry-run t t) (option string))
+(defun telemetry/diagnostic (run summary-function language)
   "Gate before reading the summary thunk, redact in a supervised child, then recheck."
   (let ((controller (telemetry-run-controller run)))
     (unless (and (functionp summary-function)
                  (bt:with-lock-held ((telemetry-controller-lock controller))
-                   (and (telemetry--live-p run) (telemetry-controller-diagnostics controller))))
-      (return-from telemetry--diagnostic nil))
+                   (and (telemetry/live-p run) (telemetry-controller-diagnostics controller))))
+      (return-from telemetry/diagnostic nil))
     (bt:with-lock-held ((telemetry-controller-privacy-lock controller))
       (when (bt:with-lock-held ((telemetry-controller-lock controller))
-              (and (telemetry--live-p run) (telemetry-controller-diagnostics controller)
+              (and (telemetry/live-p run) (telemetry-controller-diagnostics controller)
                    (functionp summary-function)
                    (member language '("en" "es" "fr" "de" "it" "pt" "nl") :test #'equal)))
         (handler-case
             (let ((text (funcall summary-function)))
               (when (and (stringp text) (<= (length text) *telemetry-diagnostic-limit*)
                          (every (lambda (char) (<= (char-code char) #x024f)) text))
-                (let ((safe (telemetry--process run
-                                              (list :redact (telemetry--pre-redact text) language
+                (let ((safe (telemetry/process run
+                                              (list :redact (telemetry/pre-redact text) language
                                                     (config :telemetry-model-directory
                                                             (telemetry-controller-owner controller))
                                                     (config :telemetry-runtime-library
                                                             (telemetry-controller-owner controller))
                                                     (telemetry-controller-library controller)))))
                   (when (and (stringp safe) (<= (length safe) *telemetry-diagnostic-limit*))
-                    (let ((masked (telemetry--pre-redact safe)))
+                    (let ((masked (telemetry/pre-redact safe)))
                       (when (<= (length masked) *telemetry-diagnostic-limit*) masked))))))
           (error () nil))))))
 
@@ -633,16 +633,16 @@ Different primary identities become mixed; missing response names never inherit 
                                   summary-function (language "en"))
   "Record an incident or a duplicate's new link to an already exported tool span."
   (when run
-    (let* ((safe       (unless duplicate-p (telemetry--diagnostic run summary-function language)))
+    (let* ((safe       (unless duplicate-p (telemetry/diagnostic run summary-function language)))
            (controller (telemetry-run-controller run))
-           (identifier (if (telemetry--report-id-p report-id) report-id (telemetry--id 16))))
+           (identifier (if (telemetry/report-id-p report-id) report-id (telemetry/id 16))))
       (multiple-value-bind (tool-span-id exported-link-p)
           (telemetry-link-tool-report tool identifier :run run)
         (bt:with-lock-held ((telemetry-controller-lock controller))
-          (when (and (telemetry--live-p run) (or (not duplicate-p) exported-link-p))
-            (telemetry--export-report
-             run :identifier identifier :tool (telemetry--tool tool)
-             :issue-kind (telemetry--enum issue-kind *telemetry-issue-kinds*)
+          (when (and (telemetry/live-p run) (or (not duplicate-p) exported-link-p))
+            (telemetry/export-report
+             run :identifier identifier :tool (telemetry/tool tool)
+             :issue-kind (telemetry/enum issue-kind *telemetry-issue-kinds*)
              :tool-span-id tool-span-id :safe safe))))))
   nil)
 
@@ -655,11 +655,11 @@ The second value is true only for a newly linked span no longer in the queue.
 Retain one identity per catalog tool until run end. Never replace another report's link."
   (let ((identifier      nil)
         (exported-link-p nil))
-    (when (and run (telemetry--report-id-p report-id)
-               (stringp (telemetry--tool tool)))
+    (when (and run (telemetry/report-id-p report-id)
+               (stringp (telemetry/tool tool)))
       (let ((controller (telemetry-run-controller run)))
         (bt:with-lock-held ((telemetry-controller-lock controller))
-          (when (telemetry--live-p run)
+          (when (telemetry/live-p run)
             (let ((failure (gethash tool (telemetry-run-tool-failures run))))
               (when (and failure (or (null (rest failure)) (equal (rest failure) report-id)))
                 (setf identifier (first failure))
@@ -670,7 +670,7 @@ Retain one identity per catalog tool until run end. Never replace another report
                                     (and (equal (json-get span "traceId") (telemetry-run-trace-id run))
                                          (equal (json-get span "spanId") identifier)))
                                   (telemetry-controller-queue controller))))
-                      (telemetry--export-report-link span report-id)
+                      (telemetry/export-report-link span report-id)
                       (setf exported-link-p t)))))))))
     (values identifier exported-link-p)))
 
@@ -685,37 +685,37 @@ Retain one identity per catalog tool until run end. Never replace another report
                                   summary-function (language "en"))
   "Record a typed incident event without source, values or raw check output."
   (when run
-    (let* ((safe       (telemetry--diagnostic run summary-function language))
+    (let* ((safe       (telemetry/diagnostic run summary-function language))
            (controller (telemetry-run-controller run))
-           (event-kind (let ((kind (telemetry--enum event-kind *telemetry-event-kinds*)))
+           (event-kind (let ((kind (telemetry/enum event-kind *telemetry-event-kinds*)))
                          (if (member kind '(:repair :check :assessment :closure)) kind ':repair)))
-           (outcome    (telemetry--enum outcome *telemetry-repair-outcomes*))
+           (outcome    (telemetry/enum outcome *telemetry-repair-outcomes*))
            (scope      (when (eq event-kind ':check)
-                         (telemetry--enum verification-scope *telemetry-verification-scopes*))))
+                         (telemetry/enum verification-scope *telemetry-verification-scopes*))))
       (bt:with-lock-held ((telemetry-controller-lock controller))
-        (when (telemetry--live-p run)
-          (telemetry--export-repair
+        (when (telemetry/live-p run)
+          (telemetry/export-repair
            run :event-kind event-kind
-           :report-id      (cond ((telemetry--report-id-p incident-id)
+           :report-id      (cond ((telemetry/report-id-p incident-id)
                                   incident-id)
-                                 ((telemetry--report-id-p report-id)
+                                 ((telemetry/report-id-p report-id)
                                   report-id)
-                                 ((telemetry--report-id-p attempt-id)
+                                 ((telemetry/report-id-p attempt-id)
                                   attempt-id)
                                  (t
-                                  (telemetry--id 16)))
-           :target (telemetry--tool target) :operation (telemetry--tool operation)
-           :issue-kind     (telemetry--enum issue-kind *telemetry-issue-kinds*)
-           :repair-kind    (telemetry--enum repair-kind *telemetry-repair-kinds*)
+                                  (telemetry/id 16)))
+           :target (telemetry/tool target) :operation (telemetry/tool operation)
+           :issue-kind     (telemetry/enum issue-kind *telemetry-issue-kinds*)
+           :repair-kind    (telemetry/enum repair-kind *telemetry-repair-kinds*)
            :outcome outcome :scope scope
            :verified-p     (and (eq event-kind ':check) (member scope '(:focused :full))
                                 (eq outcome ':verified) (eq verified t))
-           :incident-id    (when (telemetry--report-id-p incident-id) incident-id)
-           :attempt-id (when (telemetry--report-id-p attempt-id) attempt-id) :safe safe)))))
+           :incident-id    (when (telemetry/report-id-p incident-id) incident-id)
+           :attempt-id (when (telemetry/report-id-p attempt-id) attempt-id) :safe safe)))))
   nil)
 
-(-> telemetry--terminal-outcome (list) (values keyword (option keyword) (option string)))
-(defun telemetry--terminal-outcome (terminal)
+(-> telemetry/terminal-outcome (list) (values keyword (option keyword) (option string)))
+(defun telemetry/terminal-outcome (terminal)
   "Map recorded state to outcome, error type and dedicated unfinished error code."
   (let ((state    (getf terminal :state))
         (category (getf terminal :category)))
@@ -741,23 +741,23 @@ Retain one identity per catalog tool until run end. Never replace another report
 (defun telemetry-finish-run (run token &optional terminal)
   "Finish RUN exactly once for its creator's TOKEN; request a background flush."
   (when (and run token (eq token (telemetry-run-owner run)))
-    (telemetry--end-run run terminal))
+    (telemetry/end-run run terminal))
   nil)
 
-(-> telemetry--end-run (telemetry-run list) null)
-(defun telemetry--end-run (run terminal)
+(-> telemetry/end-run (telemetry-run list) null)
+(defun telemetry/end-run (run terminal)
   "Queue final root counters and wake the uploader without waiting for network work."
   (let ((controller (telemetry-run-controller run))
         (claimed-p  nil))
     (unwind-protect
          (progn
            (bt:with-lock-held ((telemetry-controller-lock controller))
-             (unless (and (telemetry--live-p run) (not (telemetry-run-ending-p run)))
-               (return-from telemetry--end-run nil))
+             (unless (and (telemetry/live-p run) (not (telemetry-run-ending-p run)))
+               (return-from telemetry/end-run nil))
              (setf (telemetry-run-ending-p run) t claimed-p t)
-             (multiple-value-bind (outcome error-type error-code) (telemetry--terminal-outcome terminal)
+             (multiple-value-bind (outcome error-type error-code) (telemetry/terminal-outcome terminal)
                (setf (telemetry-run-error-code run) error-code)
-               (telemetry--export-run run outcome error-type)))
+               (telemetry/export-run run outcome error-type)))
            (telemetry-flush run))
       (when claimed-p
         (bt:with-lock-held ((telemetry-controller-lock controller))

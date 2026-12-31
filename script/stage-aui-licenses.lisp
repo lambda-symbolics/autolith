@@ -1,17 +1,17 @@
 ;;;; -- Native package notices --
 
-(defun stage--archive-token-p (value)
+(defun stage/archive-token-p (value)
   "Return true if VALUE is a single safe archive or package name."
   (and (stringp value) (plusp (length value))
        (alphanumericp (char value 0))
        (every (lambda (character) (or (alphanumericp character) (find character ".+_-,"))) value)))
 
-(defun stage--notice-path-p (path)
+(defun stage/notice-path-p (path)
   "Return true if PATH is a relative path made up of safe archive tokens."
   (and (stringp path) (not (find #\, path))
-       (every #'stage--archive-token-p (uiop:split-string path :separator '(#\/)))))
+       (every #'stage/archive-token-p (uiop:split-string path :separator '(#\/)))))
 
-(defun stage--notice-p (file)
+(defun stage/notice-p (file)
   "Return true for standalone notices and files in license directories."
   (let* ((path  (if (uiop:string-prefix-p "./" file) (subseq file 2) file))
          (parts (uiop:split-string path :separator '(#\/)))
@@ -20,14 +20,14 @@
              (uiop:string-prefix-p "COPYING" name) (uiop:string-prefix-p "COPYRIGHT" name)
              (uiop:string-prefix-p "NOTICE" name) (member "licenses" parts :test #'string-equal))
          (every (lambda (character) (< (char-code character) 128)) path)
-         (stage--notice-path-p path))))
+         (stage/notice-path-p path))))
 
-(defun stage--notice-fetch (url destination)
+(defun stage/notice-fetch (url destination)
   "Fetch URL over HTTPS into DESTINATION."
-  (stage--run (list "curl" "--fail" "--silent" "--show-error" "--location" "--retry" "3"
+  (stage/run (list "curl" "--fail" "--silent" "--show-error" "--location" "--retry" "3"
                     "--proto" "=https" "--output" destination url)))
 
-(defun stage--notice-write (file text)
+(defun stage/notice-write (file text)
   "Write the nonempty notice TEXT to FILE."
   (unless (find-if (lambda (character) (not (find character '(#\Space #\Tab #\Newline #\Return)))) text)
     (error "Empty native notice for ~A." file))
@@ -36,9 +36,9 @@
     (write-string text stream)
     (terpri stream)))
 
-(defun stage--notice-tar ()
+(defun stage/notice-tar ()
   "Return the tar command used to list and extract source notices."
-  (if (stage--bsd-p)
+  (if (stage/bsd-p)
       (or (loop for command in '("gtar" "gnutar")
                 when (multiple-value-bind (lines errors status)
                          (uiop:run-program (list "sh" "-c" "LC_ALL=C exec \"$1\" --version" "sh" command)
@@ -50,23 +50,23 @@
           (error "GNU tar (gtar or gnutar) is required to extract BSD source notices."))
       "tar"))
 
-(defun stage--notice-install-archive (archive destination)
+(defun stage/notice-install-archive (archive destination)
   "Extract regular notice files from a verified ARCHIVE into DESTINATION."
-  (let* ((tar     (stage--notice-tar))
-         (listing (stage--lines "env" "LC_ALL=C" tar "--numeric-owner" "--quoting-style=escape" "-tvf" archive))
+  (let* ((tar     (stage/notice-tar))
+         (listing (stage/lines "env" "LC_ALL=C" tar "--numeric-owner" "--quoting-style=escape" "-tvf" archive))
          ;; GNU tar lists mode, owner, size, date, time and path. Skip links and special files.
          (members (loop for line in listing
                         for fields = (when (char= (char line 0) #\-)
                                        (remove "" (uiop:split-string line) :test #'equal))
-                        when (and (= 6 (length fields)) (stage--notice-p (sixth fields)))
+                        when (and (= 6 (length fields)) (stage/notice-p (sixth fields)))
                           collect (sixth fields))))
     (when members
       (ensure-directories-exist destination)
-      (stage--run (append (list tar "-xf" archive "-C" destination "--no-recursion" "--no-same-owner"
+      (stage/run (append (list tar "-xf" archive "-C" destination "--no-recursion" "--no-same-owner"
                                 "--no-same-permissions" "--")
-                          members)))))
+                         members)))))
 
-(defun stage--apk-fields (owner)
+(defun stage/apk-fields (owner)
   "Return the installed APK fields of the exact binary package OWNER."
   (let ((fields nil))
     (dolist (line (append (uiop:read-file-lines "/lib/apk/db/installed") '("")))
@@ -75,26 +75,26 @@
          (let ((package (cdr (assoc #\P fields)))
                (version (cdr (assoc #\V fields))))
            (when (and package version (equal owner (format nil "~A-~A" package version)))
-             (return-from stage--apk-fields fields)))
+             (return-from stage/apk-fields fields)))
          (setf fields nil))
         ((and (> (length line) 2) (char= (char line 1) #\:)
               (find (char line 0) "PVocL"))
          (push (cons (char line 0) (subseq line 2)) fields)))))
   (error "No installed APK record for ~A." owner))
 
-(defun stage--apk-owner (file)
+(defun stage/apk-owner (file)
   "Return the exact Alpine binary package that provides FILE."
-  (let* ((answer (stage--output "/sbin/apk" "info" "--who-owns" file))
+  (let* ((answer (stage/output "/sbin/apk" "info" "--who-owns" file))
          (prefix (format nil "~A is owned by " file)))
     (unless (uiop:string-prefix-p prefix answer)
       (error "No exact APK owner for ~A: ~A" file answer))
     (subseq answer (length prefix))))
 
-(defun stage--digest-p (value length)
+(defun stage/digest-p (value length)
   "Return true if VALUE is a hexadecimal digest of LENGTH characters."
   (and (stringp value) (= (length value) length) (every (lambda (character) (digit-char-p character 16)) value)))
 
-(defun stage--apk-source-checksum (recipe)
+(defun stage/apk-source-checksum (recipe)
   "Return the upstream archive filename and SHA512 from the APKBUILD at RECIPE."
   ;; The upstream source is the first literal checksum in the APKBUILD.
   ;; Later entries identify distro patches. Do not execute package recipes.
@@ -104,11 +104,11 @@
          (entry  (and block (subseq (first block) (length prefix))))
          (fields (and entry (remove "" (uiop:split-string (if (equal entry "") (second block) entry)) :test #'equal))))
     (destructuring-bind (digest archive) fields
-      (unless (and (stage--digest-p digest 128) (stage--archive-token-p archive))
+      (unless (and (stage/digest-p digest 128) (stage/archive-token-p archive))
         (error "Invalid upstream archive checksum entry in ~A." recipe))
       (values archive digest))))
 
-(defun stage--apk-distfile-url (archive)
+(defun stage/apk-distfile-url (archive)
   "Return the Alpine distfile mirror URL for ARCHIVE and the installed branch."
   (let ((version (uiop:split-string (uiop:read-file-line "/etc/alpine-release") :separator '(#\.))))
     (unless (and (second version)
@@ -117,15 +117,15 @@
       (error "Invalid Alpine version: ~S" version))
     (format nil "https://distfiles.alpinelinux.org/distfiles/v~A.~A/~A" (first version) (second version) archive)))
 
-(defun stage--apk-license (file)
+(defun stage/apk-license (file)
   "Install the verified source notices for the Alpine package that provides FILE."
-  (let* ((owner   (stage--apk-owner file))
-         (fields  (stage--apk-fields owner))
+  (let* ((owner   (stage/apk-owner file))
+         (fields  (stage/apk-fields owner))
          (origin  (rest (assoc #\o fields)))
          (commit  (rest (assoc #\c fields)))
          (license (rest (assoc #\L fields))))
-    (unless (and (stage--archive-token-p owner) (stage--archive-token-p origin)
-                 (stage--digest-p commit 40))
+    (unless (and (stage/archive-token-p owner) (stage/archive-token-p origin)
+                 (stage/digest-p commit 40))
       (error "Invalid Alpine source identity for ~A." owner))
     (let* ((destination (merge-pathnames (format nil "apk/~A/~A/" origin commit) "stage/share/aui/licenses/"))
            (package     (merge-pathnames (format nil "packages/~A" owner) destination))
@@ -134,41 +134,41 @@
         (let* ((recipe     "native-notice.APKBUILD")
                (recipe-url (format nil "https://raw.githubusercontent.com/alpinelinux/aports/~A/main/~A/APKBUILD"
                                    commit origin)))
-          (stage--notice-fetch recipe-url recipe)
-          (multiple-value-bind (archive digest) (stage--apk-source-checksum recipe)
-            (let* ((url    (stage--apk-distfile-url archive))
+          (stage/notice-fetch recipe-url recipe)
+          (multiple-value-bind (archive digest) (stage/apk-source-checksum recipe)
+            (let* ((url    (stage/apk-distfile-url archive))
                    (target "native-notice.tar"))
-              (stage--notice-fetch url target)
-              (unless (string-equal digest (first (uiop:split-string (stage--output "sha512sum" target))))
+              (stage/notice-fetch url target)
+              (unless (string-equal digest (first (uiop:split-string (stage/output "sha512sum" target))))
                 (error "Incorrect SHA512 for Alpine source ~A." url))
-              (stage--notice-install-archive target destination)
-              (stage--notice-write provenance (format nil "apkbuild=~A~%archive=~A~%sha512=~A" recipe-url url digest))
+              (stage/notice-install-archive target destination)
+              (stage/notice-write provenance (format nil "apkbuild=~A~%archive=~A~%sha512=~A" recipe-url url digest))
               (delete-file target)))))
       (unless (probe-file package)
-        (stage--notice-write package (format nil "package=~A~%origin=~A~%commit=~A~%license=~A" owner origin commit license))))))
+        (stage/notice-write package (format nil "package=~A~%origin=~A~%commit=~A~%license=~A" owner origin commit license))))))
 
 
 ;;;; -- BSD package provenance --
 
-(defparameter *stage--bsd-notice-origins*
+(defparameter *stage/bsd-notice-origins*
   '(("expat2" . "expat") ("freetype2" . "freetype") ("gettext-lib" . "gettext")
     ("gettext-runtime" . "gettext") ("glib2" . "glib") ("glib20" . "glib") ("icu4c" . "icu")
     ("jpeg" . "libjpeg-turbo") ("jpeg-turbo" . "libjpeg-turbo") ("lzo2" . "lzo") ("png" . "libpng"))
   "Port names that differ from their upstream archive name.")
 
-(defparameter *stage--netbsd-pkgsrc-reference* "5aa941fc50c479b41d84e66117e32f8e4fc24a92"
+(defparameter *stage/netbsd-pkgsrc-reference* "5aa941fc50c479b41d84e66117e32f8e4fc24a92"
   "The pkgsrc 2026Q3 snapshot checked against the installed package build records.")
 
-(defparameter *stage--openbsd-ports-digests*
+(defparameter *stage/openbsd-ports-digests*
   '(("7.9" . "937aef3d19bc288a838bfa168733872c1a33064db7fe00caf60ea29d9476c6db"))
   "The SHA256 of each supported OpenBSD release ports archive.")
 
-(defun stage--notice-checksum (algorithm path)
+(defun stage/notice-checksum (algorithm path)
   "Return the lowercase hexadecimal digest of PATH for ALGORITHM."
-  (or (first (uiop:split-string (stage--output (format nil "g~Asum" algorithm) path)))
+  (or (first (uiop:split-string (stage/output (format nil "g~Asum" algorithm) path)))
       (error "No ~A digest for ~A." algorithm path)))
 
-(defun stage--notice-lookup (key lines)
+(defun stage/notice-lookup (key lines)
   "Return the sole value after KEY at the start of one of LINES, or NIL."
   (let ((matches (remove-if-not (lambda (line) (uiop:string-prefix-p key line)) lines)))
     (when (rest matches)
@@ -176,14 +176,14 @@
     (when matches
       (subseq (first matches) (length key)))))
 
-(defun stage--bsd-upstream (port)
+(defun stage/bsd-upstream (port)
   "Return the upstream archive name for PORT."
   (let ((leaf (string-downcase (file-namestring port))))
     (if (and (eq *stage-abi* 'netbsd) (equal leaf "jpeg"))
         "jpegsrc"
-        (or (rest (assoc leaf *stage--bsd-notice-origins* :test #'equal)) leaf))))
+        (or (rest (assoc leaf *stage/bsd-notice-origins* :test #'equal)) leaf))))
 
-(defun stage--bsd-distfile (distinfo upstream algorithm)
+(defun stage/bsd-distfile (distinfo upstream algorithm)
   "Return the unambiguous archive path and digest for UPSTREAM in DISTINFO."
   (let* ((prefix (format nil "~A (" (string-upcase algorithm)))
          (matches
@@ -191,7 +191,7 @@
                  for end = (and (uiop:string-prefix-p prefix line) (search ") = " line))
                  for path = (and end (subseq line (length prefix) end))
                  for name = (and path (string-downcase (file-namestring path)))
-                 when (and name (stage--notice-path-p path)
+                 when (and name (stage/notice-path-p path)
                              (cond
                                 ((and (eq *stage-abi* 'freebsd) (equal upstream "brotli"))
                                  (and (uiop:string-prefix-p "google-brotli-v" name)
@@ -209,20 +209,20 @@
       (error "Expected one ~A source archive in ~A, found ~S." upstream distinfo matches))
     (values (first (first matches)) (rest (first matches)))))
 
-(defun stage--freebsd-port (file)
+(defun stage/freebsd-port (file)
   "Return the installed package identity, immutable distinfo and port path for FILE."
-  (let* ((owner       (stage--output "pkg" "which" "-q" file))
-         (origin      (stage--output "pkg" "query" "%o" owner))
-         (annotations (stage--lines "pkg" "query" "%At %Av" owner))
-         (revision    (stage--notice-lookup "ports_top_git_hash " annotations)))
-    (unless (and (stage--archive-token-p owner) (stage--notice-path-p origin)
-                 (stage--digest-p revision 40)
-                 (equal "no" (stage--notice-lookup "ports_top_checkout_unclean " annotations))
-                 (equal "no" (stage--notice-lookup "port_checkout_unclean " annotations)))
+  (let* ((owner       (stage/output "pkg" "which" "-q" file))
+         (origin      (stage/output "pkg" "query" "%o" owner))
+         (annotations (stage/lines "pkg" "query" "%At %Av" owner))
+         (revision    (stage/notice-lookup "ports_top_git_hash " annotations)))
+    (unless (and (stage/archive-token-p owner) (stage/notice-path-p origin)
+                 (stage/digest-p revision 40)
+                 (equal "no" (stage/notice-lookup "ports_top_checkout_unclean " annotations))
+                 (equal "no" (stage/notice-lookup "port_checkout_unclean " annotations)))
       (error "No clean immutable FreeBSD ports identity for ~A." file))
     (let* ((base     (format nil "https://raw.githubusercontent.com/freebsd/freebsd-ports/~A/" revision))
            (makefile "native-notice.Makefile"))
-      (stage--notice-fetch (format nil "~A~A/Makefile" base origin) makefile)
+      (stage/notice-fetch (format nil "~A~A/Makefile" base origin) makefile)
       (let* ((lines   (uiop:read-file-lines makefile))
              (gettext (and (equal origin "devel/gettext-runtime")
                            (member ".include \"${.CURDIR}/../gettext/Makefile.common\"" lines :test #'equal)))
@@ -240,62 +240,62 @@
                         (subseq master (length "${.CURDIR}/../../")))
                        (t
                         (error "Unsupported MASTERDIR in FreeBSD port ~A: ~A." origin master)))))
-        (unless (stage--notice-path-p port)
+        (unless (stage/notice-path-p port)
           (error "Invalid FreeBSD source port: ~A." port))
         (values owner origin (format nil "~A~A/distinfo" base port) nil)))))
 
-(defun stage--netbsd-port (file)
+(defun stage/netbsd-port (file)
   "Return the installed NetBSD package identity and hash-matched pkgsrc distinfo for FILE."
-  (let* ((owner  (stage--output "pkg_info" "-Fe" file))
-         (origin (stage--output "pkg_info" "-Q" "PKGPATH" owner))
-         (build  (stage--lines "pkg_info" "-qb" owner)))
-    (unless (and (stage--archive-token-p owner) (stage--notice-path-p origin))
+  (let* ((owner  (stage/output "pkg_info" "-Fe" file))
+         (origin (stage/output "pkg_info" "-Q" "PKGPATH" owner))
+         (build  (stage/lines "pkg_info" "-qb" owner)))
+    (unless (and (stage/archive-token-p owner) (stage/notice-path-p origin))
       (error "Invalid NetBSD package identity for ~A." file))
     (let ((base (format nil "https://raw.githubusercontent.com/NetBSD/pkgsrc/~A/~A/"
-                        *stage--netbsd-pkgsrc-reference* origin)))
+                        *stage/netbsd-pkgsrc-reference* origin)))
       (dolist (name '("Makefile" "distinfo"))
-        (let ((checksum (stage--notice-lookup (format nil "~A/~A: " origin name) build))
+        (let ((checksum (stage/notice-lookup (format nil "~A/~A: " origin name) build))
               (path     (format nil "native-notice.~A" name)))
-          (unless (stage--digest-p checksum 64)
+          (unless (stage/digest-p checksum 64)
             (error "No SHA256 build record for ~A/~A in ~A." origin name owner))
-          (stage--notice-fetch (concatenate 'string base name) path)
-          (unless (string-equal checksum (stage--notice-checksum "sha256" path))
+          (stage/notice-fetch (concatenate 'string base name) path)
+          (unless (string-equal checksum (stage/notice-checksum "sha256" path))
             (error "The installed ~A does not match the recorded pkgsrc snapshot: ~A." owner name))))
       (values owner origin (concatenate 'string base "distinfo") "native-notice.distinfo"))))
 
-(defun stage--openbsd-ports ()
+(defun stage/openbsd-ports ()
   "Return the verified OpenBSD ports archive URL and local archive path."
-  (let* ((release (stage--output "uname" "-r"))
-         (tar     (stage--notice-tar))
-         (digest  (rest (assoc release *stage--openbsd-ports-digests* :test #'equal)))
+  (let* ((release (stage/output "uname" "-r"))
+         (tar     (stage/notice-tar))
+         (digest  (rest (assoc release *stage/openbsd-ports-digests* :test #'equal)))
          (url     (format nil "https://cdn.openbsd.org/pub/OpenBSD/~A/ports.tar.gz" release))
          (path    "native-notice-ports.tar.gz"))
     (unless digest
       (error "No verified OpenBSD ports archive for ~A." release))
     (unless (probe-file "ports/infrastructure/mk/bsd.port.mk")
-      (stage--notice-fetch url path)
-      (unless (string-equal digest (stage--notice-checksum "sha256" path))
+      (stage/notice-fetch url path)
+      (unless (string-equal digest (stage/notice-checksum "sha256" path))
         (error "Incorrect SHA256 for ~A." url))
-      (stage--run (list tar "-xzf" path)))
+      (stage/run (list tar "-xzf" path)))
     (values url release)))
 
-(defun stage--openbsd-port (file)
+(defun stage/openbsd-port (file)
   "Return the installed OpenBSD package identity and matching release distinfo for FILE."
   (let* ((prefix (concatenate 'string file ": "))
-         (owner  (stage--notice-lookup prefix (stage--lines "pkg_info" "-E" file)))
-         (path   (and owner (stage--archive-token-p owner) (stage--output "pkg_info" "-qP" owner)))
+         (owner  (stage/notice-lookup prefix (stage/lines "pkg_info" "-E" file)))
+         (path   (and owner (stage/archive-token-p owner) (stage/output "pkg_info" "-qP" owner)))
          (parts  (and path (uiop:split-string path :separator '(#\,))))
          (port   (first parts)))
-    (unless (and (stage--archive-token-p owner) (stage--notice-path-p port)
-                 (every (lambda (part) (stage--archive-token-p
+    (unless (and (stage/archive-token-p owner) (stage/notice-path-p port)
+                 (every (lambda (part) (stage/archive-token-p
                                         (if (uiop:string-prefix-p "-" part) (subseq part 1) part)))
                         (rest parts)))
       (error "Invalid OpenBSD package identity for ~A: ~S ~S." file owner path))
-    (multiple-value-bind (url release) (stage--openbsd-ports)
+    (multiple-value-bind (url release) (stage/openbsd-ports)
       (let* ((directory (merge-pathnames (format nil "ports/~A/" port) (uiop:getcwd)))
              (subpkg    (find-if (lambda (part) (uiop:string-prefix-p "-" part)) (rest parts)))
              (flavors   (remove subpkg (rest parts) :test #'equal))
-             (actual    (apply #'stage--output
+             (actual    (apply #'stage/output
                                (append (list "env" (format nil "FLAVOR=~{~A~^ ~}" flavors))
                                        (when subpkg (list (format nil "SUBPACKAGE=~A" subpkg)))
                                        (list "make" "-C" directory "show-indexed=FULLPKGNAME" "show-indexed"
@@ -304,7 +304,7 @@
           (error "OpenBSD ~A package ~A does not match release port ~A: ~A." release owner path actual))
         (values owner port (format nil "~A#ports/~A/distinfo" url port) (merge-pathnames "distinfo" directory))))))
 
-(defun stage--bsd-distfile-url (archive)
+(defun stage/bsd-distfile-url (archive)
   "Return the distro distfile mirror URL for a BSD ARCHIVE."
   (concatenate 'string
                (ecase *stage-abi*
@@ -316,35 +316,35 @@
                     "https://ftp.openbsd.org/pub/OpenBSD/distfiles/"))
                archive))
 
-(defun stage--bsd-license (file)
+(defun stage/bsd-license (file)
   "Install the verified source notices for the BSD package that provides FILE."
   (multiple-value-bind (owner origin source distinfo)
       (ecase *stage-abi*
         (freebsd
-         (stage--freebsd-port file))
+         (stage/freebsd-port file))
         (netbsd
-         (stage--netbsd-port file))
+         (stage/netbsd-port file))
         (openbsd
-         (stage--openbsd-port file)))
-    (let* ((upstream    (stage--bsd-upstream origin))
+         (stage/openbsd-port file)))
+    (let* ((upstream    (stage/bsd-upstream origin))
            (destination (merge-pathnames (format nil "~(~A~)/~A/" *stage-abi* owner) "stage/share/aui/licenses/"))
            (provenance  (merge-pathnames "SOURCE" destination)))
       (unless (probe-file provenance)
         (unless distinfo
           (setf distinfo "native-notice.distinfo")
-          (stage--notice-fetch source distinfo))
+          (stage/notice-fetch source distinfo))
         (let ((algorithm (if (eq *stage-abi* 'netbsd) "sha512" "sha256")))
-          (multiple-value-bind (archive expected) (stage--bsd-distfile distinfo upstream algorithm)
-            (let ((url    (stage--bsd-distfile-url archive))
+          (multiple-value-bind (archive expected) (stage/bsd-distfile distinfo upstream algorithm)
+            (let ((url    (stage/bsd-distfile-url archive))
                   (target "native-notice.tar"))
-              (stage--notice-fetch url target)
+              (stage/notice-fetch url target)
               (let ((digest (if (eq *stage-abi* 'openbsd)
-                                (stage--output "sha256" "-bq" target)
-                                (stage--notice-checksum algorithm target))))
+                                (stage/output "sha256" "-bq" target)
+                                (stage/notice-checksum algorithm target))))
                 (unless (string= expected digest)
                   (error "Incorrect ~A for ~A." algorithm url)))
-              (stage--notice-install-archive target destination)
-              (stage--notice-write provenance
+              (stage/notice-install-archive target destination)
+              (stage/notice-write provenance
                                    (format nil "package=~A~%port=~A~%distinfo=~A~%archive=~A~%~A=~A"
                                            owner origin source url algorithm expected))
               (delete-file target))))))))

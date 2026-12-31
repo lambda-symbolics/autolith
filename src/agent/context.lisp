@@ -36,8 +36,8 @@
   0
   "Monotonic version of registry state that feeds user-facing completions.")
 
-(-> extension-registry--advance-generation () integer)
-(defun extension-registry--advance-generation ()
+(-> extension-registry/advance-generation () integer)
+(defun extension-registry/advance-generation ()
   "Advance and return the extension registry generation.
 The caller may already hold the extension registry transaction lock."
   (with-extension-registry-transaction
@@ -223,8 +223,8 @@ The caller may already hold the extension registry transaction lock."
 
 ;;;; -- Construction and Registration --
 
-(-> context--validate-identifier (t string) string)
-(defun context--validate-identifier (value field)
+(-> context/validate-identifier (t string) string)
+(defun context/validate-identifier (value field)
   "Return non-empty string VALUE after validating bounded FIELD identity."
   (unless (and (non-empty-string-p value)
                (<= (length value) *context-contribution-identifier-limit*))
@@ -257,10 +257,10 @@ The caller may already hold the extension registry transaction lock."
 (defun make-presented-context-contribution (event &rest arguments)
   "Construct validated advice associated with the content-free EVENT."
   (apply #'make-instance 'presented-context-contribution :event event
-         (context--contribution-initargs (apply #'make-context-contribution arguments))))
+         (context/contribution-initargs (apply #'make-context-contribution arguments))))
 
-(-> context--function-designator-p (t) boolean)
-(defun context--function-designator-p (value)
+(-> context/function-designator-p (t) boolean)
+(defun context/function-designator-p (value)
   "Return true when VALUE names or is an invocable contributor function."
   (and (or (functionp value)
            (and (symbolp value) (fboundp value)))
@@ -278,8 +278,8 @@ The function receives one REQUEST-CONTEXT and returns NIL, one contribution,
 or a proper list of contributions. Registering the same identifier replaces
 its previous definition without changing unrelated contributors. A built-in
 identifier can only reload its existing named definition."
-  (context--validate-identifier identifier "Context contributor identifier")
-  (unless (context--function-designator-p function-designator)
+  (context/validate-identifier identifier "Context contributor identifier")
+  (unless (context/function-designator-p function-designator)
     (error 'configuration-error
            :message (format nil "Context contributor ~A is not callable."
                             identifier)))
@@ -333,8 +333,8 @@ identifier can only reload its existing named definition."
                 (remove registration *context-contributors* :test #'eq))
           t)))))
 
-(-> context--definition-identifier (symbol) string)
-(defun context--definition-identifier (name)
+(-> context/definition-identifier (symbol) string)
+(defun context/definition-identifier (name)
   "Return the stable registry identifier for contributor definition NAME."
   (string-downcase (symbol-name name)))
 
@@ -353,11 +353,11 @@ have the same evaluation behavior as DEFUN."
        ,@body)
      (eval-when (:load-toplevel :execute)
        (register-context-contributor
-        ,(context--definition-identifier name)
+        ,(context/definition-identifier name)
         ',name))))
 
-(-> context--session-state (request-context) (option context-contribution))
-(defun context--session-state (request)
+(-> context/session-state (request-context) (option context-contribution))
+(defun context/session-state (request)
   "Return mutable session guidance unless a compact prompt overrides the persona."
   (unless *system-prompt-override*
     (make-context-contribution
@@ -369,10 +369,10 @@ have the same evaluation behavior as DEFUN."
 
 (eval-when (:load-toplevel :execute)
   (register-context-contributor
-   "session-state" 'context--session-state :source ':built-in))
+   "session-state" 'context/session-state :source ':built-in))
 
-(-> context--date-change (request-context) (option context-contribution))
-(defun context--date-change (request)
+(-> context/date-change (request-context) (option context-contribution))
+(defun context/date-change (request)
   "Return the current date once it has moved past the system prompt's session date.
 
 The system prompt keeps its date for the whole process, so the prefix it starts
@@ -389,7 +389,7 @@ stays cached across midnight; this separate block carries the change instead."
 
 (eval-when (:load-toplevel :execute)
   (register-context-contributor
-   "date-change" 'context--date-change :source ':built-in))
+   "date-change" 'context/date-change :source ':built-in))
 
 (-> context-contributor-registrations () list)
 (defun context-contributor-registrations ()
@@ -398,21 +398,21 @@ stays cached across midnight; this separate block carries the change instead."
     (with-lock-held (*context-lock*)
       (copy-tree *context-contributors*))))
 
-(-> context--registry-snapshot () list)
-(defun context--registry-snapshot ()
+(-> context/registry-snapshot () list)
+(defun context/registry-snapshot ()
   "Return a private snapshot suitable for restoring registration state."
   (context-contributor-registrations))
 
-(-> context--registry-restore (list) null)
-(defun context--registry-restore (snapshot)
+(-> context/registry-restore (list) null)
+(defun context/registry-restore (snapshot)
   "Replace contributor registrations with detached SNAPSHOT."
   (with-extension-registry-transaction
     (with-lock-held (*context-lock*)
       (setf *context-contributors* (copy-tree snapshot))))
   nil)
 
-(-> context--registration-snapshot (string) (option list))
-(defun context--registration-snapshot (identifier)
+(-> context/registration-snapshot (string) (option list))
+(defun context/registration-snapshot (identifier)
   "Return IDENTIFIER's detached registration and exact position, when present."
   (let ((registrations (context-contributor-registrations)))
     (loop for registration in registrations
@@ -421,8 +421,8 @@ stays cached across midnight; this separate block carries the change instead."
             return (list :position     position
                          :registration registration))))
 
-(-> context--registration-restore (string (option list)) null)
-(defun context--registration-restore (identifier snapshot)
+(-> context/registration-restore (string (option list)) null)
+(defun context/registration-restore (identifier snapshot)
   "Restore IDENTIFIER to exact SNAPSHOT position or remove it when absent."
   (with-extension-registry-transaction
     (with-lock-held (*context-lock*)
@@ -435,8 +435,8 @@ stays cached across midnight; this separate block carries the change instead."
              :copy-function #'copy-tree))))
   nil)
 
-(-> context--remove-registration-source (registration-source-designator) null)
-(defun context--remove-registration-source (source)
+(-> context/remove-registration-source (registration-source-designator) null)
+(defun context/remove-registration-source (source)
   "Remove every context contributor registered from SOURCE."
   (let ((source (registration-source-coerce source)))
     (with-extension-registry-transaction
@@ -450,8 +450,8 @@ stays cached across midnight; this separate block carries the change instead."
 
 ;;;; -- Request Inspection --
 
-(-> context--message-text (json-object) (option string))
-(defun context--message-text (item)
+(-> context/message-text (json-object) (option string))
+(defun context/message-text (item)
   "Return concatenated textual content from one provider message ITEM."
   (let ((content (json-get item "content")))
     (when (vectorp content)
@@ -473,20 +473,20 @@ stays cached across midnight; this separate block carries the change instead."
                       (request-context-conversation context)))
         when (and (json-object-p item)
                   (eq (item-role item) ':user))
-          do (return (context--message-text item))))
+          do (return (context/message-text item))))
 
 
 ;;;; -- Resolution --
 
-(defgeneric context--copy-contribution (contribution contributor source)
+(defgeneric context/copy-contribution (contribution contributor source)
   (:documentation "Copy CONTRIBUTION with immutable registration provenance attached."))
 
 (defgeneric context-contribution-provider-event (contribution)
   (:documentation "Return CONTRIBUTION's presentation event, or NIL for silent advice."))
 
-(-> context--contribution-initargs
+(-> context/contribution-initargs
     (context-contribution &key (:contributor string) (:source keyword)) list)
-(defun context--contribution-initargs
+(defun context/contribution-initargs
     (contribution &key (contributor (context-contribution-contributor contribution))
                        (source (context-contribution-source contribution)))
   "Return the common initargs of CONTRIBUTION with registration provenance."
@@ -501,11 +501,11 @@ stays cached across midnight; this separate block carries the change instead."
         :conflict-group    (context-contribution-conflict-group contribution)
         :contributor contributor :source source))
 
-(defmethod context--copy-contribution
+(defmethod context/copy-contribution
     ((contribution context-contribution) contributor source)
   "Copy advice with registration provenance and the same immutable presentation event."
   (let ((event     (context-contribution-provider-event contribution))
-        (arguments (context--contribution-initargs contribution :contributor contributor :source source)))
+        (arguments (context/contribution-initargs contribution :contributor contributor :source source)))
     (if event
         (apply #'make-instance 'presented-context-contribution :event event arguments)
         (apply #'make-instance 'context-contribution arguments))))
@@ -526,8 +526,8 @@ stays cached across midnight; this separate block carries the change instead."
       (funcall callback event)))
   nil)
 
-(-> context--normalize-result (t string keyword) list)
-(defun context--normalize-result (result contributor source)
+(-> context/normalize-result (t string keyword) list)
+(defun context/normalize-result (result contributor source)
   "Return RESULT as a validated contribution list with registration provenance."
   (let ((contributions
           (cond
@@ -544,22 +544,22 @@ stays cached across midnight; this separate block carries the change instead."
                     :message
                     "Contributor returned neither context contributions nor NIL.")))))
     (mapcar (lambda (contribution)
-              (context--copy-contribution contribution contributor source))
+              (context/copy-contribution contribution contributor source))
             contributions)))
 
-(-> context--token-estimate (context-contribution) integer)
-(defun context--token-estimate (contribution)
+(-> context/token-estimate (context-contribution) integer)
+(defun context/token-estimate (contribution)
   "Return the library's default request-context cost for product diagnostics."
   (cl-llm-provider-api:context-contribution-token-estimate contribution))
 
-(-> context--history-tokens (list list &optional (integer 0)) (integer 0))
-(defun context--history-tokens (sample items &optional (header-characters 0))
+(-> context/history-tokens (list list &optional (integer 0)) (integer 0))
+(defun context/history-tokens (sample items &optional (header-characters 0))
   "Add portable ITEMS and HEADER-CHARACTERS to the measured tokens in SAMPLE.
 The measured history or the empty history in the header already includes the
 array delimiters."
   (let ((characters (cl-llm-provider-api:portable-history-characters
                      items :image-characters (* 4 (provider-image-token-allowance)))))
-    (provider-context--add-input-tokens sample (+ header-characters characters) 2)))
+    (provider-context/add-input-tokens sample (+ header-characters characters) 2)))
 
 (-> context-estimate-known-tokens
     (configuration conversation
@@ -585,28 +585,28 @@ new retained history here; admission replaces temporary context when encoding."
          (sample (conversation-context-usage-sample conversation)))
     ;; Without a measurement, estimate the current input directly.
     (when (and provider sample (null (conversation-ephemeral-input-entries conversation)))
-      (multiple-value-bind (components header) (provider-context--header-components provider tools)
-        (when (provider-context--sample-matches-p
+      (multiple-value-bind (components header) (provider-context/header-components provider tools)
+        (when (provider-context/sample-matches-p
                sample header items :components components)
           (let* ((new    (nthcdr (getf sample :history-count) items))
-                 (charge (provider-context--header-charge sample components)))
+                 (charge (provider-context/header-charge sample components)))
             (return-from context-estimate-known-tokens
-              (values (+ charge (context--history-tokens sample new))
+              (values (+ charge (context/history-tokens sample new))
                       (and (null new) (equal header (getf sample :soft-header)))))))
         (multiple-value-bind (added matched-p)
-            (provider-context--switch-history provider conversation :sample sample :current items)
+            (provider-context/switch-history provider conversation :sample sample :current items)
           (when matched-p
             (return-from context-estimate-known-tokens
-              (values (+ (provider-context--header-charge sample components)
-                         (context--history-tokens sample added))
+              (values (+ (provider-context/header-charge sample components)
+                         (context/history-tokens sample added))
                     nil))))))
     (let ((header (vector (provider-system-prompt provider configuration)
                           (request-context-session-state configuration)
                           #() tools)))
-      (values (context--history-tokens nil items (provider-request-characters nil header)) nil))))
+      (values (context/history-tokens nil items (provider-request-characters nil header)) nil))))
 
-(-> context--render (list) (option string))
-(defun context--render (contributions)
+(-> context/render (list) (option string))
+(defun context/render (contributions)
   "Render CONTRIBUTIONS as one request-local developer instruction block."
   (when contributions
     (let ((ordered
@@ -628,17 +628,17 @@ new retained history here; admission replaces temporary context when encoding."
   "Return the longer-lived contributions as separate blocks and one-request contributions as one block."
   (let ((contributions (and delivery (context-delivery-contributions delivery))))
     (values (mapcar (lambda (contribution)
-                      (context--render (list contribution)))
+                      (context/render (list contribution)))
                     (stable-sort (remove ':next-request (copy-list contributions)
                                          :key #'context-contribution-lifetime)
                                  #'< :key #'context-contribution-priority))
-            (context--render (remove-if-not (lambda (contribution)
+            (context/render (remove-if-not (lambda (contribution)
                                               (eq (context-contribution-lifetime contribution)
                                                   ':next-request))
-                                            contributions)))))
+                                           contributions)))))
 
-(-> context--built-in-invocation-lock (conversation) t)
-(defun context--built-in-invocation-lock (conversation)
+(-> context/built-in-invocation-lock (conversation) t)
+(defun context/built-in-invocation-lock (conversation)
   "Return the lock serializing built-in contributors for CONVERSATION."
   (let ((identifier (conversation-identifier conversation)))
     (with-lock-held (*context-lock*)
@@ -646,10 +646,10 @@ new retained history here; admission replaces temporary context when encoding."
           (setf (gethash identifier *context-built-in-invocation-locks*)
                 (make-lock "Autolith built-in context invocation"))))))
 
-(-> context--invoke-contributors
+(-> context/invoke-contributors
     (request-context list)
     (values list list))
-(defun context--invoke-contributors (request registrations)
+(defun context/invoke-contributors (request registrations)
   "Invoke REGISTRATIONS in order for REQUEST, returning contributions and failures."
   (let ((contributions nil)
         (failures      nil))
@@ -658,13 +658,13 @@ new retained history here; admission replaces temporary context when encoding."
              (function   (getf registration :function))
              (source     (getf registration :source))
              (lock       (if (eq source ':built-in)
-                             (context--built-in-invocation-lock (request-context-conversation request))
+                             (context/built-in-invocation-lock (request-context-conversation request))
                              *context-contributor-invocation-lock*)))
         (with-lock-held (lock)
           (handler-case
               (setf contributions
                     (append contributions
-                            (context--normalize-result (funcall function request) identifier source)))
+                            (context/normalize-result (funcall function request) identifier source)))
             (error (condition)
               (push (cons identifier (bounded-string (format nil "~A" condition) :limit 500))
                     failures))))))
@@ -687,7 +687,7 @@ new retained history here; admission replaces temporary context when encoding."
    (length (context-contribution-instruction contribution))
    :evidence-character-count
    (length (or (context-contribution-evidence contribution) ""))
-   :token-estimate (context--token-estimate contribution)))
+   :token-estimate (context/token-estimate contribution)))
 
 (-> context-delivery->diagnostic
     (context-delivery)
@@ -707,8 +707,8 @@ new retained history here; admission replaces temporary context when encoding."
            (context-delivery-omitted delivery))
    :failures   (copy-tree (context-delivery-failures delivery))))
 
-(-> context--remember-delivery (context-delivery) null)
-(defun context--remember-delivery (delivery)
+(-> context/remember-delivery (context-delivery) null)
+(defun context/remember-delivery (delivery)
   "Retain DELIVERY's bounded metadata as per-conversation diagnostic state."
   (let* ((diagnostic (context-delivery->diagnostic delivery))
          (identifier
@@ -748,8 +748,8 @@ as without the slot."
 (defvar *context-prepared-delivery* nil
   "The provider loop step's CONTEXT-PREPARED-DELIVERY, or NIL outside a provider loop.")
 
-(-> context--prepared-key-equal-p (list list) boolean)
-(defun context--prepared-key-equal-p (stored current)
+(-> context/prepared-key-equal-p (list list) boolean)
+(defun context/prepared-key-equal-p (stored current)
   "Return true when resolution keys STORED and CURRENT describe the same request context.
 
 The configuration is not compared: a routing adapter may encode with a copy
@@ -778,10 +778,10 @@ sent request."
     (when (and prepared (eq (context-prepared-delivery-state prepared) ':prepared))
       (let ((stored-key      (context-prepared-delivery-key prepared))
             (stored-delivery (context-prepared-delivery-delivery prepared)))
-        (context--prepared-delivery-take prepared)
-        (when (context--prepared-key-equal-p stored-key key)
+        (context/prepared-delivery-take prepared)
+        (when (context/prepared-key-equal-p stored-key key)
           (return-from context-resolve-request stored-delivery))))
-    (let ((delivery (context--resolve-request configuration conversation tool-namespaces
+    (let ((delivery (context/resolve-request configuration conversation tool-namespaces
                                               :goal-context goal-context
                                               :compaction-p compaction-p
                                               :participant  participant)))
@@ -790,21 +790,21 @@ sent request."
             (setf (context-prepared-delivery-key prepared)      key
                   (context-prepared-delivery-delivery prepared) delivery
                   (context-prepared-delivery-state prepared)    ':prepared)
-            (context--prepared-delivery-take prepared)))
+            (context/prepared-delivery-take prepared)))
       delivery)))
 
-(-> context--prepared-delivery-take (context-prepared-delivery) null)
-(defun context--prepared-delivery-take (prepared)
+(-> context/prepared-delivery-take (context-prepared-delivery) null)
+(defun context/prepared-delivery-take (prepared)
   "Mark PREPARED :TAKEN and drop any stored key and delivery."
   (setf (context-prepared-delivery-state prepared)    ':taken
         (context-prepared-delivery-key prepared)      nil
         (context-prepared-delivery-delivery prepared) nil)
   nil)
 
-(-> context--resolve-request
+(-> context/resolve-request
     (configuration conversation vector
      &key (:goal-context (option string)) (:compaction-p boolean) (:participant t)) context-delivery)
-(defun context--resolve-request
+(defun context/resolve-request
     (configuration conversation tool-namespaces &key goal-context compaction-p participant)
   "Invoke contributors and resolve one request's context delivery."
   (let ((request (make-instance 'request-context
@@ -813,7 +813,7 @@ sent request."
                                 :participant     participant
                                 :goal-context goal-context :compaction-p compaction-p)))
     (multiple-value-bind (contributions failures)
-        (context--invoke-contributors request (context-contributor-registrations))
+        (context/invoke-contributors request (context-contributor-registrations))
       (unless (every (lambda (value) (typep value 'context-contribution))
                      *context-request-contributions*)
         (error 'configuration-error
@@ -824,7 +824,7 @@ sent request."
                 :resolver      *context-resolver*
                 :session-key   (conversation-identifier conversation)
                 :budget        *context-advice-token-budget*
-                :cost-function #'context--token-estimate))
+                :cost-function #'context/token-estimate))
              (delivery
                (make-instance
                 'context-delivery :selection selection
@@ -833,10 +833,10 @@ sent request."
                 :contributions               (cl-llm-provider-api:context-selection-contributions selection)
                 :omitted                     (cl-llm-provider-api:context-selection-omitted selection)
                 :failures                    failures
-                :rendered                    (context--render
+                :rendered                    (context/render
                                               (cl-llm-provider-api:context-selection-contributions selection)))))
         (unless compaction-p
-          (context--remember-delivery delivery))
+          (context/remember-delivery delivery))
         delivery))))
 
 (defgeneric context-contribution-complete (contribution)
@@ -886,17 +886,17 @@ state keyed by conversation would otherwise grow with every one that ran."
 
 ;;;; -- Diagnostics --
 
-(-> context--function-label (t) string)
-(defun context--function-label (designator)
+(-> context/function-label (t) string)
+(defun context/function-label (designator)
   "Return a concise printable label for contributor function DESIGNATOR."
   (if (symbolp designator)
       (format nil "~S" designator)
       "<function>"))
 
-(-> context--contribution-status-line
+(-> context/contribution-status-line
     (context-contribution-diagnostic)
     string)
-(defun context--contribution-status-line (contribution)
+(defun context/contribution-status-line (contribution)
   "Return one payload-free summary line for contribution DIAGNOSTIC."
   (format
    nil
@@ -914,10 +914,10 @@ state keyed by conversation would otherwise grow with every one that ran."
      (and (plusp count) count))
    (context-contribution-diagnostic-contributor contribution)))
 
-(-> context--conversation-identifier
+(-> context/conversation-identifier
     ((or null conversation string))
     (option string))
-(defun context--conversation-identifier (conversation-designator)
+(defun context/conversation-identifier (conversation-designator)
   "Return the identifier named by CONVERSATION-DESIGNATOR, or NIL."
   (etypecase conversation-designator
     (null
@@ -930,13 +930,13 @@ state keyed by conversation would otherwise grow with every one that ran."
               :message "A context diagnostic conversation identifier cannot be empty."))
      conversation-designator)))
 
-(-> context--diagnostic-delivery
+(-> context/diagnostic-delivery
     ((or null conversation string))
     (values (option string) (option context-delivery-diagnostic)))
-(defun context--diagnostic-delivery (conversation-designator)
+(defun context/diagnostic-delivery (conversation-designator)
   "Return the selected conversation identifier and its newest delivery summary."
   (let ((requested-identifier
-          (context--conversation-identifier conversation-designator)))
+          (context/conversation-identifier conversation-designator)))
     (with-lock-held (*context-lock*)
       (let ((identifier
               (or requested-identifier
@@ -950,7 +950,7 @@ state keyed by conversation would otherwise grow with every one that ran."
   "Return contributors and diagnostics selected by CONVERSATION-DESIGNATOR."
   (let ((registrations (context-contributor-registrations)))
     (multiple-value-bind (identifier delivery)
-        (context--diagnostic-delivery conversation-designator)
+        (context/diagnostic-delivery conversation-designator)
       (format nil
               "Registered context contributors:~%~A~2%Last request-local context~@[ for conversation ~A~]:~%~A"
               (if registrations
@@ -960,7 +960,7 @@ state keyed by conversation would otherwise grow with every one that ran."
                              (format nil "~A  [~(~A~)]  ~A"
                                      (getf registration :identifier)
                                      (getf registration :source)
-                                     (context--function-label
+                                     (context/function-label
                                       (or
                                        (getf registration :definition-name)
                                        (getf registration :function)))))
@@ -986,13 +986,13 @@ state keyed by conversation would otherwise grow with every one that ran."
                          (and
                           (context-delivery-diagnostic-contributions delivery)
                           (mapcar
-                           #'context--contribution-status-line
+                           #'context/contribution-status-line
                            (context-delivery-diagnostic-contributions
                             delivery)))
                          (and
                           (context-delivery-diagnostic-omitted delivery)
                           (mapcar
-                           #'context--contribution-status-line
+                           #'context/contribution-status-line
                            (context-delivery-diagnostic-omitted delivery)))
                          (and
                           (context-delivery-diagnostic-failures delivery)

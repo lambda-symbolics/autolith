@@ -2,8 +2,8 @@
 
 ;;;; -- Workspace Path Completion --
 
-(-> terminal-path--boundary-p (character) boolean)
-(defun terminal-path--boundary-p (character)
+(-> terminal-path/boundary-p (character) boolean)
+(defun terminal-path/boundary-p (character)
   "Return true when CHARACTER ends an @ path token."
   (or (serapeum:whitespacep character)
       (and (find character '(#\" #\' #\( #\)))
@@ -22,18 +22,18 @@ token that starts with @ is returned."
     (unless (<= 0 cursor length)
       (return-from terminal-path-token (values nil nil nil)))
     (when (and (< cursor length)
-               (terminal-path--boundary-p (char text cursor)))
+               (terminal-path/boundary-p (char text cursor)))
       (return-from terminal-path-token (values nil nil nil)))
     (let* ((start
              (if-let ((separator
-                        (position-if #'terminal-path--boundary-p
+                        (position-if #'terminal-path/boundary-p
                                      text
                                      :from-end t
                                      :end      cursor)))
                  (1+ separator)
                  0))
            (end
-             (or (position-if #'terminal-path--boundary-p text :start cursor)
+             (or (position-if #'terminal-path/boundary-p text :start cursor)
                  length))
            (token (subseq text start end)))
       (if (terminal-path-token-p token)
@@ -47,8 +47,8 @@ token that starts with @ is returned."
        (char= (char token 0) #\@)
        t))
 
-(-> terminal-path--relative (string) string)
-(defun terminal-path--relative (token)
+(-> terminal-path/relative (string) string)
+(defun terminal-path/relative (token)
   "Return TOKEN's workspace-relative remainder after @."
   (let ((body (subseq token 1)))
     (if (and (plusp (length body))
@@ -56,53 +56,53 @@ token that starts with @ is returned."
         (subseq body 1)
         body)))
 
-(-> terminal-path--unix-namestring (pathname) string)
-(defun terminal-path--unix-namestring (pathname)
+(-> terminal-path/unix-namestring (pathname) string)
+(defun terminal-path/unix-namestring (pathname)
   "Return PATHNAME as a slash-separated namestring."
   (substitute #\/ #\\ (namestring pathname)))
 
-(-> terminal-path--safe-relative-p (string) boolean)
-(defun terminal-path--safe-relative-p (relative)
+(-> terminal-path/safe-relative-p (string) boolean)
+(defun terminal-path/safe-relative-p (relative)
   "Reject RELATIVE when it is .., starts with ../, or contains /../."
   (not (or (string= relative "..")
            (uiop:string-prefix-p "../" relative)
            (search "/../" relative))))
 
-(-> terminal-path--child-basename (pathname boolean) string)
-(defun terminal-path--child-basename (pathname directory-p)
+(-> terminal-path/child-basename (pathname boolean) string)
+(defun terminal-path/child-basename (pathname directory-p)
   "Return PATHNAME's visible name, with a trailing slash for directories."
   (if directory-p
       (format nil "~A/"
               (lastcar (pathname-directory pathname)))
       (file-namestring pathname)))
 
-(-> terminal-path--hidden-name-p (string) boolean)
-(defun terminal-path--hidden-name-p (name)
+(-> terminal-path/hidden-name-p (string) boolean)
+(defun terminal-path/hidden-name-p (name)
   "Return true when NAME is a dotted filesystem entry."
   (and (plusp (length name))
        (char= (char name 0) #\.)
        t))
 
-(-> terminal-path--skip-child-p (string string) boolean)
-(defun terminal-path--skip-child-p (name prefix)
+(-> terminal-path/skip-child-p (string string) boolean)
+(defun terminal-path/skip-child-p (name prefix)
   "Return true when NAME should not appear for PREFIX."
   (let ((bare (string-right-trim "/" name)))
     (or (and (member bare '("." ".." ".git") :test #'string=)
              t)
-        (and (terminal-path--hidden-name-p bare)
+        (and (terminal-path/hidden-name-p bare)
              (not (uiop:string-prefix-p "." prefix))))))
 
-(-> terminal-path--under-root-p (pathname pathname) boolean)
-(defun terminal-path--under-root-p (pathname root)
+(-> terminal-path/under-root-p (pathname pathname) boolean)
+(defun terminal-path/under-root-p (pathname root)
   "Return true when PATHNAME is ROOT or a descendant of ROOT."
   (let ((enough (uiop:enough-pathname pathname root)))
     (or (zerop (length (namestring enough)))
         (and (not (uiop:absolute-pathname-p enough))
-             (terminal-path--safe-relative-p
-              (terminal-path--unix-namestring enough))))))
+             (terminal-path/safe-relative-p
+              (terminal-path/unix-namestring enough))))))
 
-(-> terminal-path--list-children (pathname) list)
-(defun terminal-path--list-children (directory)
+(-> terminal-path/list-children (pathname) list)
+(defun terminal-path/list-children (directory)
   "Return (pathname . directory-p) pairs directly under DIRECTORY."
   (when (uiop:directory-exists-p directory)
     (append
@@ -111,10 +111,10 @@ token that starts with @ is returned."
      (mapcar (lambda (pathname) (cons pathname nil))
              (uiop:directory-files directory)))))
 
-(-> terminal-path--search-entries
+(-> terminal-path/search-entries
     (list &key (:token-start (integer 0)) (:token-end (integer 0)) (:limit (integer 1)))
     list)
-(defun terminal-path--search-entries (paths &key token-start token-end limit)
+(defun terminal-path/search-entries (paths &key token-start token-end limit)
   "Return insert-only completion plists for ranked workspace PATHS."
   (let ((entries
           (loop for path in paths
@@ -147,10 +147,10 @@ submit."
   (unless (terminal-path-token-p token)
     (return-from terminal-path-completion-entries (values nil nil t)))
   (when search-function
-    (let* ((result (multiple-value-list (funcall search-function (terminal-path--relative token))))
+    (let* ((result (multiple-value-list (funcall search-function (terminal-path/relative token))))
            (paths  (first result)))
       (return-from terminal-path-completion-entries
-        (values (terminal-path--search-entries
+        (values (terminal-path/search-entries
                  paths :token-start token-start :token-end token-end :limit limit)
                 (or (second result) (> (length paths) limit))
                 (if (cddr result) (third result) t)))))
@@ -159,7 +159,7 @@ submit."
       (return-from terminal-path-completion-entries (values nil nil t)))
     ;; Resolve links in ROOT before computing relative names from canonical listings.
     (setf root (uiop:ensure-directory-pathname (platform-truename *platform* root)))
-    (let* ((relative (terminal-path--relative token))
+    (let* ((relative (terminal-path/relative token))
            (slash    (position #\/ relative :from-end t))
            (directory-relative
              (if slash
@@ -173,19 +173,19 @@ submit."
              (uiop:ensure-directory-pathname
               (uiop:merge-pathnames* directory-relative root)))
            (matches
-             (and (terminal-path--under-root-p directory root)
-                  (loop for (pathname . directory-p) in (terminal-path--list-children
+             (and (terminal-path/under-root-p directory root)
+                  (loop for (pathname . directory-p) in (terminal-path/list-children
                                                          directory)
-                        for basename = (terminal-path--child-basename
+                        for basename = (terminal-path/child-basename
                                         pathname directory-p)
                         for enough = (uiop:enough-pathname pathname root)
                         for relative-name = (and enough
                                                  (not (uiop:absolute-pathname-p enough))
-                                                 (terminal-path--unix-namestring enough))
+                                                 (terminal-path/unix-namestring enough))
                           when (and relative-name
                                     (plusp (length relative-name))
-                                    (terminal-path--safe-relative-p relative-name)
-                                    (not (terminal-path--skip-child-p basename prefix))
+                                    (terminal-path/safe-relative-p relative-name)
+                                    (not (terminal-path/skip-child-p basename prefix))
                                     (sito:match-p prefix basename))
                           collect
                         (let ((insert

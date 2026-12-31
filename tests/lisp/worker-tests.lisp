@@ -2,8 +2,8 @@
 
 ;;;; -- Subsystem Tests --
 
-(-> test--write-lisp-worker-text (pathname string) pathname)
-(defun test--write-lisp-worker-text (pathname content)
+(-> test/write-lisp-worker-text (pathname string) pathname)
+(defun test/write-lisp-worker-text (pathname content)
   "Replace PATHNAME with exact UTF-8 CONTENT."
   (ensure-directories-exist pathname)
   (with-open-file (stream pathname
@@ -14,16 +14,16 @@
     (write-string content stream))
   pathname)
 
-(-> test--write-lisp-worker-audit-system (pathname keyword) pathname)
-(defun test--write-lisp-worker-audit-system (directory marker)
+(-> test/write-lisp-worker-audit-system (pathname keyword) pathname)
+(defun test/write-lisp-worker-audit-system (directory marker)
   "Write a source-audit ASDF system beneath DIRECTORY using MARKER."
   (let ((asd (merge-pathnames "autolith-worker-source-audit.asd" directory)))
-    (test--write-lisp-worker-text
+    (test/write-lisp-worker-text
      asd
      (format nil
              "(asdf:defsystem #:autolith-worker-source-audit~%  :serial t~%  :components ((:file \"source\"))~%  :perform (asdf:test-op (operation component)~%             (declare (ignore operation component))~%             (setf cl-user::*autolith-worker-source-audit-tested* '~S)))~%"
              marker))
-    (test--write-lisp-worker-text
+    (test/write-lisp-worker-text
      (merge-pathnames "source.lisp" directory)
      (format nil
              "(defparameter cl-user::*autolith-worker-source-audit-loaded* '~S)~%"
@@ -80,7 +80,7 @@
   "Test portable worker request execution and condition reporting."
   (let ((host-error-output (make-string-output-stream)))
     (let ((*error-output* host-error-output))
-      (lisp-worker--call
+      (lisp-worker/call
        (lambda ()
          (write-string "worker diagnostic" *error-output*)
          nil)))
@@ -387,7 +387,7 @@
            (task-augment-tool-registry (make-default-tool-registry)))
          (orchestrator       (tool-registry-runtime-binding registry 'task-orchestrator))
          (primary
-           (task-tests--primary-agent
+           (task-tests/primary-agent
             configuration "lisp-execution-primary" registry))
          (context
            (make-instance
@@ -555,7 +555,7 @@
                     (identifier (and job (session-job-identifier job))))
                (test-assert
                 (and job
-                     (task-tests--wait-until
+                     (task-tests/wait-until
                       (lambda () (probe-file cancel-marker)) 5))
                 "an asynchronous Lisp evaluation reaches its worker before cancellation")
                (dolist (tool (tool-registry-tools registry))
@@ -629,10 +629,10 @@
                 "lisp.load-system uses the shared execution path"))
              (let* ((audit-root (merge-pathnames "lisp-source-audit/" root))
                     (old-asd
-                      (test--write-lisp-worker-audit-system
+                      (test/write-lisp-worker-audit-system
                        (merge-pathnames "old/" audit-root) ':old))
                     (new-asd
-                      (test--write-lisp-worker-audit-system
+                      (test/write-lisp-worker-audit-system
                        (merge-pathnames "new/" audit-root) ':new)))
                (lisp-worker-request
                 alpha
@@ -699,7 +699,7 @@
                              "base-revision" revision
                              "operations"
                              (vector
-                              (workspace-resource-tests--operation
+                              (workspace-resource-tests/operation
                                "replace-empty"
                                "content"
                                (format nil
@@ -746,7 +746,7 @@
            (task-augment-tool-registry (make-default-tool-registry)))
          (orchestrator       (tool-registry-runtime-binding registry 'task-orchestrator))
          (primary
-           (task-tests--primary-agent
+           (task-tests/primary-agent
             configuration "lisp-busy-worker-primary" registry))
          (context
            (make-instance
@@ -791,7 +791,7 @@
                       (job (execution-job result)))
                  (test-assert
                   (and job
-                       (task-tests--wait-until
+                       (task-tests/wait-until
                         (lambda () (probe-file marker)) 90))
                   (format nil "the ~A blocker reaches its Lisp worker" name))
                  job))
@@ -928,7 +928,7 @@
                 authority "edit"
                 "uri" uri
                 "create-new" (json-boolean t)
-                "operations" (vector (workspace-resource-tests--operation
+                "operations" (vector (workspace-resource-tests/operation
                                       "replace-empty" "content" content)))))
       (unwind-protect
            (progn
@@ -943,7 +943,7 @@
                      (eq (tool-result-error-code other-root) ':not-found)
                      (search "Kind: missing" (tool-result-content other-root))
                      (not (tool-result-success-p replacement))
-                     (eq (workspace-file--path-kind
+                     (eq (workspace-file/path-kind
                           (lisp-scratchpad-root other-context))
                          ':missing))
                 "scratchpad:. reports not-found with an observation and cannot create its root as a file"))
@@ -968,7 +968,7 @@
                     (edited
                       (edit-resource
                        context observed
-                       (workspace-resource-tests--operation
+                       (workspace-resource-tests/operation
                         "replace-lines"
                         "start-line" 1
                         "end-line" 1
@@ -1078,7 +1078,7 @@
                (let ((stale
                        (edit-resource
                         context observed
-                        (workspace-resource-tests--operation
+                        (workspace-resource-tests/operation
                          "scratchpad-delete"))))
                  (test-assert
                   (and (not (tool-result-success-p stale))
@@ -1090,7 +1090,7 @@
                       (deleted
                         (edit-resource
                          context fresh
-                         (workspace-resource-tests--operation
+                         (workspace-resource-tests/operation
                           "scratchpad-delete"))))
                  (test-assert
                   (and (tool-result-success-p deleted)
@@ -1101,7 +1101,7 @@
                     (deleted
                       (edit-resource
                        context directory
-                       (workspace-resource-tests--operation
+                       (workspace-resource-tests/operation
                         "scratchpad-delete"))))
                (test-assert
                 (and (tool-result-success-p deleted)
@@ -1116,7 +1116,7 @@
                     (rejected
                       (edit-resource
                        context directory
-                       (workspace-resource-tests--operation
+                       (workspace-resource-tests/operation
                         "scratchpad-delete"))))
                (test-assert
                 (and (search "[directory listing truncated]"
@@ -1130,7 +1130,7 @@
                     (deleted
                       (edit-resource
                        context scratchpad-root
-                       (workspace-resource-tests--operation
+                       (workspace-resource-tests/operation
                         "scratchpad-delete"))))
                (test-assert
                 (and (tool-result-success-p deleted)

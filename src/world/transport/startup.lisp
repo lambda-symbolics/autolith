@@ -13,7 +13,7 @@
 
 (defparameter *world-startup-stop-function*
   (lambda (process handoff-pathname)
-    (world-startup--stop-replacement process handoff-pathname))
+    (world-startup/stop-replacement process handoff-pathname))
   "The failed replacement termination boundary used by process handoff.")
 
 (defparameter *world-startup-setsid-function*
@@ -24,7 +24,7 @@
 (defparameter *world-startup-launch-function*
   (lambda (configuration &key session-id handoff-pathname permission-mode
                              immutable-p pristine-p)
-    (world-startup--launch-for
+    (world-startup/launch-for
      configuration session-id
      :handoff-pathname handoff-pathname
      :permission-mode  permission-mode
@@ -34,7 +34,7 @@
 
 (defparameter *world-startup-wait-function*
   (lambda (configuration launch-id old-pid &key alive-p)
-    (world-startup--wait-for-fresh configuration launch-id old-pid :alive-p alive-p))
+    (world-startup/wait-for-fresh configuration launch-id old-pid :alive-p alive-p))
   "Function to wait for the new world server. Return the verified locator or NIL.")
 
 
@@ -52,15 +52,15 @@
    (make-pathname :name session-id :type "log")
    (merge-pathnames "logs/" (world-endpoint-directory configuration))))
 
-(-> world-startup--locator-pathname (configuration) pathname)
-(defun world-startup--locator-pathname (configuration)
+(-> world-startup/locator-pathname (configuration) pathname)
+(defun world-startup/locator-pathname (configuration)
   "Return the private locator file path for the image selection in CONFIGURATION."
   (merge-pathnames "world.locator" (world-endpoint-directory configuration)))
 
 (-> world-startup-publish-endpoint (configuration list) null)
 (defun world-startup-publish-endpoint (configuration endpoint)
   "Write the loopback locator record atomically to the private locator file."
-  (image-daemon:handoff-ticket-write (world-startup--locator-pathname configuration) endpoint)
+  (image-daemon:handoff-ticket-write (world-startup/locator-pathname configuration) endpoint)
   nil)
 
 (-> world-startup-locator (configuration &key (:child-update-p boolean)) (option list))
@@ -68,7 +68,7 @@
   "Read the local endpoint without connecting. Include its private capability only for child updates."
   (let ((record
           (image-daemon:handoff-ticket-read
-           (world-startup--locator-pathname configuration)
+           (world-startup/locator-pathname configuration)
            :validate (lambda (record)
                        (and (plist-schema-p record :keyword-keys-p t)
                             (equal "127.0.0.1" (getf record :host))
@@ -126,8 +126,8 @@ Print a warning on standard error if the pristine image is requested and a serve
                                                    :pristine-p      *world-pristine-p*
                                                    :immutable-p     immutable-p)))))
 
-(-> world-startup--locator-status (list) (option list))
-(defun world-startup--locator-status (locator)
+(-> world-startup/locator-status (list) (option list))
+(defun world-startup/locator-status (locator)
   "Return the portable status of the world identified by LOCATOR."
   (handler-case
       (let ((connection (world-mux-connect locator)))
@@ -135,61 +135,61 @@ Print a warning on standard error if the pristine image is requested and a serve
           (world-mux-close connection)))
     ((or world-terminal-error world-mux-request-error world-mux-interrupted sb-bsd-sockets:socket-error) () nil)))
 
-(-> world-startup--pathname (configuration string) pathname)
-(defun world-startup--pathname (configuration session-id)
+(-> world-startup/pathname (configuration string) pathname)
+(defun world-startup/pathname (configuration session-id)
   "Return a fresh private handoff ticket pathname for SESSION-ID."
   (image-daemon:handoff-ticket-pathname (world-startup-directory configuration)
                                         session-id))
 
-(-> world-startup--timestamp-p (t) boolean)
-(defun world-startup--timestamp-p (value)
+(-> world-startup/timestamp-p (t) boolean)
+(defun world-startup/timestamp-p (value)
   "Return true when VALUE is a handoff timestamp."
   (typep value 'timestamp))
 
-(-> world-startup--state-p (t) boolean)
-(defun world-startup--state-p (value)
+(-> world-startup/state-p (t) boolean)
+(defun world-startup/state-p (value)
   "Return true when VALUE names a supported handoff state."
   (not (null (member value '(:pending :claimed :cancelled)))))
 
-(-> world-startup--positive-integer-p (t) boolean)
-(defun world-startup--positive-integer-p (value)
+(-> world-startup/positive-integer-p (t) boolean)
+(defun world-startup/positive-integer-p (value)
   "Return true when VALUE is a positive process identifier."
   (typep value '(integer 1)))
 
-(-> world-startup--optional-positive-integer-p (t) boolean)
-(defun world-startup--optional-positive-integer-p (value)
+(-> world-startup/optional-positive-integer-p (t) boolean)
+(defun world-startup/optional-positive-integer-p (value)
   "Return true when VALUE is NIL or a positive process identifier."
-  (or (null value) (world-startup--positive-integer-p value)))
+  (or (null value) (world-startup/positive-integer-p value)))
 
-(-> world-startup--record-p (t) boolean)
-(defun world-startup--record-p (record)
+(-> world-startup/record-p (t) boolean)
+(defun world-startup/record-p (record)
   "Return true when RECORD is one supported world startup ticket."
   (record-check
    record :tag ':world-startup :versions (list *world-startup-version*)
    :allow-other-keys nil :keyword-keys-p t :maximum-length 24
    :fields
    `((:indicator :launch-id :required t :validate non-empty-string-p)
-     (:indicator :created-at :required t :validate world-startup--timestamp-p)
-     (:indicator :state :required t :validate world-startup--state-p)
-     (:indicator :old-pid :required t :validate world-startup--positive-integer-p)
-     (:indicator :replacement-pid :validate world-startup--optional-positive-integer-p))))
+     (:indicator :created-at :required t :validate world-startup/timestamp-p)
+     (:indicator :state :required t :validate world-startup/state-p)
+     (:indicator :old-pid :required t :validate world-startup/positive-integer-p)
+     (:indicator :replacement-pid :validate world-startup/optional-positive-integer-p))))
 
-(-> world-startup--disk-record (list) list)
-(defun world-startup--disk-record (record)
+(-> world-startup/disk-record (list) list)
+(defun world-startup/disk-record (record)
   "Return RECORD without its in-memory canonical pathname field."
   (let ((copy (copy-list record)))
     (remf (rest copy) :pathname)
     (remf (rest copy) :pending-pathname)
     copy))
 
-(-> world-startup--write-record (pathname list) null)
-(defun world-startup--write-record (pathname record)
+(-> world-startup/write-record (pathname list) null)
+(defun world-startup/write-record (pathname record)
   "Atomically write private handoff RECORD to PATHNAME."
-  (image-daemon:handoff-ticket-write pathname (world-startup--disk-record record))
+  (image-daemon:handoff-ticket-write pathname (world-startup/disk-record record))
   nil)
 
-(-> world-startup--read (configuration pathname) list)
-(defun world-startup--read (configuration pathname)
+(-> world-startup/read (configuration pathname) list)
+(defun world-startup/read (configuration pathname)
   "Read and validate PATHNAME beneath CONFIGURATION's private handoff root."
   (handler-case
       (let* ((root-pathname (world-startup-directory configuration))
@@ -203,7 +203,7 @@ Print a warning on standard error if the pristine image is requested and a serve
                  :operation ':handoff))
         (multiple-value-bind (record complete-p)
             (snapshot-read canonical)
-          (unless (and complete-p (world-startup--record-p record))
+          (unless (and complete-p (world-startup/record-p record))
             (error 'world-terminal-error
                    :message   "The world-terminal handoff record is malformed."
                    :operation ':handoff))
@@ -225,7 +225,7 @@ Print a warning on standard error if the pristine image is requested and a serve
              :message   "The internal world-terminal handoff option requires a pathname."
              :operation ':arguments))
     (let ((record
-            (world-startup--read configuration (pathname pathname-value))))
+            (world-startup/read configuration (pathname pathname-value))))
       (unless (eq (getf (rest record) :state) ':pending)
         (error 'world-terminal-error
                :message    "The world-terminal handoff is no longer pending."
@@ -261,7 +261,7 @@ Print a warning on standard error if the pristine image is requested and a serve
            (record
              (and pending-pathname
                   (image-daemon:handoff-ticket-owned-record
-                   pending-pathname :validate #'world-startup--record-p))))
+                   pending-pathname :validate #'world-startup/record-p))))
       (unless (and record
                    (equal (getf (rest record) :launch-id) (getf expected :launch-id)))
         (error 'world-terminal-error
@@ -287,13 +287,13 @@ Print a warning on standard error if the pristine image is requested and a serve
     (:full-access
      "full")))
 
-(-> world-startup--launch-supervised
+(-> world-startup/launch-supervised
     (&key (:arguments list)
           (:handoff-pathname pathname)
           (:directory pathname)
           (:output stream))
     t)
-(defun world-startup--launch-supervised
+(defun world-startup/launch-supervised
     (&key arguments handoff-pathname directory output)
   "Launch ARGUMENTS under the gated process tree supervisor."
   (platform-launch-detached-process *platform* arguments
@@ -301,11 +301,11 @@ Print a warning on standard error if the pristine image is requested and a serve
                                     :output    output
                                     :ticket    handoff-pathname))
 
-(-> world-startup--arguments
+(-> world-startup/arguments
     (configuration pathname &key (:permission-mode keyword) (:immutable-p boolean)
                                  (:pristine-p boolean))
     list)
-(defun world-startup--arguments
+(defun world-startup/arguments
     (configuration handoff-pathname &key (permission-mode ':ask) immutable-p pristine-p)
   "Return the platform launch command and handoff arguments for CONFIGURATION."
   (append
@@ -323,15 +323,15 @@ Print a warning on standard error if the pristine image is requested and a serve
      (list "--site-config-root" (namestring site-config-root)))
    (list "--world-startup" (namestring handoff-pathname))))
 
-(-> world-startup--launch-for
+(-> world-startup/launch-for
     (configuration string &key (:handoff-pathname pathname) (:permission-mode keyword)
                                (:immutable-p boolean) (:pristine-p boolean))
     t)
-(defun world-startup--launch-for
+(defun world-startup/launch-for
     (configuration session-id &key handoff-pathname (permission-mode ':ask) immutable-p pristine-p)
   "Launch one detached session process from HANDOFF-PATHNAME."
   (let ((arguments
-          (world-startup--arguments
+          (world-startup/arguments
            configuration handoff-pathname
            :permission-mode permission-mode
            :immutable-p     immutable-p
@@ -345,7 +345,7 @@ Print a warning on standard error if the pristine image is requested and a serve
                             :if-does-not-exist ':create
                             :external-format   ':utf-8)
       (platform-make-private *platform* log-pathname)
-      (world-startup--launch-supervised
+      (world-startup/launch-supervised
        :arguments        arguments
        :handoff-pathname handoff-pathname
        :directory        (config :working-directory configuration)
@@ -362,13 +362,13 @@ Call READY-FUNCTION before releasing startup ownership. A nonlocal exit from
 that callback cancels only the launch started here."
   (let* ((created-at  (get-universal-time))
          (launch-id   (daemon-random-nonce))
-         (pathname    (world-startup--pathname configuration launch-id))
+         (pathname    (world-startup/pathname configuration launch-id))
          (record      (list :world-startup :version *world-startup-version*
                             :launch-id launch-id :created-at created-at
                             :state ':pending :old-pid (current-process-id) :replacement-pid nil))
          (completed-p nil)
          (process     nil))
-    (world-startup--write-record pathname record)
+    (world-startup/write-record pathname record)
     (unwind-protect
          (progn
            (setf process (funcall *world-startup-launch-function* configuration
@@ -378,7 +378,7 @@ that callback cancels only the launch started here."
                                   :immutable-p      immutable-p
                                   :pristine-p       pristine-p))
            (let ((locator (funcall *world-startup-wait-function* configuration launch-id (current-process-id)
-                                  :alive-p (lambda () (world-startup--replacement-alive-p process pathname)))))
+                                  :alive-p (lambda () (world-startup/replacement-alive-p process pathname)))))
              (unless locator
                (error 'world-terminal-error
                       :message (format nil "The world server ended before publishing an endpoint. See ~A."
@@ -393,21 +393,21 @@ that callback cancels only the launch started here."
              (funcall *world-startup-stop-function* process pathname))
         (image-daemon:handoff-ticket-delete pathname)))))
 
-(-> world-startup--wait-for-fresh
+(-> world-startup/wait-for-fresh
     (configuration string integer &key (:alive-p (option function))) (option list))
-(defun world-startup--wait-for-fresh (configuration launch-id old-pid &key alive-p)
+(defun world-startup/wait-for-fresh (configuration launch-id old-pid &key alive-p)
   "Wait for a locator matching LAUNCH-ID and a live server with a new PID and no pending shutdown."
   (loop
     (when-let ((locator (world-startup-locator configuration)))
       (when (and (equal launch-id (getf locator :launch-id)) (world-server-running-p configuration))
-        (when-let ((status (world-startup--locator-status locator)))
+        (when-let ((status (world-startup/locator-status locator)))
           (unless (or (eql (getf status :pid) old-pid) (getf status :stopping-p))
             (return locator)))))
     (unless (and alive-p (funcall alive-p)) (return nil))
     (sleep 0.05)))
 
-(-> world-startup--signal-pid (integer boolean) null)
-(defun world-startup--signal-pid (pid force-p)
+(-> world-startup/signal-pid (integer boolean) null)
+(defun world-startup/signal-pid (pid force-p)
   "Best-effort terminate PID or process group -PID, forcibly when FORCE-P."
   (handler-case
       (if (minusp pid)
@@ -416,13 +416,13 @@ that callback cancels only the launch started here."
     (error () nil))
   nil)
 
-(-> world-startup--cancel (pathname) pathname)
-(defun world-startup--cancel (pathname)
+(-> world-startup/cancel (pathname) pathname)
+(defun world-startup/cancel (pathname)
   "Atomically invalidate PATHNAME's pending or claimed startup ownership."
-  (image-daemon:handoff-ticket-cancel pathname :validate #'world-startup--record-p))
+  (image-daemon:handoff-ticket-cancel pathname :validate #'world-startup/record-p))
 
-(-> world-startup--pid-alive-p (integer) boolean)
-(defun world-startup--pid-alive-p (pid)
+(-> world-startup/pid-alive-p (integer) boolean)
+(defun world-startup/pid-alive-p (pid)
   "Return true when PID or process group -PID is still alive."
   (handler-case
       (if (minusp pid)
@@ -430,39 +430,39 @@ that callback cancels only the launch started here."
           (platform-process-alive-p *platform* pid))
     (error () nil)))
 
-(-> world-startup--process-object-pid (t) (option integer))
-(defun world-startup--process-object-pid (process)
+(-> world-startup/process-object-pid (t) (option integer))
+(defun world-startup/process-object-pid (process)
   "Return PROCESS's adapter PID."
   (platform-process-object-pid *platform* process))
 
-(-> world-startup--process-object-alive-p (t) boolean)
-(defun world-startup--process-object-alive-p (process)
+(-> world-startup/process-object-alive-p (t) boolean)
+(defun world-startup/process-object-alive-p (process)
   "Return whether PROCESS is alive through its platform adapter."
   (and (platform-process-object-alive-p *platform* process) t))
 
-(-> world-startup--replacement-alive-p (t pathname) boolean)
-(defun world-startup--replacement-alive-p (process handoff-pathname)
+(-> world-startup/replacement-alive-p (t pathname) boolean)
+(defun world-startup/replacement-alive-p (process handoff-pathname)
   "Return whether PROCESS or its recorded launcher or replacement is alive."
-  (or (world-startup--process-object-alive-p process)
+  (or (world-startup/process-object-alive-p process)
       (some (lambda (pid)
               (and pid
-                   (or (world-startup--pid-alive-p pid)
-                       (world-startup--pid-alive-p (- pid)))))
+                   (or (world-startup/pid-alive-p pid)
+                       (world-startup/pid-alive-p (- pid)))))
             (list (image-daemon:handoff-ticket-launcher-pid handoff-pathname)
                   (image-daemon:handoff-ticket-replacement-pid
-                   handoff-pathname :validate #'world-startup--record-p)))))
+                   handoff-pathname :validate #'world-startup/record-p)))))
 
-(-> world-startup--terminate-process-object (t t) null)
-(defun world-startup--terminate-process-object (process force-p)
+(-> world-startup/terminate-process-object (t t) null)
+(defun world-startup/terminate-process-object (process force-p)
   "Terminate PROCESS through its platform adapter, forcefully when FORCE-P."
   (platform-terminate-process-object *platform* process :force force-p)
   nil)
 
-(-> world-startup--stop-replacement (t pathname) boolean)
-(defun world-startup--stop-replacement (process handoff-pathname)
+(-> world-startup/stop-replacement (t pathname) boolean)
+(defun world-startup/stop-replacement (process handoff-pathname)
   "Cancel, terminate, and positively reap PROCESS and its replacement session."
-  (world-startup--cancel handoff-pathname)
-  (let* ((root-pid   (world-startup--process-object-pid process))
+  (world-startup/cancel handoff-pathname)
+  (let* ((root-pid   (world-startup/process-object-pid process))
          (known-pids nil)
          (started-at (get-internal-real-time))
          (kill-at
@@ -477,39 +477,39 @@ that callback cancels only the launch started here."
                (image-daemon:handoff-ticket-launcher-pid handoff-pathname))
              (replacement-pid
                (image-daemon:handoff-ticket-replacement-pid
-                handoff-pathname :validate #'world-startup--record-p)))
+                handoff-pathname :validate #'world-startup/record-p)))
         (when root-pid
           (setf known-pids
                 (remove-duplicates
                  (append (descendant-process-ids root-pid) known-pids)
                  :test #'=)))
         (when launcher-pid
-          (world-startup--signal-pid launcher-pid force-p)
-          (world-startup--signal-pid (- launcher-pid) force-p))
+          (world-startup/signal-pid launcher-pid force-p)
+          (world-startup/signal-pid (- launcher-pid) force-p))
         (when replacement-pid
-          (world-startup--signal-pid replacement-pid force-p)
-          (world-startup--signal-pid (- replacement-pid) force-p))
+          (world-startup/signal-pid replacement-pid force-p)
+          (world-startup/signal-pid (- replacement-pid) force-p))
         (dolist (pid known-pids)
-          (world-startup--signal-pid pid force-p))
+          (world-startup/signal-pid pid force-p))
         (when root-pid
-          (world-startup--signal-pid root-pid force-p))
+          (world-startup/signal-pid root-pid force-p))
         ;; Discover descendants before forcefully closing the platform object.
         (when (and force-p
-                   (world-startup--process-object-alive-p process))
-          (world-startup--terminate-process-object process t))
+                   (world-startup/process-object-alive-p process))
+          (world-startup/terminate-process-object process t))
         (setf known-pids
-              (remove-if-not #'world-startup--pid-alive-p known-pids))
+              (remove-if-not #'world-startup/pid-alive-p known-pids))
         (let ((root-alive-p
-                  (or (and root-pid (world-startup--pid-alive-p root-pid))
-                      (world-startup--process-object-alive-p process)))
+                  (or (and root-pid (world-startup/pid-alive-p root-pid))
+                      (world-startup/process-object-alive-p process)))
               (launcher-alive-p
                 (and launcher-pid
-                     (or (world-startup--pid-alive-p launcher-pid)
-                         (world-startup--pid-alive-p (- launcher-pid)))))
+                     (or (world-startup/pid-alive-p launcher-pid)
+                         (world-startup/pid-alive-p (- launcher-pid)))))
               (replacement-alive-p
                 (and replacement-pid
-                     (or (world-startup--pid-alive-p replacement-pid)
-                         (world-startup--pid-alive-p
+                     (or (world-startup/pid-alive-p replacement-pid)
+                         (world-startup/pid-alive-p
                           (- replacement-pid))))))
           (unless (or root-alive-p launcher-alive-p replacement-alive-p
                       known-pids)

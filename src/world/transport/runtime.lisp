@@ -65,14 +65,14 @@
     (unless (and session controller) (return-from application-world-terminal-pause nil))
     (with-lock-held ((channel-endpoint-lock session))
       (setf (channel-endpoint-paused-p session) t))
-    (application-input-controller--request-active-turn-cancellation controller)
+    (application-input-controller/request-active-turn-cancellation controller)
     (with-lock-held ((application-input-controller-lock controller))
       (sb-thread:condition-broadcast
        (application-input-controller-condition-variable controller)))
     t))
 
-(-> world-terminal--live-job-count (application) (integer 0))
-(defun world-terminal--live-job-count (application)
+(-> world-terminal/live-job-count (application) (integer 0))
+(defun world-terminal/live-job-count (application)
   "Return the number of live jobs for APPLICATION."
   (if-let ((orchestrator (application-task-presentation-orchestrator application)))
       (with-lock-held ((task-orchestrator-lock orchestrator))
@@ -84,8 +84,8 @@
   "Return whether STATE shows a working orb in the sidebar."
   (not (null (member state '(:active :working :cancelling)))))
 
-(-> world-terminal--activity-locked (application (option application-input-controller)) list)
-(defun world-terminal--activity-locked (application controller)
+(-> world-terminal/activity-locked (application (option application-input-controller)) list)
+(defun world-terminal/activity-locked (application controller)
   "Return APPLICATION's activity fields. The caller holds CONTROLLER's lock when present."
   (let ((paused-p       (application-world-terminal-paused-p application))
         (active-p       nil)
@@ -107,14 +107,14 @@
              (and active-p
                   (eq (application-input-controller-active-work-kind controller) ':job-completion-maintenance)))
            (active-turn-p  (and active-p (not maintenance-p)))
-           (job-live-count (world-terminal--live-job-count application))
+           (job-live-count (world-terminal/live-job-count application))
            (waiting-for-input-p
              (and controller (not active-p) (zerop queued-count) (zerop steering-count)
                   (not stopping-p) (not cancelling-p) (not failed-p)))
            (waiting-for-jobs-p
              (or (plusp job-live-count)
                  (and (or waiting-for-input-p maintenance-p) (not paused-p)
-                      (application-job-completions--controller-admissible-p controller)
+                      (application-job-completions/controller-admissible-p controller)
                       (application-job-completions-awaited-p application :include-terminal-p t))))
            (idle-p         (and waiting-for-input-p (not paused-p) (not waiting-for-jobs-p)))
            (state
@@ -143,8 +143,8 @@
             :queued-input-count queued-count :steering-input-count steering-count
             :turn-cancelling-p (not (null cancelling-p)) :job-live-count job-live-count))))
 
-(-> world-terminal--client-pids (application) list)
-(defun world-terminal--client-pids (application)
+(-> world-terminal/client-pids (application) list)
+(defun world-terminal/client-pids (application)
   "Return distinct informational PIDs for admitted interactive clients."
   (let* ((hub    (application-client-hub application))
          (routes (with-lock-held ((client-hub-lock hub))
@@ -165,8 +165,8 @@
          (controller    (application-input-controller application))
          (activity      (if controller
                             (with-lock-held ((application-input-controller-lock controller))
-                              (world-terminal--activity-locked application controller))
-                            (world-terminal--activity-locked application nil))))
+                              (world-terminal/activity-locked application controller))
+                            (world-terminal/activity-locked application nil))))
     (list* :session-id
            (conversation-identifier conversation) :cwd
             (namestring (config :working-directory configuration)) :conversation-id
@@ -184,7 +184,7 @@
                 (gethash person (conversation-channel-mention-counts conversation) 0)
                 0)
             :terminal-attached-p  (application-clients-attached-p application)
-            :terminal-client-pids (world-terminal--client-pids application)
+            :terminal-client-pids (world-terminal/client-pids application)
             :created-at           (channel-endpoint-created-at session) activity)))
 
 ;;;; -- World-Terminal Terminal Ownership --

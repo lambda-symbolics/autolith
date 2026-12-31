@@ -2,8 +2,8 @@
 
 ;;;; -- Continuation Checkpoint Tests --
 
-(-> continuation-tests--checkpoint (&rest t) list)
-(defun continuation-tests--checkpoint (&rest replacements)
+(-> continuation-tests/checkpoint (&rest t) list)
+(defun continuation-tests/checkpoint (&rest replacements)
   "Return a valid checkpoint citing one record, with REPLACEMENTS for its properties."
   (let ((checkpoint
           (make-continuation
@@ -18,8 +18,8 @@
           do (setf (getf checkpoint key) value))
     checkpoint))
 
-(-> continuation-tests--submission-json (&key (:title t) (:include-title-p boolean)) string)
-(defun continuation-tests--submission-json (&key title (include-title-p nil))
+(-> continuation-tests/submission-json (&key (:title t) (:include-title-p boolean)) string)
+(defun continuation-tests/submission-json (&key title (include-title-p nil))
   "Return valid compaction.submit JSON, optionally including TITLE."
   (let ((object (json-object
                  "intent"    "Ship the parser."
@@ -35,22 +35,22 @@
 (-> test-continuation-validity () null)
 (defun test-continuation-validity ()
   "Test that only valid checkpoints that contain the cited references are accepted."
-  (test-assert (continuation-p (continuation-tests--checkpoint))
+  (test-assert (continuation-p (continuation-tests/checkpoint))
                "a checkpoint that keeps the reference it cites is valid")
   (test-assert (continuation-p (make-continuation :unsummarized '(("elsewhere" 1 9))))
                "a checkpoint that summarizes nothing needs no intent")
   (dolist (invalid
-            (list (continuation-tests--checkpoint :format 0)
-                  (continuation-tests--checkpoint :intent "")
-                  (continuation-tests--checkpoint :historical-p "yes")
-                  (continuation-tests--checkpoint :intent nil)
-                  (continuation-tests--checkpoint
+            (list (continuation-tests/checkpoint :format 0)
+                  (continuation-tests/checkpoint :intent "")
+                  (continuation-tests/checkpoint :historical-p "yes")
+                  (continuation-tests/checkpoint :intent nil)
+                  (continuation-tests/checkpoint
                    :notes (list (list :kind ':done :text "Tests pass." :refs nil)))
-                  (continuation-tests--checkpoint
+                  (continuation-tests/checkpoint
                    :notes (list (list :kind ':open :text "" :refs nil)))
-                  (continuation-tests--checkpoint :references nil)
-                  (continuation-tests--checkpoint :unsummarized '(("elsewhere" 0 9)))
-                  (append (continuation-tests--checkpoint) (list :verified t))
+                  (continuation-tests/checkpoint :references nil)
+                  (continuation-tests/checkpoint :unsummarized '(("elsewhere" 0 9)))
+                  (append (continuation-tests/checkpoint) (list :verified t))
                   "Ship the parser."))
     (test-assert (not (continuation-p invalid))
                  "a malformed or dangling checkpoint is rejected"))
@@ -67,15 +67,15 @@
                             :test                    #'equal))
                  "compaction.submit advertises a required nullable title"))
   (dolist (case
-             (list (list "valid" (continuation-tests--submission-json
+             (list (list "valid" (continuation-tests/submission-json
                                     :title "  # title: a useful title. " :include-title-p t)
                          t "A useful title")
-                   (list "omitted" (continuation-tests--submission-json)
+                   (list "omitted" (continuation-tests/submission-json)
                          t nil)
-                   (list "null" (continuation-tests--submission-json
+                   (list "null" (continuation-tests/submission-json
                                   :title ':null :include-title-p t)
                          t nil)
-                   (list "invalid" (continuation-tests--submission-json
+                   (list "invalid" (continuation-tests/submission-json
                                      :title 7 :include-title-p t)
                          nil nil)))
     (destructuring-bind (label json valid-p expected-title) case
@@ -91,7 +91,7 @@
         (submitted                               "  # title: this title is much too long to keep. "))
     (multiple-value-bind (checkpoint problem diagnostics)
         (continuation-submission
-         (continuation-tests--submission-json :title submitted :include-title-p t)
+         (continuation-tests/submission-json :title submitted :include-title-p t)
          nil)
       (declare (ignore problem diagnostics))
       (test-assert (and checkpoint
@@ -100,7 +100,7 @@
                         (<= (length (getf checkpoint :title))
                             *conversation-title-maximum-characters*))
                    "a submitted title is normalized and bounded")))
-  (let ((legacy (continuation-tests--checkpoint)))
+  (let ((legacy (continuation-tests/checkpoint)))
     (test-assert (and (continuation-p legacy) (null (getf legacy :title)))
                  "a legacy checkpoint without a title remains valid"))
   nil)
@@ -108,7 +108,7 @@
 (-> test-continuation-rendering () null)
 (defun test-continuation-rendering ()
   "Render what a checkpoint cites, what it leaves unsubstantiated and what it did not summarize."
-  (let* ((checkpoint (continuation-tests--checkpoint
+  (let* ((checkpoint (continuation-tests/checkpoint
                       :unsummarized '(("elsewhere" 5 9))
                       :references   (list (list :handle "r1" :kind ':plan-step
                                                 :label "plan step \"Tag\"" :observed "doing"))))
@@ -125,7 +125,7 @@
                                 (with-standard-io-syntax
                                   (read-from-string (prin1-to-string checkpoint)))))
                  "a stored checkpoint renders the same text again"))
-  (let* ((prior    (continuation-tests--checkpoint :unsummarized '(("old" 1 4))))
+  (let* ((prior    (continuation-tests/checkpoint :unsummarized '(("old" 1 4))))
          (retained '((:conversation "current" :sequence 11 :retained-p t)))
          (omitted  '((:conversation "current" :sequence 10)))
          (fallback (continuation-without-summary prior (append omitted retained))))
@@ -138,7 +138,7 @@
                          (eq historical-p (getf checkpoint :historical-p)))
                      "only newly omitted records or an earlier fallback require historical recovery")))
     (multiple-value-bind (checkpoint problem)
-        (continuation-submission (continuation-tests--submission-json) nil
+        (continuation-submission (continuation-tests/submission-json) nil
                                  :unsummarized (getf fallback :unsummarized))
       (test-assert (and (null problem) (continuation-p checkpoint)
                        (not (getf checkpoint :historical-p))
@@ -151,15 +151,15 @@
   "Restore a typed checkpoint from disk, and keep only the text of one that cannot be used."
   (with-test-configuration (configuration)
     (let ((conversation (conversation-create configuration))
-          (checkpoint   (continuation-tests--checkpoint)))
+          (checkpoint   (continuation-tests/checkpoint)))
       (conversation-append-user-message conversation "earlier work")
       (conversation-append-summary conversation checkpoint)
       (dolist (current (list conversation (conversation-load (conversation-pathname conversation))))
         (test-assert (equal checkpoint (conversation-continuation current))
                      "the provider context holds the typed checkpoint, live and after reload"))))
   (loop for (checkpoint family-reads-p)
-          in (list (list (continuation-tests--checkpoint :format 0) t)
-                   (list (continuation-tests--checkpoint
+          in (list (list (continuation-tests/checkpoint :format 0) t)
+                   (list (continuation-tests/checkpoint
                           :references (list (list :handle "r1" :kind ':tool-result
                                                   :label "A later result."
                                                   :conversation "replayed" :sequence 99)))
@@ -196,7 +196,7 @@
   (with-test-configuration (configuration)
     (let* ((*conversation-compaction-tail-characters* 0)
            (conversation                              (conversation-create configuration))
-           (agent                                     (agent-tests--compaction-agent configuration conversation nil))
+           (agent                                     (agent-tests/compaction-agent configuration conversation nil))
            (long                                      (make-string (* 2 *continuation-label-characters*)
                                                                    :initial-element #\s))
            (steps                                     (list '(:text "Write the parser" :status :doing :id "parser")
@@ -306,13 +306,13 @@
     (let* ((workspace     (ensure-directories-exist (merge-pathnames "work/" root)))
            (configuration (configuration-copy base :working-directory workspace))
            (outside       (merge-pathnames "outside-input" root))
-           (application   (mission-test--application configuration))
+           (application   (mission-test/application configuration))
            (conversation  (application-conversation application)))
-      (mission-test--write-file (merge-pathnames "gate-input" workspace) "first state")
-      (mission-test--write-file outside "outside state")
+      (mission-test/write-file (merge-pathnames "gate-input" workspace) "first state")
+      (mission-test/write-file outside "outside state")
       (application-mission-start
        application
-       (mission-test--specification
+       (mission-test/specification
         :gates (list '(:id "unit" :kind :artifact :path "unit" :inputs ("gate-input")
                        :deterministic-p t)
                      (list :id "outside" :kind ':artifact :path "unit" :deterministic-p t
@@ -325,7 +325,7 @@
              (state (reference)
                "Return the state REFERENCE resolves to now."
                (continuation-reference-state
-                ':gate reference (continuation--authorities configuration conversation))))
+                ':gate reference (continuation/authorities configuration conversation))))
         (let ((reference (gate)))
           (test-assert (and (search (conversation-identifier conversation) (getf reference :mission))
                             (equal "pending" (getf reference :observed)))
@@ -333,7 +333,7 @@
           (test-assert (null (state (list* :mission "mission/elsewhere/0" reference)))
                        "a gate of another conversation's mission does not resolve here"))
         (test-call-with-function-replacements
-         (list (list 'application-tool-context (lambda (app) (mission-test--context app)))
+         (list (list 'application-tool-context (lambda (app) (mission-test/context app)))
                (list 'mission-gate-execute
                      (lambda (gate context)
                        (declare (ignore gate context))
@@ -342,7 +342,7 @@
         (let ((reference (gate)))
           (test-assert (equal "passed" (getf reference :observed))
                        "a gate that passed on its current inputs reads as passed")
-          (mission-test--write-file (merge-pathnames "gate-input" workspace) "changed state")
+          (mission-test/write-file (merge-pathnames "gate-input" workspace) "changed state")
           (test-assert (equal "passed, inputs changed since it was checked" (state reference))
                        "a passed gate whose declared input changed is reported without running it")
           (test-assert (eq ':passed (getf (first (getf (application-goal application) :gates))
@@ -358,7 +358,7 @@
   "Offer the facts a conversation read and resolve one that stops holding, derived facts included."
   (with-test-configuration (configuration)
     (setf (config :knowledge-mode configuration) ':active)
-    (knowledge-tests--define-appointments configuration)
+    (knowledge-tests/define-appointments configuration)
     (test-define-rule configuration
                       :id         "departure"
                       :premises   '(("event.start" "?event" "?start")
@@ -366,14 +366,14 @@
                                     ("event.buffer" "?event" "?buffer"))
                       :bindings   '(("?leave" ("-" "?start" ("+" "?travel" "?buffer"))))
                       :conclusion '("event.departure" "?event" "?leave"))
-    (knowledge-tests--said configuration "event.start" '("review" "2026-10-22T13:00:00Z")
+    (knowledge-tests/said configuration "event.start" '("review" "2026-10-22T13:00:00Z")
                        :quote "the review is at one")
-    (knowledge-tests--said configuration "event.buffer" '("review" "PT10M")
+    (knowledge-tests/said configuration "event.buffer" '("review" "PT10M")
                            :quote "be there ten minutes early")
-    (let* ((travel       (knowledge-tests--said configuration "event.travel" '("review" "PT30M")
+    (let* ((travel       (knowledge-tests/said configuration "event.travel" '("review" "PT30M")
                                                 :quote "it takes half an hour to get there"))
            (conversation (conversation-create configuration))
-           (agent        (agent-tests--compaction-agent configuration conversation nil))
+           (agent        (agent-tests/compaction-agent configuration conversation nil))
            (context      (make-instance 'tool-context :configuration configuration
                                                       :worker        nil
                                                       :conversation  conversation))
@@ -381,7 +381,7 @@
                            (mapcar (lambda (entry) (getf entry :claim))
                                    (knowledge-viewer-snapshot
                                     configuration (fact-context-recall-viewer conversation)
-                                    (knowledge--workspace configuration))))))
+                                    (knowledge/workspace configuration))))))
       (flet ((claim (text)
                "Return the reference a checkpoint taken now holds for the fact reading TEXT."
                (find-if (lambda (reference)
@@ -392,7 +392,7 @@
              (state (reference)
                "Return the state REFERENCE resolves to now."
                (continuation-reference-state
-                ':claim reference (continuation--authorities configuration conversation))))
+                ':claim reference (continuation/authorities configuration conversation))))
         (test-assert (null (claim "travel to review"))
                      "a fact the conversation was never given is not offered")
         (test-resource-call (make-default-tool-registry) context
@@ -405,7 +405,7 @@
                             (equal "supported, current, on user-assertion" (getf asserted :observed))
                             (equal (getf asserted :observed) (getf derived :observed)))
                        "given facts are offered with their address, status and basis, derived ones included")
-          (knowledge-tests--said configuration "event.buffer" '("review" "PT10M")
+          (knowledge-tests/said configuration "event.buffer" '("review" "PT10M")
                                  :quote "no need to be early" :negated t)
           (test-assert (equal "supported, current, on user-assertion, cannot justify an action"
                               (state derived))

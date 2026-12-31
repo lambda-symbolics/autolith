@@ -31,7 +31,7 @@
 (defmethod provider-authenticate ((provider openai-api-provider)
                                   &key stream open-browser-p)
   "Enter or replace the public API key in the private credential store."
-  (openai-compatible--authenticate provider :stream        stream
+  (openai-compatible/authenticate provider :stream         stream
                                            :open-browser-p open-browser-p))
 
 (defmethod provider-output-ceiling-p ((provider openai-api-provider))
@@ -48,7 +48,7 @@
 (defmethod provider-responses-instructions-placement ((provider openai-api-provider))
   "Split stable and temporary instructions on supported built-in public Responses routes."
   (if (and (eq (class-of provider) (find-class 'openai-api-provider))
-           (provider--responses-suffix-field-p provider "openai-api" "https://api.openai.com/v1/responses"))
+           (provider/responses-suffix-field-p provider "openai-api" "https://api.openai.com/v1/responses"))
       ':input-prefix-and-top-level-suffix
       (call-next-method)))
 
@@ -83,7 +83,7 @@ CONVERSATION's prompt cache key routes its requests to the same cache."
   (provider-post-event-stream
    (config :provider-endpoint (provider-configuration provider))
    (json-encode-utf8 request)
-   :headers (openai-compatible--authenticated-headers
+   :headers (openai-compatible/authenticated-headers
              credentials :accept       "text/event-stream"
                          :content-type "application/json")))
 
@@ -105,26 +105,26 @@ CONVERSATION's prompt cache key routes its requests to the same cache."
                (equal (config :model configuration) "gpt-6.2-sol"))
       ':openai-responses-sol-implicit-v1)))
 
-(-> openai-api--cache-fields-p (t list) boolean)
-(defun openai-api--cache-fields-p (object fields)
+(-> openai-api/cache-fields-p (t list) boolean)
+(defun openai-api/cache-fields-p (object fields)
   "Return true if OBJECT contains only the modeled FIELDS."
   (and (json-object-p object)
        (loop for key being the hash-keys of object always (member key fields :test #'equal))))
 
-(-> openai-api--cache-text-part-p (t string) boolean)
-(defun openai-api--cache-text-part-p (part type)
+(-> openai-api/cache-text-part-p (t string) boolean)
+(defun openai-api/cache-text-part-p (part type)
   "Accept text parts, with no annotations or log probabilities carrying data."
-  (and (openai-api--cache-fields-p part (if (string= type "output_text")
+  (and (openai-api/cache-fields-p part (if (string= type "output_text")
                                           '("type" "text" "annotations" "logprobs")
                                           '("type" "text")))
        (equal (json-get part "type") type)
        (stringp (json-get part "text"))
        (loop for key in '("annotations" "logprobs")
              always (multiple-value-bind (value present-p) (gethash key part)
-                      (or (not present-p) (and (provider-cache-wire--array-p value) (zerop (length value))))))))
+                      (or (not present-p) (and (provider-cache-wire/array-p value) (zerop (length value))))))))
 
-(-> openai-api--cache-item-kind (t) (option keyword))
-(defun openai-api--cache-item-kind (item)
+(-> openai-api/cache-item-kind (t) (option keyword))
+(defun openai-api/cache-item-kind (item)
   "Classify a modeled Responses input item, or return NIL for an unknown shape."
   (block nil
     (unless (and (json-object-p item)
@@ -143,24 +143,24 @@ CONVERSATION's prompt cache key routes its requests to the same cache."
                               ':assistant)))
                 (text  (if (eq kind ':assistant) "output_text" "input_text"))
                 (parts (json-get item "content")))
-           (and kind (openai-api--cache-fields-p item '("type" "id" "status" "role" "content"))
-                (provider-cache-wire--array-p parts) (plusp (length parts))
-                (every (lambda (part) (openai-api--cache-text-part-p part text)) parts)
+           (and kind (openai-api/cache-fields-p item '("type" "id" "status" "role" "content"))
+                (provider-cache-wire/array-p parts) (plusp (length parts))
+                (every (lambda (part) (openai-api/cache-text-part-p part text)) parts)
                 kind)))
         ((equal type "function_call")
-         (and (openai-api--cache-fields-p item '("type" "id" "status" "call_id" "name" "arguments"))
+         (and (openai-api/cache-fields-p item '("type" "id" "status" "call_id" "name" "arguments"))
               (non-empty-string-p (json-get item "call_id"))
               (non-empty-string-p (json-get item "name"))
               (stringp (json-get item "arguments"))
               ':call))
         ((equal type "function_call_output")
-         (and (openai-api--cache-fields-p item '("type" "id" "status" "call_id" "output"))
+         (and (openai-api/cache-fields-p item '("type" "id" "status" "call_id" "output"))
               (non-empty-string-p (json-get item "call_id"))
               (stringp (json-get item "output"))
               ':output))))))
 
-(-> openai-api--cache-endings (vector) (values (option keyword) (integer 0) (integer 0)))
-(defun openai-api--cache-endings (input)
+(-> openai-api/cache-endings (vector) (values (option keyword) (integer 0) (integer 0)))
+(defun openai-api/cache-endings (input)
   "Return the analysis state, selected end, and initial developer end of INPUT.
 
 Each end counts whole items from the start. Zero denotes no end. Under the
@@ -169,10 +169,10 @@ implicit policy every possible lookup ending is at or before the selected end."
         (initial  0))
     (loop for item across input
           for end from 1
-          for kind = (openai-api--cache-item-kind item)
+          for kind = (openai-api/cache-item-kind item)
           do (case kind
                ((nil)
-                (return-from openai-api--cache-endings (values nil 0 0)))
+                (return-from openai-api/cache-endings (values nil 0 0)))
                (:developer
                 (when (= initial (1- end))
                   (setf initial end selected end)))
@@ -181,10 +181,10 @@ implicit policy every possible lookup ending is at or before the selected end."
                 (setf selected end))))
     (values (if (plusp selected) ':selected ':no-ending) selected initial)))
 
-(-> openai-api--cache-function-tool-p (t) boolean)
-(defun openai-api--cache-function-tool-p (tool)
+(-> openai-api/cache-function-tool-p (t) boolean)
+(defun openai-api/cache-function-tool-p (tool)
   "Accept only an ordinary Responses function declaration."
-  (and (openai-api--cache-fields-p tool '("type" "name" "description" "parameters" "strict"))
+  (and (openai-api/cache-fields-p tool '("type" "name" "description" "parameters" "strict"))
        (equal (json-get tool "type") "function")
        (non-empty-string-p (json-get tool "name"))
        (stringp (json-get tool "description"))
@@ -192,15 +192,15 @@ implicit policy every possible lookup ending is at or before the selected end."
        (member (json-get tool "strict") (list t yason:false))
        t))
 
-(-> openai-api--cache-request-p (json-object) boolean)
-(defun openai-api--cache-request-p (request)
+(-> openai-api/cache-request-p (json-object) boolean)
+(defun openai-api/cache-request-p (request)
   "Accept the public adapter's modeled fields under the default implicit policy."
   (let ((tools (json-get request "tools")))
-    (and (openai-api--cache-fields-p
+    (and (openai-api/cache-fields-p
           request '("input" "model" "tools" "tool_choice" "instructions" "stream" "store"
                     "parallel_tool_calls" "prompt_cache_key" "max_output_tokens"))
          (equal (json-get request "model") "gpt-6.2-sol")
-         (provider-cache-wire--array-p (json-get request "input"))
+         (provider-cache-wire/array-p (json-get request "input"))
          (eq (json-get request "stream") t)
          (eq (json-get request "store") yason:false)
          (eq (json-get request "parallel_tool_calls") t)
@@ -208,15 +208,15 @@ implicit policy every possible lookup ending is at or before the selected end."
          (or (not (nth-value 1 (gethash "instructions" request))) (stringp (json-get request "instructions")))
          (or (not (nth-value 1 (gethash "max_output_tokens" request)))
              (typep (json-get request "max_output_tokens") '(integer 1)))
-         (provider-cache-wire--array-p tools)
-         (every #'openai-api--cache-function-tool-p tools)
+         (provider-cache-wire/array-p tools)
+         (every #'openai-api/cache-function-tool-p tools)
          (if (zerop (length tools))
              (not (nth-value 1 (gethash "tool_choice" request)))
              (not (null (member (json-get request "tool_choice") '("auto" "none") :test #'equal)))))))
 
-(-> openai-api--cache-durable-request (openai-api-provider cl-llm-provider-api:wire-request vector)
+(-> openai-api/cache-durable-request (openai-api-provider cl-llm-provider-api:wire-request vector)
     (values (option json-object) list))
-(defun openai-api--cache-durable-request (provider projection tools)
+(defun openai-api/cache-durable-request (provider projection tools)
   "Encode durable input from PROJECTION and retain any top-level suffix for comparison."
   (let* ((options (cl-llm-provider-api:wire-request-options projection))
          (durable (getf options :stall-durable-history)))
@@ -238,25 +238,25 @@ implicit policy every possible lookup ending is at or before the selected end."
           (values (provider-request-object provider sibling tools) items))
         (values nil nil))))
 
-(-> openai-api--cache-mapped-p (json-object list (integer 1)) boolean)
-(defun openai-api--cache-mapped-p (durable wire end)
+(-> openai-api/cache-mapped-p (json-object list (integer 1)) boolean)
+(defun openai-api/cache-mapped-p (durable wire end)
   "Compare the durable encoding with final WIRE fingerprints through END."
   (let ((stable (json-get durable "input"))
         (items  (getf wire :items))
         (fields (getf wire :fields)))
-    (and (provider-cache-wire--array-p stable)
+    (and (provider-cache-wire/array-p stable)
          (= (length stable) end)
          (<= end (length items))
          (loop for item across stable
                for fingerprint in items
-               always (equal (provider-cache-prefix--entry item) fingerprint))
+               always (equal (provider-cache-prefix/entry item) fingerprint))
          ;; Mission headroom may change the output limit after the projection.
          (loop for field in '("model" "instructions" "tools" "tool_choice" "stream" "store"
                               "parallel_tool_calls" "prompt_cache_key")
                for entry = (assoc field fields :test #'equal)
                always (multiple-value-bind (value present-p) (gethash field durable)
                         (if present-p
-                            (and entry (equal (provider-cache-prefix--entry value) (rest entry)))
+                            (and entry (equal (provider-cache-prefix/entry value) (rest entry)))
                             (null entry)))))))
 
 (defmethod provider-cache-stall-evidence
@@ -267,8 +267,8 @@ implicit policy every possible lookup ending is at or before the selected end."
     (when (and policy (non-empty-string-p token) conversation
                (eq conversation (getf *provider-context-request* :conversation))
                (eq provider (getf *provider-context-request* :encoder))
-               (openai-api--cache-request-p request))
-      (multiple-value-bind (state end initial) (openai-api--cache-endings (json-get request "input"))
+               (openai-api/cache-request-p request))
+      (multiple-value-bind (state end initial) (openai-api/cache-endings (json-get request "input"))
         (case state
           (:no-ending
            (list :state ':no-ending :policy policy))
@@ -276,14 +276,14 @@ implicit policy every possible lookup ending is at or before the selected end."
              (let* ((projection (getf *provider-context-request* :projection))
                     (options    (cl-llm-provider-api:wire-request-options projection)))
                (multiple-value-bind (durable items)
-                   (openai-api--cache-durable-request provider projection (getf *provider-context-request* :tools))
-                 (when (and durable (openai-api--cache-mapped-p durable wire end))
-                   (let ((history (mapcar #'provider-cache-prefix--entry items)))
+                   (openai-api/cache-durable-request provider projection (getf *provider-context-request* :tools))
+                 (when (and durable (openai-api/cache-mapped-p durable wire end))
+                   (let ((history (mapcar #'provider-cache-prefix/entry items)))
                      (list :state        ':mapped
                            :policy       policy
                            :minimum-read *openai-prompt-cache-minimum-tokens*
                            ;; Compare bearer scopes without retaining the key or its length.
-                           :account      (first (provider-cache-prefix--entry token))
+                           :account      (first (provider-cache-prefix/entry token))
                            :end          end
                            :initial-end  initial
                            :fields       (if (eq (getf options :responses-instructions-placement)
@@ -293,16 +293,16 @@ implicit policy every possible lookup ending is at or before the selected end."
                            :items        history
                            :characters   (provider-cache-prefix-characters (list :items history)))))))))))))
 
-(-> openai-api--registration-factory
+(-> openai-api/registration-factory
     (configuration &key (:reasoning-summaries-p boolean)) openai-api-provider)
-(defun openai-api--registration-factory (configuration &key reasoning-summaries-p)
+(defun openai-api/registration-factory (configuration &key reasoning-summaries-p)
   "Construct a public API client from registration metadata."
   (declare (ignore reasoning-summaries-p))
   (openai-api-provider-create configuration))
 
-(-> openai-api--fetch-models (configuration) list)
-(defun openai-api--fetch-models (configuration)
+(-> openai-api/fetch-models (configuration) list)
+(defun openai-api/fetch-models (configuration)
   "Discover models using the public API key and standard models endpoint."
-  (openai-compatible--fetch-models
+  (openai-compatible/fetch-models
    configuration :provider-name "openai-api"
                  :endpoint      "https://api.openai.com/v1/models"))

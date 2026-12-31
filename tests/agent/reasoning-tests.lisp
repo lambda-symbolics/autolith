@@ -85,7 +85,7 @@
                  (run-turn ()
                    (agent-run-user-turn agent "Answer now.")))
             (test-call-with-function-replacements
-             (list (list 'provider--open-response-stream #'respond))
+             (list (list 'provider/open-response-stream #'respond))
              (lambda ()
                (case (third scenario)
                  (6

@@ -75,23 +75,23 @@ The answer carries text and may include separately bounded evaluation sections."
 
 ;;;; -- Server Requests --
 
-(-> client-evaluation--fail (keyword string) nil)
-(defun client-evaluation--fail (code message)
+(-> client-evaluation/fail (keyword string) nil)
+(defun client-evaluation/fail (code message)
   "Signal CLIENT-EVALUATION-ERROR with CODE and MESSAGE."
   (error 'client-evaluation-error :code code :message message))
 
-(-> client-evaluation--publish-locked (client-hub t keyword &key (:data list) (:operation-id t)) boolean)
-(defun client-evaluation--publish-locked (hub route topic &key data operation-id)
+(-> client-evaluation/publish-locked (client-hub t keyword &key (:data list) (:operation-id t)) boolean)
+(defun client-evaluation/publish-locked (hub route topic &key data operation-id)
   "Send a private evaluation event to ROUTE without adding a replay row."
   (not (null (world-mux-route-publish route topic :cursor       (incf (client-hub-cursor hub))
                                                   :data         data
                                                   :operation-id operation-id))))
 
-(-> client-evaluation--cancel-locked
+(-> client-evaluation/cancel-locked
     (client-hub &key (:route t) (:operation-id (option string)) (:turn-token (option string))
                      (:reason keyword) (:notify-p boolean))
     boolean)
-(defun client-evaluation--cancel-locked (hub &key route operation-id turn-token reason notify-p)
+(defun client-evaluation/cancel-locked (hub &key route operation-id turn-token reason notify-p)
   "Wake callers awaiting matching evaluations so they can fail with REASON.
 When NOTIFY-P is true, send a cancellation event to the evaluator for each cancelled request."
   (let ((cancelled-p nil))
@@ -105,7 +105,7 @@ When NOTIFY-P is true, send a cancellation event to the evaluator for each cance
               (client-evaluation-reason evaluation) reason)
         (condition-notify (client-evaluation-condition-variable evaluation))
         (when notify-p
-          (client-evaluation--publish-locked
+          (client-evaluation/publish-locked
            hub (client-evaluation-route evaluation) ':evaluation-cancelled
            :data         (list :id (client-evaluation-identifier evaluation))
            :operation-id (client-evaluation-operation-id evaluation)))))
@@ -117,12 +117,12 @@ When NOTIFY-P is true, send a cancellation event to the evaluator for each cance
   "Cancel client evaluation on the channel without waiting for the evaluator."
   (let ((hub (application-client-hub application)))
     (with-lock-held ((client-hub-lock hub))
-      (client-evaluation--cancel-locked hub :operation-id operation-id
-                                           :reason        reason
-                                           :notify-p      t))))
+      (client-evaluation/cancel-locked hub :operation-id operation-id
+                                           :reason       reason
+                                           :notify-p     t))))
 
-(-> client-evaluation--route-locked (client-hub (option string)) t)
-(defun client-evaluation--route-locked (hub owner)
+(-> client-evaluation/route-locked (client-hub (option string)) t)
+(defun client-evaluation/route-locked (hub owner)
   "Select the initiating route for owned work, or the newest evaluator for unowned work."
   (find-if (lambda (route)
              (and (world-mux-route-evaluates-p route)
@@ -148,47 +148,47 @@ When TURN-TOKEN is supplied, admit the request only for that running activation.
         (multiple-value-bind (state token)
             (application-input-controller-turn-observation (application-input-controller application))
           (unless (and (eq state ':running) (equal token turn-token))
-            (client-evaluation--fail ':cancelled "The requesting turn is no longer running."))))
-      (let* ((route      (or (client-evaluation--route-locked hub *application-interaction-owner*)
-                             (client-evaluation--fail
+            (client-evaluation/fail ':cancelled "The requesting turn is no longer running."))))
+      (let* ((route      (or (client-evaluation/route-locked hub *application-interaction-owner*)
+                             (client-evaluation/fail
                                ':no-client
                                "No eligible client is available for Lisp evaluation. In self.eval, pass \"target\": \"server\".")))
              (evaluation (make-instance 'client-evaluation :route        route
                                                            :operation-id *application-interaction-operation-id*
                                                            :turn-token   turn-token)))
         (when (find route (client-hub-evaluations hub) :key #'client-evaluation-route)
-          (client-evaluation--fail ':busy "The route already has a pending evaluation."))
+          (client-evaluation/fail ':busy "The route already has a pending evaluation."))
         (push evaluation (client-hub-evaluations hub))
         (unwind-protect
              (progn
-               (unless (client-evaluation--publish-locked
+               (unless (client-evaluation/publish-locked
                         hub route ':evaluation
                         :data         (append (list :id (client-evaluation-identifier evaluation) :forms sources)
                                               (when restart-name (list :restart restart-name))
                                               (when restart-value-source (list :restart-value restart-value-source)))
                         :operation-id (client-evaluation-operation-id evaluation))
-                 (client-evaluation--fail ':client-left "The evaluator route is unavailable."))
+                 (client-evaluation/fail ':client-left "The evaluator route is unavailable."))
                ;; Release the hub lock while waiting so the evaluator can answer.
                (destructuring-bind (succeeded-p text &optional sections)
-                   (client-evaluation--await-locked hub evaluation)
+                   (client-evaluation/await-locked hub evaluation)
                  (if succeeded-p
                      (values text sections)
-                     (client-evaluation--fail ':failed text))))
+                     (client-evaluation/fail ':failed text))))
           (unless (or (client-evaluation-answer evaluation) (client-evaluation-reason evaluation))
-            (client-evaluation--publish-locked
+            (client-evaluation/publish-locked
              hub route ':evaluation-cancelled :data (list :id (client-evaluation-identifier evaluation))))
           (setf (client-hub-evaluations hub) (remove evaluation (client-hub-evaluations hub))))))))
 
-(-> client-evaluation--await-locked (client-hub client-evaluation) list)
-(defun client-evaluation--await-locked (hub evaluation)
+(-> client-evaluation/await-locked (client-hub client-evaluation) list)
+(defun client-evaluation/await-locked (hub evaluation)
   "Return the answer to EVALUATION or signal cancellation or route loss."
   (loop
     (when-let ((answer (client-evaluation-answer evaluation)))
       (return answer))
     (when-let ((reason (client-evaluation-reason evaluation)))
       (if (eq reason ':cancelled)
-          (client-evaluation--fail ':cancelled "The client evaluation was cancelled.")
-          (client-evaluation--fail ':client-left "The evaluator route closed before answering.")))
+          (client-evaluation/fail ':cancelled "The client evaluation was cancelled.")
+          (client-evaluation/fail ':client-left "The evaluator route closed before answering.")))
     (condition-wait (client-evaluation-condition-variable evaluation) (client-hub-lock hub))))
 
 (-> application-answer-evaluation
@@ -288,8 +288,8 @@ Include the request identifier, status, text, and bounded sections on success."
               (client-evaluator-work evaluator) nil))))
   nil)
 
-(-> client-evaluator--deliver (client-evaluator list &optional (option client-evaluator-work)) null)
-(defun client-evaluator--deliver (evaluator packet &optional work)
+(-> client-evaluator/deliver (client-evaluator list &optional (option client-evaluator-work)) null)
+(defun client-evaluator/deliver (evaluator packet &optional work)
   "Hand a bounded PACKET to EVALUATOR's delivery callback outside the admission lock.
 
 A closed owner, one without a callback, and one that WORK no longer belongs to get nothing."
@@ -304,8 +304,8 @@ A closed owner, one without a callback, and one that WORK no longer belongs to g
         (client-evaluator-close evaluator))))
   nil)
 
-(-> client-evaluator--finish (client-evaluator-work boolean) list)
-(defun client-evaluator--finish (work delivered-p)
+(-> client-evaluator/finish (client-evaluator-work boolean) list)
+(defun client-evaluator/finish (work delivered-p)
   "Claim WORK's single successor or release admission, atomically with respect to new requests."
   (with-lock-held (*client-evaluator-lock*)
     (let ((next  (shiftf (client-evaluator-work-handoff work) nil))
@@ -319,8 +319,8 @@ A closed owner, one without a callback, and one that WORK no longer belongs to g
                  (client-evaluator-work-owner work) nil))
          (setf *client-evaluator-active* nil))))))
 
-(-> client-evaluator--run (client-evaluator-work t) null)
-(defun client-evaluator--run (work request)
+(-> client-evaluator/run (client-evaluator-work t) null)
+(defun client-evaluator/run (work request)
   "Evaluate and deliver serially; an abandoned form holds no delivery owner."
   (loop while request
         do (let ((delivered-p nil))
@@ -329,15 +329,15 @@ A closed owner, one without a callback, and one that WORK no longer belongs to g
                          (owner  (with-lock-held (*client-evaluator-lock*)
                                    (client-evaluator-work-owner work))))
                     (when owner
-                      (client-evaluator--deliver owner packet work)
+                      (client-evaluator/deliver owner packet work)
                       (setf delivered-p t)))
-               (setf request (client-evaluator--finish work delivered-p)))))
+               (setf request (client-evaluator/finish work delivered-p)))))
   nil)
 
-(-> client-evaluator--launch (client-evaluator-work t) null)
-(defun client-evaluator--launch (work request)
+(-> client-evaluator/launch (client-evaluator-work t) null)
+(defun client-evaluator/launch (work request)
   "Start a worker from a scope that cannot capture its attachment owner."
-  (make-thread (lambda () (client-evaluator--run work request))
+  (make-thread (lambda () (client-evaluator/run work request))
                :name "Autolith client evaluation")
   nil)
 
@@ -370,14 +370,14 @@ A closed owner, one without a callback, and one that WORK no longer belongs to g
                ':accepted))))
     (cond
       (work
-       (handler-case (client-evaluator--launch work request)
+       (handler-case (client-evaluator/launch work request)
          (error (condition)
            (client-evaluator-cancel evaluator (client-evaluator-work-identifier work))
            (with-lock-held (*client-evaluator-lock*)
              (when (eq work *client-evaluator-active*) (setf *client-evaluator-active* nil)))
            (error condition))))
       ((eq status ':busy)
-       (client-evaluator--deliver
+       (client-evaluator/deliver
         evaluator (list :evaluated :evaluation (getf (rest request) :id) :succeeded-p nil
                         :text "Client evaluation is busy; abandoned work retains capacity until it exits."))))
     status))

@@ -2,10 +2,10 @@
 
 ;;;; -- Focused Mutation Exercises --
 
-(-> self-exercise--mutation-record
+(-> self-exercise/mutation-record
     (configuration (option string))
     (option list))
-(defun self-exercise--mutation-record (configuration identifier)
+(defun self-exercise/mutation-record (configuration identifier)
   "Return the effective mutation selected by IDENTIFIER for an exercise.
 
 When IDENTIFIER is NIL and no mutation is pending, return NIL so the exercise
@@ -31,7 +31,7 @@ can verify the current active state after a discard."
   "Run SOURCE against the active image and append pass or fail evidence."
   (with-live-mutation
     (let* ((record
-              (self-exercise--mutation-record configuration mutation-identifier))
+              (self-exercise/mutation-record configuration mutation-identifier))
            (mutation-identifier
              (and record (getf (rest record) :id)))
            (exercise-identifier (make-identifier)))

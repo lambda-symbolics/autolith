@@ -13,7 +13,7 @@
            :documentation "The most urgent finding from assessment and evaluation.")
    (search-text :initarg :search-text :reader fact-manager-item-search-text
                 :documentation "The searchable text, provenance and identifiers.")
-   (version :initarg :version :reader fact-manager-item--version
+   (version :initarg :version :reader fact-manager-item/version
             :documentation "The direct record snapshot, or NIL for a derived-only fact."))
   (:documentation "One searchable, revisioned fact row."))
 
@@ -36,8 +36,8 @@
   "Return the scope of ITEM."
   (fact-scope (fact-manager-item-data item)))
 
-(-> application-fact-manager--status (fact fact-assessor &key (:evaluated (option fact))) keyword)
-(defun application-fact-manager--status (fact assessor &key evaluated)
+(-> application-fact-manager/status (fact fact-assessor &key (:evaluated (option fact))) keyword)
+(defun application-fact-manager/status (fact assessor &key evaluated)
   "Return the most urgent status among FACT's provenance and current proposition."
   (let ((assessment (fact-assessment-status (fact-assess assessor fact)))
         (formal     (when evaluated
@@ -56,8 +56,8 @@
       (t
        (or formal assessment)))))
 
-(-> application-fact-manager--item (fact fact-assessor &key (:stored (option fact))) fact-manager-item)
-(defun application-fact-manager--item (fact assessor &key stored)
+(-> application-fact-manager/item (fact fact-assessor &key (:stored (option fact))) fact-manager-item)
+(defun application-fact-manager/item (fact assessor &key stored)
   "Project FACT and its evaluated proof into a single manager row."
   (let* ((view      (fact-assessor-view assessor))
          (id        (node-identifier fact))
@@ -68,16 +68,16 @@
     (make-instance 'fact-manager-item
                    :data        fact
                    :key         uri
-                   :title       (application-fact--title fact)
-                   :status      (application-fact-manager--status fact assessor :evaluated evaluated)
+                   :title       (application-fact/title fact)
+                   :status      (application-fact-manager/status fact assessor :evaluated evaluated)
                    :search-text (format nil "~A ~A ~A ~A ~{~A ~} ~S ~S ~S"
                                         uri (fact-title fact) (fact-content fact) sentence (fact-tags fact)
                                         (fact-sources fact) (fact-premises fact)
                                         (and evaluated (fact-supports evaluated)))
-                   :version     (fact-resource--record-snapshot stored))))
+                   :version     (fact-resource/record-snapshot stored))))
 
-(-> application-fact-manager--rank (fact-manager-item) integer)
-(defun application-fact-manager--rank (item)
+(-> application-fact-manager/rank (fact-manager-item) integer)
+(defun application-fact-manager/rank (item)
   "Rank items that need attention above well-supported items."
   (case (fact-manager-item-status item)
     ((:conflicted :stale :expired)
@@ -99,10 +99,10 @@
       (setf (gethash (node-identifier fact) direct) fact))
     (sort (loop for fact in (fact-current configuration :view view)
                 for stored = (gethash (node-identifier fact) direct)
-                collect (application-fact-manager--item fact assessor :stored stored))
+                collect (application-fact-manager/item fact assessor :stored stored))
           (lambda (left right)
-            (let ((a-rank (application-fact-manager--rank left))
-                  (b-rank (application-fact-manager--rank right))
+            (let ((a-rank (application-fact-manager/rank left))
+                  (b-rank (application-fact-manager/rank right))
                   (a-time (fact-updated-at (fact-manager-item-data left)))
                   (b-time (fact-updated-at (fact-manager-item-data right))))
               (cond
@@ -116,21 +116,21 @@
 (-> application-fact-manager-editable-p (fact-manager-item) boolean)
 (defun application-fact-manager-editable-p (item)
   "Return true when ITEM has a stored assertion to annotate or edit."
-  (not (null (fact-manager-item--version item))))
+  (not (null (fact-manager-item/version item))))
 
 (-> application-fact-manager-deletable-p (fact-manager-item) boolean)
 (defun application-fact-manager-deletable-p (item)
   "Return true when ITEM can be retracted independently of a rule."
   (application-fact-manager-editable-p item))
 
-(-> application-fact-manager--guard (application fact-manager-item) function)
-(defun application-fact-manager--guard (application item)
+(-> application-fact-manager/guard (application fact-manager-item) function)
+(defun application-fact-manager/guard (application item)
   "Return a guard that verifies ITEM against the locked direct record."
   (let ((configuration (application-configuration application))
         (id            (fact-manager-item-identifier item))
-        (expected      (fact-manager-item--version item)))
+        (expected      (fact-manager-item/version item)))
     (lambda (base)
-      (unless (and expected (equal expected (fact-resource--record-snapshot
+      (unless (and expected (equal expected (fact-resource/record-snapshot
                                              (fact-find configuration id :base base))))
         (error 'fact-manager-conflict :key (fact-manager-item-key item))))))
 
@@ -152,7 +152,7 @@
     (error 'fact-manager-conflict :key (fact-manager-item-key item)))
   (apply #'fact-remember (application-configuration application)
          :identifier          (fact-manager-item-identifier item)
-         :guard               (application-fact-manager--guard application item)
+         :guard               (application-fact-manager/guard application item)
          :source-conversation (conversation-identifier (application-conversation application))
          (append (when title-p (list :title title))
                  (when content-p (list :content content))
@@ -165,4 +165,4 @@
   (unless (application-fact-manager-deletable-p item)
     (error 'fact-manager-conflict :key (fact-manager-item-key item)))
   (application-fact-retract application (fact-manager-item-data item)
-                            :guard (application-fact-manager--guard application item)))
+                            :guard (application-fact-manager/guard application item)))

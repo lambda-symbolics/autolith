@@ -8,8 +8,8 @@
 (defparameter *application-opened-url-notice-cells* 60
   "The longest URL shown whole in an opening notice before it is abbreviated.")
 
-(-> terminal-ui--transcript-action-notice (terminal-ui string &key (:status-row-p boolean)) null)
-(defun terminal-ui--transcript-action-notice (ui text &key status-row-p)
+(-> terminal-ui/transcript-action-notice (terminal-ui string &key (:status-row-p boolean)) null)
+(defun terminal-ui/transcript-action-notice (ui text &key status-row-p)
   "Show TEXT transiently in UI. Use the modeline if STATUS-ROW-P is true."
   (terminal-ui-set-notice ui text :duration-seconds *application-transcript-action-notice-seconds*
                                  :status-row-p      status-row-p)
@@ -23,7 +23,7 @@ Only report a host clipboard failure if neither request succeeded."
   (let ((lines (1+ (count #\Newline (string-right-trim '(#\Newline) text)))))
     (multiple-value-bind (host-p terminal-p host-condition)
         (sophisticated-clipboard:clipboard-copy-text text :terminal-writer (terminal-ui-clipboard-writer ui))
-      (terminal-ui--transcript-action-notice
+      (terminal-ui/transcript-action-notice
        ui
        (cond
          (host-p
@@ -40,13 +40,13 @@ Only report a host clipboard failure if neither request succeeded."
   "Open URL with the default application of UI's host and announce the outcome."
   (cond
     ((platform-open-url *platform* url)
-     (terminal-ui--transcript-action-notice
+     (terminal-ui/transcript-action-notice
       ui
       (format nil "opening ~A"
               (text-cell-prefix url *application-opened-url-notice-cells*)))
      t)
     (t
-     (terminal-ui--transcript-action-notice
+     (terminal-ui/transcript-action-notice
       ui "no URL launcher is available on this host")
      nil)))
 

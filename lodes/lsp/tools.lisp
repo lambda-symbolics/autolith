@@ -40,32 +40,32 @@
   (cl-lsp:lsp-manager-check-active (lsp-tool-manager tool))
   (call-next-method))
 
-(-> lsp-tool--path (tool-context string) pathname)
-(defun lsp-tool--path (context path)
+(-> lsp-tool/path (tool-context string) pathname)
+(defun lsp-tool/path (context path)
   "Resolve an existing regular source file, authorizing one outside the workspace."
   (unless (non-empty-string-p path)
     (error 'lsp-error :message "LSP path must name a source file."))
   (let ((resolved (workspace-tool-path context path :tool-name "lsp")))
-    (unless (eq (workspace-file--path-kind resolved) ':file)
+    (unless (eq (workspace-file/path-kind resolved) ':file)
       (error 'lsp-error :message "LSP path must be an existing regular file."))
     resolved))
 
-(-> lsp-tool--root-boundary (tool-context pathname) pathname)
-(defun lsp-tool--root-boundary (context path)
+(-> lsp-tool/root-boundary (tool-context pathname) pathname)
+(defun lsp-tool/root-boundary (context path)
   "Return the directory PATH's project-root search cannot climb above:
 the workspace for files within it, or PATH's filesystem root for authorized files
 outside the workspace."
-  (let ((workspace (workspace-tool--canonical-path
+  (let ((workspace (workspace-tool/canonical-path
                     (config :working-directory (tool-context-configuration context)))))
-    (if (workspace-tool--read-path-allowed-p path (list workspace))
+    (if (workspace-tool/read-path-allowed-p path (list workspace))
         workspace
         (make-pathname :directory '(:absolute) :name nil :type nil :version nil
                        :defaults path))))
 
-(-> lsp-tool--call-for-file
+(-> lsp-tool/call-for-file
     (lsp-manager tool-context pathname &key (:function function))
     vector)
-(defun lsp-tool--call-for-file (manager context path &key function)
+(defun lsp-tool/call-for-file (manager context path &key function)
   "Run FUNCTION for each matching server and return independent success or failure rows."
   (lsp-manager-configure manager (tool-context-configuration context))
   (map 'vector
@@ -77,12 +77,12 @@ outside the workspace."
                         "root" (namestring (getf row :root))
                         "result" (getf row :result))))
        (lsp-manager-map-file manager path function
-                             :boundary (lsp-tool--root-boundary context path))))
+                             :boundary (lsp-tool/root-boundary context path))))
 
-(-> lsp-tool--bounded-value
+(-> lsp-tool/bounded-value
     (t &key (:string-limit integer) (:item-limit integer) (:node-limit integer))
     (values t boolean))
-(defun lsp-tool--bounded-value (value &key string-limit item-limit node-limit)
+(defun lsp-tool/bounded-value (value &key string-limit item-limit node-limit)
   "Copy VALUE within traversal limits and report whether any data was truncated."
   (let ((remaining   node-limit)
         (truncated-p nil))
@@ -127,16 +127,16 @@ outside the workspace."
       (let ((copy (project value 12)))
         (values copy truncated-p)))))
 
-(-> lsp-tool--render (t &optional integer) string)
-(defun lsp-tool--render (value &optional (limit *lsp-tool-result-limit*))
+(-> lsp-tool/render (t &optional integer) string)
+(defun lsp-tool/render (value &optional (limit *lsp-tool-result-limit*))
   "Return complete JSON within the shared 8000-character tool-success bound.
 Bound data before serialization and retain a result and truncation note when space permits."
   (let ((limit (clamp limit 4 8000)))
     (loop for size = 8000 then (floor size 2)
           do (multiple-value-bind (copy truncated-p)
-                 (lsp-tool--bounded-value value :string-limit size
-                                         :item-limit          (max 1 size)
-                                         :node-limit          (max 1 size))
+                 (lsp-tool/bounded-value value :string-limit size
+                                         :item-limit         (max 1 size)
+                                         :node-limit         (max 1 size))
                (let ((text (json-encode
                             (if truncated-p
                                 (json-object "result" copy "truncated"
@@ -147,8 +147,8 @@ Bound data before serialization and retain a result and truncation note when spa
             return (let ((text (json-encode (json-object "truncated" t))))
                      (if (<= (length text) limit) text "null")))))
 
-(-> lsp-tool--position (lsp-document json-object) json-object)
-(defun lsp-tool--position (document arguments)
+(-> lsp-tool/position (lsp-document json-object) json-object)
+(defun lsp-tool/position (document arguments)
   "Validate one-based UTF-16 coordinates and return the protocol position."
   (let ((line      (tool-argument arguments "line" :required t))
         (character (tool-argument arguments "character" :required t)))
@@ -156,32 +156,32 @@ Bound data before serialization and retain a result and truncation note when spa
       (error 'lsp-error :message "LSP line and character must be positive integers."))
     (lsp-text-position (lsp-document-text document) (1- line) (1- character))))
 
-(-> lsp-tool--query (lsp-client lsp-document json-object) t)
-(defun lsp-tool--query (client document arguments)
+(-> lsp-tool/query (lsp-client lsp-document json-object) t)
+(defun lsp-tool/query (client document arguments)
   "Execute an advertised read-only operation using native LSP result coordinates."
   (let ((operation (tool-argument arguments "operation" :required t)))
     (lsp-client-query client operation document
                       :position (and (eq (cl-lsp:lsp-query-input-kind operation) ':position)
-                                     (lsp-tool--position document arguments))
+                                     (lsp-tool/position document arguments))
                       :query    (and (eq (cl-lsp:lsp-query-input-kind operation) ':query)
                                      (tool-argument arguments "query" :required t)))))
 
 (defmethod tool-execute ((tool lsp-query-tool) (context tool-context) (arguments hash-table))
   "Synchronize the current disk snapshots before a read-only code query."
   (tool-success
-   (lsp-tool--render
-    (lsp-tool--call-for-file
-     (lsp-tool-manager tool) context (lsp-tool--path context (tool-argument arguments "path" :required t))
-     :function (lambda (client document) (lsp-tool--query client document arguments))))))
+   (lsp-tool/render
+    (lsp-tool/call-for-file
+     (lsp-tool-manager tool) context (lsp-tool/path context (tool-argument arguments "path" :required t))
+     :function (lambda (client document) (lsp-tool/query client document arguments))))))
 
 (defmethod tool-execute ((tool lsp-diagnostics-tool) (context tool-context) (arguments hash-table))
   "Return settled diagnostics without equating an unreported file with a clean file."
   (let ((reports
-          (lsp-tool--call-for-file
+          (lsp-tool/call-for-file
            (lsp-tool-manager tool) context
-           (lsp-tool--path context (tool-argument arguments "path" :required t))
+           (lsp-tool/path context (tool-argument arguments "path" :required t))
            :function (lambda (client document) (lsp-client-diagnostics client document)))))
-    (tool-success (lsp-tool--render reports))))
+    (tool-success (lsp-tool/render reports))))
 
 (defmethod tool-execute ((tool lsp-status-tool) (context tool-context) (arguments hash-table))
   "Inspect configured servers without launching them."
@@ -190,7 +190,7 @@ Bound data before serialization and retain a result and truncation note when spa
     (lsp-manager-configure manager (tool-context-configuration context))
     (let ((status (cl-lsp:lsp-manager-status manager)))
       (tool-success
-       (lsp-tool--render
+       (lsp-tool/render
         (json-object
          "configuration" (namestring (lsp-configuration-path (tool-context-configuration context)))
          "servers" (map 'vector
@@ -262,13 +262,13 @@ Bound data before serialization and retain a result and truncation note when spa
                       (let* ((manager (lsp-tool-manager diagnostics-tool))
                              (path    (progn
                                         (cl-lsp:lsp-manager-check-active manager)
-                                        (lsp-tool--path context (workspace-file--decode-identifier "workspace" (subseq uri 10)))))
-                             (reports (lsp-tool--call-for-file
+                                        (lsp-tool/path context (workspace-file/decode-identifier "workspace" (subseq uri 10)))))
+                             (reports (lsp-tool/call-for-file
                                        manager context path
                                        :function (lambda (client document)
                                                    (lsp-client-diagnostics client document :wait-seconds 0.5)))))
                         (tool-success (format nil "~A~%~%LSP diagnostics (zero-based UTF-16):~%~A"
-                                              (tool-result-content result) (lsp-tool--render reports 6000))
+                                              (tool-result-content result) (lsp-tool/render reports 6000))
                                       :details (tool-result-details result)))
                     (cl-lsp:lsp-no-matching-server () result)
                     (cl-lsp:lsp-cancelled () result)
@@ -281,8 +281,8 @@ Bound data before serialization and retain a result and truncation note when spa
 
 ;;;; -- Session Context --
 
-(-> lsp-context--server-summary (list) string)
-(defun lsp-context--server-summary (servers)
+(-> lsp-context/server-summary (list) string)
+(defun lsp-context/server-summary (servers)
   "Return a bounded one-line summary naming enabled SERVERS."
   (let* ((names (mapcar #'lsp-server-configuration-name servers))
          (summary
@@ -291,7 +291,7 @@ Bound data before serialization and retain a result and truncation note when spa
                (format nil "~{~A~^, ~}, and ~D more"
                        (subseq names 0 4)
                        (- (length names) 4)))))
-    (text--bounded-ellipsis summary 200)))
+    (text/bounded-ellipsis summary 200)))
 
 (-> lsp-context-contribution (request-context) (option context-contribution))
 (defun lsp-context-contribution (context)
@@ -306,7 +306,7 @@ Bound data before serialization and retain a result and truncation note when spa
          :identifier        "lsp-servers"
          :instruction
          (format nil "Language servers configured in lsp.sexp: ~A. The lsp tools provide definitions, references, hover, symbols, and diagnostics for matching workspace files."
-                 (lsp-context--server-summary enabled))
+                 (lsp-context/server-summary enabled))
          :priority          20
          :lifetime          ':while-relevant
          :deduplication-key "lsp-servers")))))

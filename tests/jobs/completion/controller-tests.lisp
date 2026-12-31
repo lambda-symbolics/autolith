@@ -2,9 +2,9 @@
 
 ;;;; -- Completion Controller Admission --
 
-(-> job-completion-controller-tests--notice
+(-> job-completion-controller-tests/notice
     (application string &key (:ready-at integer) (:mission-id (option string))) list)
-(defun job-completion-controller-tests--notice
+(defun job-completion-controller-tests/notice
     (application id &key (ready-at (1- (get-universal-time))) mission-id)
   "Create one bounded completion owned by the fixture's exact conversation."
   (list :id id :job-id id :execution-id id
@@ -12,13 +12,13 @@
         :mission-id mission-id :ready-at ready-at
         :state ':completed :outcome ':success :summary "completed fixture" :artifact-path nil))
 
-(-> job-completion-controller-tests--fixture
+(-> job-completion-controller-tests/fixture
     (function &key (:results list)) null)
-(defun job-completion-controller-tests--fixture
-    (function &key (results (loop repeat 4 collect (mission-test--result "done"))))
+(defun job-completion-controller-tests/fixture
+    (function &key (results (loop repeat 4 collect (mission-test/result "done"))))
   "Exercise real primary turns while isolating the completion service's durable boundary."
   (with-test-configuration (configuration)
-    (let* ((application (mission-test--application configuration :results results))
+    (let* ((application (mission-test/application configuration :results results))
            (controller  (make-instance 'application-input-controller
                                        :application application :main-thread (current-thread)))
            (notices     nil))
@@ -57,15 +57,15 @@
 (-> test-job-completion-controller-coalescing () null)
 (defun test-job-completion-controller-coalescing ()
   "Dispatch two ready outcomes as one primary continuation without repeating a consumed ticket."
-  (job-completion-controller-tests--fixture
+  (job-completion-controller-tests/fixture
    (lambda (application controller notices)
      (funcall notices
-              (list (job-completion-controller-tests--notice application "first")
-                    (job-completion-controller-tests--notice application "second")))
-     (let ((work (application-input-controller--next-work controller)))
+              (list (job-completion-controller-tests/notice application "first")
+                    (job-completion-controller-tests/notice application "second")))
+     (let ((work (application-input-controller/next-work controller)))
        (test-assert (eq (first work) ':job-completion) "normal controller admits completion work")
        (test-assert (= 2 (length (getf (second work) :events))) "one ticket contains the complete batch")
-       (application-input-controller--run-work controller work)
+       (application-input-controller/run-work controller work)
        (test-assert (= 1 (length (scripted-provider-input-snapshots (application-provider application))))
                     "two completions use one provider turn")
        (test-assert (= 2 (length (conversation-pending-input-identifiers (application-conversation application))))
@@ -77,19 +77,19 @@
 (-> test-job-completion-controller-continuation-notice () null)
 (defun test-job-completion-controller-continuation-notice ()
   "Test that clients see a job notice for a completion without a goal."
-  (job-completion-controller-tests--fixture
+  (job-completion-controller-tests/fixture
    (lambda (application controller notices)
-     (funcall notices (list (job-completion-controller-tests--notice application "only")))
-     (application-input-controller--run-work
-      controller (application-input-controller--next-work controller))
+     (funcall notices (list (job-completion-controller-tests/notice application "only")))
+     (application-input-controller/run-work
+      controller (application-input-controller/next-work controller))
      (let* ((record   (find-if (lambda (record)
                                  (equal (getf (rest record) :content)
                                         *application-job-completion-continuation-prompt*))
                                (conversation-records-newest
                                 (application-conversation application) 10)))
             (replayed (and record
-                           (terminal--spans-text
-                            (application-tests--client-entry (application-tests--presenter :columns 100) record)))))
+                           (terminal/spans-text
+                            (application-tests/client-entry (application-tests/presenter :columns 100) record)))))
        (test-assert (null (application-goal application))
                     "the wakeup runs without a session goal")
        (test-assert (and replayed
@@ -103,16 +103,16 @@
 (defun test-job-completion-controller-ticket-delivery ()
   "Deliver exact admitted ticket identities despite stale backlog and busy-boundary races."
   (dolist (busy-p '(nil t))
-    (job-completion-controller-tests--fixture
+    (job-completion-controller-tests/fixture
      (lambda (application controller notices)
-       (application-mission-start application (mission-test--specification))
+       (application-mission-start application (mission-test/specification))
        (setf (getf (application-goal application) :status) ':verified)
-       (let* ((stale  (job-completion-controller-tests--notice application "stale" :mission-id "retired"))
-              (owned  (job-completion-controller-tests--notice application "owned"))
-              (new    (job-completion-controller-tests--notice application "new"))
+       (let* ((stale  (job-completion-controller-tests/notice application "stale" :mission-id "retired"))
+              (owned  (job-completion-controller-tests/notice application "owned"))
+              (new    (job-completion-controller-tests/notice application "new"))
               (before (copy-tree (application-goal application))))
          (funcall notices (list stale owned))
-         (let ((ticket  (second (application-job-completions--take-work controller)))
+         (let ((ticket  (second (application-job-completions/take-work controller)))
                (deliver (symbol-function 'task-completion-deliver)))
            (test-call-with-function-replacements
             (list (list 'task-completion-deliver
@@ -132,7 +132,7 @@
              (test-assert (member new (funcall notices))
                           "new completion waits for its own admitted ticket")
              (application-job-completions-run
-              controller (second (application-job-completions--take-work controller)))
+              controller (second (application-job-completions/take-work controller)))
              (test-assert (= 1 (length (scripted-provider-input-snapshots (application-provider application))))
                           "the new completion starts exactly one turn under its own ticket"))
            (test-assert (equal before (application-goal application))
@@ -143,7 +143,7 @@
 (defun test-automatic-work-provider-failure ()
   "Contain refused automatic turns, retain their outcomes, and accept the next message."
   (dolist (work-kind '(:job-completion :operation-request :goal-continuation))
-    (job-completion-controller-tests--fixture
+    (job-completion-controller-tests/fixture
      (lambda (application controller notices)
        (let* ((conversation (application-conversation application))
               (provider     (application-provider application))
@@ -158,10 +158,10 @@
                         (application-mission-start application (list :objective "Finish the fixture.") :final-marker-p t)
                         (nconc (application-goal application) (list :completion-id mission-id)))
                       (funcall notices
-                               (list (job-completion-controller-tests--notice
+                               (list (job-completion-controller-tests/notice
                                       application "refused-completion" :mission-id mission-id)))
-                      (application-input-controller--next-work controller)))))
-         (application-input-controller--run-work controller work)
+                      (application-input-controller/next-work controller)))))
+         (application-input-controller/run-work controller work)
          (test-assert (= 1 (application-input-controller-work-status controller))
                       "the refused automatic turn reports a failed prompt")
          (test-assert (some (lambda (text) (search "cyber_policy" text)) (test-client-notices application))
@@ -184,7 +184,7 @@
                         "the refusal does not trigger an automatic provider retry")
            (when (eq work-kind ':goal-continuation)
              (application-mission-clear application))
-           (application-input-controller--run-work controller (list ':message "Continue."))
+           (application-input-controller/run-work controller (list ':message "Continue."))
            (test-assert (= (1+ request-count)
                            (length (scripted-provider-input-snapshots provider)))
                         "the same controller accepts a subsequent user message")
@@ -192,21 +192,21 @@
                         "the refused turn does not shut down the controller"))))
      :results (append
                (when (eq work-kind ':goal-continuation)
-                 (list (mission-test--result "integrated")))
+                 (list (mission-test/result "integrated")))
                (list (make-condition 'provider-error
                                      :message "The provider returned cyber_policy."
                                      :code    "cyber_policy")
-                     (mission-test--result "continued")))))
+                     (mission-test/result "continued")))))
   nil)
 
 (-> test-job-completion-controller-busy () null)
 (defun test-job-completion-controller-busy ()
   "Busy-boundary delivery suppresses a redundant idle turn."
-  (job-completion-controller-tests--fixture
+  (job-completion-controller-tests/fixture
    (lambda (application controller notices)
-     (funcall notices (list (job-completion-controller-tests--notice application "busy")))
-     (let ((ticket (second (application-job-completions--take-work controller))))
-       (agent--apply-steering-input (application-agent application) (make-instance 'agent-observer) 1)
+     (funcall notices (list (job-completion-controller-tests/notice application "busy")))
+     (let ((ticket (second (application-job-completions/take-work controller))))
+       (agent/apply-steering-input (application-agent application) (make-instance 'agent-observer) 1)
        (application-job-completions-run controller ticket)
        (test-assert (null (scripted-provider-input-snapshots (application-provider application)))
                     "busy delivery consumes a queued idle wake without another provider turn")))))
@@ -214,16 +214,16 @@
 (-> test-job-completion-controller-pause-and-switch () null)
 (defun test-job-completion-controller-pause-and-switch ()
   "Retain results across cancellation and reject another conversation's completion ticket."
-  (job-completion-controller-tests--fixture
+  (job-completion-controller-tests/fixture
    (lambda (application controller notices)
-     (funcall notices (list (job-completion-controller-tests--notice application "paused")))
+     (funcall notices (list (job-completion-controller-tests/notice application "paused")))
      (setf (application-input-controller-queued-work-paused-p controller) t)
-     (test-assert (null (application-job-completions--next-time controller)) "cancelled queue has no completion deadline")
-     (test-assert (null (application-job-completions--take-work controller)) "completion cannot reopen cancelled work")
+     (test-assert (null (application-job-completions/next-time controller)) "cancelled queue has no completion deadline")
+     (test-assert (null (application-job-completions/take-work controller)) "completion cannot reopen cancelled work")
      (test-assert (application-input-controller-queued-work-paused-p controller) "admission preserves cancellation authority")
      (test-assert (= 1 (length (funcall notices))) "blocked outcome remains inspectable")
      (setf (application-input-controller-queued-work-paused-p controller) nil)
-     (let ((ticket (second (application-job-completions--take-work controller))))
+     (let ((ticket (second (application-job-completions/take-work controller))))
        (setf (getf ticket :conversation) "another-conversation")
        (application-job-completions-run controller ticket)
        (test-assert (= 1 (length (funcall notices))) "stale conversation ticket does not consume an outcome")
@@ -233,25 +233,25 @@
 (-> test-job-completion-controller-mission-admission () null)
 (defun test-job-completion-controller-mission-admission ()
   "Reject paused, exhausted, uncertain and replaced mission authorities before delivery."
-  (job-completion-controller-tests--fixture
+  (job-completion-controller-tests/fixture
    (lambda (application controller notices)
-     (application-mission-start application (mission-test--specification))
+     (application-mission-start application (mission-test/specification))
      (let* ((goal     (application-goal application))
             (identity "fixture-mission")
-            (notice   (job-completion-controller-tests--notice application "mission" :mission-id identity)))
+            (notice   (job-completion-controller-tests/notice application "mission" :mission-id identity)))
         (nconc goal (list :completion-id identity))
        (funcall notices (list notice))
-       (test-assert (application-job-completions--take-work controller) "current active mission permits completion")
+       (test-assert (application-job-completions/take-work controller) "current active mission permits completion")
        (dolist (status '(:paused :blocked :cancelled :completed :exhausted :failed))
          (setf (getf goal :status) status)
-         (test-assert (null (application-job-completions--take-work controller)) "terminal or paused mission cannot reactivate"))
+         (test-assert (null (application-job-completions/take-work controller)) "terminal or paused mission cannot reactivate"))
        (setf (getf goal :status) ':active
              (getf goal :turns-used) (getf goal :turn-limit))
-       (test-assert (null (application-job-completions--take-work controller)) "spent inference allowance blocks continuation")
+       (test-assert (null (application-job-completions/take-work controller)) "spent inference allowance blocks continuation")
        (setf (getf goal :turns-used) 0 (getf goal :unknown-usage) 1)
-       (test-assert (null (application-job-completions--take-work controller)) "unknown usage blocks continuation")
+       (test-assert (null (application-job-completions/take-work controller)) "unknown usage blocks continuation")
        (setf (getf goal :unknown-usage) 0 (getf goal :completion-id) "replacement-mission")
-       (test-assert (null (application-job-completions--take-work controller)) "replaced mission identity blocks continuation")
+       (test-assert (null (application-job-completions/take-work controller)) "replaced mission identity blocks continuation")
        (test-assert (= 1 (length (funcall notices))) "inadmissible outcomes remain inspectable")))))
 
 (-> test-job-completion-controller-real-runtime () null)
@@ -260,11 +260,11 @@
   (with-test-configuration (configuration root)
     (setf configuration (configuration-copy configuration :working-directory root))
     (let* ((*task-completion-coalescing-seconds* 0)
-           (application                          (mission-test--application
-                                                  configuration :results (loop repeat 3 collect (mission-test--result "done"))))
+           (application                          (mission-test/application
+                                                  configuration :results (loop repeat 3 collect (mission-test/result "done"))))
            (parent                               (application-agent application))
            (registry                             (task-augment-tool-registry (application-tool-registry application)))
-           (runtime                              (task-completion--runtime parent))
+           (runtime                              (task-completion/runtime parent))
            (controller                           (application-input-controller-create application :load-pending-p nil)))
       (declare (ignore registry))
       (unwind-protect
@@ -275,35 +275,35 @@
                (setf parent                             (application-agent application)
                      (application-provider application) provider
                      (agent-provider parent)            provider))
-             (let ((first  (job-completion-tests--start parent runtime))
-                   (second (job-completion-tests--start parent runtime)))
+             (let ((first  (job-completion-tests/start parent runtime))
+                   (second (job-completion-tests/start parent runtime)))
                (test-assert (task-completion-wakeup-p parent first)
                             "The first job can wake the owner after the effort change.")
                (test-assert (task-completion-wakeup-p parent)
                             "The owner can yield while the results are pending.")
                (test-assert (null (scripted-provider-input-snapshots (application-provider application)))
                             "publication callbacks never invoke the provider")
-               (let ((work (application-input-controller--next-work controller)))
+               (let ((work (application-input-controller/next-work controller)))
                  (test-assert (= 2 (length (getf (second work) :events)))
                               "both real outcomes share one controller ticket")
-                 (application-input-controller--run-work controller work))
+                 (application-input-controller/run-work controller work))
                (test-assert (= 1 (length (scripted-provider-input-snapshots (application-provider application))))
                             "one normal primary turn integrates two real completed jobs")
-               (test-assert (and (task-completion--delivered-p (agent-conversation parent)
+               (test-assert (and (task-completion/delivered-p (agent-conversation parent)
                                                               (session-job-execution-identifier first))
-                                 (task-completion--delivered-p (agent-conversation parent)
+                                 (task-completion/delivered-p (agent-conversation parent)
                                                               (session-job-execution-identifier second)))
                             "coalesced delivery retains both exact execution receipts"))
-             (job-completion-tests--start parent runtime)
-             (job-completion-tests--start parent runtime)
+             (job-completion-tests/start parent runtime)
+             (job-completion-tests/start parent runtime)
              (agent-run-user-turn parent "Continue independent work.")
              (test-assert (null (task-completion-pending parent))
                           "a busy ordinary request consumes completed data at its safe boundary")
-             (test-assert (null (application-job-completions--take-work controller))
+             (test-assert (null (application-job-completions/take-work controller))
                           "busy delivery leaves no redundant idle continuation")
              (setf (application-input-controller-queued-work-paused-p controller) t)
-             (job-completion-tests--start parent runtime)
-             (test-assert (and (null (application-job-completions--take-work controller))
+             (job-completion-tests/start parent runtime)
+             (test-assert (and (null (application-job-completions/take-work controller))
                                (= 1 (length (task-completion-pending parent))))
                           "completion retains data without reopening cancelled work"))
         (application-input-controller-stop controller)
@@ -319,36 +319,36 @@
       (let* ((*task-completion-capacity*           2)
              (*task-completion-history-limit*      4)
              (*task-completion-coalescing-seconds* 0)
-             (application                          (mission-test--application configuration :results (list (mission-test--result "done"))))
+             (application                          (mission-test/application configuration :results (list (mission-test/result "done"))))
              (parent                               (application-agent application))
              (registry                             (task-augment-tool-registry (application-tool-registry application)))
-             (runtime                              (task-completion--runtime parent))
+             (runtime                              (task-completion/runtime parent))
              (controller                           (application-input-controller-create application :load-pending-p nil)))
         (declare (ignore registry))
         (unwind-protect
              (progn
                (conversation-append-user-message (agent-conversation parent) "Start asynchronous work.")
-              (application-mission-start application (mission-test--specification))
+              (application-mission-start application (mission-test/specification))
               (dotimes (index 2)
                 (declare (ignorable index))
-                (job-completion-tests--start parent runtime))
-              (application-mission-start application (mission-test--specification))
+                (job-completion-tests/start parent runtime))
+              (application-mission-start application (mission-test/specification))
               (let* ((job          (task-orchestrator-start-execution-job
                                     runtime parent :tool-name "completion.fixture" :summary "eligible overflow"
                                     :operation-function (lambda () (tool-success "done")) :detached-p t))
-                     (subscription (task-completion-service-subscription (task-completion--service parent))))
+                     (subscription (task-completion-service-subscription (task-completion/service parent))))
                 (task-completion-watch job parent)
                 (session-job-await job 5)
-                (task-completion--try-publish (lambda () (cl-jobpond:completion-subscription-refresh subscription)))
-                (test-assert (null (application-job-completions--take-work controller))
+                (task-completion/try-publish (lambda () (cl-jobpond:completion-subscription-refresh subscription)))
+                (test-assert (null (application-job-completions/take-work controller))
                              "the eligible result initially sits behind bounded notification pressure")
-                (let ((work (application-input-controller--next-work controller)))
+                (let ((work (application-input-controller/next-work controller)))
                   (test-assert (eq (first work) ':job-completion-maintenance)
                                "normal controller selects bounded metadata maintenance")
-                  (application-input-controller--run-work controller work))
+                  (application-input-controller/run-work controller work))
                 (test-assert (null (scripted-provider-input-snapshots (application-provider application)))
                              "stale mission drainage does not invoke the model")
-                (let ((work (application-input-controller--next-work controller)))
+                (let ((work (application-input-controller/next-work controller)))
                   (test-assert (and (eq (first work) ':job-completion)
                                     (member (session-job-execution-identifier job)
                                             (getf (second work) :events) :test #'equal))
@@ -364,34 +364,34 @@
   (with-test-configuration (configuration root)
     (setf configuration (configuration-copy configuration :working-directory root))
     (let* ((*task-completion-coalescing-seconds* 0)
-           (application                          (mission-test--application configuration :results (list (mission-test--result "integrated"))))
+           (application                          (mission-test/application configuration :results (list (mission-test/result "integrated"))))
            (parent                               (application-agent application))
            (registry                             (task-augment-tool-registry (application-tool-registry application)))
-           (runtime                              (task-completion--runtime parent))
+           (runtime                              (task-completion/runtime parent))
            (controller                           (application-input-controller-create application :load-pending-p nil)))
       (declare (ignore registry))
       (unwind-protect
            (progn
-             (application-mission-start application (mission-test--specification))
-             (job-completion-tests--start parent runtime)
+             (application-mission-start application (mission-test/specification))
+             (job-completion-tests/start parent runtime)
              (setf (getf (application-goal application) :status) ':verified)
-             (application--record-goal application)
-             (test-assert (null (application-job-completions--take-work controller))
+             (application/record-goal application)
+             (test-assert (null (application-job-completions/take-work controller))
                           "a terminal mission's old completion cannot resume inference")
              (let* ((before (copy-tree (application-goal application)))
-                    (job    (job-completion-tests--start parent runtime))
+                    (job    (job-completion-tests/start parent runtime))
                     (notice (find (session-job-identifier job) (task-completion-pending parent)
                                   :key (lambda (entry) (getf entry :job-id)) :test #'equal))
                     (work   (handler-case
                                 (sb-ext:with-timeout 5
-                                  (application-input-controller--next-work controller))
+                                  (application-input-controller/next-work controller))
                               (sb-ext:timeout () nil))))
                (test-assert (null (session-job-completion-mission-id job))
                             "new work after the terminal mission has no mission authority")
                (test-assert (eq (first work) ':job-completion)
                             "the controller admits the missionless completion")
                (when work
-                 (application-input-controller--run-work controller work))
+                 (application-input-controller/run-work controller work))
                (test-assert (= 1 (length (scripted-provider-input-snapshots (application-provider application))))
                             "the completion starts exactly one ordinary provider turn")
                (test-assert (member (format nil "completion:~A" (getf notice :id))
@@ -412,9 +412,9 @@
 (-> test-job-completion-terminal-mission-authority () null)
 (defun test-job-completion-terminal-mission-authority ()
   "Separate missionless wakeups from stale mission authority across retained states."
-  (job-completion-controller-tests--fixture
+  (job-completion-controller-tests/fixture
    (lambda (application controller notices)
-     (application-mission-start application (mission-test--specification))
+     (application-mission-start application (mission-test/specification))
      (let ((current-id (task-completion-mission-identifier (application-agent application))))
        (dolist (status '(:active :paused :verified :failed :cancelled :exhausted :blocked))
          (setf (getf (application-goal application) :status) status)
@@ -423,15 +423,15 @@
                             (list "another-mission" nil nil)
                             (list nil t nil)))
            (destructuring-bind (mission-id foreign-p expected) row
-             (let ((notice (job-completion-controller-tests--notice
+             (let ((notice (job-completion-controller-tests/notice
                             application "authority" :mission-id mission-id)))
               (when foreign-p
                 (setf (getf notice :owner-conversation) "another-conversation"))
-              (test-assert (eq expected (application-job-completions--notice-admissible-p application notice))
+              (test-assert (eq expected (application-job-completions/notice-admissible-p application notice))
                            "only current owned completion authority permits a wakeup")))))
-       (funcall notices (list (job-completion-controller-tests--notice application "paused")))
+       (funcall notices (list (job-completion-controller-tests/notice application "paused")))
        (setf (application-input-controller-queued-work-paused-p controller) t)
-       (test-assert (null (application-job-completions--take-work controller))
+       (test-assert (null (application-job-completions/take-work controller))
                     "completion authority cannot clear a controller pause"))))
   nil)
 
@@ -446,18 +446,18 @@
             (configuration-copy configuration :working-directory root
                                 :session-title-generation-p      nil))
     (let* ((application
-            (mission-test--application configuration :results
-                                       (list (mission-test--result "")
-                                             (mission-test--result "ordinary reply")
-                                             (mission-test--result "")
-                                             (mission-test--result "")
-                                             (mission-test--result "")
-                                             (mission-test--result ""))))
+            (mission-test/application configuration :results
+                                       (list (mission-test/result "")
+                                             (mission-test/result "ordinary reply")
+                                             (mission-test/result "")
+                                             (mission-test/result "")
+                                             (mission-test/result "")
+                                             (mission-test/result ""))))
            (parent    (application-agent application))
            (registry
             (task-augment-tool-registry (application-tool-registry application)))
-           (presenter (application-tests--presenter :columns 100))
-           (runtime   (task-completion--runtime parent))
+           (presenter (application-tests/presenter :columns 100))
+           (runtime   (task-completion/runtime parent))
            (controller
             (application-input-controller-create application :load-pending-p nil))
            (release   (sb-thread:make-semaphore))
@@ -486,7 +486,7 @@
                                  (application-conversation application) 100))))
         (unwind-protect
             (progn
-              (let ((finished (job-completion-tests--start parent runtime)))
+              (let ((finished (job-completion-tests/start parent runtime)))
                 (test-assert (job-terminal-p finished)
                              "a published outcome is already terminal"))
              (hold-job parent)
@@ -506,7 +506,7 @@
                 "an empty final response persists one exact wakeup snapshot")
                (test-assert
                 (equal (first entry)
-                       (first (application--message-header presenter :role ':assistant)))
+                       (first (application/message-header presenter :role ':assistant)))
                 "the notice uses the normal assistant header style")
                (test-assert
                 (find (json-encode (agent-test-message ""))
@@ -523,7 +523,7 @@
                      (not (task-completion-wakeup-p parent)))
                 "A paused controller cannot resume a running job or accept a yield.")
                (test-assert
-                (eq ':failed (application--run-message-input application "Finish silently while paused."))
+                (eq ':failed (application/run-message-input application "Finish silently while paused."))
                 "An empty reply without a wakeup fails the turn without stopping the controller.")
                (setf (application-input-controller-queued-work-paused-p controller) nil)
                ;; Finish between the provider's final persistence and turn finalization.
@@ -583,8 +583,8 @@
           (task-orchestrator-close runtime)))))
   nil)
 
-(-> job-completion-controller-tests--ready (agent) list)
-(defun job-completion-controller-tests--ready (parent)
+(-> job-completion-controller-tests/ready (agent) list)
+(defun job-completion-controller-tests/ready (parent)
   "Wait boundedly for genuine persisted completion deadlines, without rewriting them."
   (loop with deadline = (+ (get-internal-real-time) (* 5 internal-time-units-per-second))
         for notices = (task-completion-pending parent)
@@ -594,32 +594,32 @@
           do (error "The real completion did not become ready: ~S" notices)
         do (sleep 0.01)))
 
-(-> job-completion-controller-tests--terminal-fixture
+(-> job-completion-controller-tests/terminal-fixture
     (function &key (:operation function) (:coalescing integer) (:unknown-usage integer)
                   (:wait-ready-p boolean) (:response string)) null)
-(defun job-completion-controller-tests--terminal-fixture
+(defun job-completion-controller-tests/terminal-fixture
     (function &key (operation (lambda () (tool-success "terminal fixture result"))) (coalescing 0)
                   (unknown-usage 1) (wait-ready-p t) (response "reviewed"))
   "Publish one real mission-owned outcome, then block its scratch mission."
   (with-test-configuration (configuration root)
     (setf configuration (configuration-copy configuration :working-directory root))
     (let* ((*task-completion-coalescing-seconds* coalescing)
-           (application                          (mission-test--application configuration :results (list (mission-test--result response))))
+           (application                          (mission-test/application configuration :results (list (mission-test/result response))))
            (parent                               (application-agent application))
            (registry                             (task-augment-tool-registry (application-tool-registry application)))
-           (runtime                              (task-completion--runtime parent))
+           (runtime                              (task-completion/runtime parent))
            (controller                           (application-input-controller-create application :load-pending-p nil)))
       (declare (ignore registry))
       (setf (application-channel-endpoint application) (make-instance 'channel-endpoint :application application))
       (unwind-protect
            (progn
-             (application-mission-start application (mission-test--specification))
-             (let ((job (job-completion-tests--start parent runtime :operation operation)))
+             (application-mission-start application (mission-test/specification))
+             (let ((job (job-completion-tests/start parent runtime :operation operation)))
                (application-mission-stop application ':blocked "Scratch mission needs a decision.")
                (when (plusp unknown-usage)
                  (setf (getf (application-goal application) :unknown-usage) unknown-usage))
-               (application--record-goal application)
-               (when wait-ready-p (job-completion-controller-tests--ready parent))
+               (application/record-goal application)
+               (when wait-ready-p (job-completion-controller-tests/ready parent))
                (funcall function application controller parent job)))
           (setf (application-input-controller-stopping-p controller) nil
                 (application-input-controller-failure controller) nil
@@ -634,10 +634,10 @@
 (defun test-job-completion-terminal-boundaries ()
   "Test that pause, stop and ownership changes defer terminal delivery."
   (dolist (boundary '(queued-work-paused-p stopping-p failure session-pause owner))
-    (job-completion-controller-tests--terminal-fixture
+    (job-completion-controller-tests/terminal-fixture
      (lambda (application controller parent job)
        (declare (ignore job))
-       (let* ((work            (application-job-completions--take-maintenance controller))
+       (let* ((work            (application-job-completions/take-maintenance controller))
               (ticket          (second work))
               (owner           (getf ticket :conversation))
               (scan            (symbol-function 'task-cancellation-maintain))
@@ -659,8 +659,8 @@
            (test-assert (eq (first work) ':job-completion-maintenance) "a safe controller selects the real outcome")
            (close-boundary t)
            (unless (eq boundary 'owner)
-             (test-assert (null (application-job-completions--take-maintenance controller)) "closed selection leaves the outcome pending"))
-           (when work (application-input-controller--run-work controller work))
+             (test-assert (null (application-job-completions/take-maintenance controller)) "closed selection leaves the outcome pending"))
+           (when work (application-input-controller/run-work controller work))
            (test-assert (and (= 1 (length (task-completion-pending parent)))
                              (null (conversation-pending-input-identifiers (application-conversation application))))
                         "A stale ticket cannot consume the result or record a receipt.")
@@ -673,25 +673,25 @@
                             (when close-on-scan-p
                               (setf close-on-scan-p nil)
                               (close-boundary t))))))
-            (lambda () (when work (application-input-controller--run-work controller work))))
+            (lambda () (when work (application-input-controller/run-work controller work))))
            (test-assert (and (= 1 (length (task-completion-pending parent)))
                              (null (scripted-provider-input-snapshots (application-provider application))))
                         "closure during delivery setup is rechecked before the durable append")
            (close-boundary nil)
-           (when work (application-input-controller--run-work controller work))
+           (when work (application-input-controller/run-work controller work))
            (test-assert (and (null (task-completion-pending parent))
                              (= 1 (length (conversation-pending-input-identifiers (application-conversation application)))))
                         "finishing the edit or resuming permits the deferred result exactly once"))))))
   nil)
 
-(-> job-completion-controller-tests--admitted-turn (application application-input-controller) null)
-(defun job-completion-controller-tests--admitted-turn (application controller)
+(-> job-completion-controller-tests/admitted-turn (application application-input-controller) null)
+(defun job-completion-controller-tests/admitted-turn (application controller)
   "Run ordinary admitted inference and let real verification block on unproven criteria."
-  (let ((automatic (application-job-completions--take-work controller)))
+  (let ((automatic (application-job-completions/take-work controller)))
     (test-assert (eq (first automatic) ':job-completion) "ordinary mission admission still selects inference")
     (test-call-with-function-replacements
-     (list (list 'application-tool-context (lambda (app) (mission-test--context app))))
-     (lambda () (when automatic (application-input-controller--run-work controller automatic))))
+     (list (list 'application-tool-context (lambda (app) (mission-test/context app))))
+     (lambda () (when automatic (application-input-controller/run-work controller automatic))))
     (let ((goal     (application-goal application))
           (requests (length (scripted-provider-input-snapshots (application-provider application)))))
       (format t "~&HIGH177 admitted requests=~D goal=~S~%" requests goal)
@@ -705,64 +705,64 @@
 (-> test-job-completion-terminal-admission-control () null)
 (defun test-job-completion-terminal-admission-control ()
   "Preserve an ordinary admitted mission continuation on baseline and candidate."
-  (job-completion-controller-tests--terminal-fixture
+  (job-completion-controller-tests/terminal-fixture
    (lambda (application controller parent job)
      (declare (ignore job))
-     (test-assert (= 1 (length (job-completion-controller-tests--ready parent))) "ordinary control has one persisted ready result")
+     (test-assert (= 1 (length (job-completion-controller-tests/ready parent))) "ordinary control has one persisted ready result")
      (application-mission-resume application)
-     (job-completion-controller-tests--admitted-turn application controller))
+     (job-completion-controller-tests/admitted-turn application controller))
    :unknown-usage 0 :response "[GOAL-COMPLETE]")
   nil)
 
 (-> test-job-completion-terminal-admission-race () null)
 (defun test-job-completion-terminal-admission-race ()
   "Keep a newly admissible result for one automatic turn instead of consuming its display ticket."
-  (job-completion-controller-tests--terminal-fixture
+  (job-completion-controller-tests/terminal-fixture
    (lambda (application controller parent job)
      (declare (ignore job))
-     (let ((work (application-job-completions--take-maintenance controller)))
+     (let ((work (application-job-completions/take-maintenance controller)))
        (test-assert (and (eq (first work) ':job-completion-maintenance)
                          (getf (second work) :terminal-notice-p) (getf (second work) :events))
                     "the race starts with a real ready terminal-notice ticket")
        (application-mission-resume application)
-       (when work (application-input-controller--run-work controller work))
+       (when work (application-input-controller/run-work controller work))
        (test-assert (and (= 1 (length (task-completion-pending parent)))
                          (null (scripted-provider-input-snapshots (application-provider application))))
                     "ready-to-admissible change leaves the outcome unconsumed by maintenance")
-       (job-completion-controller-tests--admitted-turn application controller)))
+       (job-completion-controller-tests/admitted-turn application controller)))
    :unknown-usage 0 :response "[GOAL-COMPLETE]")
   nil)
 
 (-> test-job-completion-terminal-mixed-replay () null)
 (defun test-job-completion-terminal-mixed-replay ()
   "Reject a partly stale batch without consuming its fresh owned result."
-  (job-completion-controller-tests--terminal-fixture
+  (job-completion-controller-tests/terminal-fixture
    (lambda (application controller parent job)
      (declare (ignore job))
-     (let ((old (application-job-completions--take-maintenance controller)))
+     (let ((old (application-job-completions/take-maintenance controller)))
        (test-assert (getf (second old) :terminal-notice-p) "mixed replay starts from a real terminal ticket")
        (when old
-         (application-input-controller--run-work controller old)
+         (application-input-controller/run-work controller old)
          (application-mission-resume application)
-         (job-completion-tests--start parent (task-completion--runtime parent))
+         (job-completion-tests/start parent (task-completion/runtime parent))
          (application-mission-stop application ':blocked "Scratch second result needs a decision.")
-         (job-completion-controller-tests--ready parent)
-         (let* ((fresh (application-job-completions--take-maintenance controller))
+         (job-completion-controller-tests/ready parent)
+         (let* ((fresh (application-job-completions/take-maintenance controller))
                 (mixed (copy-tree fresh)))
            (test-assert (getf (second fresh) :terminal-notice-p) "second genuine result has a fresh terminal ticket")
            (setf (getf (second mixed) :events)
                  (append (getf (second old) :events) (getf (second fresh) :events)))
-           (application-input-controller--run-work controller mixed)
+           (application-input-controller/run-work controller mixed)
            (test-assert (and (= 1 (length (task-completion-pending parent)))
                              (= 1 (length (conversation-pending-input-identifiers (application-conversation application)))))
                         "A partly stale ticket leaves the fresh outcome pending without a second receipt.")
-           (let ((selected (application-job-completions--take-maintenance controller)))
+           (let ((selected (application-job-completions/take-maintenance controller)))
              (test-assert (equal fresh selected) "normal reselection retains precisely the fresh event")
-             (when selected (application-input-controller--run-work controller selected)))
+             (when selected (application-input-controller/run-work controller selected)))
            (test-assert (and (null (task-completion-pending parent))
                              (= 2 (length (conversation-pending-input-identifiers (application-conversation application)))))
                         "normal selection delivers the fresh result once with its own receipt")
-           (application-input-controller--run-work controller fresh)
+           (application-input-controller/run-work controller fresh)
            (test-assert (= 2 (length (conversation-pending-input-identifiers (application-conversation application))))
                         "A replay does not add another receipt.")))))
    :unknown-usage 0)
@@ -771,15 +771,15 @@
 (-> test-job-completion-terminal-coalescing () null)
 (defun test-job-completion-terminal-coalescing ()
   "Wake the real idle controller when a low-pressure inadmissible batch becomes ready."
-  (job-completion-controller-tests--terminal-fixture
+  (job-completion-controller-tests/terminal-fixture
    (lambda (application controller parent job)
      (declare (ignore application job))
-     (test-assert (integerp (application-job-completions--next-time controller)) "a pending display has a wake deadline")
+     (test-assert (integerp (application-job-completions/next-time controller)) "a pending display has a wake deadline")
      (let ((work (handler-case
-                     (sb-ext:with-timeout 5 (application-input-controller--next-work controller))
+                     (sb-ext:with-timeout 5 (application-input-controller/next-work controller))
                    (sb-ext:timeout () nil))))
        (test-assert (eq (first work) ':job-completion-maintenance) "the actual idle wait selects display when the deadline matures")
-       (when work (application-input-controller--run-work controller work))
+       (when work (application-input-controller/run-work controller work))
        (test-assert (null (task-completion-pending parent)) "the ready outcome is consumed without queue pressure")))
    :coalescing 1 :wait-ready-p nil)
   nil)
@@ -787,23 +787,23 @@
 (-> test-job-completion-no-resume-reasons () null)
 (defun test-job-completion-no-resume-reasons ()
   "Explain refused wakes with actionable status and current budget information."
-  (job-completion-controller-tests--fixture
+  (job-completion-controller-tests/fixture
    (lambda (application controller notices)
      (declare (ignore controller notices))
-     (let ((notice (job-completion-controller-tests--notice application "reason")))
+     (let ((notice (job-completion-controller-tests/notice application "reason")))
        (flet ((check (required forbidden)
                 (let* ((before (copy-tree (application-goal application)))
                        (reason (string-downcase
-                                (application-job-completions--no-resume-reason application notice))))
+                                (application-job-completions/no-resume-reason application notice))))
                   (dolist (text required)
                     (test-assert (search text reason) (format nil "refusal explains ~A: ~A" text reason)))
                   (dolist (text forbidden)
                     (test-assert (not (search text reason)) (format nil "refusal does not suggest ~A: ~A" text reason)))
                   (test-assert (equal before (application-goal application)) "explanation is read-only")
-                  (test-assert (not (application-job-completions--notice-admissible-p application notice))
+                  (test-assert (not (application-job-completions/notice-admissible-p application notice))
                                "refused wake is not admitted")
                   reason)))
-         (application-mission-start application (mission-test--specification))
+         (application-mission-start application (mission-test/specification))
          (let ((goal (application-goal application)))
            (nconc goal (list :completion-id "current"))
            (setf (getf notice :mission-id) "current")
@@ -844,13 +844,13 @@
 (-> test-job-completion-controller-unknown-usage-policy () null)
 (defun test-job-completion-controller-unknown-usage-policy ()
   "Only explicit recording permits completion admission after unknown usage."
-  (job-completion-controller-tests--fixture
+  (job-completion-controller-tests/fixture
    (lambda (application controller notices)
      (declare (ignore controller notices))
      (dolist (policy '(:missing :block :record nil :ignore "record"))
-       (application-mission-start application (mission-test--specification))
+       (application-mission-start application (mission-test/specification))
        (let* ((goal   (application-goal application))
-              (notice (job-completion-controller-tests--notice application "policy" :mission-id "policy")))
+              (notice (job-completion-controller-tests/notice application "policy" :mission-id "policy")))
          (nconc goal (list :completion-id "policy"))
          (setf (getf goal :unknown-usage) 1)
          (if (eq policy ':missing)
@@ -860,29 +860,29 @@
                  (nconc goal (list :unknown-usage-policy ':block)))
                (setf (getf goal :unknown-usage-policy) policy)))
          (test-assert (eq (eq policy ':record)
-                          (application-job-completions--notice-admissible-p application notice))
+                          (application-job-completions/notice-admissible-p application notice))
                       "completion admission applies the same fail-closed policy")
          (when (eq policy ':record)
            (dolist (status '(:paused :blocked :failed :exhausted))
              (setf (getf goal :status) status)
-             (test-assert (not (application-job-completions--notice-admissible-p application notice))
+             (test-assert (not (application-job-completions/notice-admissible-p application notice))
                           "recording never reactivates unrelated stopped missions"))
            (setf (getf goal :status) ':active)
            (setf (getf notice :owner-conversation) "another-conversation")
-           (test-assert (not (application-job-completions--notice-admissible-p application notice))
+           (test-assert (not (application-job-completions/notice-admissible-p application notice))
                         "recording does not loosen conversation ownership"))))))
   nil)
 
 (-> test-job-completion-reservation-release () null)
 (defun test-job-completion-reservation-release ()
   "Keep a ready completion pending until unused inference reservations settle."
-  (job-completion-controller-tests--terminal-fixture
+  (job-completion-controller-tests/terminal-fixture
    (lambda (application controller parent job)
      (declare (ignore job))
      (application-mission-resume application)
      (let* ((context                          (mission-context-find (application-conversation application)))
             (*provider-maximum-output-tokens* 1000)
-            (reservation                      (mission--reserve-inference context))
+            (reservation                      (mission/reserve-inference context))
             (notice                           (first (task-completion-pending parent)))
             (waiting                          (bt:make-semaphore :count 0))
             (completed                        (bt:make-semaphore :count 0))
@@ -890,9 +890,9 @@
             (thread                           nil)
             (work                             nil))
        (test-assert (and notice
-                         (not (application-job-completions--notice-admissible-p application notice)))
+                         (not (application-job-completions/notice-admissible-p application notice)))
                     "the outstanding request temporarily holds every available token")
-       (test-assert (not (application-job-completions--terminal-notice-p application notice))
+       (test-assert (not (application-job-completions/terminal-notice-p application notice))
                     "a reservation alone cannot turn a completion into a terminal refusal")
        (test-call-with-function-replacements
         (list (list 'task-completion-maintenance-needed-p
@@ -903,14 +903,14 @@
                         (bt:signal-semaphore waiting))
                       (funcall wait condition lock :timeout timeout))))
         (lambda ()
-          (test-assert (null (application-job-completions--take-maintenance controller))
+          (test-assert (null (application-job-completions/take-maintenance controller))
                        "even overflow maintenance leaves reservation-deferred notices pending")
           (unwind-protect
                (progn
                  (setf thread
                        (make-thread
                         (lambda ()
-                          (setf work (application-input-controller--next-work controller))
+                          (setf work (application-input-controller/next-work controller))
                           (bt:signal-semaphore completed))
                         :name "Reservation-deferred completion"))
                  (test-assert (bt:wait-on-semaphore waiting :timeout 3)
@@ -918,13 +918,13 @@
                  (test-assert (and (= 1 (length (task-completion-pending parent)))
                                    (null (scripted-provider-input-snapshots (application-provider application))))
                               "deferral records no receipt and spends no inference")
-                 (mission--settle-inference context reservation 1)
+                 (mission/settle-inference context reservation 1)
                  (test-assert (bt:wait-on-semaphore completed :timeout 3)
                               "settlement wakes the waiting controller without another job event")
                  (test-assert (eq (first work) ':job-completion)
                               "released tokens admit the original automatic completion")
                  (when (eq (first work) ':job-completion)
-                   (application-input-controller--run-work controller work)
+                   (application-input-controller/run-work controller work)
                    (test-assert (and (null (task-completion-pending parent))
                                      (= 1 (length (scripted-provider-input-snapshots (application-provider application)))))
                                 "the retained notice is delivered and continued exactly once")))

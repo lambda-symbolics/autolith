@@ -111,12 +111,12 @@ Return the navigation request with its first input, or NIL when the user leaves.
                          ':interrupt)
                  (return-from welcome-view-run nil)))
              (with-lock-held ((world-terminal-screen-lock screen))
-               (world-terminal-screen--take-whole-screen screen nil))
+               (world-terminal-screen/take-whole-screen screen nil))
              (terminal-ui-refresh-size ui #'pending-size)
              (with-terminal-ui-locked (ui)
                (setf (terminal-ui-live-output-suspended-p ui) nil)
                (terminal-ui-start ui)
-               (terminal-ui--paint-live ui))
+               (terminal-ui/paint-live ui))
              (loop until (welcome-input-port-finished-p port)
                    do (terminal-ui-refresh-size ui #'pending-size)
                       (world-terminal-screen-tick screen)
@@ -136,7 +136,7 @@ Return the navigation request with its first input, or NIL when the user leaves.
                                   (and (member event '(:submit :enter :return))
                                        (zerop (length (line-editor-text (terminal-ui-editor ui))))
                                        (null (user-message-input-image-pathnames
-                                              (terminal-ui--submission-input ui "")))))
+                                              (terminal-ui/submission-input ui "")))))
                               (setf (welcome-input-port-request port) (list :switch :new-p t)
                                     (welcome-input-port-finished-p port) t))
                              (t

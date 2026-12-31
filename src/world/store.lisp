@@ -164,17 +164,17 @@ A world the follower returns again unchanged needs no second check.")
 (defclass world ()
   ((participants
     :initform      (make-hash-table :test #'equal)
-    :reader        world--participant-table
+    :reader        world/participant-table
     :type          hash-table
     :documentation "Participants by identifier.")
    (channels
     :initform      (make-hash-table :test #'equal)
-    :reader        world--channel-table
+    :reader        world/channel-table
     :type          hash-table
     :documentation "Channels by identifier.")
    (deleted-channels
     :initform      (make-hash-table :test #'equal)
-    :reader        world--deleted-channel-table
+    :reader        world/deleted-channel-table
     :type          hash-table
     :documentation "Storage-deleted channel identities and times, retained against stale discovery."))
   (:documentation "The folded state of every participant and channel."))
@@ -182,8 +182,8 @@ A world the follower returns again unchanged needs no second check.")
 
 ;;;; -- Records --
 
-(-> world--name-p (t) boolean)
-(defun world--name-p (value)
+(-> world/name-p (t) boolean)
+(defun world/name-p (value)
   "Return true when VALUE is a bounded single-line name."
   (and (non-empty-string-p value)
        (<= (length value) *world-name-limit*)
@@ -246,15 +246,15 @@ becomes one hyphen, with no hyphen at either end."
                     t)
              (error () nil)))))
 
-(-> world--identifier-list-p (t) boolean)
-(defun world--identifier-list-p (value)
+(-> world/identifier-list-p (t) boolean)
+(defun world/identifier-list-p (value)
   "Return true when VALUE is a proper list of unique identifiers."
   (and (proper-list-p value)
        (every #'non-empty-string-p value)
        (alexandria:setp value :test #'string=)))
 
-(-> world--portable-value-p (t) boolean)
-(defun world--portable-value-p (value)
+(-> world/portable-value-p (t) boolean)
+(defun world/portable-value-p (value)
   "Return true when VALUE is a string, keyword, rational number, T or NIL."
   (or (stringp value) (keywordp value) (rationalp value) (eq value t) (null value)))
 
@@ -265,7 +265,7 @@ becomes one hyphen, with no hyphen at either end."
                                  :keyword-keys-p t
                                  :maximum-length *world-settings-limit*)
        (loop for (nil item) on value by (partial #'nthcdr 2)
-             always (world--portable-value-p item))))
+             always (world/portable-value-p item))))
 
 (-> world-portable-string ((option string)) (option string))
 (defun world-portable-string (value)
@@ -277,8 +277,8 @@ shared reference. A fresh character string avoids both, so a file of world
 records stays plain, portable text."
   (and value (replace (make-string (length value)) value)))
 
-(-> world--participant-record (participant) list)
-(defun world--participant-record (participant)
+(-> world/participant-record (participant) list)
+(defun world/participant-record (participant)
   "Return PARTICIPANT as one portable readable record."
   (list :participant
         :version       *world-format-version*
@@ -293,8 +293,8 @@ records stays plain, portable text."
         :created-at    (participant-created-at participant)
         :updated-at    (participant-updated-at participant)))
 
-(-> world--channel-record (channel) list)
-(defun world--channel-record (channel)
+(-> world/channel-record (channel) list)
+(defun world/channel-record (channel)
   "Return CHANNEL as one portable readable record."
   (list :channel
         :version    *world-format-version*
@@ -309,8 +309,8 @@ records stays plain, portable text."
         :created-at           (channel-created-at channel)
         :updated-at           (channel-updated-at channel)))
 
-(-> world--record->participant (pathname list) participant)
-(defun world--record->participant (pathname record)
+(-> world/record->participant (pathname list) participant)
+(defun world/record->participant (pathname record)
   "Validate and convert one participant RECORD read from PATHNAME."
   (let ((properties (rest record)))
     (unless (and (eql (getf properties :version) *world-format-version*)
@@ -321,7 +321,7 @@ records stays plain, portable text."
                  (or (null (getf properties :parent))
                      (non-empty-string-p (getf properties :parent)))
                  (non-empty-string-p (getf properties :residence))
-                 (world--identifier-list-p (getf properties :subscriptions))
+                 (world/identifier-list-p (getf properties :subscriptions))
                  (world-settings-p (getf properties :settings))
                  (typep (getf properties :created-at) 'timestamp)
                  (typep (getf properties :updated-at) 'timestamp)
@@ -344,8 +344,8 @@ records stays plain, portable text."
                    :created-at    (getf properties :created-at)
                    :updated-at    (getf properties :updated-at))))
 
-(-> world--record->channel (pathname list) channel)
-(defun world--record->channel (pathname record)
+(-> world/record->channel (pathname list) channel)
+(defun world/record->channel (pathname record)
   "Validate and convert one channel RECORD read from PATHNAME."
   (let ((properties (rest record)))
     (unless (and (eql (getf properties :version) *world-format-version*)
@@ -357,7 +357,7 @@ records stays plain, portable text."
                  (world-repository-identity-p (getf properties :repository-key)
                                               (getf properties :repository-directory))
                  (or (null (getf properties :title))
-                     (world--name-p (getf properties :title)))
+                     (world/name-p (getf properties :title)))
                  (typep (getf properties :inbox-p) 'boolean)
                  (typep (getf properties :created-at) 'timestamp)
                  (typep (getf properties :updated-at) 'timestamp)
@@ -380,8 +380,8 @@ records stays plain, portable text."
                    :created-at           (getf properties :created-at)
                    :updated-at           (getf properties :updated-at))))
 
-(-> world--tombstone-identifier (pathname list) string)
-(defun world--tombstone-identifier (pathname record)
+(-> world/tombstone-identifier (pathname list) string)
+(defun world/tombstone-identifier (pathname record)
   "Return the identifier a deletion RECORD names after validating it."
   (let ((properties (rest record)))
     (unless (and (eql (getf properties :version) *world-format-version*)
@@ -398,8 +398,8 @@ records stays plain, portable text."
 
 ;;;; -- Folding --
 
-(-> world--copy-participant (participant &rest t) participant)
-(defun world--copy-participant (participant &rest changes)
+(-> world/copy-participant (participant &rest t) participant)
+(defun world/copy-participant (participant &rest changes)
   "Return PARTICIPANT with CHANGES, a plist of initargs, applied."
   (apply #'make-instance 'participant
          (append changes
@@ -414,8 +414,8 @@ records stays plain, portable text."
                        :created-at    (participant-created-at participant)
                        :updated-at    (participant-updated-at participant)))))
 
-(-> world--copy-channel (channel &rest t) channel)
-(defun world--copy-channel (channel &rest changes)
+(-> world/copy-channel (channel &rest t) channel)
+(defun world/copy-channel (channel &rest changes)
   "Return CHANNEL with CHANGES, a plist of initargs, applied."
   (apply #'make-instance 'channel
          (append changes
@@ -430,51 +430,51 @@ records stays plain, portable text."
                        :created-at           (channel-created-at channel)
                        :updated-at           (channel-updated-at channel)))))
 
-(-> world--copy (world) world)
-(defun world--copy (world)
+(-> world/copy (world) world)
+(defun world/copy (world)
   "Return a world holding the same participants and channels."
   (let ((copy (make-instance 'world)))
     (maphash (lambda (identifier participant)
-               (setf (gethash identifier (world--participant-table copy)) participant))
-             (world--participant-table world))
+               (setf (gethash identifier (world/participant-table copy)) participant))
+             (world/participant-table world))
     (maphash (lambda (identifier channel)
-               (setf (gethash identifier (world--channel-table copy)) channel))
-             (world--channel-table world))
+               (setf (gethash identifier (world/channel-table copy)) channel))
+             (world/channel-table world))
     (maphash (lambda (identifier deleted-p)
-               (setf (gethash identifier (world--deleted-channel-table copy)) deleted-p))
-             (world--deleted-channel-table world))
+               (setf (gethash identifier (world/deleted-channel-table copy)) deleted-p))
+             (world/deleted-channel-table world))
     copy))
 
-(-> world--reduce-record (pathname world list) world)
-(defun world--reduce-record (pathname world record)
+(-> world/reduce-record (pathname world list) world)
+(defun world/reduce-record (pathname world record)
   "Apply one RECORD to fresh WORLD state read from PATHNAME."
   (case (first record)
     (:participant
-     (let ((participant (world--record->participant pathname record)))
-       (setf (gethash (participant-identifier participant) (world--participant-table world))
+     (let ((participant (world/record->participant pathname record)))
+       (setf (gethash (participant-identifier participant) (world/participant-table world))
              participant)))
     (:participant-deleted
-     (remhash (world--tombstone-identifier pathname record) (world--participant-table world)))
+     (remhash (world/tombstone-identifier pathname record) (world/participant-table world)))
     (:channel
-     (let ((channel (world--record->channel pathname record)))
-       (remhash (channel-identifier channel) (world--deleted-channel-table world))
-       (setf (gethash (channel-identifier channel) (world--channel-table world))
+     (let ((channel (world/record->channel pathname record)))
+       (remhash (channel-identifier channel) (world/deleted-channel-table world))
+       (setf (gethash (channel-identifier channel) (world/channel-table world))
              channel)))
     (:channel-deleted
-     (let ((identifier (world--tombstone-identifier pathname record)))
+     (let ((identifier (world/tombstone-identifier pathname record)))
        (when (getf (rest record) :storage-cleanup-p)
-         (setf (gethash identifier (world--deleted-channel-table world)) (getf (rest record) :time)))
-       (remhash identifier (world--channel-table world))
+         (setf (gethash identifier (world/deleted-channel-table world)) (getf (rest record) :time)))
+       (remhash identifier (world/channel-table world))
        (maphash (lambda (key participant)
                   (when (member identifier (participant-subscriptions participant)
                                 :test #'string=)
-                    (setf (gethash key (world--participant-table world))
-                          (world--copy-participant
+                    (setf (gethash key (world/participant-table world))
+                          (world/copy-participant
                            participant
                            :subscriptions (remove identifier
                                                   (participant-subscriptions participant)
                                                   :test #'string=)))))
-                (world--participant-table world))))
+                (world/participant-table world))))
     (otherwise
      (error 'world-error
             :message   (format nil "Unsupported world record ~S." (first record))
@@ -482,8 +482,8 @@ records stays plain, portable text."
             :operation ':read)))
   world)
 
-(-> world--check-integrity (pathname world &key (:operation keyword)) world)
-(defun world--check-integrity (pathname world &key (operation ':read))
+(-> world/check-integrity (pathname world &key (:operation keyword)) world)
+(defun world/check-integrity (pathname world &key (operation ':read))
   "Signal WORLD-ERROR unless every reference in WORLD names an existing record."
   (flet ((fail (message identifier)
            (error 'world-error
@@ -493,20 +493,20 @@ records stays plain, portable text."
                   :identifier identifier)))
     (maphash (lambda (identifier participant)
                (let ((residence (participant-residence participant)))
-                 (unless (gethash residence (world--channel-table world))
+                 (unless (gethash residence (world/channel-table world))
                    (fail "A participant resides in a channel that does not exist." identifier))
                  (when (and (eq (participant-kind participant) ':agent)
-                            (channel-inbox-p (gethash residence (world--channel-table world))))
+                            (channel-inbox-p (gethash residence (world/channel-table world))))
                    (fail "An agent cannot reside in the person's inbox." identifier)))
                (let ((parent (participant-parent participant)))
-                 (when (and parent (not (gethash parent (world--participant-table world))))
+                 (when (and parent (not (gethash parent (world/participant-table world))))
                    (fail "A participant's parent does not exist." identifier)))
                (dolist (subscription (participant-subscriptions participant))
-                 (unless (gethash subscription (world--channel-table world))
+                 (unless (gethash subscription (world/channel-table world))
                    (fail "A participant subscribes to a channel that does not exist."
                          identifier))))
-             (world--participant-table world))
-    (let ((inboxes (loop for channel being the hash-values of (world--channel-table world)
+             (world/participant-table world))
+    (let ((inboxes (loop for channel being the hash-values of (world/channel-table world)
                          when (channel-inbox-p channel)
                            collect (channel-identifier channel))))
       (when (rest inboxes)
@@ -517,21 +517,21 @@ records stays plain, portable text."
                               (not (equal (participant-residence participant) (first inboxes))))
                      (fail "The person resides in the inbox; viewing another channel moves nobody."
                            identifier)))
-                 (world--participant-table world))))
+                 (world/participant-table world))))
     (maphash (lambda (identifier channel)
-               (unless (gethash (channel-owner channel) (world--participant-table world))
+               (unless (gethash (channel-owner channel) (world/participant-table world))
                  (fail "A channel's owner does not exist." identifier))
                (let ((parent (channel-parent channel)))
-                 (when (and parent (not (gethash parent (world--channel-table world))))
+                 (when (and parent (not (gethash parent (world/channel-table world))))
                    (fail "A channel's parent does not exist." identifier))))
-             (world--channel-table world)))
+             (world/channel-table world)))
   world)
 
 
 ;;;; -- Store --
 
-(-> world--store (configuration) sexp-store:log-store)
-(defun world--store (configuration)
+(-> world/store (configuration) sexp-store:log-store)
+(defun world/store (configuration)
   "Describe the world schema, reducer, and product-owned paths."
   (let ((pathname (configuration-world-path configuration)))
     (ensure-directories-exist pathname)
@@ -546,20 +546,20 @@ records stays plain, portable text."
      :validator     (lambda (form) (keywordp (first form)))
      :initial-state (lambda () (make-instance 'world))
      :reducer       (lambda (world record)
-                      (world--reduce-record pathname world record))
-     :compactor     #'world--records)))
+                      (world/reduce-record pathname world record))
+     :compactor     #'world/records)))
 
-(-> world--records (world) list)
-(defun world--records (world)
+(-> world/records (world) list)
+(defun world/records (world)
   "Return the records that fold to WORLD, including storage-deletion tombstones."
-  (append (loop for identifier being the hash-keys of (world--deleted-channel-table world)
+  (append (loop for identifier being the hash-keys of (world/deleted-channel-table world)
                   using (hash-value time)
                 collect (list :channel-deleted :version *world-format-version*
                               :id identifier :time time :storage-cleanup-p t))
-          (loop for channel being the hash-values of (world--channel-table world)
-                collect (world--channel-record channel))
-          (loop for participant being the hash-values of (world--participant-table world)
-                collect (world--participant-record participant))))
+          (loop for channel being the hash-values of (world/channel-table world)
+                collect (world/channel-record channel))
+          (loop for participant being the hash-values of (world/participant-table world)
+                collect (world/participant-record participant))))
 
 (defparameter *world-compaction-ratio* 2
   "How many log records per live channel or participant make the world log worth compacting.")
@@ -574,33 +574,33 @@ whether it was compacted."
     (with-recursive-lock-held (*world-lock*)
       (handler-case
           (let* ((world   (world-load configuration))
-                 (live    (+ (hash-table-count (world--participant-table world))
-                             (hash-table-count (world--channel-table world))
-                             (hash-table-count (world--deleted-channel-table world))))
+                 (live    (+ (hash-table-count (world/participant-table world))
+                             (hash-table-count (world/channel-table world))
+                             (hash-table-count (world/deleted-channel-table world))))
                  (records (nth-value 2 (sexp-store:log-map (constantly nil) pathname))))
             (when (> records (1+ (* *world-compaction-ratio* (max 1 live))))
-              (sexp-store:store-compact (world--store configuration))
+              (sexp-store:store-compact (world/store configuration))
               t))
         (sexp-store:store-error (cause)
-          (world--store-error cause))))))
+          (world/store-error cause))))))
 
-(-> world--store-error (sexp-store:store-error) nil)
-(defun world--store-error (cause)
+(-> world/store-error (sexp-store:store-error) nil)
+(defun world/store-error (cause)
   "Translate storage CAUSE into a WORLD-ERROR."
   (error 'world-error
          :message   (sexp-store:store-error-message cause)
          :pathname  (sexp-store:store-error-pathname cause)
          :operation (sexp-store:store-error-operation cause)))
 
-(-> world--follower (configuration) sexp-store:log-follower)
-(defun world--follower (configuration)
+(-> world/follower (configuration) sexp-store:log-follower)
+(defun world/follower (configuration)
   "Return this process's follower of CONFIGURATION's world log, made on first use.
 
 The caller holds *WORLD-LOCK*."
   (let ((key (namestring (configuration-world-path configuration))))
     (values (ensure-gethash key *world-followers*
-                            (sexp-store:log-follower-create (world--store configuration)
-                                              :copier #'world--copy)))))
+                            (sexp-store:log-follower-create (world/store configuration)
+                                              :copier #'world/copy)))))
 
 (-> world-load (configuration) world)
 (defun world-load (configuration)
@@ -612,16 +612,16 @@ another world."
     (handler-case
         (let* ((pathname (configuration-world-path configuration))
                (key      (namestring pathname))
-               (world    (sexp-store:log-follower-read (world--follower configuration))))
+               (world    (sexp-store:log-follower-read (world/follower configuration))))
           (unless (eq world (gethash key *world-checked*))
-            (world--check-integrity pathname world)
+            (world/check-integrity pathname world)
             (setf (gethash key *world-checked*) world))
           world)
       (sexp-store:store-error (cause)
-        (world--store-error cause)))))
+        (world/store-error cause)))))
 
-(-> world--transact (configuration function &key (:on-commit (option function))) t)
-(defun world--transact (configuration update &key on-commit)
+(-> world/transact (configuration function &key (:on-commit (option function))) t)
+(defun world/transact (configuration update &key on-commit)
   "Apply UPDATE to fresh world state and append the records it returns.
 
 UPDATE returns the records to append, a result and optionally the ID of the
@@ -634,19 +634,19 @@ publication. Call ON-COMMIT after publication and before change notifications."
         (with-recursive-lock-held (*world-lock*)
           (handler-case
               (sexp-store:log-follower-transact
-               (world--follower configuration)
+               (world/follower configuration)
                (lambda (world)
                  (multiple-value-bind (records result channel) (funcall update world)
                    (when records
-                     (let ((preview (world--copy world)))
+                     (let ((preview (world/copy world)))
                        (dolist (record records)
-                         (world--reduce-record pathname preview record))
-                       (world--check-integrity pathname preview :operation ':write))
+                         (world/reduce-record pathname preview record))
+                       (world/check-integrity pathname preview :operation ':write))
                      (setf changed-p t
                            channel-id channel))
                    (values records result (not (null records))))))
             (sexp-store:store-error (cause)
-              (world--store-error cause))))
+              (world/store-error cause))))
       (when on-commit
         (funcall on-commit))
       (when changed-p
@@ -658,12 +658,12 @@ publication. Call ON-COMMIT after publication and before change notifications."
 (-> world-participant-find (world string) (option participant))
 (defun world-participant-find (world identifier)
   "Return the participant with the exact IDENTIFIER, or NIL."
-  (values (gethash identifier (world--participant-table world))))
+  (values (gethash identifier (world/participant-table world))))
 
 (-> world-channel-find (world string) (option channel))
 (defun world-channel-find (world identifier)
   "Return WORLD's channel IDENTIFIER, or NIL."
-  (values (gethash identifier (world--channel-table world))))
+  (values (gethash identifier (world/channel-table world))))
 
 (-> world-channel-paths (world) hash-table)
 (defun world-channel-paths (world)
@@ -743,8 +743,8 @@ The inbox is :/inbox. Its children start directly at :/."
   "Return CHANNEL's exact current human address; PATHS may reuse a catalogue's computed paths."
   (gethash (channel-identifier channel) paths))
 
-(-> world--channel-path-kind (string &key (:bare-p boolean)) (member nil :canonical :bare))
-(defun world--channel-path-kind (designator &key bare-p)
+(-> world/channel-path-kind (string &key (:bare-p boolean)) (member nil :canonical :bare))
+(defun world/channel-path-kind (designator &key bare-p)
   "Classify a :/ path, or with BARE-P a hierarchy such as parent/child."
   (cond
     ((uiop:string-prefix-p ":/" designator)
@@ -755,7 +755,7 @@ The inbox is :/inbox. Its children start directly at :/."
 (-> world-channel-at-path (world string &key (:error-p boolean)) (option channel))
 (defun world-channel-at-path (world path &key (error-p t))
   "Resolve PATH by exact ancestry in its :/ or bare hierarchy spelling."
-  (let* ((canonical (case (world--channel-path-kind path :bare-p t)
+  (let* ((canonical (case (world/channel-path-kind path :bare-p t)
                       (:canonical
                        path)
                       (:bare
@@ -776,23 +776,23 @@ The inbox is :/inbox. Its children start directly at :/."
        (error 'world-error :message (format nil "No channel has the exact path ~S." path)
               :pathname nil :operation ':resolve :identifier path)))))
 
-(-> world--participant-name-index (world) hash-table)
-(defun world--participant-name-index (world)
+(-> world/participant-name-index (world) hash-table)
+(defun world/participant-name-index (world)
   "Return active participants indexed by case-insensitive name."
   (let ((index (make-hash-table :test #'equalp)))
-    (loop for participant being the hash-values of (world--participant-table world)
+    (loop for participant being the hash-values of (world/participant-table world)
           when (participant-residence participant)
             do (push participant (gethash (participant-name participant) index)))
     index))
 
-(-> world--participant-name-target (world string &key (:name-index (option hash-table))) (option participant))
-(defun world--participant-name-target (world name &key name-index)
+(-> world/participant-name-target (world string &key (:name-index (option hash-table))) (option participant))
+(defun world/participant-name-target (world name &key name-index)
   "Resolve an active participant NAME exactly.
 Signal WORLD-ERROR for ambiguous names.
 NAME-INDEX optionally contains active participants grouped by case-insensitive name."
   (let ((matches (if name-index
                      (gethash name name-index)
-                     (world--participants-where world
+                     (world/participants-where world
                                                 (lambda (participant)
                                                   (and (participant-residence participant)
                                                        (string-equal name (participant-name participant))))))))
@@ -818,8 +818,8 @@ NAME-INDEX optionally contains active participants grouped by case-insensitive n
                                     #'string<))))
     (first matches)))
 
-(-> world--path-participant (world string) (option participant))
-(defun world--path-participant (world path)
+(-> world/path-participant (world string) (option participant))
+(defun world/path-participant (world path)
   "Return the sole agent residing at PATH; refuse an agentless or shared channel."
   (let* ((channel (world-channel-at-path world path))
          (agents  (remove-if-not (lambda (participant) (eq (participant-kind participant) ':agent))
@@ -830,8 +830,8 @@ NAME-INDEX optionally contains active participants grouped by case-insensitive n
                               path (length agents))))
     (first agents)))
 
-(-> world--channel-label (world channel) string)
-(defun world--channel-label (world channel)
+(-> world/channel-label (world channel) string)
+(defun world/channel-label (world channel)
   "Return CHANNEL's current path followed by its stable identifier and available title."
   (format nil "~A  ~A~@[  ~A~]"
           (world-channel-path world channel)
@@ -859,7 +859,7 @@ nothing. No match signals an error unless ERROR-P is NIL."
        (error 'world-channel-ambiguous
               :message    (format nil "Channel ID ~S is ambiguous. Matching channels:~%~{  ~A~^~%~}"
                                   fragment
-                                  (mapcar (lambda (channel) (world--channel-label world channel)) matches))
+                                  (mapcar (lambda (channel) (world/channel-label world channel)) matches))
               :channels   matches
               :pathname   nil
               :operation  ':resolve
@@ -870,7 +870,7 @@ nothing. No match signals an error unless ERROR-P is NIL."
 (-> world-participant-named-p (world string &key (:except (option string))) boolean)
 (defun world-participant-named-p (world name &key except)
   "Return true when a participant of WORLD other than EXCEPT is named NAME, ignoring case."
-  (loop for participant being the hash-values of (world--participant-table world)
+  (loop for participant being the hash-values of (world/participant-table world)
         thereis (and (participant-residence participant)
                      (not (equal (participant-identifier participant) except))
                      (string-equal (participant-name participant) name))))
@@ -879,7 +879,7 @@ nothing. No match signals an error unless ERROR-P is NIL."
 (defun world-unique-handle (world base)
   "Choose a handle from BASE using WORLD's taken names and reserved mention."
   (let ((taken (make-hash-table :test #'equalp)))
-    (loop for participant being the hash-values of (world--participant-table world)
+    (loop for participant being the hash-values of (world/participant-table world)
           do (setf (gethash (participant-name participant) taken) t))
     (prezdivka:unique-base-name base
                                (lambda (handle)
@@ -897,12 +897,12 @@ nothing. No match signals an error unless ERROR-P is NIL."
   "Return an active participant by ID, @name, exact channel path or unique ID fragment."
   (let* ((explicit-name-p (uiop:string-prefix-p "@" designator))
          (designator      (if explicit-name-p (subseq designator 1) designator)))
-    (if (world--channel-path-kind designator)
-        (world--path-participant world designator)
+    (if (world/channel-path-kind designator)
+        (world/path-participant world designator)
         (or (world-message-participant world designator :name-first-p explicit-name-p)
-            (if (and (not explicit-name-p) (world--channel-path-kind designator :bare-p t))
-                (world--path-participant world designator)
-                (let ((matches (identifier-match designator (world--participants-where world #'participant-residence)
+            (if (and (not explicit-name-p) (world/channel-path-kind designator :bare-p t))
+                (world/path-participant world designator)
+                (let ((matches (identifier-match designator (world/participants-where world #'participant-residence)
                                                  :key #'participant-identifier)))
                   (and (= (length matches) 1) (first matches))))))))
 
@@ -917,19 +917,19 @@ A full channel ID takes priority over a bare participant name or identifier.
 A bare hierarchy such as parent/child is a path if no participant has that name or ID.
 With ERROR-P NIL, return NIL for an unknown path or ID fragment. Ambiguity and
 unknown @names still signal an error."
-  (if (world--channel-path-kind designator)
+  (if (world/channel-path-kind designator)
       (world-channel-at-path world designator :error-p error-p)
       (or (and (string-equal designator *world-inbox-designator*)
                (world-inbox-channel world))
           (and (uiop:string-prefix-p "@" designator)
-               (world--residence-channel world (subseq designator 1) :sender sender :name-first-p t))
+               (world/residence-channel world (subseq designator 1) :sender sender :name-first-p t))
           (let ((resolved (handler-case (conversation-identifier-storage-component designator)
                             (conversation-identifier-error () nil))))
             (and resolved (world-channel-find world resolved)))
-          (and (or (world--participant-name-target world designator)
+          (and (or (world/participant-name-target world designator)
                    (world-participant-find world designator))
-               (world--residence-channel world designator))
-          (if (world--channel-path-kind designator :bare-p t)
+               (world/residence-channel world designator))
+          (if (world/channel-path-kind designator :bare-p t)
               (world-channel-at-path world designator :error-p error-p)
               (world-channel-resolve world designator :error-p error-p)))))
 
@@ -950,9 +950,9 @@ A channel whose parent is not among MEMBERS is a root."
             (push node (rest parent))
             (push node roots))))))
 
-(-> world--residence-channel
+(-> world/residence-channel
     (world string &key (:sender (option participant)) (:name-first-p boolean)) channel)
-(defun world--residence-channel (world name &key sender name-first-p)
+(defun world/residence-channel (world name &key sender name-first-p)
   "Return the residence of NAME, which may name SENDER's parent recipient."
   (let ((participant (world-message-participant world name :sender sender :name-first-p name-first-p)))
     (cond
@@ -963,10 +963,10 @@ A channel whose parent is not among MEMBERS is a root."
               :operation  ':resolve
               :identifier name))
       (t
-       (world--require-channel world (participant-residence participant) ':resolve)))))
+       (world/require-channel world (participant-residence participant) ':resolve)))))
 
-(-> world--newest-first (list function function) list)
-(defun world--newest-first (items updated-at identifier)
+(-> world/newest-first (list function function) list)
+(defun world/newest-first (items updated-at identifier)
   "Return ITEMS ordered by descending UPDATED-AT, then by IDENTIFIER."
   (sort (copy-list items)
         (lambda (left right)
@@ -974,24 +974,24 @@ A channel whose parent is not among MEMBERS is a root."
               (and (= (funcall updated-at left) (funcall updated-at right))
                    (string< (funcall identifier left) (funcall identifier right)))))))
 
-(-> world--participants-where (world function) list)
-(defun world--participants-where (world predicate)
+(-> world/participants-where (world function) list)
+(defun world/participants-where (world predicate)
   "Return WORLD's participants satisfying PREDICATE, most recently changed first.
 
 Only the matches get sorted, not every participant."
-  (world--newest-first
-   (loop for participant being the hash-values of (world--participant-table world)
+  (world/newest-first
+   (loop for participant being the hash-values of (world/participant-table world)
          when (funcall predicate participant)
            collect participant)
    #'participant-updated-at #'participant-identifier))
 
-(-> world--channels-where (world function) list)
-(defun world--channels-where (world predicate)
+(-> world/channels-where (world function) list)
+(defun world/channels-where (world predicate)
   "Return WORLD's channels satisfying PREDICATE, most recently changed first.
 
 Only the matches get sorted, not every channel."
-  (world--newest-first
-   (loop for channel being the hash-values of (world--channel-table world)
+  (world/newest-first
+   (loop for channel being the hash-values of (world/channel-table world)
          when (funcall predicate channel)
            collect channel)
    #'channel-updated-at #'channel-identifier))
@@ -999,24 +999,24 @@ Only the matches get sorted, not every channel."
 (-> world-participants (world) list)
 (defun world-participants (world)
   "Return WORLD's participants, most recently changed first."
-  (world--participants-where world (constantly t)))
+  (world/participants-where world (constantly t)))
 
 (-> world-channels (world) list)
 (defun world-channels (world)
   "Return WORLD's channels, most recently changed first."
-  (world--channels-where world (constantly t)))
+  (world/channels-where world (constantly t)))
 
 (-> world-channel-residents (world string) list)
 (defun world-channel-residents (world channel-identifier)
   "Return the participants residing in CHANNEL-IDENTIFIER, most recently changed first."
-  (world--participants-where world
+  (world/participants-where world
                              (lambda (participant)
                                (equal (participant-residence participant) channel-identifier))))
 
 (-> world-channel-subscribers (world string) list)
 (defun world-channel-subscribers (world channel-identifier)
   "Return the participants subscribed to CHANNEL-IDENTIFIER, most recently changed first."
-  (world--participants-where world
+  (world/participants-where world
                              (lambda (participant)
                                (and (participant-residence participant)
                                     (not (null (member channel-identifier
@@ -1026,7 +1026,7 @@ Only the matches get sorted, not every channel."
 (-> world-channel-children (world string) list)
 (defun world-channel-children (world channel-identifier)
   "Return the channels nested directly under CHANNEL-IDENTIFIER."
-  (world--channels-where world
+  (world/channels-where world
                          (lambda (channel)
                            (equal (channel-parent channel) channel-identifier))))
 
@@ -1045,7 +1045,7 @@ Compare storage timestamps without reading any conversation records."
   (let ((world        (world-load configuration))
         (latest       nil)
         (latest-write -1))
-    (loop for channel being the hash-values of (world--channel-table world)
+    (loop for channel being the hash-values of (world/channel-table world)
           when (and (world-channel-top-level-p world channel)
                     (string= workspace (channel-workspace channel)))
             do (let* ((identifier (channel-identifier channel))
@@ -1061,7 +1061,7 @@ Compare storage timestamps without reading any conversation records."
 (-> world-participant-children (world string) list)
 (defun world-participant-children (world participant-identifier)
   "Return the participants whose parent is PARTICIPANT-IDENTIFIER."
-  (world--participants-where world
+  (world/participants-where world
                              (lambda (participant)
                                (equal (participant-parent participant) participant-identifier))))
 
@@ -1075,7 +1075,7 @@ Compare storage timestamps without reading any conversation records."
 (-> world-inbox-channel (world) (option channel))
 (defun world-inbox-channel (world)
   "Return WORLD's inbox, the channel where the person resides, or NIL before it exists."
-  (loop for channel being the hash-values of (world--channel-table world)
+  (loop for channel being the hash-values of (world/channel-table world)
         when (channel-inbox-p channel)
           return channel))
 
@@ -1094,7 +1094,7 @@ Compare storage timestamps without reading any conversation records."
 (-> world-human-participant (world) (option participant))
 (defun world-human-participant (world)
   "Return WORLD's oldest human participant, or NIL."
-  (first (sort (world--participants-where world
+  (first (sort (world/participants-where world
                                          (lambda (participant)
                                            (eq (participant-kind participant) ':human)))
                #'< :key #'participant-created-at)))
@@ -1102,8 +1102,8 @@ Compare storage timestamps without reading any conversation records."
 
 ;;;; -- Mutation --
 
-(-> world--require-participant (world string keyword) participant)
-(defun world--require-participant (world identifier operation)
+(-> world/require-participant (world string keyword) participant)
+(defun world/require-participant (world identifier operation)
   "Return participant IDENTIFIER, or signal WORLD-ERROR for OPERATION."
   (or (world-participant-find world identifier)
       (error 'world-error
@@ -1112,17 +1112,17 @@ Compare storage timestamps without reading any conversation records."
              :operation  operation
              :identifier identifier)))
 
-(-> world--require-active-participant (world string keyword) participant)
-(defun world--require-active-participant (world identifier operation)
+(-> world/require-active-participant (world string keyword) participant)
+(defun world/require-active-participant (world identifier operation)
   "Require the exact canonical ID of an active participant for OPERATION."
-  (let ((participant (gethash identifier (world--participant-table world))))
+  (let ((participant (gethash identifier (world/participant-table world))))
     (unless (and participant (participant-residence participant))
       (error 'world-error :message (format nil "No active participant has ID ~A." identifier)
              :pathname nil :operation operation :identifier identifier))
     participant))
 
-(-> world--require-channel (world string keyword) channel)
-(defun world--require-channel (world identifier operation)
+(-> world/require-channel (world string keyword) channel)
+(defun world/require-channel (world identifier operation)
   "Return channel IDENTIFIER, or signal WORLD-ERROR for OPERATION."
   (or (world-channel-find world identifier)
       (error 'world-error
@@ -1144,10 +1144,10 @@ no longer exists keeps its absolute name, so a channel outlives its workspace."
                                         :ensure-directory t
                                         :want-non-wild    t))))
 
-(-> world--validate-name (t keyword) string)
-(defun world--validate-name (value operation)
+(-> world/validate-name (t keyword) string)
+(defun world/validate-name (value operation)
   "Return VALUE when it is a bounded single-line name."
-  (unless (world--name-p value)
+  (unless (world/name-p value)
     (error 'world-error
            :message   (format nil "A name must be one line of at most ~D characters."
                               *world-name-limit*)
@@ -1155,11 +1155,11 @@ no longer exists keeps its absolute name, so a channel outlives its workspace."
            :operation operation))
   value)
 
-(-> world--new-channel
+(-> world/new-channel
     (configuration world &key (:home list) (:owner string) (:now timestamp)
                               (:operation keyword))
     channel)
-(defun world--new-channel (configuration world &key home owner now operation)
+(defun world/new-channel (configuration world &key home owner now operation)
   "Return the channel HOME describes, owned by OWNER, after checking it against WORLD.
 
 HOME is a plist of :id, :workspace, :title and :parent. A missing :id
@@ -1175,7 +1175,7 @@ names the caller in refusals."
                          (let ((inbox (world-inbox-channel world)))
                            (and inbox (channel-identifier inbox)))))
          (title      (getf home :title)))
-    (when (gethash identifier (world--deleted-channel-table world))
+    (when (gethash identifier (world/deleted-channel-table world))
       (error 'world-error
              :message    (format nil "Channel ~A was removed; use a new channel identity." identifier)
              :pathname   nil
@@ -1187,7 +1187,7 @@ names the caller in refusals."
              :pathname   nil
              :operation  operation
              :identifier identifier))
-    (when parent (world--require-channel world parent operation))
+    (when parent (world/require-channel world parent operation))
     (make-instance 'channel
                    :identifier           identifier
                    :parent               parent
@@ -1195,7 +1195,7 @@ names the caller in refusals."
                    :workspace            workspace
                    :repository-key       (getf repository :key)
                    :repository-directory (getf repository :directory)
-                   :title                (and title (world--validate-name title operation))
+                   :title                (and title (world/validate-name title operation))
                    :created-at           now
                    :updated-at           now)))
 
@@ -1203,7 +1203,7 @@ names the caller in refusals."
 (defun world-ensure-inbox (configuration &key (now (get-universal-time)))
   "Return the person's durable inbox, creating it without consulting session history."
   (or (world-inbox-channel (world-load configuration))
-      (world--transact
+      (world/transact
        configuration
        (lambda (world)
          (if-let ((existing (world-inbox-channel world)))
@@ -1222,11 +1222,11 @@ names the caller in refusals."
                         :message "The person identifier belongs to another participant."))
                (conversation-append-record conversation
                                            (list :title :value *world-inbox-designator* :source ':initial))
-               (values (list (world--channel-record inbox)
-                             (world--participant-record
+               (values (list (world/channel-record inbox)
+                             (world/participant-record
                               (if person
-                                  (world--copy-participant person :residence identifier
-                                                           :updated-at       (max now (participant-updated-at person)))
+                                  (world/copy-participant person :residence identifier
+                                                           :updated-at      (max now (participant-updated-at person)))
                                   (make-instance 'participant :identifier owner :kind ':human :name "user"
                                                  :residence identifier :created-at now :updated-at now))))
                        inbox)))))))
@@ -1260,13 +1260,13 @@ in the same transaction that registers a new agent."
   (conversation-identifier-validate-path-component identifier)
   (let* ((world    (world-load configuration))
          (channel  (world-channel-find world identifier))
-         (resident (gethash identifier (world--participant-table world))))
+         (resident (gethash identifier (world/participant-table world))))
     (when (and channel resident (eq (participant-kind resident) ':agent)
                (equal identifier (participant-residence resident)))
       (return-from world-channel-register (values channel resident))))
   (world-ensure-inbox configuration :now now)
   (values-list
-   (world--transact
+   (world/transact
     configuration
     (lambda (world)
       (world-inbox-refuse-agent world identifier ':register-channel)
@@ -1291,7 +1291,7 @@ in the same transaction that registers a new agent."
                                      person)))
                     (keeper  (if (stringp owner) owner (participant-identifier owner)))
                     (channel (or existing
-                                 (world--new-channel configuration world
+                                 (world/new-channel configuration world
                                                      :home (list :id identifier :workspace workspace
                                                                  :title title :parent parent)
                                                      :owner keeper :now now :operation ':register-channel))))
@@ -1313,13 +1313,13 @@ in the same transaction that registers a new agent."
                              :name-source (if name ':explicit ':initial)
                              :parent keeper :residence identifier :settings settings
                              :created-at (channel-created-at channel) :updated-at now)))
-                 (values (append (unless existing (list (world--channel-record channel)))
-                                 (list (world--participant-record agent))
+                 (values (append (unless existing (list (world/channel-record channel)))
+                                 (list (world/participant-record agent))
                                  (when subscribe-parent-p
-                                   (let ((keeper (world--require-participant world keeper ':register-channel)))
+                                   (let ((keeper (world/require-participant world keeper ':register-channel)))
                                      (unless (member identifier (participant-subscriptions keeper) :test #'string=)
-                                       (list (world--participant-record
-                                              (world--copy-participant
+                                       (list (world/participant-record
+                                              (world/copy-participant
                                                keeper :subscriptions (append (participant-subscriptions keeper)
                                                                              (list identifier))
                                                       :updated-at    (max now (participant-updated-at keeper)))))))))
@@ -1340,7 +1340,7 @@ Subscribe its owner only on child creation."
           (world-channel-register
            configuration identifier
            :workspace          (namestring (config :working-directory configuration))
-           :title              (and (world--name-p title) title)
+           :title              (and (world/name-p title) title)
            :name               (and (non-empty-string-p name) name)
            :parent             (and parent (world-channel-find world parent) parent)
            :subscribe-parent-p subscribe-parent-p
@@ -1349,31 +1349,31 @@ Subscribe its owner only on child creation."
                                                               :model-provider   (conversation-model-provider conversation)
                                                               :reasoning-effort (conversation-reasoning-effort conversation))
                                     by (partial #'nthcdr 2)
-                                     when (and value (world--portable-value-p value))
+                                     when (and value (world/portable-value-p value))
                                        append (list key value)))
-        (when (and (world--name-p title) (not (equal title (channel-title channel))))
+        (when (and (world/name-p title) (not (equal title (channel-title channel))))
           (world-channel-update configuration identifier :title title))
         participant))))
 
-(-> world--update-participant
+(-> world/update-participant
     (configuration string &key (:operation keyword) (:now timestamp) (:change function))
     participant)
-(defun world--update-participant (configuration identifier &key operation now change)
+(defun world/update-participant (configuration identifier &key operation now change)
   "Apply CHANGE to participant IDENTIFIER in a fresh world transaction.
 
 CHANGE receives the world and participant and returns changed initargs, or
 NIL for no change. Persist one replacement with a monotonic timestamp and
 return it; a no-op returns the existing participant without appending."
-  (world--transact
+  (world/transact
    configuration
    (lambda (world)
-     (let* ((participant (world--require-active-participant world identifier operation))
+     (let* ((participant (world/require-active-participant world identifier operation))
             (changes     (funcall change world participant)))
        (if changes
-           (let ((updated (apply #'world--copy-participant participant
+           (let ((updated (apply #'world/copy-participant participant
                                  :updated-at (max now (participant-updated-at participant))
                                  changes)))
-             (values (list (world--participant-record updated)) updated
+             (values (list (world/participant-record updated)) updated
                      (when (and (eq (participant-kind updated) ':agent)
                                 (not (equal (participant-name participant) (participant-name updated))))
                        (participant-residence updated))))
@@ -1385,7 +1385,7 @@ return it; a no-op returns the existing participant without appending."
 (defun world-participant-update
     (configuration identifier &key (settings nil settings-p) (now (get-universal-time)))
   "Replace IDENTIFIER's settings and return the participant."
-  (world--update-participant
+  (world/update-participant
    configuration identifier :operation ':update-participant :now now
    :change (lambda (world participant)
              (declare (ignore world))
@@ -1434,7 +1434,7 @@ An explicit name must be one no other participant has. A generated name, one
 inferred from the agent's work, replaces only the name an agent started with,
 and only while the agent still resides in EXPECTED-RESIDENCE; a name another
 participant has is given a numbered suffix in the same transaction."
-  (world--update-participant
+  (world/update-participant
    configuration identifier :operation ':rename-participant :now now
    :change (lambda (world participant)
              (block nil
@@ -1463,15 +1463,15 @@ A workspace move replaces repository attribution. Call ON-COMMIT after saving
 and before change notifications."
   (let* ((directory  (and workspace (world-workspace-name workspace)))
          (repository (and directory (world-repository-resolve-directory directory))))
-    (world--transact
+    (world/transact
      configuration
      (lambda (world)
-       (let* ((channel (world--require-channel world identifier ':update-channel))
+       (let* ((channel (world/require-channel world identifier ':update-channel))
               (moved-p (and directory (not (equal directory (channel-workspace channel)))))
-              (updated (world--copy-channel
+              (updated (world/copy-channel
                         channel
                         :title                (if title
-                                                  (world--validate-name title ':update-channel)
+                                                  (world/validate-name title ':update-channel)
                                                   (channel-title channel))
                         :workspace            (or directory (channel-workspace channel))
                         :repository-key       (if (or moved-p repository) (getf repository :key)
@@ -1479,16 +1479,16 @@ and before change notifications."
                         :repository-directory (if (or moved-p repository) (getf repository :directory)
                                                   (channel-repository-directory channel))
                         :updated-at           (max now (channel-updated-at channel)))))
-         (values (list (world--channel-record updated)) updated)))
+         (values (list (world/channel-record updated)) updated)))
      :on-commit on-commit)))
 
 (-> world-participant-subscribe (configuration string string &key (:now timestamp)) participant)
 (defun world-participant-subscribe (configuration identifier channel-identifier &key (now (get-universal-time)))
   "Subscribe IDENTIFIER to idle wakeups from CHANNEL-IDENTIFIER unless the channel watches IDENTIFIER."
-  (world--update-participant
+  (world/update-participant
    configuration identifier :operation ':subscribe :now now
    :change (lambda (world participant)
-             (world--require-channel world channel-identifier ':subscribe)
+             (world/require-channel world channel-identifier ':subscribe)
              (when (some (lambda (resident)
                            (member (participant-residence participant)
                                    (participant-subscriptions resident) :test #'equal))
@@ -1502,7 +1502,7 @@ and before change notifications."
 (-> world-participant-unsubscribe (configuration string string &key (:now timestamp)) participant)
 (defun world-participant-unsubscribe (configuration identifier channel-identifier &key (now (get-universal-time)))
   "Remove channel CHANNEL-IDENTIFIER from participant IDENTIFIER's subscriptions."
-  (world--update-participant
+  (world/update-participant
    configuration identifier :operation ':unsubscribe :now now
    :change (lambda (world participant)
              (declare (ignore world))
@@ -1511,11 +1511,11 @@ and before change notifications."
                                             (participant-subscriptions participant)
                                             :test #'string=))))))
 
-(-> world--participant-deletion-records
+(-> world/participant-deletion-records
     (world participant timestamp &key (:except (option string)) (:deleted list)
                                       (:pending list))
     list)
-(defun world--participant-deletion-records (world participant now &key except deleted pending)
+(defun world/participant-deletion-records (world participant now &key except deleted pending)
   "Return the records deleting PARTICIPANT and its descendants.
 
 Channels owned by the deleted participants pass to PARTICIPANT's surviving
@@ -1560,8 +1560,8 @@ none of them is reassigned or chosen as the heir."
              :operation  ':delete-participant
              :identifier (participant-identifier participant)))
     (append (mapcar (lambda (channel)
-                      (world--channel-record
-                       (world--copy-channel channel
+                      (world/channel-record
+                       (world/copy-channel channel
                                             :owner      (participant-identifier heir)
                                             :updated-at (max now (channel-updated-at channel)))))
                     owned)
@@ -1586,35 +1586,35 @@ lock, call VALIDATE-FUNCTION with the fresh world before building the batch.
 Call PREPARE-FUNCTION with the actual deleted participant IDs after validating
 the batch and before publication. It must not destructively modify storage.
 Call ON-COMMIT after publication."
-  (world--transact
+  (world/transact
    configuration
    (lambda (world)
      (when validate-function
        (funcall validate-function world))
-     (let ((preview (world--copy world))
+     (let ((preview (world/copy world))
            (records nil)
            (deleted nil))
        (dolist (identifier identifiers)
          (multiple-value-bind (batch doomed)
-             (world--channel-deletion-records preview identifier :participants participants :now now)
+             (world/channel-deletion-records preview identifier :participants participants :now now)
            (dolist (record batch)
              (when (and prepare-function (eq (first record) ':channel-deleted))
                (setf (getf (rest record) :storage-cleanup-p) t))
-             (world--reduce-record (configuration-world-path configuration) preview record))
+             (world/reduce-record (configuration-world-path configuration) preview record))
            (setf records (nconc records batch)
                  deleted (nconc deleted doomed))))
-       (world--check-integrity (configuration-world-path configuration) preview :operation ':write)
+       (world/check-integrity (configuration-world-path configuration) preview :operation ':write)
        (when prepare-function
          (funcall prepare-function deleted))
        (values records deleted)))
    :on-commit on-commit))
 
-(-> world--channel-deletion-records
+(-> world/channel-deletion-records
     (world string &key (:participants list) (:now timestamp))
     (values list list))
-(defun world--channel-deletion-records (world identifier &key participants now)
+(defun world/channel-deletion-records (world identifier &key participants now)
   "Return deletion records and deleted participants for one leaf IDENTIFIER in WORLD."
-  (world--require-channel world identifier ':delete-channel)
+  (world/require-channel world identifier ':delete-channel)
   (when (world-channel-children world identifier)
     (error 'world-error
            :message    (format nil "Channel ~A has nested channels; delete them first."
@@ -1645,7 +1645,7 @@ Call ON-COMMIT after publication."
     (let ((records nil) (deleted nil))
       (dolist (resident residents)
         (unless (member (participant-identifier resident) deleted :test #'string=)
-          (let ((deletion (world--participant-deletion-records
+          (let ((deletion (world/participant-deletion-records
                            world resident now
                            :except  identifier
                            :deleted deleted

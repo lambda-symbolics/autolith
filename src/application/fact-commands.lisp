@@ -2,13 +2,13 @@
 
 ;;;; -- Fact Commands --
 
-(-> application-fact--short (string) string)
-(defun application-fact--short (identifier)
+(-> application-fact/short (string) string)
+(defun application-fact/short (identifier)
   "Return IDENTIFIER's compact display prefix."
   (subseq identifier 0 (min *fact-short-identifier-length* (length identifier))))
 
-(-> application-fact--label (fact) string)
-(defun application-fact--label (fact)
+(-> application-fact/label (fact) string)
+(defun application-fact/label (fact)
   "Return the title of FACT, or else the proposition, the content or the identifier of FACT."
   (or (fact-title fact)
       (and (node-proposition fact)
@@ -16,13 +16,13 @@
       (fact-content fact)
       (node-identifier fact)))
 
-(-> application-fact--title (fact) string)
-(defun application-fact--title (fact)
+(-> application-fact/title (fact) string)
+(defun application-fact/title (fact)
   "Return the label of FACT as one line of terminal-safe text."
-  (sanitize-text (application-fact--label fact) :single-line-p t))
+  (sanitize-text (application-fact/label fact) :single-line-p t))
 
-(-> application-fact--resolve (configuration string) (values (option fact) keyword list))
-(defun application-fact--resolve (configuration reference)
+(-> application-fact/resolve (configuration string) (values (option fact) keyword list))
+(defun application-fact/resolve (configuration reference)
   "Resolve a case-sensitive exact URI or a raw identifier that may be a prefix."
   (let ((prefix "fact:id/"))
     (if (uiop:string-prefix-p prefix reference)
@@ -34,19 +34,19 @@
           (if fact (values fact ':found nil) (values nil ':missing nil)))
         (fact-resolve configuration reference))))
 
-(-> application-fact--ambiguous (string list) list)
-(defun application-fact--ambiguous (identifier matches)
+(-> application-fact/ambiguous (string list) list)
+(defun application-fact/ambiguous (identifier matches)
   "Return a notice document about the ambiguous IDENTIFIER with the exact references of MATCHES."
   (document (list (document-paragraph (format nil "fact ID ~S is ambiguous" identifier))
                   (document-list
                    (loop for fact in matches
-                         collect (document-item (application-fact--label fact)
+                         collect (document-item (application-fact/label fact)
                                                 :detail (document-span ':identifier
                                                                        (resource-item-uri "fact" (node-identifier fact)))))))
             :level ':error))
 
-(-> application-fact--missing (string) list)
-(defun application-fact--missing (identifier)
+(-> application-fact/missing (string) list)
+(defun application-fact/missing (identifier)
   "Return a notice document about an IDENTIFIER that matches no accessible fact."
   (document-line (format nil "no fact matches ~S; (facts) lists them" identifier) :level ':error))
 
@@ -55,7 +55,7 @@
   "Return a notice document with the facts in the order of the fact manager.
 
 All listed facts contain the search terms of the optional QUERY."
-  (let* ((terms (and query (fact--search-terms query)))
+  (let* ((terms (and query (fact/search-terms query)))
          (items (remove-if-not (lambda (item)
                                 (let ((text (string-downcase (fact-manager-item-search-text item))))
                                   (every (lambda (term) (search term text)) terms)))
@@ -71,33 +71,33 @@ All listed facts contain the search terms of the optional QUERY."
                (document-list
                 (loop for item in items
                       collect (document-item
-                               (document-span ':title (application-fact--label (fact-manager-item-data item)))
+                               (document-span ':title (application-fact/label (fact-manager-item-data item)))
                                :state  (fact-manager-item-status item)
                                :detail (list (document-span ':identifier (fact-manager-item-key item))
                                              (format nil ", ~(~A~)" (fact-manager-item-scope item)))))))))))
 
-(-> application-fact--link (string) list)
-(defun application-fact--link (identifier)
+(-> application-fact/link (string) list)
+(defun application-fact/link (identifier)
   "Return the exact reference of the fact IDENTIFIER as a span.
 
 The span has an :INSERT action with the lookup form of the fact."
   (document-span ':identifier (resource-item-uri "fact" identifier)
                  :action (list ':insert (format nil "(fact ~S)" identifier))))
 
-(-> application-fact--timestamp-field (string timestamp) list)
-(defun application-fact--timestamp-field (label time)
+(-> application-fact/timestamp-field (string timestamp) list)
+(defun application-fact/timestamp-field (label time)
   "Return a field with LABEL and the local TIME, or NIL if TIME is zero."
   (when (plusp time)
-    (list label (list (document-span ':time (application--timestamp-text time)) " local"))))
+    (list label (list (document-span ':time (application/timestamp-text time)) " local"))))
 
-(-> application-fact--details (fact) list)
-(defun application-fact--details (fact)
+(-> application-fact/details (fact) list)
+(defun application-fact/details (fact)
   "Return the blocks with the scope, dates, conversation and tags of FACT."
   (list (document-heading "Details")
         (document-fields
-         (list (list "scope" (document-span ':code (fact-resource--scope-label fact)))
-               (application-fact--timestamp-field "created" (fact-created-at fact))
-               (application-fact--timestamp-field "updated" (fact-updated-at fact))
+         (list (list "scope" (document-span ':code (fact-resource/scope-label fact)))
+               (application-fact/timestamp-field "created" (fact-created-at fact))
+               (application-fact/timestamp-field "updated" (fact-updated-at fact))
                (when (fact-source-conversation fact)
                  (list "conversation"
                        (document-span ':identifier
@@ -105,29 +105,29 @@ The span has an :INSERT action with the lookup form of the fact."
                (when (fact-tags fact)
                  (list "tags" (format nil "~{~A~^, ~}" (fact-tags fact))))))))
 
-(-> application-fact--source (list) list)
-(defun application-fact--source (outcome)
+(-> application-fact/source (list) list)
+(defun application-fact/source (outcome)
   "Return a list item with the label, the quote and the validation note of the source OUTCOME."
-  (multiple-value-bind (label quote note) (fact-resource--source-parts outcome)
+  (multiple-value-bind (label quote note) (fact-resource/source-parts outcome)
     (document-item (append (list label)
                            (when quote
                              (list " " (document-span ':code (format nil "\"~A\"" quote))))
                            (list note))
                    :state (getf outcome :outcome))))
 
-(-> application-fact--premise (list) list)
-(defun application-fact--premise (outcome)
+(-> application-fact/premise (list) list)
+(defun application-fact/premise (outcome)
   "Return a list item with the reference and the validation reason of the premise OUTCOME."
   (let ((reason (getf outcome :reason)))
-    (document-item (application-fact--link (getf outcome :id))
+    (document-item (application-fact/link (getf outcome :id))
                    :state  (getf outcome :outcome)
                    :detail (when reason
                              (string-downcase (if (eq (getf reason :kind) ':premise-claim)
                                                   (getf reason :applicability)
                                                   (getf reason :kind)))))))
 
-(-> application-fact--proof (list &key (:root-p boolean)) list)
-(defun application-fact--proof (tree &key root-p)
+(-> application-fact/proof (list &key (:root-p boolean)) list)
+(defun application-fact/proof (tree &key root-p)
   "Return the list items of the explanation TREE in depth-first order.
 
 The items contain linked premises and the states of the evidence. If ROOT-P is
@@ -139,7 +139,7 @@ true, the item of the claim at the root of TREE is left out."
                  "open the fact to continue"))))
     (append
      (unless root-p
-       (list (document-item (list (application-fact--link (getf tree :claim)) " " (or (getf tree :text) ""))
+       (list (document-item (list (application-fact/link (getf tree :claim)) " " (or (getf tree :text) ""))
                             :state  (unless hint
                                       (getf tree :status))
                             :detail (if hint
@@ -168,33 +168,33 @@ true, the item of the claim at the root of TREE is left out."
                                                               (term-display (rest binding))))
                                                     (getf justification :bindings)))))
                              (loop for premise in (getf justification :premises)
-                                   append (application-fact--proof premise))))
+                                   append (application-fact/proof premise))))
           (loop for identifier in (getf tree :conflicts)
                 collect (document-item (list (document-span ':failure "conflicts with") " "
-                                             (application-fact--link identifier)))))))))
+                                             (application-fact/link identifier)))))))))
 
 (-> application-fact-document (application string) list)
 (defun application-fact-document (application reference)
   "Return a notice document with the provenance, proofs, conflicts and dependents of the fact REFERENCE."
   (let ((configuration (application-configuration application)))
     (multiple-value-bind (fact status matches)
-        (application-fact--resolve configuration reference)
+        (application-fact/resolve configuration reference)
       (case status
         (:found
          (let* ((assessor   (fact-assessor-create configuration))
                 (view       (fact-assessor-view assessor))
                 (id         (node-identifier fact))
                 (assessment (fact-assess assessor fact))
-                (state      (application-fact-manager--status fact assessor :evaluated (view-node view id)))
+                (state      (application-fact-manager/status fact assessor :evaluated (view-node view id)))
                 (dependents (fact-assessor-dependents assessor id))
                 (proof      (when (node-proposition fact) (first (knowledge-explain view id))))
                 (sources    (fact-assessment-source-outcomes assessment))
                 (premises   (fact-assessment-premise-outcomes assessment)))
            (document
             (append
-             (list (document-heading (format nil "fact ~A" (application-fact--label fact)))
+             (list (document-heading (format nil "fact ~A" (application-fact/label fact)))
                    (document-fields
-                    (list (list "id" (application-fact--link id))
+                    (list (list "id" (application-fact/link id))
                           (list "status" (format nil "~(~A~)~@[ (~A)~]" state
                                                  (unless (eq (fact-assessment-status assessment) ':current)
                                                    (fact-assessment-summary assessment))))))
@@ -206,27 +206,27 @@ true, the item of the claim at the root of TREE is left out."
                       (document-span ':code (proposition-display (node-proposition fact) (node-schema fact))))))
              (when sources
                (list (document-heading "Sources")
-                     (document-list (mapcar #'application-fact--source sources))))
+                     (document-list (mapcar #'application-fact/source sources))))
              (when premises
                (list (document-heading "Premises")
-                     (document-list (mapcar #'application-fact--premise premises))))
+                     (document-list (mapcar #'application-fact/premise premises))))
              (when dependents
                (list (document-heading "Relied on by")
                      (document-list
                       (loop for dependent in dependents
-                            collect (document-item (application-fact--label dependent)
-                                                   :detail (application-fact--link (node-identifier dependent)))))))
+                            collect (document-item (application-fact/label dependent)
+                                                   :detail (application-fact/link (node-identifier dependent)))))))
              (when (getf proof :text)
                (list (document-heading "Proof")
-                     (document-list (application-fact--proof proof :root-p t))))
-             (application-fact--details fact)))))
+                     (document-list (application-fact/proof proof :root-p t))))
+             (application-fact/details fact)))))
         (:ambiguous
-         (application-fact--ambiguous reference matches))
+         (application-fact/ambiguous reference matches))
         (otherwise
-         (application-fact--missing reference))))))
+         (application-fact/missing reference))))))
 
-(-> application-fact--withdrawn-blocks (list) list)
-(defun application-fact--withdrawn-blocks (changes)
+(-> application-fact/withdrawn-blocks (list) list)
+(defun application-fact/withdrawn-blocks (changes)
   "Return the blocks with the derived or changed facts of CHANGES, or NIL if CHANGES is empty."
   (when changes
     (list (document-paragraph
@@ -245,9 +245,9 @@ true, the item of the claim at the root of TREE is left out."
          (dependents    (fact-assessor-dependents assessor id)))
     (fact-forget configuration id :guard guard :reason "Forgotten with (forget)."
                  :source-conversation (conversation-identifier (application-conversation application)))
-    (list :id id :title (application-fact--title fact) :retracted-p t
+    (list :id id :title (application-fact/title fact) :retracted-p t
           :dependents (loop for dependent in dependents
-                            collect (list :id (node-identifier dependent) :title (application-fact--title dependent)))
+                            collect (list :id (node-identifier dependent) :title (application-fact/title dependent)))
           :changes    (remove-if (lambda (change)
                                   (or (equal id (getf change :claim))
                                       (not (member (getf change :kind) '(:withdrawn :changed)))))
@@ -259,7 +259,7 @@ true, the item of the claim at the root of TREE is left out."
 
 GUARD binds a manager write to its snapshot."
   (let ((configuration (application-configuration application)))
-    (multiple-value-bind (fact status matches) (application-fact--resolve configuration reference)
+    (multiple-value-bind (fact status matches) (application-fact/resolve configuration reference)
       (case status
         (:found
          (when (node-derived-p fact)
@@ -272,7 +272,7 @@ GUARD binds a manager write to its snapshot."
                 (dependents (getf result :dependents)))
            (document
             (append
-             (list (document-paragraph (format nil "forgot ~A" (application-fact--label fact))))
+             (list (document-paragraph (format nil "forgot ~A" (application-fact/label fact))))
              (when dependents
                (list (document-paragraph (document-span ':warning "Dependent facts may now be stale:"))
                      (document-list
@@ -280,18 +280,18 @@ GUARD binds a manager write to its snapshot."
                             collect (document-item (getf dependent :title)
                                                    :detail (document-span ':identifier
                                                                           (resource-item-uri "fact" (getf dependent :id))))))))
-             (application-fact--withdrawn-blocks (getf result :changes)))
+             (application-fact/withdrawn-blocks (getf result :changes)))
             :level ':success)))
         (otherwise
          (when guard
            (error 'fact-manager-conflict :key reference))
-         (if (eq status ':ambiguous) (application-fact--ambiguous reference matches)
-             (application-fact--missing reference)))))))
+         (if (eq status ':ambiguous) (application-fact/ambiguous reference matches)
+             (application-fact/missing reference)))))))
 
 
 ;;;; -- Command Definitions --
 
-(define-application-command application--builtin-facts-command
+(define-application-command application/builtin-facts-command
     (:name              "facts"
      :argument          "[QUERY]"
      :description       "browse and manage facts"
@@ -302,7 +302,7 @@ GUARD binds a manager write to its snapshot."
   (application-present-document application (application-facts-document application :query query))
   ':continue)
 
-(define-application-command application--builtin-fact-command
+(define-application-command application/builtin-fact-command
     (:name              "fact"
      :aliases           ("why")
      :argument          "[ID]"
@@ -318,7 +318,7 @@ GUARD binds a manager write to its snapshot."
        (document-line "Use (fact \"ID\") to open a fact. Use (facts) to list facts." :level ':error)))
   ':continue)
 
-(define-application-command application--builtin-forget-command
+(define-application-command application/builtin-forget-command
     (:name              "forget"
      :argument          "[ID]"
      :description       "retract one fact"

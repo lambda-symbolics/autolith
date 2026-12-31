@@ -374,8 +374,8 @@
   (:method ((result tool-result))
     (slot-value result 'details)))
 
-(-> tool-result--normalize-content-blocks (list) list)
-(defun tool-result--normalize-content-blocks (blocks)
+(-> tool-result/normalize-content-blocks (list) list)
+(defun tool-result/normalize-content-blocks (blocks)
   "Validate BLOCKS and bound their aggregate model-visible text."
   (let ((remaining  8000)
         (normalized nil))
@@ -404,7 +404,7 @@ is unavailable. Without a URI, the result's tail is discarded.")
     tool-result)
 (defun tool-success (content &key (limit 8000) content-blocks details native-value native-present-p)
   "Return a successful tool result with up to LIMIT characters of CONTENT and optional native data."
-  (let* ((blocks (tool-result--normalize-content-blocks content-blocks))
+  (let* ((blocks (tool-result/normalize-content-blocks content-blocks))
          (bounded-content
            (bounded-string content :limit         limit
                            :overflow-uri-function *tool-result-overflow-function*))
@@ -436,8 +436,8 @@ is unavailable. Without a URI, the result's tail is discarded.")
   (declare (ignore agent digest))
   nil)
 
-(-> tool--spill-result-text (tool-context string string) (option string))
-(defun tool--spill-result-text (context tool-name text)
+(-> tool/spill-result-text (tool-context string string) (option string))
+(defun tool/spill-result-text (context tool-name text)
   "Intern oversized result TEXT durably and return its context URI, or NIL."
   (handler-case
       (let ((digest (rlm-context-object-digest
@@ -774,8 +774,8 @@ The list has the format returned by RESOURCE-EDITED-LINES."))
   (declare (ignore tool context arguments))
   nil)
 
-(-> resource-tool--ensure-capability (resource tool-context keyword) null)
-(defun resource-tool--ensure-capability (resource context operation)
+(-> resource-tool/ensure-capability (resource tool-context keyword) null)
+(defun resource-tool/ensure-capability (resource context operation)
   "Require RESOURCE to advertise OPERATION under CONTEXT."
   (unless (member operation (resource-capabilities resource context) :test #'eq)
     (error 'resource-operation-unsupported
@@ -788,7 +788,7 @@ The list has the format returned by RESOURCE-EDITED-LINES."))
      (context tool-context) (arguments hash-table))
   "Reject model-facing reads excluded by RESOURCE's explicit capabilities."
   (declare (ignore tool arguments))
-  (resource-tool--ensure-capability resource context ':read)
+  (resource-tool/ensure-capability resource context ':read)
   (call-next-method))
 
 (defmethod resource-tool-edit :around
@@ -796,12 +796,12 @@ The list has the format returned by RESOURCE-EDITED-LINES."))
      (context tool-context) (arguments hash-table))
   "Validate creation mode and require the capabilities used by this edit."
   (declare (ignore tool))
-  (resource-tool--ensure-capability resource context ':edit)
+  (resource-tool/ensure-capability resource context ':edit)
   (multiple-value-bind (create-new supplied-p) (gethash "create-new" arguments)
     (unless (or (not supplied-p) (json-true-p create-new) (json-false-p create-new))
       (error 'tool-argument-error :message "Resource edit create-new must be a Boolean."))
     (when (json-true-p create-new)
-      (resource-tool--ensure-capability resource context ':create-new)
+      (resource-tool/ensure-capability resource context ':create-new)
       (when (nth-value 1 (gethash "base-revision" arguments))
         (error 'tool-argument-error :message "Omit base-revision with create-new."))))
   (call-next-method))
@@ -815,15 +815,15 @@ The list has the format returned by RESOURCE-EDITED-LINES."))
          :uri       (resource-uri resource)
          :operation ':edit))
 
-(-> resource-tool--detail-text (string) string)
-(defun resource-tool--detail-text (text)
+(-> resource-tool/detail-text (string) string)
+(defun resource-tool/detail-text (text)
   "Bound a producer-supplied resource result label for presentation."
-  (text--bounded-ellipsis text 160 :ellipsis "…"))
+  (text/bounded-ellipsis text 160 :ellipsis "…"))
 
-(-> resource-tool--stale-edit-details (string) list)
-(defun resource-tool--stale-edit-details (revision)
+(-> resource-tool/stale-edit-details (string) list)
+(defun resource-tool/stale-edit-details (revision)
   "Identify a stale edit without retaining its model-facing recovery prose."
-  (list :resource-edit (list :stale-revision (resource-tool--detail-text revision))))
+  (list :resource-edit (list :stale-revision (resource-tool/detail-text revision))))
 
 (defmethod resource-tool-edit
     ((resource single-operation-resource) (tool resource-edit-tool)
@@ -852,12 +852,12 @@ The list has the format returned by RESOURCE-EDITED-LINES."))
             (tool-success
              (format nil "~A~@[~%Exact URI: ~A~]~%~A"
                      summary exact-uri (resource-item-read-result state))
-             :details (list :resource-edit (list :summary (resource-tool--detail-text summary))))))
+             :details (list :resource-edit (list :summary (resource-tool/detail-text summary))))))
       (resource-revision-stale (condition)
         (tool-failure
          (single-operation-resource-stale-message
           resource condition :uri uri :base-revision base-revision)
-         :details (resource-tool--stale-edit-details base-revision))))))
+         :details (resource-tool/stale-edit-details base-revision))))))
 
 (-> resource-tool-identity (t) (values t boolean))
 (defun resource-tool-identity (uri)
@@ -869,15 +869,15 @@ Encode native paths as workspace identifiers before decoding any URI escapes."
                            (parse-error ()
                              nil)))))
     (if (or absolute-p (and (non-empty-string-p uri) (not (find #\: uri))))
-        (values (format nil "workspace:~A" (workspace-file--encode-identifier uri)) (not absolute-p))
+        (values (format nil "workspace:~A" (workspace-file/encode-identifier uri)) (not absolute-p))
         (values uri nil))))
 
 (defvar *workspace-file-mutation-lock*
   (make-recursive-lock "Autolith workspace file mutations")
   "Serialize native workspace file writes and filesystem probes for registered access.")
 
-(-> resource-tool--resolve (resource-tool tool-context json-object) resource)
-(defun resource-tool--resolve (tool context arguments)
+(-> resource-tool/resolve (resource-tool tool-context json-object) resource)
+(defun resource-tool/resolve (tool context arguments)
   "Resolve the URI or path in ARGUMENTS through the resource registry under CONTEXT."
   (let ((uri      (tool-argument arguments "uri" :required t))
         (registry (resource-tool-resource-registry tool)))
@@ -933,16 +933,16 @@ so direct adapter calls never accumulate notes in the global value.")
 (defmethod tool-execute
     ((tool resource-read-tool) (context tool-context) (arguments hash-table))
   "Resolve and dispatch one model-facing resource read."
-  (resource-tool-read (resource-tool--resolve tool context arguments) tool context arguments))
+  (resource-tool-read (resource-tool/resolve tool context arguments) tool context arguments))
 
 (defmethod tool-execute
     ((tool resource-edit-tool) (context tool-context) (arguments hash-table))
   "Resolve and dispatch one model-facing resource edit."
-  (resource-tool-edit (resource-tool--resolve tool context arguments) tool context arguments))
+  (resource-tool-edit (resource-tool/resolve tool context arguments) tool context arguments))
 
 (defmethod tool-call-edited-lines ((tool resource-edit-tool) (context tool-context) (arguments hash-table))
   "Return the lines that the edit replaces in the resource identified by ARGUMENTS."
-  (resource-edited-lines (resource-tool--resolve tool context arguments) context arguments))
+  (resource-edited-lines (resource-tool/resolve tool context arguments) context arguments))
 
 
 ;;;; -- Registry and Dispatch --
@@ -983,7 +983,7 @@ so direct adapter calls never accumulate notes in the global value.")
     "Canonical dotted tool names mapped to the registration source that added them.")
    (callable-tools
     :initform      (make-hash-table :test #'equal)
-    :reader        tool-registry--callable-tools
+    :reader        tool-registry/callable-tools
     :type          hash-table
     :documentation "Lowercase canonical names of tools callable from local Lisp.")
    (runtime-bindings
@@ -1000,19 +1000,19 @@ so direct adapter calls never accumulate notes in the global value.")
      :documentation "The per-agent registry of authority-neutral resource resolvers.")
    (resolver-sources
     :initform      (make-hash-table :test #'equal)
-    :reader        tool-registry--resolver-sources
+    :reader        tool-registry/resolver-sources
     :documentation "Sources of the resolvers registered through Autolith.")
    (initializer-cleanups
     :initform       nil
-    :accessor       tool-registry--initializer-cleanups
+    :accessor       tool-registry/initializer-cleanups
      :documentation "Installed initializers and their optional cleanup functions, newest first.")
    (retirements
     :initform      nil
-    :accessor      tool-registry--retirements
+    :accessor      tool-registry/retirements
     :documentation "Pending and running retirements, in detach order. Use the extension lock.")
    (retired-p
     :initform      nil
-    :accessor      tool-registry--retired-p
+    :accessor      tool-registry/retired-p
     :documentation "Whether final close has queued all registered runtimes. Use the extension lock."))
   (:documentation "The model-visible tools and their active dispatch objects."))
 
@@ -1061,10 +1061,10 @@ so direct adapter calls never accumulate notes in the global value.")
   "Associate BINDING with KEY in REGISTRY and return BINDING."
   (setf (gethash key (tool-registry-runtime-bindings registry)) binding))
 
-(-> tool-registry--runtime-representatives
+(-> tool-registry/runtime-representatives
     (tool-registry &key (:reverse-p boolean))
     list)
-(defun tool-registry--runtime-representatives (registry &key reverse-p)
+(defun tool-registry/runtime-representatives (registry &key reverse-p)
   "Return one representative for every runtime in REGISTRY."
   (let ((tools
           (remove-if-not #'tool-runtime-identity
@@ -1074,20 +1074,20 @@ so direct adapter calls never accumulate notes in the global value.")
                        :test     #'eq
                        :from-end t)))
 
-(-> tool-registry--ordered-runtime-representatives
+(-> tool-registry/ordered-runtime-representatives
     (tool-registry &key (:reverse-p boolean) (:priority-p boolean))
     list)
-(defun tool-registry--ordered-runtime-representatives (registry &key reverse-p priority-p)
+(defun tool-registry/ordered-runtime-representatives (registry &key reverse-p priority-p)
   "Return REGISTRY runtime representatives in the requested operation order."
-  (let ((representatives (tool-registry--runtime-representatives registry :reverse-p reverse-p)))
+  (let ((representatives (tool-registry/runtime-representatives registry :reverse-p reverse-p)))
     (if priority-p
         (stable-sort representatives #'>
                      :key #'tool-runtime-close-priority)
         representatives)))
 
-(-> tool-registry--attempt-runtime-operation (list function)
+(-> tool-registry/attempt-runtime-operation (list function)
     (values list (option serious-condition)))
-(defun tool-registry--attempt-runtime-operation (tools function)
+(defun tool-registry/attempt-runtime-operation (tools function)
   "Apply FUNCTION to TOOLS, returning successful tools and the first failure."
   (let ((completed     nil)
         (first-failure nil))
@@ -1101,19 +1101,19 @@ so direct adapter calls never accumulate notes in the global value.")
             (setf first-failure condition)))))
     (values (nreverse completed) first-failure)))
 
-(-> tool-registry--queue-retirements (tool-registry list &key (:quiesced-tools list)) list)
-(defun tool-registry--queue-retirements (registry tools &key quiesced-tools)
+(-> tool-registry/queue-retirements (tool-registry list &key (:quiesced-tools list)) list)
+(defun tool-registry/queue-retirements (registry tools &key quiesced-tools)
   "Record terminal cleanup for TOOLS in shutdown order while holding the extension lock."
   (let ((quiesced-identities (mapcar #'tool-runtime-identity quiesced-tools))
         (entries             nil))
     (dolist (tool tools)
       (when-let ((identity (tool-runtime-identity tool)))
-        (let ((entry (or (find identity (tool-registry--retirements registry)
+        (let ((entry (or (find identity (tool-registry/retirements registry)
                               :key #'tool-runtime-retirement-identity :test #'eq)
                          (let ((entry (make-tool-runtime-retirement
                                        identity tool (tool-runtime-close-priority tool))))
-                           (setf (tool-registry--retirements registry)
-                                 (nconc (tool-registry--retirements registry) (list entry)))
+                           (setf (tool-registry/retirements registry)
+                                 (nconc (tool-registry/retirements registry) (list entry)))
                            entry))))
           (when (member identity quiesced-identities :test #'eq)
             (sb-thread:with-mutex ((tool-runtime-retirement-lock entry))
@@ -1123,28 +1123,28 @@ so direct adapter calls never accumulate notes in the global value.")
           (pushnew entry entries :test #'eq))))
     (nreverse entries)))
 
-(-> tool-registry--claim-retirement (tool-registry tool-runtime-retirement) boolean)
-(defun tool-registry--claim-retirement (registry entry)
+(-> tool-registry/claim-retirement (tool-registry tool-runtime-retirement) boolean)
+(defun tool-registry/claim-retirement (registry entry)
   "Claim ENTRY or join its owner. Do not wait recursively."
   (sb-thread:with-mutex ((tool-runtime-retirement-lock entry))
     (loop while (tool-runtime-retirement-owner entry)
           do (when (member registry *tool-registry-retirement-stack* :test #'eq)
-               (return-from tool-registry--claim-retirement nil))
+               (return-from tool-registry/claim-retirement nil))
              (sb-thread:condition-wait (tool-runtime-retirement-waitqueue entry)
                                        (tool-runtime-retirement-lock entry)))
     (unless (tool-runtime-retirement-completed-p entry)
       (setf (tool-runtime-retirement-owner entry) (current-thread))
       t)))
 
-(-> tool-registry--run-retirement (tool-registry tool-runtime-retirement) null)
-(defun tool-registry--run-retirement (registry entry)
+(-> tool-registry/run-retirement (tool-registry tool-runtime-retirement) null)
+(defun tool-registry/run-retirement (registry entry)
   "Retire ENTRY once or join its owner without holding the extension lock."
   (let ((claimed-p nil)
         (failure   nil))
     (sb-sys:without-interrupts
       (unwind-protect
            (if (setf claimed-p (sb-sys:allow-with-interrupts
-                                 (tool-registry--claim-retirement registry entry)))
+                                 (tool-registry/claim-retirement registry entry)))
                (let ((*tool-registry-retirement-stack* (cons registry *tool-registry-retirement-stack*)))
                  (handler-case
                      (sb-sys:with-local-interrupts
@@ -1161,8 +1161,8 @@ so direct adapter calls never accumulate notes in the global value.")
                   (tool-runtime-retirement-owner entry)       nil)
             (sb-thread:condition-broadcast (tool-runtime-retirement-waitqueue entry)))
           (with-extension-registry-transaction
-            (setf (tool-registry--retirements registry)
-                  (remove entry (tool-registry--retirements registry) :test #'eq))))))
+            (setf (tool-registry/retirements registry)
+                  (remove entry (tool-registry/retirements registry) :test #'eq))))))
     (when failure
       (error failure)))
   nil)
@@ -1170,17 +1170,17 @@ so direct adapter calls never accumulate notes in the global value.")
 (-> tool-registry-quiesce-runtime-state (tool-registry) (values list (option serious-condition)))
 (defun tool-registry-quiesce-runtime-state (registry)
   "Close every runtime of REGISTRY and return the quiesced tools and the first failure."
-  (tool-registry--attempt-runtime-operation
-   (tool-registry--ordered-runtime-representatives registry :reverse-p t :priority-p t)
+  (tool-registry/attempt-runtime-operation
+   (tool-registry/ordered-runtime-representatives registry :reverse-p t :priority-p t)
    #'tool-runtime-close))
 
 (-> tool-registry-close-runtime-state
     (tool-registry &key (:quiesced-tools list) (:secondary-p boolean)) null)
 (defun tool-registry-close-runtime-state (registry &key quiesced-tools secondary-p)
   "Retire REGISTRY's runtimes, join detached retirements, and run initializer cleanups."
-  (tool-registry--finish-cleanup
+  (tool-registry/finish-cleanup
    (with-extension-registry-transaction
-     (tool-registry--take-final-actions registry quiesced-tools))
+     (tool-registry/take-final-actions registry quiesced-tools))
    :secondary-p secondary-p))
 
 (-> tool-registry-resume-runtime-state
@@ -1194,11 +1194,11 @@ so direct adapter calls never accumulate notes in the global value.")
            (copy-list
             (if tools-supplied-p
                 tools
-                (tool-registry--runtime-representatives registry)))
+                (tool-registry/runtime-representatives registry)))
            #'<
            :key #'tool-runtime-close-priority)))
     (multiple-value-bind (completed first-failure)
-        (tool-registry--attempt-runtime-operation
+        (tool-registry/attempt-runtime-operation
          ordered
          (lambda (tool)
            (tool-runtime-resume tool registry)))
@@ -1228,7 +1228,7 @@ group. An existing name keeps its presentation position."
              (source     (registration-source-coerce source))
              (map        (tool-registry-tool-map registry))
              (source-map (tool-registry-source-map registry))
-             (index      (tool-registry--callable-tools registry))
+             (index      (tool-registry/callable-tools registry))
              (previous   (ordered-map-get map name))
              (existing   (gethash key index)))
         (when (and previous
@@ -1241,8 +1241,8 @@ group. An existing name keeps its presentation position."
           (when (and existing (not (eq existing previous)))
             (error 'configuration-error
                    :message (format nil "Registered user operations repeat canonical name ~S." key)))
-          (when (fboundp 'application-operation--validate-tool-registration)
-            (application-operation--validate-tool-registration registry key)))
+          (when (fboundp 'application-operation/validate-tool-registration)
+            (application-operation/validate-tool-registration registry key)))
         (prog1 (ordered-map-set map name tool)
           (ordered-map-set source-map name source)
          (cond
@@ -1252,7 +1252,7 @@ group. An existing name keeps its presentation position."
             (remhash key index)))
          (when (eq registry (first *tool-registry-initializer-registrations*))
            (push tool (second *tool-registry-initializer-registrations*)))
-         (extension-registry--advance-generation)))))
+         (extension-registry/advance-generation)))))
 
 (-> tool-registry-source (tool-registry tool) (option registration-source-designator))
 (defun tool-registry-source (registry tool)
@@ -1281,7 +1281,7 @@ group. An existing name keeps its presentation position."
   (with-extension-registry-transaction
     (let* ((resources (tool-registry-resource-registry registry))
            (scheme    (cl-resources:resource-resolver-scheme resolver))
-           (sources   (tool-registry--resolver-sources registry))
+           (sources   (tool-registry/resolver-sources registry))
            (source    (registration-source-coerce source)))
       (when (and (cl-resources:resource-registry-find resources scheme)
                  (or (eq registry (first *tool-registry-initializer-registrations*))
@@ -1293,12 +1293,12 @@ group. An existing name keeps its presentation position."
         (setf (gethash scheme sources) source)
         (when (eq registry (first *tool-registry-initializer-registrations*))
           (push resolver (third *tool-registry-initializer-registrations*)))
-        (extension-registry--advance-generation)))))
+        (extension-registry/advance-generation)))))
 
-(-> tool-registry--remove-resolver-source (tool-registry registration-source) null)
-(defun tool-registry--remove-resolver-source (registry source)
+(-> tool-registry/remove-resolver-source (tool-registry registration-source) null)
+(defun tool-registry/remove-resolver-source (registry source)
   "Remove the resolvers registered under SOURCE."
-  (let ((sources   (tool-registry--resolver-sources registry))
+  (let ((sources   (tool-registry/resolver-sources registry))
         (resources (tool-registry-resource-registry registry)))
     (maphash (lambda (scheme owner)
                (when (eq owner source)
@@ -1313,7 +1313,7 @@ group. An existing name keeps its presentation position."
   (with-extension-registry-transaction
     (let ((map        (tool-registry-tool-map registry))
           (source-map (tool-registry-source-map registry))
-          (index      (tool-registry--callable-tools registry)))
+          (index      (tool-registry/callable-tools registry)))
       (unwind-protect
            (ordered-map-map
             (lambda (name tool)
@@ -1325,7 +1325,7 @@ group. An existing name keeps its presentation position."
                     (when (eq removed (gethash key index))
                       (remhash key index))))))
             map)
-        (extension-registry--advance-generation))))
+        (extension-registry/advance-generation))))
   registry)
 
 (-> tool-registry-find (tool-registry string string) (option tool))
@@ -1403,8 +1403,8 @@ Call ABANDON-FUNCTION on failure or cancellation, including cancellation before 
 ;; names to the declared spelling before the argument diagnostic runs, so the
 ;; call executes instead of being rejected.
 
-(-> tool--schema-branches (json-object) list)
-(defun tool--schema-branches (node)
+(-> tool/schema-branches (json-object) list)
+(defun tool/schema-branches (node)
   "Return the oneOf and anyOf alternative schemas declared by NODE."
   (let ((branches nil))
     (dolist (key '("oneOf" "anyOf"))
@@ -1415,8 +1415,8 @@ Call ABANDON-FUNCTION on failure or cancellation, including cancellation before 
                   do (push branch branches)))))
     (nreverse branches)))
 
-(-> tool--schema-properties (json-object) list)
-(defun tool--schema-properties (schema)
+(-> tool/schema-properties (json-object) list)
+(defun tool/schema-properties (schema)
   "Return the properties declared by SCHEMA and its oneOf/anyOf branches.
 
 Each element is a cons of the declared name and its subschema."
@@ -1427,21 +1427,21 @@ Each element is a cons of the declared name and its subschema."
                    (maphash (lambda (name subschema)
                               (push (cons name subschema) properties))
                             declared)))
-               (dolist (branch (tool--schema-branches node))
+               (dolist (branch (tool/schema-branches node))
                  (collect branch))))
       (when (json-object-p schema)
         (collect schema)))
     (nreverse properties)))
 
-(-> tool--integer-schema-p (t) boolean)
-(defun tool--integer-schema-p (schema)
+(-> tool/integer-schema-p (t) boolean)
+(defun tool/integer-schema-p (schema)
   "Return true when SCHEMA declares the JSON integer type alone."
   (and (json-object-p schema)
        (equal (json-get schema "type") "integer")
        t))
 
-(-> tool--decimal-integer-text-p (string) boolean)
-(defun tool--decimal-integer-text-p (text)
+(-> tool/decimal-integer-text-p (string) boolean)
+(defun tool/decimal-integer-text-p (text)
   "Return true when TEXT is one plain decimal integer and nothing else."
   (let ((start (if (and (plusp (length text))
                         (member (char text 0) '(#\+ #\-) :test #'char=))
@@ -1452,15 +1452,15 @@ Each element is a cons of the declared name and its subschema."
                always (digit-char-p (char text index)))
          t)))
 
-(-> tool--boolean-schema-p (t) boolean)
-(defun tool--boolean-schema-p (schema)
+(-> tool/boolean-schema-p (t) boolean)
+(defun tool/boolean-schema-p (schema)
   "Return true when SCHEMA declares the JSON boolean type alone."
   (and (json-object-p schema)
        (equal (json-get schema "type") "boolean")
        t))
 
-(-> tool--declared-boolean (string) t)
-(defun tool--declared-boolean (text)
+(-> tool/declared-boolean (string) t)
+(defun tool/declared-boolean (text)
   "Return TEXT as a JSON boolean when it spells one, else TEXT unchanged."
   (cond
     ((string= text "true")
@@ -1470,8 +1470,8 @@ Each element is a cons of the declared name and its subschema."
     (t
      text)))
 
-(-> tool--declared-scalar (t t) t)
-(defun tool--declared-scalar (schema value)
+(-> tool/declared-scalar (t t) t)
+(defun tool/declared-scalar (schema value)
   "Return VALUE in the JSON type SCHEMA declares when its text form is exact.
 
 A transport can carry a declared integer as decimal text or a declared boolean
@@ -1480,33 +1480,33 @@ every other value unchanged so a malformed value still reaches the argument
 diagnostic."
   (cond
     ((and (stringp value)
-          (tool--integer-schema-p schema)
-          (tool--decimal-integer-text-p value))
+          (tool/integer-schema-p schema)
+          (tool/decimal-integer-text-p value))
      (parse-integer value))
-    ((and (stringp value) (tool--boolean-schema-p schema))
-     (tool--declared-boolean value))
+    ((and (stringp value) (tool/boolean-schema-p schema))
+     (tool/declared-boolean value))
     (t
      value)))
 
-(-> tool--corrected-value (t t) t)
-(defun tool--corrected-value (schema value)
+(-> tool/corrected-value (t t) t)
+(defun tool/corrected-value (schema value)
   "Return VALUE corrected against SCHEMA.
 
 A declared name accepts its underscore spelling, a declared integer accepts its
 own decimal text, and a declared boolean accepts its JSON spelling."
   (cond
     ((and (json-object-p schema) (json-object-p value))
-     (tool--corrected-object (tool--schema-properties schema) value))
+     (tool/corrected-object (tool/schema-properties schema) value))
     ((and (json-object-p schema) (vectorp value) (not (stringp value)))
      (let ((items (json-get schema "items")))
        (if (json-object-p items)
-           (map 'simple-vector (lambda (element) (tool--corrected-value items element)) value)
+           (map 'simple-vector (lambda (element) (tool/corrected-value items element)) value)
            value)))
     (t
-     (tool--declared-scalar schema value))))
+     (tool/declared-scalar schema value))))
 
-(-> tool--corrected-object (list json-object) json-object)
-(defun tool--corrected-object (properties object)
+(-> tool/corrected-object (list json-object) json-object)
+(defun tool/corrected-object (properties object)
   "Return OBJECT with underscore-spelled names corrected against PROPERTIES.
 
 Each element of PROPERTIES is a cons of a declared name and its subschema.
@@ -1527,14 +1527,14 @@ one wins and the duplicate is dropped."
       (let ((entry (assoc key properties :test #'string=)))
         (when entry
           (setf (gethash key result)
-                (tool--corrected-value (rest entry) (gethash key result))))))
+                (tool/corrected-value (rest entry) (gethash key result))))))
     result))
 
-(-> tool--corrected-arguments (json-object json-object) json-object)
-(defun tool--corrected-arguments (schema arguments)
+(-> tool/corrected-arguments (json-object json-object) json-object)
+(defun tool/corrected-arguments (schema arguments)
   "Return ARGUMENTS with underscore-spelled names corrected against SCHEMA."
   (if (json-object-p arguments)
-      (tool--corrected-object (tool--schema-properties schema) arguments)
+      (tool/corrected-object (tool/schema-properties schema) arguments)
       arguments))
 
 (defgeneric tool-argument-retry (tool arguments diagnostic)
@@ -1544,8 +1544,8 @@ one wins and the duplicate is dropped."
   "Return a retry example based on the parameter schema of TOOL."
   (cl-llm-provider-api:provider-schema-argument-retry (tool-parameters tool) arguments diagnostic))
 
-(-> tool--argument-problem (tool json-object string) (option tool-result))
-(defun tool--argument-problem (tool arguments canonical-name)
+(-> tool/argument-problem (tool json-object string) (option tool-result))
+(defun tool/argument-problem (tool arguments canonical-name)
   "Drop unknown fields from detached ARGUMENTS if the call otherwise passes validation.
 Keep the original diagnostic for invalid calls so the model can correct misspellings."
   (let* ((schema     (tool-parameters tool))
@@ -1560,7 +1560,7 @@ Keep the original diagnostic for invalid calls so the model can correct misspell
                  schema arguments :allowed-extra-names (append unknown allowed))
           (dolist (name unknown)
             (remhash name arguments))
-          (return-from tool--argument-problem nil))))
+          (return-from tool/argument-problem nil))))
     (when diagnostic
       (let* ((code        (cl-llm-provider-api:provider-argument-diagnostic-code diagnostic))
              (names       (cl-llm-provider-api:provider-argument-diagnostic-names diagnostic))
@@ -1597,17 +1597,17 @@ Custom textual decoders receive encoded input unless they specialize this protoc
         (json-normalize arguments)
         (tool-decode-arguments tool (json-encode arguments)))))
 
-(-> tool-registry--execute-call
+(-> tool-registry/execute-call
     (tool-registry json-object tool-context &key (:native-p boolean) (:resolved-tool (option tool)))
     tool-result)
-(defun tool-registry--execute-call (registry call context &key native-p (resolved-tool nil resolved-p))
+(defun tool-registry/execute-call (registry call context &key native-p (resolved-tool nil resolved-p))
   "Validate and execute CALL, selecting native decoding only for internal callers."
   (let* ((namespace      (json-get call "namespace"))
          (name           (json-get call "name"))
          (canonical-name (function-call-canonical-name call))
          (*tool-result-overflow-function*
            (lambda (text)
-             (tool--spill-result-text context canonical-name text))))
+             (tool/spill-result-text context canonical-name text))))
     (handler-case
         (progn
           (unless (non-empty-string-p name)
@@ -1621,7 +1621,7 @@ Custom textual decoders receive encoded input unless they specialize this protoc
               (error 'tool-error
                      :message (format nil "Unknown tool ~A." canonical-name)))
             (when (typep tool 'web-run-tool)
-              (web--search-route context))
+              (web/search-route context))
             (let* ((source
                     (if native-p
                         (multiple-value-bind (value present-p) (gethash "arguments" call)
@@ -1634,8 +1634,8 @@ Custom textual decoders receive encoded input unless they specialize this protoc
                 (error 'tool-error
                        :message (format nil "Arguments for ~A are not a JSON object."
                                         canonical-name)))
-              (setf arguments (tool--corrected-arguments (tool-parameters tool) arguments))
-              (let ((problem (tool--argument-problem tool arguments canonical-name)))
+              (setf arguments (tool/corrected-arguments (tool-parameters tool) arguments))
+              (let ((problem (tool/argument-problem tool arguments canonical-name)))
                 (if problem
                     problem
                     (progn
@@ -1668,12 +1668,12 @@ Custom textual decoders receive encoded input unless they specialize this protoc
 (defun tool-registry-execute-call (registry call context &key (resolved-tool nil resolved-p))
   "Validate and execute CALL, using RESOLVED-TOOL when planning already selected it."
   (if resolved-p
-      (tool-registry--execute-call registry call context :resolved-tool resolved-tool)
-      (tool-registry--execute-call registry call context)))
+      (tool-registry/execute-call registry call context :resolved-tool resolved-tool)
+      (tool-registry/execute-call registry call context)))
 
 (-> tool-registry-execute-native-call
     (tool-registry json-object tool-context)
     tool-result)
 (defun tool-registry-execute-native-call (registry call context)
   "Execute internal CALL through the shared registry path with detached arguments."
-  (tool-registry--execute-call registry call context :native-p t))
+  (tool-registry/execute-call registry call context :native-p t))

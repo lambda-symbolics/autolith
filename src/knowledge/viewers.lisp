@@ -13,8 +13,8 @@
   "Return the pathname storing viewers' last knowledge snapshots."
   (merge-pathnames "knowledge-viewers.sexp" (config :state-root configuration)))
 
-(-> knowledge-viewer--entry-p (t) boolean)
-(defun knowledge-viewer--entry-p (entry)
+(-> knowledge-viewer/entry-p (t) boolean)
+(defun knowledge-viewer/entry-p (entry)
   "Return true when ENTRY is one viewer's portable snapshot record."
   (and (proper-list-p entry)
        (evenp (length entry))
@@ -24,25 +24,25 @@
        (proper-list-p (getf entry :snapshot))
        t))
 
-(-> knowledge-viewer--form-p (t) boolean)
-(defun knowledge-viewer--form-p (form)
+(-> knowledge-viewer/form-p (t) boolean)
+(defun knowledge-viewer/form-p (form)
   "Return true when FORM is the complete viewer state record."
   (and (proper-list-p form)
        (eq (first form) :knowledge-viewers)
        (eql (getf (rest form) :version) *knowledge-viewer-format-version*)
        (proper-list-p (getf (rest form) :viewers))
-       (every #'knowledge-viewer--entry-p (getf (rest form) :viewers))
+       (every #'knowledge-viewer/entry-p (getf (rest form) :viewers))
        t))
 
-(-> knowledge-viewer--store (configuration) sexp-store:snapshot-store)
-(defun knowledge-viewer--store (configuration)
+(-> knowledge-viewer/store (configuration) sexp-store:snapshot-store)
+(defun knowledge-viewer/store (configuration)
   "Return the locked snapshot store of viewer state."
   (let ((pathname (configuration-knowledge-viewers-path configuration)))
     (make-instance 'sexp-store:snapshot-store
                    :pathname           pathname
                    :lock-pathname      (readable-state-lock-pathname pathname "knowledge-viewers.lock")
                    :initial-state      #'list
-                   :validator          #'knowledge-viewer--form-p
+                   :validator          #'knowledge-viewer/form-p
                    :decoder            (lambda (form) (copy-tree (getf (rest form) :viewers)))
                    :encoder            (lambda (viewers)
                                          (list :knowledge-viewers
@@ -61,11 +61,11 @@
 FUNCTION receives the previous snapshot, the time it was recorded, and whether
 there was none, and returns the new snapshot, or :KEEP to leave it, and a
 result."
-  (knowledge--translate-store-errors
+  (knowledge/translate-store-errors
    (lambda ()
      (values
       (sexp-store:store-transact
-       (knowledge-viewer--store configuration)
+       (knowledge-viewer/store configuration)
        (lambda (viewers)
          (let ((entry (find-if (lambda (entry)
                                  (and (equal (getf entry :viewer) viewer)

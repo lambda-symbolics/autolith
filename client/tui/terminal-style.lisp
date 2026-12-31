@@ -20,23 +20,23 @@
     :lambda-logo-4 :lambda-logo-5 :lambda-logo-6)
   "The Lambda Symbolics logo's green row styles, top to bottom.")
 
-(-> terminal--parenthesis-styles () list)
-(defun terminal--parenthesis-styles ()
+(-> terminal/parenthesis-styles () list)
+(defun terminal/parenthesis-styles ()
   "Return six distinct ANSI colors for the Lisp parenthesis depth palette."
   (loop for name in *terminal-parenthesis-style-names*
         for foreground in '(:yellow :cyan :magenta :green :blue :red)
         collect (cons name (make-style :foreground foreground))))
 
-(-> terminal--style-table (list) list)
-(defun terminal--style-table (specifications)
+(-> terminal/style-table (list) list)
+(defun terminal/style-table (specifications)
   "Return an alist of style names to Colorist styles from SPECIFICATIONS.
 
 Each specification is (NAME MAKE-STYLE-ARGUMENTS)."
   (loop for (name arguments) in specifications
         collect (cons name (apply #'make-style arguments))))
 
-(-> terminal--recovery-gradient-styles () list)
-(defun terminal--recovery-gradient-styles ()
+(-> terminal/recovery-gradient-styles () list)
+(defun terminal/recovery-gradient-styles ()
   "Return the red indexed ramp every theme uses after recovery starts Autolith."
   (loop for name in *terminal-recovery-gradient-names*
         for index in '(224 217 210 203 197 196)
@@ -44,8 +44,8 @@ Each specification is (NAME MAKE-STYLE-ARGUMENTS)."
                             :foreground (indexed-color index :fallback ':red)
                             :bold       t))))
 
-(-> terminal--lambda-logo-styles () list)
-(defun terminal--lambda-logo-styles ()
+(-> terminal/lambda-logo-styles () list)
+(defun terminal/lambda-logo-styles ()
   "Return NanoBSD's six green logo shades with basic green fallbacks."
   (loop for name in *terminal-lambda-logo-names*
         for index in '(157 121 85 84 78 72)
@@ -56,8 +56,8 @@ Each specification is (NAME MAKE-STYLE-ARGUMENTS)."
 (defparameter *terminal-annealing-color* "#0087d7"
   "The annealing blue, which is xterm color 32, as six hexadecimal digits.")
 
-(-> terminal--status-gradient (list color &key (:from string) (:to string) (:bold boolean)) list)
-(defun terminal--status-gradient (names background &key from to bold)
+(-> terminal/status-gradient (list color &key (:from string) (:to string) (:bold boolean)) list)
+(defun terminal/status-gradient (names background &key from to bold)
   "Return styles for NAMES on BACKGROUND with equal sRGB steps from FROM to TO."
   (let ((start-color (color-value (hex-color from)))
         (end-color   (color-value (hex-color to)))
@@ -72,21 +72,21 @@ Each specification is (NAME MAKE-STYLE-ARGUMENTS)."
                                     :background background
                                     :bold       bold)))))
 
-(-> terminal--status-gradients (color string) list)
-(defun terminal--status-gradients (background background-hex)
+(-> terminal/status-gradients (color string) list)
+(defun terminal/status-gradients (background background-hex)
   "Return the context and annealing styles for the status BACKGROUND and its sRGB value BACKGROUND-HEX."
-  (append (terminal--status-gradient (subseq *terminal-context-gradient-names* 0 6) background
+  (append (terminal/status-gradient (subseq *terminal-context-gradient-names* 0 6) background
                                      :from "#bcbcbc" :to "#ffdf40")
-          (rest (terminal--status-gradient (nthcdr 5 *terminal-context-gradient-names*) background
+          (rest (terminal/status-gradient (nthcdr 5 *terminal-context-gradient-names*) background
                                            :from "#ffdf40" :to "#ff5050"))
-          (terminal--status-gradient *terminal-annealing-fade-names* background
+          (terminal/status-gradient *terminal-annealing-fade-names* background
                                      :from background-hex :to *terminal-annealing-color* :bold t)))
 
 (defparameter *terminal-autolith-status-background* "#303030"
   "The status background of the default theme, which is xterm color 236, as six hexadecimal digits.")
 
-(-> terminal--autolith-status-background () color)
-(defun terminal--autolith-status-background ()
+(-> terminal/autolith-status-background () color)
+(defun terminal/autolith-status-background ()
   "Return the 24-bit status background of the default theme with xterm color 236 as its fallback."
   (hex-color *terminal-autolith-status-background* :fallback (indexed-color 236 :fallback ':black)))
 
@@ -100,7 +100,7 @@ name, and status background opt into indexed colors. The status background is
 24-bit so that the annealing fade ends in exactly the same color. Surface fills
 use the neutral bright black because basic terminals cannot tint a row."
   (append
-   (terminal--style-table
+   (terminal/style-table
     '((:plain nil) (:brand (:foreground :magenta :bold t))
       (:user (:foreground :cyan :bold t)) (:tool (:foreground :yellow :bold t))
       (:success (:foreground :green)) (:failure (:foreground :red :bold t))
@@ -140,14 +140,14 @@ use the neutral bright black because basic terminals cannot tint a row."
     (cons ':child-name (make-style :foreground (indexed-color 78 :fallback ':green)))
     (cons ':annealing-notice
           (make-style :foreground (indexed-color 32 :fallback ':bright-blue) :bold t)))
-   (terminal--status-gradients (terminal--autolith-status-background) *terminal-autolith-status-background*)
+   (terminal/status-gradients (terminal/autolith-status-background) *terminal-autolith-status-background*)
    (loop for name in *terminal-brand-gradient-names*
          for index in '(193 157 121 85 84 83)
          collect (cons name
                        (make-style :foreground (indexed-color index :fallback ':green)
                                    :bold       t)))
-   (terminal--parenthesis-styles) (terminal--recovery-gradient-styles)
-   (terminal--lambda-logo-styles)
+   (terminal/parenthesis-styles) (terminal/recovery-gradient-styles)
+   (terminal/lambda-logo-styles)
    (loop for (name foreground arguments) in '((:status-plain :bright-white nil)
                                               (:status-dim :white nil)
                                               (:status-accent :bright-magenta (:bold t))
@@ -161,7 +161,7 @@ use the neutral bright black because basic terminals cannot tint a row."
                                                (:bold t)))
          collect (cons name
                        (apply #'make-style :foreground foreground :background
-                              (terminal--autolith-status-background) arguments)))))
+                              (terminal/autolith-status-background) arguments)))))
 
 (defparameter *almighty-palette*
   '((:ink . "#eff6ff")
@@ -203,7 +203,7 @@ quiet text uses soft blue."
         (danger        (almighty-color ':danger))
         (canvas-darker (almighty-color ':canvas-darker)))
     (append
-     (terminal--style-table
+     (terminal/style-table
       `((:plain nil) (:brand (:foreground ,accent :bold t))
         (:user (:foreground ,secondary :bold t)) (:tool (:foreground ,accent :bold t))
         (:success (:foreground ,safe)) (:failure (:foreground ,danger :bold t))
@@ -246,12 +246,12 @@ quiet text uses soft blue."
         (:syntax-link (:foreground ,secondary :underline t))))
      (list (cons ':annealing-notice
                  (make-style :foreground (indexed-color 32 :fallback ':bright-blue) :bold t)))
-     (terminal--status-gradients canvas-darker (rest (assoc ':canvas-darker *almighty-palette*)))
+     (terminal/status-gradients canvas-darker (rest (assoc ':canvas-darker *almighty-palette*)))
      (loop for name in *terminal-brand-gradient-names*
            for hex in *almighty-gradient*
            collect (cons name (make-style :foreground (hex-color hex) :bold t)))
-     (terminal--parenthesis-styles) (terminal--recovery-gradient-styles)
-     (terminal--lambda-logo-styles)
+     (terminal/parenthesis-styles) (terminal/recovery-gradient-styles)
+     (terminal/lambda-logo-styles)
      (loop for (name foreground arguments) in `((:status-plain ,ink nil)
                                                 (:status-dim ,soft nil)
                                                 (:status-accent ,accent (:bold t))
@@ -327,8 +327,8 @@ NIL uses the terminal's default for that color."
   "Return true when the process environment advertises indexed or 24-bit colors."
   (not (null (member (effective-color-level) '(:indexed :truecolor)))))
 
-(-> terminal-style--level (boolean) keyword)
-(defun terminal-style--level (indexed-color-p)
+(-> terminal-style/level (boolean) keyword)
+(defun terminal-style/level (indexed-color-p)
   "Return the Colorist level for INDEXED-COLOR-P.
 
 Indexed color renders at 24 bits when the environment advertises true color,
@@ -350,7 +350,7 @@ which only theme colors carrying RGB values make use of."
 A theme that does not define STYLE renders it plainly instead of failing the row."
   (when-let ((entry (assoc style *terminal-style-table*)))
     (let ((sequence (sgr-sequence (rest entry)
-                                  :level (terminal-style--level indexed-color-p))))
+                                  :level (terminal-style/level indexed-color-p))))
       (and (plusp (length sequence)) sequence))))
 
 (-> terminal-environment-styling-p () boolean)

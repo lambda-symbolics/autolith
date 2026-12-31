@@ -75,9 +75,9 @@
     (ensure-directories-exist pathname)
     (snapshot-write-text pathname text :require-absent t)))
 
-(-> compaction-report--notify
+(-> compaction-report/notify
     (configuration compaction-report-context &key (:notify function)) null)
-(defun compaction-report--notify (configuration context &key notify)
+(defun compaction-report/notify (configuration context &key notify)
   "Save a report and call NOTIFY without replacing the original failure."
   (let ((details
           (handler-case
@@ -118,6 +118,6 @@ failed checkpoint. NOTIFY receives a saved absolute :PATH or a :SAVE-ERROR."
              (setf completed-p t)))
       (when (and failure (not completed-p) (not (compaction-report-published-p context)))
         ;; Reporting is secondary, including serialization and filesystem errors.
-        (handler-case (compaction-report--notify configuration context
+        (handler-case (compaction-report/notify configuration context
                                                 :notify notify)
           (error () nil))))))

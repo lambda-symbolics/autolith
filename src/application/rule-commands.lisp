@@ -9,7 +9,7 @@
   "Return a notice document with the rules visible in this workspace and whether each is active."
   (let* ((configuration (application-configuration application))
          (entries       (sort (knowledge-base-rule-entries (knowledge-base-read configuration)
-                                                           :workspace (knowledge--workspace
+                                                           :workspace (knowledge/workspace
                                                                        configuration))
                               #'string< :key (lambda (entry) (getf entry :id)))))
     (if (null entries)
@@ -31,14 +31,14 @@
                                                             (getf entry :scope)
                                                             (if active (format nil "active v~D" active) "inactive"))))
                                :state  (if (eql active (getf latest :version)) ':active ':inactive)
-                               :detail (fact-knowledge--rule-text (getf latest :rule))))))))))
+                               :detail (fact-knowledge/rule-text (getf latest :rule))))))))))
 
 (-> application-knowledge-retire-rule-document (application string) list)
 (defun application-knowledge-retire-rule-document (application identifier)
   "Retire rule IDENTIFIER. Return a notice document with the retired version or the failure."
   (let* ((configuration (application-configuration application))
          (entry         (knowledge-base-rule (knowledge-base-read configuration) identifier
-                                             :workspace (knowledge--workspace configuration))))
+                                             :workspace (knowledge/workspace configuration))))
     (if (null entry)
         (document-line (format nil "No rule ~S exists. Use (rules) to list rules." identifier) :level ':error)
         (handler-case
@@ -51,7 +51,7 @@
 
 ;;;; -- Command Definitions --
 
-(define-application-command application--builtin-rules-command
+(define-application-command application/builtin-rules-command
     (:name              "rules"
      :argument          nil
      :description       "list the rules that derive facts"
@@ -62,7 +62,7 @@
   (application-present-document application (application-knowledge-rules-document application))
   ':continue)
 
-(define-application-command application--builtin-retire-rule-command
+(define-application-command application/builtin-retire-rule-command
     (:name              "retire-rule"
      :argument          "[ID]"
      :description       "stop a rule deriving facts"

@@ -2,8 +2,8 @@
 
 ;;;; -- Active Image Status --
 
-(-> self-status--identifier ((option string)) string)
-(defun self-status--identifier (identifier)
+(-> self-status/identifier ((option string)) string)
+(defun self-status/identifier (identifier)
   "Render optional IDENTIFIER as a private image state name."
   (or identifier "base"))
 
@@ -11,17 +11,17 @@
 (defun self-status-render (configuration)
   "Return a concise summary of the private image and the pending live mutations."
   (multiple-value-bind (selected-identifier selected-history-commit)
-      (image-commit--pointer-state configuration)
+      (image-commit/pointer-state configuration)
     (multiple-value-bind (pending effective)
-        (image-commit--pending-snapshot configuration)
+        (image-commit/pending-snapshot configuration)
       (let ((selection-current-p
              (and (equal *active-image-commit-identifier* selected-identifier)
                   (equal *active-image-history-commit*
                          selected-history-commit))))
        (with-output-to-string (stream)
          (format stream "private image~%  running   ~A~%  selected  ~A~%  synchronized  ~:[no~;yes~]~%"
-                 (self-status--identifier *active-image-commit-identifier*)
-                 (self-status--identifier selected-identifier)
+                 (self-status/identifier *active-image-commit-identifier*)
+                 (self-status/identifier selected-identifier)
                  selection-current-p)
          (format stream "journal~%  lineage    ~A~%  pending     ~D installed, ~D effective"
                  (or *active-image-lineage-identifier* "uninitialized")

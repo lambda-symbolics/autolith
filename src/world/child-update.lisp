@@ -14,27 +14,27 @@
     :documentation "Whether this job crossed the cancellation boundary."))
   (:documentation "A settings update that a hosted child applies between turns."))
 
-(-> world-child-update--make-pool () job-pool)
-(defun world-child-update--make-pool ()
+(-> world-child-update/make-pool () job-pool)
+(defun world-child-update/make-pool ()
   "Create the server pool for pending updates and their recent results."
   (application-clients-make-work-pool "Autolith child updates"
                                       :job-class                'world-child-update-work
                                       :terminal-retention-limit 1024))
 
-(-> world-child-update--credential-digest (string) (simple-array (unsigned-byte 8) (*)))
-(defun world-child-update--credential-digest (credential)
+(-> world-child-update/credential-digest (string) (simple-array (unsigned-byte 8) (*)))
+(defun world-child-update/credential-digest (credential)
   "Hash the listener capability so the server does not keep the bearer itself."
   (ironclad:digest-sequence ':sha256 (ironclad:ascii-string-to-byte-array credential)))
 
-(-> world-child-update--authorized-p ((option (simple-array (unsigned-byte 8) (*))) t) boolean)
-(defun world-child-update--authorized-p (expected supplied)
+(-> world-child-update/authorized-p ((option (simple-array (unsigned-byte 8) (*))) t) boolean)
+(defun world-child-update/authorized-p (expected supplied)
   "Compare the hash of a supplied capability with the listener's stored hash."
   (and expected (stringp supplied)
        (every (lambda (character) (< (char-code character) 128)) supplied)
-       (ironclad:constant-time-equal expected (world-child-update--credential-digest supplied))))
+       (ironclad:constant-time-equal expected (world-child-update/credential-digest supplied))))
 
-(-> world-child-update--arguments (list) json-object)
-(defun world-child-update--arguments (fields)
+(-> world-child-update/arguments (list) json-object)
+(defun world-child-update/arguments (fields)
   "Validate the submit fields and return the supplied settings as tool arguments."
   (let ((arguments (json-object)))
     (unless (and (plist-schema-p fields :allowed-keys '(:action :channel-id :parent-channel-id :participant-id
@@ -50,22 +50,22 @@
       (world-mux-reject ':invalid-arguments "Supply settings to update."))
     arguments))
 
-(-> world-child-update--authority (world-server list json-object) (values participant (option keyword)))
-(defun world-child-update--authority (server fields arguments)
+(-> world-child-update/authority (world-server list json-object) (values participant (option keyword)))
+(defun world-child-update/authority (server fields arguments)
   "Read current direct membership and check permission authority for ARGUMENTS."
   (let* ((parent   (getf fields :parent-channel-id))
-         (resident (task-child--require-direct-resident
+         (resident (task-child/require-direct-resident
                     (world-server-configuration server) parent (getf fields :channel-id)
                     :participant-id (getf fields :participant-id))))
     (values resident
-            (task-child--validate-update
-             arguments (lambda () (world-child-update--parent-mode server parent))))))
+            (task-child/validate-update
+             arguments (lambda () (world-child-update/parent-mode server parent))))))
 
-(-> world-child-update--parent-mode (world-server string) keyword)
-(defun world-child-update--parent-mode (server parent)
+(-> world-child-update/parent-mode (world-server string) keyword)
+(defun world-child-update/parent-mode (server parent)
   "Read PARENT's live permissions, or its saved mode if it is unhosted."
   (let ((configuration (world-server-configuration server)))
-    (if-let ((host (world-server--find-host server parent)))
+    (if-let ((host (world-server/find-host server parent)))
       (application-permission-mode (world-host-application host))
       (let* ((pathname     (conversation-pathname-for-id configuration parent))
              (conversation (conversation-load-snapshot pathname)))
@@ -73,8 +73,8 @@
                                       (conversation-created-at conversation))
             ':ask)))))
 
-(-> world-child-update--work-result (world-child-update-work) list)
-(defun world-child-update--work-result (work)
+(-> world-child-update/work-result (world-child-update-work) list)
+(defun world-child-update/work-result (work)
   "Project WORK's current state and safe result fields."
   (let* ((snapshot (job-snapshot work))
          (failure  (client-work-failure work)))
@@ -92,29 +92,29 @@
              (otherwise
               (list :status ':pending))))))
 
-(-> world-child-update--cancel (world-child-update-work) list)
-(defun world-child-update--cancel (work)
+(-> world-child-update/cancel (world-child-update-work) list)
+(defun world-child-update/cancel (work)
   "Cancel WORK if application has not started, then return its current state."
   (with-lock-held ((world-child-update-work-lock work))
     (unless (world-child-update-work-applying-p work)
       (job-cancel work :reason ':caller-cancelled)))
-  (world-child-update--work-result work))
+  (world-child-update/work-result work))
 
-(-> world-child-update--submit (world-server list) list)
-(defun world-child-update--submit (server fields)
+(-> world-child-update/submit (world-server list) list)
+(defun world-child-update/submit (server fields)
   "Validate and admit one settings update, or report a child without a host."
-  (let* ((arguments (world-child-update--arguments fields))
+  (let* ((arguments (world-child-update/arguments fields))
          (channel   (getf fields :channel-id))
          (target    (world-server-channel-target server channel)))
-    (world-child-update--authority server fields arguments)
+    (world-child-update/authority server fields arguments)
     (unless target
-      (when (or (world-server-stopping-p server) (world-server--find-host server channel))
+      (when (or (world-server-stopping-p server) (world-server/find-host server channel))
         (world-mux-reject ':unavailable "The child is changing hosts or the world is stopping."))
-      (return-from world-child-update--submit (list :status ':unhosted)))
+      (return-from world-child-update/submit (list :status ':unhosted)))
     (let* ((application (world-channel-target-application target))
            (controller  (application-input-controller application)))
       (when (or (gethash "model" arguments) (gethash "effort" arguments))
-        (task-child--updated-configuration (application-configuration application) arguments))
+        (task-child/updated-configuration (application-configuration application) arguments))
       (multiple-value-bind (work admission)
           (when controller
             (application-input-controller-enqueue-boundary-work
@@ -130,9 +130,9 @@
                           (job-cancel work :reason ':shutdown))
                         (job-check-cancellation work)
                         (setf (world-child-update-work-applying-p work) t)))
-                  (task-child--apply-hosted-update
+                  (task-child/apply-hosted-update
                    application arguments
-                   (lambda () (world-child-update--authority server fields arguments))))))
+                   (lambda () (world-child-update/authority server fields arguments))))))
              :admission-lock (world-channel-target-lock target)
              :admit-p        (world-channel-target-admit-p target)
              :idle-only-p    (eq (getf fields :action) ':submit-idle)))
@@ -144,11 +144,11 @@
           (t
            (world-mux-reject ':unavailable "The child stopped accepting work.")))))))
 
-(-> world-child-update--request (world-server list) list)
-(defun world-child-update--request (server fields)
+(-> world-child-update/request (world-server list) list)
+(defun world-child-update/request (server fields)
   "Authenticate and dispatch the private child update request."
-  (unless (world-child-update--authorized-p (world-server-child-update-digest server)
-                                            (getf fields :credential))
+  (unless (world-child-update/authorized-p (world-server-child-update-digest server)
+                                           (getf fields :credential))
     (world-mux-reject ':unauthorized "The child update capability is invalid."))
   ;; Strip the credential before argument checking, errors, or queued closures.
   (let ((fields (copy-list fields)))
@@ -156,7 +156,7 @@
     (handler-case
         (case (getf fields :action)
             ((:submit :submit-idle)
-             (world-child-update--submit server fields))
+             (world-child-update/submit server fields))
           ((:status :cancel)
            (unless (and (plist-schema-p fields :allowed-keys '(:action :work-id))
                       (non-empty-string-p (getf fields :work-id)))
@@ -167,8 +167,8 @@
              (unless work
                (world-mux-reject ':not-found "The child update result is no longer available."))
              (if (eq (getf fields :action) ':cancel)
-                 (world-child-update--cancel work)
-                 (world-child-update--work-result work))))
+                 (world-child-update/cancel work)
+                 (world-child-update/work-result work))))
           (otherwise
            (world-mux-reject ':invalid-arguments "Invalid child update action.")))
       (task-error (condition)

@@ -8,13 +8,13 @@
 (defparameter *copilot-auto-request* nil
   "The wire adapter and Auto token, dynamically bound for one request.")
 
-(-> copilot--catalog-path (configuration) pathname)
-(defun copilot--catalog-path (configuration)
+(-> copilot/catalog-path (configuration) pathname)
+(defun copilot/catalog-path (configuration)
   "Return the path to the private route catalog."
   (merge-pathnames "copilot-models.sexp" (config :cache-root configuration)))
 
-(-> copilot--enable-model (string string string) boolean)
-(defun copilot--enable-model (base-url token model)
+(-> copilot/enable-model (string string string) boolean)
+(defun copilot/enable-model (base-url token model)
   "Enable an unconfigured picker model during explicit login, if permitted."
   (handler-case
       (multiple-value-bind (body status)
@@ -23,7 +23,7 @@
                 (dexador:request
                  (format nil "~A/models/~A/policy" base-url (quri:url-encode model))
                  :method  ':post
-                 :headers (append (copilot--headers token)
+                 :headers (append (copilot/headers token)
                                   (list (cons "Content-Type" "application/json")
                                         (cons "openai-intent" "chat-policy")
                                         (cons "x-interaction-type" "chat-policy")))
@@ -33,36 +33,36 @@
         (and (integerp status) (<= 200 status 299) t))
     (error () nil)))
 
-(-> copilot--fetch-models (configuration &key (:enable-p boolean)) list)
-(defun copilot--fetch-models (configuration &key (enable-p *copilot-enable-models-p*))
+(-> copilot/fetch-models (configuration &key (:enable-p boolean)) list)
+(defun copilot/fetch-models (configuration &key (enable-p *copilot-enable-models-p*))
   "Discover picker models and Auto, preserving hidden routes for automatic selection."
   (with-credentials (credentials (copilot-credential-manager-create configuration))
-    (let* ((base-url (copilot--base-url credentials))
+    (let* ((base-url (copilot/base-url credentials))
            (token    (oauth-credentials-access-token credentials))
-           (document (copilot--get-json
+           (document (copilot/get-json
                       (concatenate 'string base-url "/models") token
                       :headers (list (cons "X-GitHub-Api-Version" "2026-06-01"))))
            (models   (copilot-model-catalog
                       document :model-prefix "copilot/" :include-auto-p t
                       :enable-model-function
                       (when enable-p
-                        (lambda (model) (copilot--enable-model base-url token model))))))
-      (snapshot-write (copilot--catalog-path configuration)
-                      (list :domain (copilot--domain) :models models
+                        (lambda (model) (copilot/enable-model base-url token model))))))
+      (snapshot-write (copilot/catalog-path configuration)
+                      (list :domain (copilot/domain) :models models
                             :document (json-encode document))
                       :mode #o600)
       models)))
 
-(-> copilot--cached-protocol (configuration) keyword)
-(defun copilot--cached-protocol (configuration)
+(-> copilot/cached-protocol (configuration) keyword)
+(defun copilot/cached-protocol (configuration)
   "Return the selected model's validated cached route without a network request."
   (block nil
     (unless (uiop:string-prefix-p "copilot/" (config :model configuration))
       (return ':chat-completions))
     (handler-case
-        (let* ((path     (copilot--catalog-path configuration))
+        (let* ((path     (copilot/catalog-path configuration))
                (catalog  (and (probe-file path) (read-portable-form path)))
-               (spec     (and (equal (getf catalog :domain) (copilot--domain))
+               (spec     (and (equal (getf catalog :domain) (copilot/domain))
                               (find (config :model configuration) (getf catalog :models)
                                     :key (lambda (model) (getf model :name)) :test #'string=)))
                (protocol (and spec (getf spec :protocol))))
@@ -132,16 +132,16 @@
   (declare (ignore provider))
   ':copilot)
 
-(-> copilot-provider--make
+(-> copilot-provider/make
     (configuration credential-manager string
      &key (:registration (option provider-registration)) (:protocol (option keyword)))
     model-provider)
-(defun copilot-provider--make (configuration manager session-id &key registration protocol)
+(defun copilot-provider/make (configuration manager session-id &key registration protocol)
   "Construct the wire adapter with shared credentials and session identity."
   (let* ((protocol (or protocol
                        (if *provider-authentication-bootstrap-p*
                            ':chat-completions
-                           (copilot--cached-protocol configuration))))
+                           (copilot/cached-protocol configuration))))
          (class    (ecase protocol
                      (:auto
                       'copilot-auto-provider)
@@ -162,7 +162,7 @@
 (defun copilot-provider-create (configuration &key reasoning-summaries-p)
   "Create a Copilot account adapter using the shared streaming implementations."
   (declare (ignore reasoning-summaries-p))
-  (copilot-provider--make configuration (copilot-credential-manager-create configuration)
+  (copilot-provider/make configuration (copilot-credential-manager-create configuration)
                           (make-identifier)))
 
 (defmethod provider-responses-wire-effort ((provider copilot-responses-provider) configuration)
@@ -173,7 +173,7 @@
 
 (defmethod provider-with-configuration ((provider copilot-provider-mixin) (configuration configuration))
   "Switch wire adapters while preserving the account manager and session identity."
-  (copilot-provider--make configuration (provider-credential-manager provider)
+  (copilot-provider/make configuration (provider-credential-manager provider)
                           (provider-session-id provider)
                           :registration (model-provider-registration provider)))
 
@@ -231,10 +231,10 @@
       (setf (gethash "model" request) (subseq model (length "copilot/")))
       (values request delivery))))
 
-(-> copilot--request-headers
+(-> copilot/request-headers
     (oauth-credentials conversation json-object
      &key (:protocol keyword) (:session-token (option string))) list)
-(defun copilot--request-headers
+(defun copilot/request-headers
     (credentials conversation request &key (protocol ':chat-completions) session-token)
   "Add account credentials and distinguish user input from agent continuations."
   (let* ((last-item (lastcar (conversation-input-items-for-family conversation ':copilot)))
@@ -248,9 +248,9 @@
             (when session-token
               (list (cons "Copilot-Session-Token" session-token))))))
 
-(-> copilot--call-with-request-context
+(-> copilot/call-with-request-context
     (copilot-provider-mixin function &key (:endpoint string) (:secrets list)) provider-result)
-(defun copilot--call-with-request-context (provider function &key endpoint secrets)
+(defun copilot/call-with-request-context (provider function &key endpoint secrets)
   "Attach the concrete route to terminal failures while preserving retry conditions."
   (let* ((*provider-active-credential-values*
            (append secrets *provider-active-credential-values*))
@@ -282,9 +282,9 @@
   (call-next-method
    provider credentials
    (lambda (adapter secrets)
-     (copilot--call-with-request-context
+     (copilot/call-with-request-context
       adapter (lambda () (funcall function adapter secrets))
-      :endpoint (concatenate 'string (copilot--base-url credentials)
+      :endpoint (concatenate 'string (copilot/base-url credentials)
                              (copilot-protocol-endpoint (copilot-provider-protocol adapter)))
       :secrets  secrets))
    :conversation conversation))
@@ -294,17 +294,17 @@
   "Open the current token's endpoint, including after credential renewal."
   (let ((protocol (copilot-provider-protocol provider)))
     (provider-post-event-stream
-     (concatenate 'string (copilot--base-url credentials) (copilot-protocol-endpoint protocol))
+     (concatenate 'string (copilot/base-url credentials) (copilot-protocol-endpoint protocol))
      (json-encode-utf8 request)
-     :headers (copilot--request-headers
+     :headers (copilot/request-headers
                credentials conversation request :protocol protocol
                :session-token                             (when (eq provider (first *copilot-auto-request*))
                                                             (second *copilot-auto-request*))))))
 
-(-> copilot--models-cache-key () string)
-(defun copilot--models-cache-key ()
+(-> copilot/models-cache-key () string)
+(defun copilot/models-cache-key ()
   "Partition account catalogs by the configured GitHub host."
-  (format nil "https://api.~A/copilot/models" (copilot--domain)))
+  (format nil "https://api.~A/copilot/models" (copilot/domain)))
 
 ;; Shared request admission uses this default endpoint as configuration metadata.
 ;; Wire requests resolve their account-specific host and protocol from credentials.
@@ -313,7 +313,7 @@
  :family ':copilot :protocol ':custom
  :endpoint                          "https://api.individual.githubcopilot.com/chat/completions"
  :factory                           #'copilot-provider-create
- :model-discovery                   #'copilot--fetch-models
+ :model-discovery                   #'copilot/fetch-models
  :model-discovery-endpoint          "https://api.individual.githubcopilot.com/models"
- :model-discovery-endpoint-resolver #'copilot--models-cache-key
+ :model-discovery-endpoint-resolver #'copilot/models-cache-key
  :source                            ':builtin)

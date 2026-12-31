@@ -2,13 +2,13 @@
 
 ;;;; -- System Prompt Tests --
 
-(-> prompt-tests--contains (string string string) null)
-(defun prompt-tests--contains (text snippet description)
+(-> prompt-tests/contains (string string string) null)
+(defun prompt-tests/contains (text snippet description)
   "Assert TEXT contains SNIPPET."
   (test-assert (search snippet text) description))
 
-(-> prompt-tests--absent (string string string) null)
-(defun prompt-tests--absent (text snippet description)
+(-> prompt-tests/absent (string string string) null)
+(defun prompt-tests/absent (text snippet description)
   "Assert TEXT does not contain SNIPPET."
   (test-assert (not (search snippet text)) description))
 
@@ -33,61 +33,61 @@
   (let ((configuration (test-configuration)))
     (unwind-protect
          (progn
-           (test-assert (probe-file (system-prompt--template-path))
+           (test-assert (probe-file (system-prompt/template-path))
                         "the Org system prompt template is shipped with Autolith")
-           (test-assert (probe-file (request-context--template-path))
+           (test-assert (probe-file (request-context/template-path))
                         "the Org request-context template is shipped with Autolith")
            (test-assert
-            (string= (request-context--bounded-complete-lines
+            (string= (request-context/bounded-complete-lines
                       (format nil "first row~%second row is too long") 25)
                      (format nil "first row~%... [truncated]"))
             "mutable context bounds only at complete row boundaries")
            (let ((prompt  (provider-system-prompt (provider-create configuration) configuration))
                  (context (request-context-session-state configuration)))
-             (prompt-tests--contains prompt "You are Autolith"
+             (prompt-tests/contains prompt "You are Autolith"
                                      "the rendered prompt keeps the Autolith identity")
-             (prompt-tests--contains context "Current workspace agenda: empty."
+             (prompt-tests/contains context "Current workspace agenda: empty."
                                      "mutable context describes an empty agenda")
-             (prompt-tests--contains context "Saved Lisp worker images"
+             (prompt-tests/contains context "Saved Lisp worker images"
                                      "mutable context carries worker-image state")
-             (prompt-tests--absent prompt "Current workspace agenda"
+             (prompt-tests/absent prompt "Current workspace agenda"
                                    "agenda state stays outside the stable prompt")
-             (prompt-tests--contains prompt "Your main power is the live image"
+             (prompt-tests/contains prompt "Your main power is the live image"
                                      "a mutable session uses the live-image section")
-             (prompt-tests--contains prompt "Use web.run"
+             (prompt-tests/contains prompt "Use web.run"
                                      "cached web search advertises web.run")
-             (prompt-tests--contains prompt (system-prompt-session-date)
+             (prompt-tests/contains prompt (system-prompt-session-date)
                                      "the prompt embeds the session date")
-             (prompt-tests--contains prompt "Workspace instructions from"
+             (prompt-tests/contains prompt "Workspace instructions from"
                                      "workspace AGENTS.md is included")
              (test-assert (notany (lambda (rendered) (search "#+TITLE" rendered))
                                   (list prompt context))
                           "shipped prompt and request context omit their Org metadata")
              (dolist (rendered (list prompt context))
-               (prompt-tests--absent rendered "* Commentary"
+               (prompt-tests/absent rendered "* Commentary"
                                      "review commentary is omitted"))
-             (prompt-tests--contains prompt "RECURSIVE INFERENCE IS AVAILABLE"
+             (prompt-tests/contains prompt "RECURSIVE INFERENCE IS AVAILABLE"
                                      "RLM guidance rides with registered rlm tools")
-             (prompt-tests--absent prompt "hosted web_search"
+             (prompt-tests/absent prompt "hosted web_search"
                                    "hosted search is omitted unless the request hosts it")
-             (prompt-tests--absent prompt "This session was started with --immutable"
+             (prompt-tests/absent prompt "This session was started with --immutable"
                                    "immutable guidance is omitted for a live image"))
            (let ((prompt (system-prompt configuration :hosted-web-search-p t)))
-             (prompt-tests--contains prompt "hosted web_search"
+             (prompt-tests/contains prompt "hosted web_search"
                                      "hosted search guidance follows the request binding")
-             (prompt-tests--absent prompt "Use web.run"
+             (prompt-tests/absent prompt "Use web.run"
                                    "hosted search takes precedence over web.run"))
            (setf (config :web-search-mode configuration) ':disabled)
            (let ((prompt (provider-system-prompt (provider-create configuration) configuration)))
-             (prompt-tests--absent prompt "WEB SEARCH IS AVAILABLE"
+             (prompt-tests/absent prompt "WEB SEARCH IS AVAILABLE"
                                    "disabled web search omits both search vehicles"))
            (setf (config :immutable-p configuration) t)
            (let ((prompt (system-prompt configuration)))
-             (prompt-tests--contains prompt "This session was started with --immutable"
+             (prompt-tests/contains prompt "This session was started with --immutable"
                                      "an immutable session uses its prompt section")
-             (prompt-tests--contains prompt "The self namespace is inspection-only"
+             (prompt-tests/contains prompt "The self namespace is inspection-only"
                                      "an immutable session uses inspection-only tools")
-             (prompt-tests--absent prompt "Your main power is the live image"
+             (prompt-tests/absent prompt "Your main power is the live image"
                                    "an immutable session omits live-image guidance")))
       (platform-delete-directory-tree *platform* (test-configuration-root configuration)
                                       :validate          t
@@ -98,7 +98,7 @@
 (defun test-system-prompt-session-date ()
   "Keep the prompt's date for the process and report a later date as separate context."
   (with-test-configuration (configuration)
-    (let* ((today        (system-prompt--current-date))
+    (let* ((today        (system-prompt/current-date))
            (conversation (conversation-create configuration))
            (request      (make-instance 'request-context
                                         :configuration   configuration
@@ -111,7 +111,7 @@
                      "the prompt does not change with the current date")
         (test-assert (equal (system-prompt-date-update) today)
                      "a moved date is reported")
-        (let ((contribution (context--date-change request)))
+        (let ((contribution (context/date-change request)))
           (test-assert (and contribution
                             (search today (context-contribution-instruction contribution))
                             (search "2000-01-01" (context-contribution-instruction contribution)))
@@ -120,7 +120,7 @@
         (test-assert (equal (system-prompt-session-date) today)
                      "another process takes the date of its own start")
         (test-assert (and (null (system-prompt-date-update))
-                          (null (context--date-change request)))
+                          (null (context/date-change request)))
                      "an unchanged date adds no context"))))
   nil)
 
@@ -150,7 +150,7 @@
               (not (search "completed-history-marker" lines))
               "request context omits completed agenda history"))
            (let* ((*request-context-agenda-limit* 96)
-                  (context                        (request-context--config configuration))
+                  (context                        (request-context/config configuration))
                   (agenda                         (gethash ':agenda context)))
              (test-assert
               (and (<= (length agenda) *request-context-agenda-limit*)

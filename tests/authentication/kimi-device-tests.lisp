@@ -2,8 +2,8 @@
 
 ;;;; -- Kimi Code Device Authentication Test Support --
 
-(-> kimi-code-device-test--save-global-credentials (configuration) oauth-credentials)
-(defun kimi-code-device-test--save-global-credentials (configuration)
+(-> kimi-code-device-test/save-global-credentials (configuration) oauth-credentials)
+(defun kimi-code-device-test/save-global-credentials (configuration)
   "Seed real global credentials with a token distinct from the device response."
   (let* ((manager (kimi-code-credential-manager-create configuration :region ':global))
          (source  (credential-manager-primary-source manager)))
@@ -17,8 +17,8 @@
                     :expires-at    nil
                     :source-path   (credential-source-pathname source)))))
 
-(-> kimi-code-device-test--request-code-response (&key (:expires-in t)) string)
-(defun kimi-code-device-test--request-code-response (&key (expires-in 1800))
+(-> kimi-code-device-test/request-code-response (&key (:expires-in t)) string)
+(defun kimi-code-device-test/request-code-response (&key (expires-in 1800))
   "Return a Kimi device authorization response with lifetime EXPIRES-IN."
   (json-encode
    (json-object "device_code"               "kimi-device-secret"
@@ -27,8 +27,8 @@
                 "expires_in"                expires-in
                 "interval"                  1)))
 
-(-> kimi-code-device-test--token-response () string)
-(defun kimi-code-device-test--token-response ()
+(-> kimi-code-device-test/token-response () string)
+(defun kimi-code-device-test/token-response ()
   "Return an approved Kimi token response carrying opaque tokens."
   (json-encode
    (json-object "access_token"  "kimi-opaque-access"
@@ -36,20 +36,20 @@
                 "expires_in"    900
                 "token_type"    "Bearer")))
 
-(-> kimi-code-device-test--approving-request-function () function)
-(defun kimi-code-device-test--approving-request-function ()
+(-> kimi-code-device-test/approving-request-function () function)
+(defun kimi-code-device-test/approving-request-function ()
   "Return a request function that approves a device authorization at its first poll."
   (lambda (&key method url headers content)
     (declare (ignore method headers content))
     (cond ((uiop:string-suffix-p url "/api/oauth/device_authorization")
-           (values (kimi-code-device-test--request-code-response) 200 nil))
+           (values (kimi-code-device-test/request-code-response) 200 nil))
           ((uiop:string-suffix-p url "/api/oauth/token")
-           (values (kimi-code-device-test--token-response) 200 nil))
+           (values (kimi-code-device-test/token-response) 200 nil))
           (t
            (error "Unexpected Kimi device test URL.")))))
 
-(-> kimi-code-device-test--refresh (configuration) null)
-(defun kimi-code-device-test--refresh (configuration)
+(-> kimi-code-device-test/refresh (configuration) null)
+(defun kimi-code-device-test/refresh (configuration)
   "Test that two managers sharing a region use the same token rotation."
   (let* ((first-manager  (kimi-code-credential-manager-create configuration))
          (second-manager (kimi-code-credential-manager-create configuration))
@@ -108,8 +108,8 @@
 
 ;;;; -- Kimi Code Device Authentication Tests --
 
-(-> kimi-code-device-test--complete-flow () null)
-(defun kimi-code-device-test--complete-flow ()
+(-> kimi-code-device-test/complete-flow () null)
+(defun kimi-code-device-test/complete-flow ()
   "Test that device login saves renewable credentials in the selected region."
   (with-test-configuration (configuration)
     (with-test-environment (("KIMI_CODE_REGION" nil))
@@ -121,13 +121,13 @@
                        requests)
                  (cond
                    ((equal url "https://auth.kimi.com/api/oauth/device_authorization")
-                    (values (kimi-code-device-test--request-code-response) 200 nil))
+                    (values (kimi-code-device-test/request-code-response) 200 nil))
                    ((equal url "https://auth.kimi.com/api/oauth/token")
                     (incf poll-count)
                     (if (= poll-count 1)
                         (values (json-encode (json-object "error" "authorization_pending"))
                                 400 nil)
-                        (values (kimi-code-device-test--token-response) 200 nil)))
+                        (values (kimi-code-device-test/token-response) 200 nil)))
                    (t
                     (error "Unexpected Kimi device test URL."))))
                (pause (seconds)
@@ -164,18 +164,18 @@
                     (not (search "kimi-device-secret" displayed)))
                "the display includes the verification URL and only the user code"))
             (let ((code-request
-                    (device-authentication-test--request
+                    (device-authentication-test/request
                      requests "/api/oauth/device_authorization")))
               (test-assert
                (and code-request
                     (equal (quri:url-decode-params (getf code-request :content))
                            (list (cons "client_id" *kimi-code-oauth-client-id*))))
                "the device request sends the public client identifier without a scope")))))
-      (kimi-code-device-test--refresh configuration)))
+      (kimi-code-device-test/refresh configuration)))
   nil)
 
-(-> kimi-code-device-test--reject-incomplete-authorization () null)
-(defun kimi-code-device-test--reject-incomplete-authorization ()
+(-> kimi-code-device-test/reject-incomplete-authorization () null)
+(defun kimi-code-device-test/reject-incomplete-authorization ()
   "Test that a device authorization without an expiry is rejected."
   (let ((client
           (make-instance 'kimi-code-device-authentication-client
@@ -183,22 +183,22 @@
                          :request-function
                          (lambda (&key method url headers content)
                            (declare (ignore method url headers content))
-                           (values (kimi-code-device-test--request-code-response :expires-in nil)
+                           (values (kimi-code-device-test/request-code-response :expires-in nil)
                                    200 nil)))))
-    (device-authentication-test--signals
+    (device-authentication-test/signals
      (lambda () (device-authentication-request-code client)) ':request-code)))
 
-(-> kimi-code-device-test--preserve-consistency-on-failure () null)
-(defun kimi-code-device-test--preserve-consistency-on-failure ()
+(-> kimi-code-device-test/preserve-consistency-on-failure () null)
+(defun kimi-code-device-test/preserve-consistency-on-failure ()
   "Publish the default only after credentials are safely stored in their own region."
   (with-test-configuration (configuration)
     (with-test-environment (("KIMI_CODE_REGION" nil))
-      (kimi-code-device-test--save-global-credentials configuration)
+      (kimi-code-device-test/save-global-credentials configuration)
       (let* ((client
                (make-instance 'kimi-code-device-authentication-client
                               :issuer           "https://auth.kimi.com"
-                              :request-function (kimi-code-device-test--approving-request-function)))
-             (preference (kimi-code--region-pathname (config :state-root configuration)))
+                              :request-function (kimi-code-device-test/approving-request-function)))
+             (preference (kimi-code/region-pathname (config :state-root configuration)))
              (mainland   (configuration-kimi-code-auth-path configuration ':mainland-cn))
              (writer     (symbol-function 'snapshot-write)))
         (snapshot-write preference ':global)
@@ -237,11 +237,11 @@
            "an explicit mainland session can load credentials saved before the preference write failed")))))
   nil)
 
-(-> kimi-code-device-test--region-change-requires-login () null)
-(defun kimi-code-device-test--region-change-requires-login ()
+(-> kimi-code-device-test/region-change-requires-login () null)
+(defun kimi-code-device-test/region-change-requires-login ()
   "Selecting a region without its own credentials requires logging in there."
   (with-test-configuration (configuration)
-    (kimi-code-device-test--save-global-credentials configuration)
+    (kimi-code-device-test/save-global-credentials configuration)
     (with-test-environment (("KIMI_CODE_REGION" "mainland-cn"))
       (test-assert
        (handler-case

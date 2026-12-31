@@ -8,10 +8,10 @@
   (let ((added nil) (modified nil) (retired nil) (retained 0))
     (when (eq result ':published)
       (dolist (decision decisions)
-        (let ((key (annealing--key decision)))
+        (let ((key (annealing/key decision)))
           (cond
             ((equal (getf decision :action) "define")
-             (if (annealing--observed-revision key snapshot)
+             (if (annealing/observed-revision key snapshot)
                  (push key modified)
                  (push key added)))
             ((equal (getf decision :action) "retire")
@@ -26,8 +26,8 @@
           :added (nreverse added) :modified (nreverse modified)
           :retired (nreverse retired) :retained retained)))
 
-(-> application--annealing-completion-document (list) list)
-(defun application--annealing-completion-document (event)
+(-> application/annealing-completion-document (list) list)
+(defun application/annealing-completion-document (event)
   "Return a notice document with the result and the changes of the annealing EVENT."
   (let* ((result  (getf event :result))
          (changes (loop for key in '(:added :modified :retired)

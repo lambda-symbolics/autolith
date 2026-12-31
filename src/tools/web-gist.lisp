@@ -16,8 +16,8 @@
            "The absolute HTTP or HTTPS URL of the page to retrieve."))
    '("url")))
 
-(-> web-gist--retrieve (string) string)
-(defun web-gist--retrieve (url)
+(-> web-gist/retrieve (string) string)
+(defun web-gist/retrieve (url)
   "Fetch URL and return its Markdown representation."
   (fetch-gist:markdown-from-url url))
 
@@ -31,7 +31,7 @@
       (error 'tool-error
              :message "web_extra.gist requires a non-empty string url."))
     (handler-case
-        (let* ((output            (web-gist--retrieve url))
+        (let* ((output            (web-gist/retrieve url))
                (observed-at       (knowledge-now))
                (overflow-function *tool-result-overflow-function*)
                (content-object    nil)

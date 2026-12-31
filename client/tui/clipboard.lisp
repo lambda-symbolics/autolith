@@ -14,7 +14,7 @@ plain output never carries clipboard requests."
       (if (and (terminal-interactive-p terminal)
                (terminal-styled-p terminal))
           (with-terminal-ui-locked (ui)
-            (terminal--write terminal control)
+            (terminal/write terminal control)
             (terminal-flush terminal)
             t)
           nil))))

@@ -37,7 +37,7 @@
                 (conversation-append-user-message conversation "start")
                 (conversation-append-provider-metadata conversation
                                                       (list :request-number 1 :request-identity identity))
-                (conversation-append-provider-item conversation (precompaction-tests--call "large"))
+                (conversation-append-provider-item conversation (precompaction-tests/call "large"))
                 (conversation-append-tool-result conversation "large" :tool-name "shell.run"
                                                  :output                         (make-string 10000 :initial-element #\x)
                                                  :success-p                      nil)

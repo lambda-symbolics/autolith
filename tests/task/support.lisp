@@ -63,8 +63,8 @@
          :message "Task test was cancelled."
          :reason  ':test-cancel))
 
-(-> task-tests--wait-until (function (real 0)) boolean)
-(defun task-tests--wait-until (predicate timeout-seconds)
+(-> task-tests/wait-until (function (real 0)) boolean)
+(defun task-tests/wait-until (predicate timeout-seconds)
   "Wait up to TIMEOUT-SECONDS for PREDICATE to become true."
   (let ((deadline
           (+ (get-internal-real-time)
@@ -76,10 +76,10 @@
         return nil
       do (sleep 0.001))))
 
-(-> task-tests--primary-agent
+(-> task-tests/primary-agent
     (configuration string &optional tool-registry)
     agent)
-(defun task-tests--primary-agent
+(defun task-tests/primary-agent
     (configuration identifier &optional (registry (make-instance 'tool-registry)))
   "Return a primary test agent with conversation IDENTIFIER."
   (agent-create
@@ -89,10 +89,10 @@
    :tool-registry registry
    :worker        nil))
 
-(defvar *task-tests--orchestrators* nil
+(defvar *task-tests/orchestrators* nil
                                                                    "Orchestrators created by tests, closed when the task suite finishes.")
 
-(defvar *task-tests--cleanup-failures* nil
+(defvar *task-tests/cleanup-failures* nil
   "Process-global (orchestrator . outcome) records after incomplete test shutdown.
 Access the global value so dynamic fixture bindings cannot conceal unsafe cleanup.
 A later successful close does not prove that earlier timed-out threads stopped.")
@@ -107,34 +107,34 @@ A later successful close does not prove that earlier timed-out threads stopped."
                      (test-cleanup-error-failures condition))))
   (:documentation "Incomplete asynchronous cleanup quarantines this test process."))
 
-(-> task-tests--require-cleanup () null)
-(defun task-tests--require-cleanup ()
+(-> task-tests/require-cleanup () null)
+(defun task-tests/require-cleanup ()
   "Refuse another case after any incomplete shutdown in this process."
-  (let ((failures (sb-ext:symbol-global-value '*task-tests--cleanup-failures*)))
+  (let ((failures (sb-ext:symbol-global-value '*task-tests/cleanup-failures*)))
     (when failures
       (error 'test-cleanup-error :failures failures))))
 
-(-> task-tests--orchestrator () task-orchestrator)
-(defun task-tests--orchestrator ()
+(-> task-tests/orchestrator () task-orchestrator)
+(defun task-tests/orchestrator ()
   "Return a fresh orchestrator the task suite will close afterwards.
 
 A pool starts its workers on first admission, so a test that admits a job and then
 walks away leaks worker threads into every later test. Nothing else notices, but
 the tests that require a single-threaded image do."
   (let ((orchestrator (task-orchestrator-create)))
-    (push orchestrator *task-tests--orchestrators*)
+    (push orchestrator *task-tests/orchestrators*)
     orchestrator))
 
-(-> task-tests--close-orchestrators () boolean)
-(defun task-tests--close-orchestrators ()
+(-> task-tests/close-orchestrators () boolean)
+(defun task-tests/close-orchestrators ()
   "Close new handles without signaling; return true only for safe process cleanup.
 Retain failed handles and their NIL result or original error globally. Never retry
 failed handles: later close success cannot establish that old threads stopped."
   (let ((retained nil))
-    (dolist (orchestrator (remove-duplicates *task-tests--orchestrators* :test #'eq))
+    (dolist (orchestrator (remove-duplicates *task-tests/orchestrators* :test #'eq))
       (cond
         ((assoc orchestrator
-                (sb-ext:symbol-global-value '*task-tests--cleanup-failures*))
+                (sb-ext:symbol-global-value '*task-tests/cleanup-failures*))
          (push orchestrator retained))
         (t
          (let ((outcome (handler-case (task-orchestrator-close orchestrator)
@@ -142,6 +142,6 @@ failed handles: later close success cannot establish that old threads stopped."
            (when (or (null outcome) (typep outcome 'error))
              (push orchestrator retained)
              (push (cons orchestrator outcome)
-                   (sb-ext:symbol-global-value '*task-tests--cleanup-failures*)))))))
-    (setf *task-tests--orchestrators* (nreverse retained))
-    (null (sb-ext:symbol-global-value '*task-tests--cleanup-failures*))))
+                   (sb-ext:symbol-global-value '*task-tests/cleanup-failures*)))))))
+    (setf *task-tests/orchestrators* (nreverse retained))
+    (null (sb-ext:symbol-global-value '*task-tests/cleanup-failures*))))

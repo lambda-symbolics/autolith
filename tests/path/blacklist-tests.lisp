@@ -2,8 +2,8 @@
 
 ;;;; -- Mandatory Folder Policy Tests --
 
-(-> path-blacklist-tests--denied-p (function) boolean)
-(defun path-blacklist-tests--denied-p (function)
+(-> path-blacklist-tests/denied-p (function) boolean)
+(defun path-blacklist-tests/denied-p (function)
   "Return whether FUNCTION signals a structured mandatory path refusal."
   (handler-case
       (progn (funcall function) nil)
@@ -12,8 +12,8 @@
            (pathnamep (tool-path-blacklisted-pathname condition))
            (pathnamep (tool-path-blacklisted-root condition))))))
 
-(-> path-blacklist-tests--missing-p (tool-result) boolean)
-(defun path-blacklist-tests--missing-p (result)
+(-> path-blacklist-tests/missing-p (tool-result) boolean)
+(defun path-blacklist-tests/missing-p (result)
   "Return true if RESULT reports an absent path without an authorization denial."
   (and (not (tool-result-success-p result)) (not (tool-result-denied-p result))
        (eq (tool-result-error-code result) ':not-found)))
@@ -64,7 +64,7 @@
                                   (uiop:native-namestring (merge-pathnames "secret.txt" outside))))
                   (let ((result (test-resource-call registry context :namespace "resource" :name "read"
                                                     :arguments (list "uri" uri))))
-                    (test-assert (path-blacklist-tests--missing-p result)
+                    (test-assert (path-blacklist-tests/missing-p result)
                                  (format nil "mandatory refusal for ~A with ~A" uri permission))))
                 (let ((edited
                         (test-resource-call registry context :namespace "resource" :name "edit"
@@ -73,7 +73,7 @@
                                                   "operations" (vector (json-object "op" "replace-lines"
                                                                                    "start-line" 1 "end-line" 1
                                                                                   "content" "changed"))))))
-                  (test-assert (path-blacklist-tests--missing-p edited) "deny edits using an earlier allowed revision"))
+                  (test-assert (path-blacklist-tests/missing-p edited) "deny edits using an earlier allowed revision"))
                 (test-assert (zerop authorization-count) "blacklisting precedes permission prompts and full access")
                 (test-assert
                  (tool-result-success-p
@@ -127,16 +127,16 @@
                                ("resource" "read" "uri" "scratchpad:private/code.lisp")))
               (let ((result (test-resource-call registry context :namespace (first request)
                                                :name (second request) :arguments (rest (rest request)))))
-                (test-assert (path-blacklist-tests--missing-p result)
+                (test-assert (path-blacklist-tests/missing-p result)
                              (format nil "deny ~A.~A before execution" (first request) (second request)))))
             (let ((result (test-resource-call registry context :namespace "lisp" :name "paren-check"
                                               :arguments '("path" "."))))
               (test-assert (and (tool-result-success-p result)
-                                (eql 1 (lisp-paren-check-tool--file-count (tool-result-content result))))
+                                (eql 1 (lisp-paren-check-tool/file-count (tool-result-content result))))
                            "Check only the visible source under the requested directory."))
             (let ((*tool-path-blacklist* (list (lisp-scratchpad-root context))))
               (test-assert
-               (path-blacklist-tests--missing-p
+               (path-blacklist-tests/missing-p
                 (test-resource-call registry context :namespace "resource" :name "read"
                                     :arguments '("uri" "scratchpad:.")))
                "deny a blacklisted scratchpad root as well as descendants")))
@@ -161,25 +161,25 @@
              (let ((*tool-path-blacklist* (list denied)))
                (dolist (path '("alias/secret.txt" "alias/new/child.txt" "private/escape/visible.txt"))
                  (test-assert
-                  (path-blacklist-tests--denied-p
+                  (path-blacklist-tests/denied-p
                    (lambda () (tool-path-blacklist-check (merge-pathnames path root))))
                   (format nil "deny alias path ~A" path))))
              (dolist (pair '(("alias/sec*" "private/secret.txt") ("priv*" "alias/new/child.txt")
                              ("priv*" "private/escape/visible.txt")))
                (let ((*tool-path-blacklist* (list (concatenate 'string (uiop:native-namestring root) (first pair)))))
                  (test-assert
-                  (path-blacklist-tests--denied-p
+                  (path-blacklist-tests/denied-p
                    (lambda () (tool-path-blacklist-check (merge-pathnames (second pair) root))))
                   "Glob checks cover the requested name and resolved aliases.")))
              (let ((*tool-path-blacklist* (list alias)))
                (test-assert
-                (path-blacklist-tests--denied-p
+                (path-blacklist-tests/denied-p
                  (lambda () (tool-path-blacklist-check (merge-pathnames "secret.txt" denied))))
                 "a configured alias also denies its canonical directory")
                (test-fixture-remove-link *platform* (namestring alias))
                (test-fixture-make-symbolic-link *platform* (namestring allowed) (namestring alias))
                (test-assert
-                (path-blacklist-tests--denied-p
+                (path-blacklist-tests/denied-p
                  (lambda () (tool-path-blacklist-check (merge-pathnames "visible.txt" allowed))))
                 "retargeting a configured link changes its denied target immediately")
                (test-assert (pathnamep (tool-path-blacklist-check (merge-pathnames "secret.txt" denied)))
@@ -203,7 +203,7 @@
   (with-test-configuration (base root)
     (let* ((configuration (configuration-copy base :working-directory root))
            (registry      (make-default-tool-registry :configuration configuration))
-           (context       (workspace-change-tests--context configuration registry))
+           (context       (workspace-change-tests/context configuration registry))
            (path          (test-write-text (merge-pathnames "private/note.txt" root) "before")))
       (unwind-protect
            (let* ((resource    (resource-registry-resolve (tool-registry-resource-registry registry)
@@ -216,10 +216,10 @@
                                 :operations                     (list (make-instance 'workspace-content-operation :content "after")))))
              (unwind-protect
                   (let ((*tool-path-blacklist* (list (merge-pathnames "private/" root))))
-                    (test-assert (path-blacklist-tests--denied-p (lambda () (resource-observe resource context)))
+                    (test-assert (path-blacklist-tests/denied-p (lambda () (resource-observe resource context)))
                                  "deny direct observers of retained resource objects")
                     (test-assert
-                     (path-blacklist-tests--denied-p (lambda () (cl-resources:prepared-change-commit change context)))
+                     (path-blacklist-tests/denied-p (lambda () (cl-resources:prepared-change-commit change context)))
                      "deny a previously staged commit")
                     (test-assert (and (null (workspace-prepared-change-backup change))
                                       (string= "before" (uiop:read-file-string path)))
@@ -233,12 +233,12 @@
   "Require absolute directory policy entries and expand home-relative configuration."
   (dolist (value '("/private" (42) ("") ("relative/private") ("/private" . "tail")))
     (let ((*tool-path-blacklist* value))
-      (test-assert (handler-case (progn (tool-path-blacklist--roots) nil)
+      (test-assert (handler-case (progn (tool-path-blacklist/roots) nil)
                      (configuration-error () t))
                    "invalid folder policy is rejected rather than ignored")))
   (let ((*tool-path-blacklist* '("~/.autolith-private")))
     (test-assert
-     (path-blacklist-tests--denied-p
+     (path-blacklist-tests/denied-p
       (lambda () (tool-path-blacklist-check (merge-pathnames ".autolith-private/missing.txt"
                                                                            (user-homedir-pathname)))))
      "home-relative configuration protects missing descendants"))
@@ -260,7 +260,7 @@
                            (uiop:native-namestring (merge-pathnames "folder" root))))
         (let ((*tool-path-blacklist* (list entry)))
           (test-assert
-           (path-blacklist-tests--denied-p
+           (path-blacklist-tests/denied-p
             (lambda () (tool-path-blacklist-check (merge-pathnames "folder/child.txt" root))))
            "A protected directory pathname or namestring denies descendants."))))
     (let* ((base                  (uiop:native-namestring root))
@@ -271,7 +271,7 @@
             (*protected-folder-warning* nil))
         (tool-path-blacklist-activate)
         (test-assert (and *protected-folder-warning* (equal *protected-folder-policy* *tool-path-blacklist*)
-                          (path-blacklist-tests--denied-p
+                          (path-blacklist-tests/denied-p
                            (lambda () (tool-path-blacklist-check (merge-pathnames "team-a/key1y" root)))))
                      "Warn at startup and enforce folder patterns in native tools."))
       (loop for (name recursive-p denied-p)
@@ -281,17 +281,17 @@
                    ("projects/a/" nil nil) ("projects/a/" t t) ("project/" t nil))
             do (test-assert
                 (eq denied-p
-                    (path-blacklist-tests--denied-p
+                    (path-blacklist-tests/denied-p
                      (lambda () (tool-path-blacklist-check (merge-pathnames name root) :recursive-p recursive-p))))
                 (format nil "Check folder glob overlap for ~A." name)))
       (dolist (name '("TEAM-A/key1y" "team-a/KEY1y" "PROJECTS/sub/.PRIVATE"))
         (test-assert
-         (not (path-blacklist-tests--denied-p
+         (not (path-blacklist-tests/denied-p
                (lambda () (tool-path-blacklist-check (merge-pathnames name root)))))
          (format nil "Check the host case policy for ~A." name)))
       (let* ((literal               (uiop:parse-native-namestring (concatenate 'string base "a*?[b]\\c/")))
              (*tool-path-blacklist* (list literal)))
-        (test-assert (path-blacklist-tests--denied-p (lambda () (tool-path-blacklist-check literal)))
+        (test-assert (path-blacklist-tests/denied-p (lambda () (tool-path-blacklist-check literal)))
                      "Pathname entries protect literal wildcard characters.")
         (test-assert (pathnamep (tool-path-blacklist-check (merge-pathnames "axb/" root)))
                      "Pathname entries match only literal names."))))
@@ -320,7 +320,7 @@
               "start a full-access shell in a currently allowed folder")
              (let ((*tool-path-blacklist* (list denied)))
                (test-assert
-                (path-blacklist-tests--missing-p
+                (path-blacklist-tests/missing-p
                  (test-resource-call registry context :namespace "shell" :name "run"
                                      :arguments '("session" "blacklist-cwd" "command" ":")))
                 "deny the retained cwd after its folder is blacklisted")))

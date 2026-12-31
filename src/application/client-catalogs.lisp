@@ -2,28 +2,28 @@
 
 ;;;; -- Native Operation Catalog and Invocation --
 
-(defgeneric application-client-catalog--operation-schema (operation)
+(defgeneric application-client-catalog/operation-schema (operation)
   (:documentation "Return the native argument schema for OPERATION."))
 
-(defmethod application-client-catalog--operation-schema ((operation application-operation))
+(defmethod application-client-catalog/operation-schema ((operation application-operation))
   "Describe a list of native arguments."
   (list :type  :list
         :items (list :type :any)))
 
-(defmethod application-client-catalog--operation-schema ((operation application-tool-operation))
+(defmethod application-client-catalog/operation-schema ((operation application-tool-operation))
   "Return the parameter schema of the tool."
   (if-let ((schema (tool-parameters (application-operation-backend operation))))
-    (application-client--json-data schema)
+    (application-client/json-data schema)
     (json-object "type" "object")))
 
-(-> application-client-catalog--operation-row (application-operation boolean) list)
-(defun application-client-catalog--operation-row (operation busy-p)
+(-> application-client-catalog/operation-row (application-operation boolean) list)
+(defun application-client-catalog/operation-row (operation busy-p)
   "Return the native metadata for OPERATION and whether the operation can be admitted."
   (let ((command (application-operation-command operation)))
     (list :name            (application-operation-name operation)
           :kind            (application-operation-kind operation)
           :description     (application-operation-description operation)
-          :argument-schema (application-client-catalog--operation-schema operation)
+          :argument-schema (application-client-catalog/operation-schema operation)
           :admitted-p      (or (not busy-p) (application-operation-queueable-p operation))
           :accepts-empty-p (and command
                                 (not (eq (application-command-terminal-behavior command)
@@ -46,15 +46,15 @@
            (busy-p     (and controller (application-input-controller-busy-p controller))))
       (list :items         (loop for operation in (application-operation-list application)
                                  when (application-operation-admitted-p operation)
-                                   collect (application-client-catalog--operation-row operation busy-p))
+                                   collect (application-client-catalog/operation-row operation busy-p))
             :completions   (application-operation-completion-entries application)
             :command-names (loop for command in (application-command-list)
                                  append (cons (application-command-name command)
                                               (application-command-aliases command)))
-            :revision      (application-client--completion-revision application)))))
+            :revision      (application-client/completion-revision application)))))
 
-(-> application-client--tool-arguments (list) json-object)
-(defun application-client--tool-arguments (arguments)
+(-> application-client/tool-arguments (list) json-object)
+(defun application-client/tool-arguments (arguments)
   "Decode unique string keys and native JSON values into one tool argument object."
   (unless (evenp (length arguments))
     (error 'application-client-invalid-argument :message "Tool arguments require unique string keys."))
@@ -70,10 +70,10 @@
                       nil)
                      (t
                       value))))
-    (application-client--json-data object)))
+    (application-client/json-data object)))
 
-(-> application-client--read-invocation (string) (option list))
-(defun application-client--read-invocation (input)
+(-> application-client/read-invocation (string) (option list))
+(defun application-client/read-invocation (input)
   "Read one parenthesized operation without evaluating the source."
   (when (input-lisp-p input)
     (handler-case
@@ -85,8 +85,8 @@
       (error ()
         nil))))
 
-(-> application-client--source-argument (t) t)
-(defun application-client--source-argument (argument)
+(-> application-client/source-argument (t) t)
+(defun application-client/source-argument (argument)
   "Return a literal command argument without evaluating Lisp."
   (unless (typep argument '(or string number character pathname keyword boolean))
     (error 'application-client-invalid-argument
@@ -104,7 +104,7 @@
            :message "Provide input or an operation name and arguments."))
   (unless admit-function
     (error 'application-client-operation-unavailable))
-  (let* ((form    (and input (application-client--read-invocation input)))
+  (let* ((form    (and input (application-client/read-invocation input)))
          (name    (or operation (and form (string-downcase (symbol-name (first form))))))
          (backend (if name
                       (application-client-operation-find application name)
@@ -113,15 +113,15 @@
          (command (application-operation-command backend))
          (decoded (cond
                     (command
-                     (application-operation--command-invocation
+                     (application-operation/command-invocation
                       command (if form
-                                  (mapcar #'application-client--source-argument (rest form))
-                                  (mapcar #'application-client--command-value arguments))))
+                                  (mapcar #'application-client/source-argument (rest form))
+                                  (mapcar #'application-client/command-value arguments))))
                     (input
                      (error 'application-client-invalid-argument
                             :message "Call a tool by name with structured arguments."))
                     (t
-                     (application-client--tool-arguments arguments)))))
+                     (application-client/tool-arguments arguments)))))
     (unless (application-operation-admitted-p backend decoded)
       (error 'application-client-operation-unavailable))
     (funcall admit-function backend decoded :queue-p (application-operation-queueable-p backend))))

@@ -2,8 +2,8 @@
 
 ;;;; -- Contracted Tool Calls --
 
-(-> tool-contract--check-call (configuration tool json-object) (values list list))
-(defun tool-contract--check-call (configuration tool arguments)
+(-> tool-contract/check-call (configuration tool json-object) (values list list))
+(defun tool-contract/check-call (configuration tool arguments)
   "Return warnings and the checked contract matches for a call of TOOL with ARGUMENTS.
 
 The warnings describe unmet requirements if knowledge is active. If the contracts
@@ -26,7 +26,7 @@ for all requirements that are not met and all facts that could not be recorded."
   (let ((configuration (tool-context-configuration context)))
     (multiple-value-bind (warnings matches)
         (when (and configuration (knowledge-capture-p configuration))
-          (tool-contract--check-call configuration tool arguments))
+          (tool-contract/check-call configuration tool arguments))
       (let ((result (tool-execute tool context arguments)))
         (when (and matches
                    (tool-result-success-p result)

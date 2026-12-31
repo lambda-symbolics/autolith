@@ -24,8 +24,8 @@
 
 ;;;; -- Channel Delivery --
 
-(-> application-world--served-channel (application) (option string))
-(defun application-world--served-channel (application)
+(-> application-world/served-channel (application) (option string))
+(defun application-world/served-channel (application)
   "Return the identifier of the channel APPLICATION serves, or NIL before its conversation persists."
   (let ((conversation (and (slot-boundp application 'conversation)
                            (application-conversation application))))
@@ -36,7 +36,7 @@
 (-> application-world-notify-idle (application) null)
 (defun application-world-notify-idle (application)
   "Send the channel's idle wakeups without interrupting its input loop on delivery failure."
-  (when-let ((channel (application-world--served-channel application)))
+  (when-let ((channel (application-world/served-channel application)))
     (let ((configuration (application-configuration application)))
       (handler-case
           (world-message-idle-wakeups configuration channel)
@@ -51,8 +51,8 @@
                            (application-conversation application))))
     (and conversation (conversation-inbox-p conversation))))
 
-(-> application-world--unsettled (application string) (values list list))
-(defun application-world--unsettled (application channel)
+(-> application-world/unsettled (application string) (values list list))
+(defun application-world/unsettled (application channel)
   "Return CHANNEL's deliveries APPLICATION's conversation has not received, settling the rest.
 
 The second value lists the identifiers settled, so the caller knows the
@@ -76,7 +76,7 @@ inbox made room."
 The person's own posts move to the controller's durable pending input. Other
 messages remain in the inbox until their operation request is recorded. Notices
 are recorded only when a terminal shows the person's inbox."
-  (let ((channel       (application-world--served-channel application))
+  (let ((channel       (application-world/served-channel application))
         (controller    (application-input-controller application))
         (configuration (application-configuration application))
         (queued        0))
@@ -85,9 +85,9 @@ are recorded only when a terminal shows the person's inbox."
                    (application-clients-interactive-p application)))
       (loop
         (world-message-resume configuration :local-channel channel)
-        (multiple-value-bind (pending settled) (application-world--unsettled application channel)
+        (multiple-value-bind (pending settled) (application-world/unsettled application channel)
           (when (and (or pending settled) (application-world-inbox-p application))
-            (application-world--record-notices application channel pending))
+            (application-world/record-notices application channel pending))
           (when (and controller
                      (not (application-world-inbox-p application))
                      (application-world-agent-present-p application))
@@ -120,14 +120,14 @@ are recorded only when a terminal shows the person's inbox."
             (return)))))
     queued))
 
-(-> application-world--record-notices (application string list) null)
-(defun application-world--record-notices (application channel notices)
+(-> application-world/record-notices (application string list) null)
+(defun application-world/record-notices (application channel notices)
   "Record each notice once, then settle the deliveries for CHANNEL."
   (let ((conversation (application-conversation application)))
     (dolist (notice notices)
       ;; A new subscription and a delivery notification can race for the same notice.
       (let ((receipt (world-delivery-pending-identifier notice)))
-        (conversation--append-user-message-if
+        (conversation/append-user-message-if
          conversation (world-delivery-input notice)
          (lambda ()
            (not (conversation-pending-input-identifier-p conversation receipt)))
@@ -154,7 +154,7 @@ are recorded only when a terminal shows the person's inbox."
 
 Each message is taken once; a message already queued as a turn is taken as
 well, since the steer persists first and the queued turn then skips."
-  (if-let ((channel (application-world--served-channel application)))
+  (if-let ((channel (application-world/served-channel application)))
       (world-inbox-steering-take (application-configuration application)
                                  :channel      channel
                                  :conversation (application-conversation application)
@@ -164,7 +164,7 @@ well, since the steer persists first and the queued turn then skips."
 (-> application-world-steering-ack (application string) boolean)
 (defun application-world-steering-ack (application identifier)
   "Settle the channel delivery IDENTIFIER names after its durable record, or return NIL for other input."
-  (let ((channel (application-world--served-channel application)))
+  (let ((channel (application-world/served-channel application)))
     (or (and channel
              (world-inbox-steering-ack (application-configuration application)
                                        :channel    channel
@@ -183,7 +183,7 @@ letters in order. Without a TOKEN, offer active participants by name."
              (and residence (world-channel-find world residence)))))
     (loop for participant in (sito:rank
                               token
-                              (sort (world--participants-where
+                              (sort (world/participants-where
                                      world
                                      (lambda (participant)
                                         (and (participant-residence participant)
@@ -210,8 +210,8 @@ letters in order. Without a TOKEN, offer active participants by name."
         (world-mention-completion-entries (world-load configuration) token)
       (autolith-error () nil))))
 
-(-> application--durable-presentation-world (application) world)
-(defun application--durable-presentation-world (application)
+(-> application/durable-presentation-world (application) world)
+(defun application/durable-presentation-world (application)
   "Read the durable participant catalogue without querying channel status."
   (handler-case (world-load (application-configuration application))
     (autolith-error () (make-instance 'world))))
@@ -219,8 +219,8 @@ letters in order. Without a TOKEN, offer active participants by name."
 (-> application-resident-agent-name (application) (option string))
 (defun application-resident-agent-name (application)
   "Return the name of the resident agent if the channel has one."
-  (when-let ((channel (application-world--served-channel application)))
-    (let ((agent (find ':agent (world-channel-residents (application--durable-presentation-world application) channel)
+  (when-let ((channel (application-world/served-channel application)))
+    (let ((agent (find ':agent (world-channel-residents (application/durable-presentation-world application) channel)
                        :key #'participant-kind)))
       (and agent (participant-name agent)))))
 
@@ -239,11 +239,11 @@ letters in order. Without a TOKEN, offer active participants by name."
                                    :cause    cause)))
   nil)
 
-(-> application-world--share-elsewhere
+(-> application-world/share-elsewhere
     (configuration world &key (:sender participant) (:channel string) (:text string)
                               (:source (option string)))
     list)
-(defun application-world--share-elsewhere (configuration world &key sender channel text source)
+(defun application-world/share-elsewhere (configuration world &key sender channel text source)
   "Send TEXT to the participants it mentions outside CHANNEL, and return the channels told.
 
 SOURCE, when supplied, identifies where the sender spoke; otherwise delivery
@@ -275,13 +275,13 @@ does not stop the turn."
              (slot-boundp application 'configuration))
     (handler-case
         (let* ((configuration (application-configuration application))
-               (channel       (application-world--served-channel application))
+               (channel       (application-world/served-channel application))
                (world         (and channel (world-load configuration)))
                (agent         (and world
                                    (find ':agent (world-channel-residents world channel)
                                          :key #'participant-kind))))
           (when agent
-            (application-world--share-elsewhere configuration world
+            (application-world/share-elsewhere configuration world
                                                  :sender agent :channel channel :text text)))
       (autolith-error (condition)
         (application-present-document
@@ -301,7 +301,7 @@ does not stop the turn."
 
 Hosted-only catalogue entries do not establish agent absence. A world that
 cannot be read counts as present: the world never blocks a session."
-  (let ((channel (application-world--served-channel application)))
+  (let ((channel (application-world/served-channel application)))
     (or (null channel)
         (handler-case
             (let ((world (world-load (application-configuration application))))
@@ -314,7 +314,7 @@ cannot be read counts as present: the world never blocks a session."
 (-> application-world-agent-settings-update (application list) null)
 (defun application-world-agent-settings-update (application settings)
   "Persist SETTINGS, the model, provider and effort for APPLICATION's channel."
-  (when-let ((channel (application-world--served-channel application)))
+  (when-let ((channel (application-world/served-channel application)))
     (handler-case
         (let* ((configuration (application-configuration application))
                (agent         (find ':agent (world-channel-residents (world-load configuration) channel)
@@ -356,7 +356,7 @@ cannot be read counts as present: the world never blocks a session."
 (defun application-world-note-child-turn (application kind)
   "Reset hosted turn progress and refresh its parent's activity rows."
   (when (member kind *world-agent-turn-kinds*)
-    (let ((active-p (application-world--agent-turn-active-p application)))
+    (let ((active-p (application-world/agent-turn-active-p application)))
       (with-lock-held ((application-task-presentation-lock application))
         (setf (application-world-turn-progress application)
               (when active-p (make-instance 'world-child-turn-progress)))))
@@ -397,12 +397,12 @@ cannot be read counts as present: the world never blocks a session."
         (list :request-count (world-child-turn-progress-request-count progress)
               :current-tool  (world-child-turn-progress-current-tool progress)
               :current-tool-duration-ms
-              (when tool-started-at (task--milliseconds-between tool-started-at now))
+              (when tool-started-at (task/milliseconds-between tool-started-at now))
               :recent-tools  (coerce (deque->vector (world-child-turn-progress-recent-tools progress)) 'list)
-              :duration-ms   (task--milliseconds-between (world-child-turn-progress-started-at progress) now))))))
+              :duration-ms   (task/milliseconds-between (world-child-turn-progress-started-at progress) now))))))
 
-(-> application-world--agent-turn-active-p (application) boolean)
-(defun application-world--agent-turn-active-p (application)
+(-> application-world/agent-turn-active-p (application) boolean)
+(defun application-world/agent-turn-active-p (application)
   "Return true while APPLICATION's agent is in a turn rather than idle or running a command."
   (let ((controller (application-input-controller application)))
     (and controller
@@ -425,14 +425,14 @@ cannot be read counts as present: the world never blocks a session."
              (setf (application-world-human application)
                    (participant-identifier person))))))
 
-(-> application-world--record-home-message (application (or string user-message-input)) null)
-(defun application-world--record-home-message (application input)
+(-> application-world/record-home-message (application (or string user-message-input)) null)
+(defun application-world/record-home-message (application input)
   "Record INPUT as a message of the person in the home channel and settle the submission."
   (let ((receipt (make-identifier)))
     (application-client-note-prompt-receipt application input receipt)
     (conversation-append-user-message (application-conversation application) input
                                       :pending-input-identifier receipt))
-  (application-client--settle-prompt application input ':done)
+  (application-client/settle-prompt application input ':done)
   nil)
 
 (-> application-world-send
@@ -446,7 +446,7 @@ With DELIVER-P NIL, commit the send and leave delivery and admission to the call
 A message in the home channel is always delivered to the mentioned agents and
 recorded there, because no agent resides in the home channel."
   (let ((configuration (application-configuration application)))
-    (unless (or channel (application-world--served-channel application))
+    (unless (or channel (application-world/served-channel application))
       (let ((conversation (application-conversation application)))
         (with-recursive-lock-held ((conversation-append-lock conversation))
           (unless (conversation-persisted-p conversation)
@@ -456,7 +456,7 @@ recorded there, because no agent resides in the home channel."
                    :model            (conversation-model conversation)
                    :model-provider   (conversation-model-provider conversation)
                    :reasoning-effort (conversation-reasoning-effort conversation)))))))
-    (let* ((served (application-world--served-channel application))
+    (let* ((served (application-world/served-channel application))
            (home-p (and (application-world-inbox-p application)
                         (or (null channel) (equal channel served)))))
       (unless channel
@@ -470,6 +470,6 @@ recorded there, because no agent resides in the home channel."
                                                     :local-channel     served
                                                     :deliver-p         (or deliver-p home-p))
         (when home-p
-          (application-world--record-home-message application (or input text)))
+          (application-world/record-home-message application (or input text)))
         (when (and served deliver-p)
           (application-world-deliver application))))))

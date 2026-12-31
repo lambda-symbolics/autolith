@@ -214,11 +214,11 @@ AUTOLITH_TEST_SLYNK_DIRECTORY wins; otherwise the newest Quicklisp sly release."
     (dolist (replace-p '(nil t))
       (let* ((*slynk-endpoint* nil)
              (configuration    (slynk-test-configuration root (slynk-test-write-stub root)))
-             (original         #'slynk--load)
+             (original         #'slynk/load)
              (first-p          t)
              (replacement      nil))
         (test-call-with-function-replacements
-         (list (list 'slynk--load
+         (list (list 'slynk/load
                      (lambda (directory)
                        (funcall original directory)
                        (when first-p
@@ -249,7 +249,7 @@ AUTOLITH_TEST_SLYNK_DIRECTORY wins; otherwise the newest Quicklisp sly release."
     (let* ((*slynk-endpoint* nil)
            (configuration    (slynk-test-configuration root (slynk-test-write-stub root)))
            (endpoint         (slynk-start configuration)))
-      (slynk--call "STOP-SERVER" (slynk-endpoint-port endpoint))
+      (slynk/call "STOP-SERVER" (slynk-endpoint-port endpoint))
       (slynk-stop)
       (test-assert (eq (slynk-endpoint-state endpoint) ':stopped)
                    "Shutdown handles an independently stopped listener.")))
@@ -299,7 +299,7 @@ AUTOLITH_TEST_SLYNK_DIRECTORY wins; otherwise the newest Quicklisp sly release."
          (completed      (sb-thread:make-semaphore))
          (served         (sb-thread:make-semaphore))
          (original-stage (symbol-function stage))
-         (original-serve #'slynk--serve)
+         (original-serve #'slynk/serve)
          (first-p        t)
          (controller     nil)
          (failure        nil))
@@ -311,7 +311,7 @@ AUTOLITH_TEST_SLYNK_DIRECTORY wins; otherwise the newest Quicklisp sly release."
                       (sb-thread:signal-semaphore entered)
                       (slynk-test-wait release))
                     (funcall original-stage argument)))
-      (list 'slynk--serve
+      (list 'slynk/serve
             (lambda (endpoint)
               ;; Test-local endpoint bindings do not automatically enter threads.
               (let ((*slynk-endpoint* endpoint))
@@ -354,7 +354,7 @@ AUTOLITH_TEST_SLYNK_DIRECTORY wins; otherwise the newest Quicklisp sly release."
     (declare (ignore base))
     (let* ((*slynk-endpoint* nil)
            (configuration    (slynk-test-configuration root (slynk-test-write-stub root))))
-      (dolist (stage '(slynk--load slynk--create-server))
+      (dolist (stage '(slynk/load slynk/create-server))
         (slynk-test-start-race configuration stage))))
   nil)
 
@@ -365,10 +365,10 @@ AUTOLITH_TEST_SLYNK_DIRECTORY wins; otherwise the newest Quicklisp sly release."
     (declare (ignore base))
     (let* ((*slynk-endpoint* nil)
            (configuration    (slynk-test-configuration root (slynk-test-write-stub root)))
-           (original         #'slynk--serve)
+           (original         #'slynk/serve)
            (finished         (sb-thread:make-semaphore)))
       (test-call-with-function-replacements
-       (list (list 'slynk--serve
+       (list (list 'slynk/serve
                    (lambda (endpoint)
                      (unwind-protect (funcall original endpoint)
                        (sb-thread:signal-semaphore finished)))))
@@ -393,7 +393,7 @@ AUTOLITH_TEST_SLYNK_DIRECTORY wins; otherwise the newest Quicklisp sly release."
     (let* ((*slynk-endpoint* nil)
            (configuration    (slynk-test-configuration root (slynk-test-write-stub root))))
       (test-call-with-function-replacements
-       (list (list 'slynk--publish (lambda (endpoint text)
+       (list (list 'slynk/publish (lambda (endpoint text)
                                     (declare (ignore endpoint text))
                                     (error 'configuration-error :message "port publication failed"))))
        (lambda ()
@@ -425,25 +425,25 @@ AUTOLITH_TEST_SLYNK_DIRECTORY wins; otherwise the newest Quicklisp sly release."
                (progn
                  (ecase mode
                    (:connection
-                    (setf (symbol-value (slynk--symbol "*WORKER*")) worker)
-                    (slynk--call "CLOSE-CONNECTION" ':first nil nil)
-                    (slynk--call "CLOSE-CONNECTION" ':second nil nil))
+                    (setf (symbol-value (slynk/symbol "*WORKER*")) worker)
+                    (slynk/call "CLOSE-CONNECTION" ':first nil nil)
+                    (slynk/call "CLOSE-CONNECTION" ':second nil nil))
                    (:channel
-                    (slynk--call "CLOSE-CHANNEL"
-                                 (make-instance (slynk--symbol "CHANNEL") :thread worker)
+                    (slynk/call "CLOSE-CHANNEL"
+                                 (make-instance (slynk/symbol "CHANNEL") :thread worker)
                                  :force t))
                   (:unregistered
-                   (setf (symbol-value (slynk--symbol "*WORKER*")) worker
-                         (symbol-value (slynk--symbol "*CONNECTION-STREAMS*"))
+                   (setf (symbol-value (slynk/symbol "*WORKER*")) worker
+                         (symbol-value (slynk/symbol "*CONNECTION-STREAMS*"))
                          (list (cons ':first (make-string-output-stream))))
-                   (dolist (hook (symbol-value (slynk--symbol "*NEW-CONNECTION-HOOK*")))
+                   (dolist (hook (symbol-value (slynk/symbol "*NEW-CONNECTION-HOOK*")))
                      (funcall hook ':first)))
                   (:evaluation
-                   (setf (symbol-value (slynk--symbol "*WORKER*")) worker)
-                   (test-assert (eq (slynk--call "THREAD-FOR-EVALUATION" ':connection t) worker)
+                   (setf (symbol-value (slynk/symbol "*WORKER*")) worker)
+                   (test-assert (eq (slynk/call "THREAD-FOR-EVALUATION" ':connection t) worker)
                                 "The evaluation observer preserves dispatch's thread result.")
                    ;; Simulate removal from the active list before abort flushes user streams.
-                   (setf (symbol-value (slynk--symbol "*WORKER*")) nil)))
+                   (setf (symbol-value (slynk/symbol "*WORKER*")) nil)))
                  (test-assert (null (slynk-test-stub-value "*CONNECTIONS*"))
                               "A disappeared connection alone cannot establish quiescence.")
                  (test-assert (handler-case (progn (slynk-stop) nil)
@@ -451,7 +451,7 @@ AUTOLITH_TEST_SLYNK_DIRECTORY wins; otherwise the newest Quicklisp sly release."
                                   (eq (slynk-error-reason condition) ':timeout)))
                               (format nil "~A shutdown times out with the thread alive." mode))
                  (when (eq mode ':unregistered)
-                   (test-assert (not (open-stream-p (slynk--call "CONNECTION-SOCKET-IO" ':first)))
+                   (test-assert (not (open-stream-p (slynk/call "CONNECTION-SOCKET-IO" ':first)))
                                 "Shutdown closes an accepted connection absent from the sentinel registry."))
                  (test-assert (eq (slynk-endpoint-state endpoint) ':stopping)
                               "Incomplete shutdown is not reported as a running listener.")
@@ -462,7 +462,7 @@ AUTOLITH_TEST_SLYNK_DIRECTORY wins; otherwise the newest Quicklisp sly release."
                               "Shutdown can be retried after the evaluation exits."))
             (sb-thread:signal-semaphore release)
             (join-thread worker)
-            (setf (symbol-value (slynk--symbol "*WORKER*")) nil))))
+            (setf (symbol-value (slynk/symbol "*WORKER*")) nil))))
       (slynk-stop)))
   nil)
 
@@ -474,9 +474,9 @@ AUTOLITH_TEST_SLYNK_DIRECTORY wins; otherwise the newest Quicklisp sly release."
     (let* ((*slynk-endpoint* nil)
            (directory        (slynk-test-write-stub root))
            (configuration    (slynk-test-configuration root directory)))
-      (slynk--load directory)
+      (slynk/load directory)
       (test-call-with-function-replacements
-       (list (list (slynk--symbol "CLOSE-CHANNEL") (lambda (channel &key force)
+       (list (list (slynk/symbol "CLOSE-CHANNEL") (lambda (channel &key force)
                                                     (declare (ignore channel force)))))
        (lambda ()
          (let ((endpoint (slynk-start configuration)))
@@ -518,21 +518,21 @@ AUTOLITH_TEST_SLYNK_DIRECTORY wins; otherwise the newest Quicklisp sly release."
                    (setf stream (sb-bsd-sockets:socket-make-stream
                                  socket :input t :output t :element-type '(unsigned-byte 8)
                                  :buffering ':none))
-                   (slynk--call
+                   (slynk/call
                     "ENCODE-MESSAGE"
                     (list ':emacs-rex
-                          (list (slynk--symbol "INTERACTIVE-EVAL")
+                          (list (slynk/symbol "INTERACTIVE-EVAL")
                                 "(progn (setf (sb-thread:thread-name sb-thread:*current-thread*) \"renamed real evaluation\") (sb-thread:signal-semaphore autolith::*slynk-test-real-entered*) (sb-thread:wait-on-semaphore autolith::*slynk-test-real-release*) 42)")
                           "CL-USER" t 1)
                     stream)
                    (slynk-test-wait *slynk-test-real-entered*)
-                   (setf worker (first (slynk--call
+                   (setf worker (first (slynk/call
                                         "MCONN.ACTIVE-THREADS"
-                                        (first (symbol-value (slynk--symbol "*CONNECTIONS*"))))))
+                                        (first (symbol-value (slynk/symbol "*CONNECTIONS*"))))))
                    (close stream)
                    (setf stream nil)
-                   (slynk--wait (lambda () (null (symbol-value (slynk--symbol "*CONNECTIONS*"))))
-                                "test client disconnect")
+                   (slynk/wait (lambda () (null (symbol-value (slynk/symbol "*CONNECTIONS*"))))
+                               "test client disconnect")
                    (test-assert (and worker (thread-alive-p worker))
                                 "The real evaluation continues after the connection disappears.")
                    (let ((*slynk-quiesce-seconds* 0.1))
@@ -541,7 +541,7 @@ AUTOLITH_TEST_SLYNK_DIRECTORY wins; otherwise the newest Quicklisp sly release."
                                       (eq (slynk-error-reason condition) ':timeout)))
                                   "The stop times out while the real disconnected evaluation runs."))
                    (sb-thread:signal-semaphore *slynk-test-real-release*)
-                   (slynk--wait (lambda () (not (thread-alive-p worker))) "test evaluation exit")
+                   (slynk/wait (lambda () (not (thread-alive-p worker))) "test evaluation exit")
                    (slynk-stop)
                    (test-assert (eq (slynk-endpoint-state endpoint) ':stopped)
                                 "The stop succeeds after the real evaluation exits."))

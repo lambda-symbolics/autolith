@@ -2,8 +2,8 @@
 
 ;;;; -- Prompt-Cache Miss Tests --
 
-(-> prompt-cache-tests--usage ((option integer) (option integer)) list)
-(defun prompt-cache-tests--usage (input cached)
+(-> prompt-cache-tests/usage ((option integer) (option integer)) list)
+(defun prompt-cache-tests/usage (input cached)
   "Return portable usage with optional INPUT and CACHED counters."
   (append (list (list "output_tokens" 10))
           (and input (list (list "input_tokens" input)))
@@ -23,7 +23,7 @@
                     (:unknown 1010 "model-a" 41000 19999 20001 10)))
       (destructuring-bind (cause started-at model input cached lost idle) case
         (let ((miss (prompt-cache-miss-detect
-                     baseline (prompt-cache-tests--usage input cached)
+                     baseline (prompt-cache-tests/usage input cached)
                      :started-at started-at :model model)))
           (test-assert
            (and miss
@@ -46,15 +46,15 @@
                 (make-instance 'prompt-cache-baseline
                                :prompt-tokens previous :cached-tokens previous-cached
                                :completed-at 1000 :model "model-a")
-                (prompt-cache-tests--usage input cached)
+                (prompt-cache-tests/usage input cached)
                 :started-at 1010 :model "model-a"))
          description)))
     (test-assert
-     (null (prompt-cache-miss-detect nil (prompt-cache-tests--usage 41000 0)))
+     (null (prompt-cache-miss-detect nil (prompt-cache-tests/usage 41000 0)))
      "no baseline means no comparative report")
     (let ((miss (prompt-cache-miss-detect
                  (make-instance 'prompt-cache-baseline :prompt-tokens 40000 :cached-tokens 40000)
-                 (prompt-cache-tests--usage 41000 0)
+                 (prompt-cache-tests/usage 41000 0)
                  :started-at 1010 :model "model-a")))
       (test-assert
        (and miss (eq (getf miss :cause) ':resumed)
@@ -80,7 +80,7 @@
                      (make-instance 'prompt-cache-baseline
                                     :prompt-tokens 72000 :cached-tokens previous-cached
                                     :completed-at 1000 :model "model-a")
-                     (prompt-cache-tests--usage input cached)
+                     (prompt-cache-tests/usage input cached)
                      :started-at 1010 :model "model-a")))
           (test-assert
            (if kind
@@ -93,7 +93,7 @@
            (format nil "cache reads ~S yield ~S" case kind)))))
     (let ((miss (prompt-cache-miss-detect
                  baseline
-                 (append (prompt-cache-tests--usage 41000 0)
+                 (append (prompt-cache-tests/usage 41000 0)
                          (list
                           (list "attribution"
                                 (list
@@ -117,11 +117,11 @@
 (-> test-prompt-cache-small-losses () null)
 (defun test-prompt-cache-small-losses ()
   "Accumulate small cache losses without confusing a partial recovery with stagnation."
-  (let ((baseline (prompt-cache-baseline-create (prompt-cache-tests--usage 100000 99000)))
+  (let ((baseline (prompt-cache-baseline-create (prompt-cache-tests/usage 100000 99000)))
         (reports  nil))
     (loop for request from 1 to 60
-          for usage = (prompt-cache-tests--usage (+ 100000 (* 10 request))
-                                                 (- 99000 (* 64 request)))
+          for usage = (prompt-cache-tests/usage (+ 100000 (* 10 request))
+                                                (- 99000 (* 64 request)))
           do (let ((miss (prompt-cache-miss-detect baseline usage)))
                (when miss
                  (push (getf miss :lost-tokens) reports))
@@ -132,15 +132,15 @@
     (test-assert (every (lambda (lost) (>= lost *prompt-cache-block-tokens*)) reports)
                  "each report covers at least one cache block")
     (let ((grown (prompt-cache-baseline-advance
-                  baseline (prompt-cache-tests--usage 101000 100000))))
+                  baseline (prompt-cache-tests/usage 101000 100000))))
       (test-assert (= 100000 (prompt-cache-baseline-cached-tokens grown))
                    "growing reads become the new reference")))
-  (let ((baseline (prompt-cache-baseline-create (prompt-cache-tests--usage 120000 99000))))
+  (let ((baseline (prompt-cache-baseline-create (prompt-cache-tests/usage 120000 99000))))
     (loop for (input cached lost) in '((120000 98936 nil)
                                        (121000 98968 nil)
                                        (121000 98904 nil)
                                        (121000 98840 128))
-          for usage = (prompt-cache-tests--usage input cached)
+          for usage = (prompt-cache-tests/usage input cached)
           do (let ((miss (prompt-cache-miss-detect baseline usage)))
                (test-assert
                 (if lost
@@ -156,9 +156,9 @@
       (let* ((prefix   '(:header "stable" :items (("history" 400000))))
              (grown    '(:header "stable" :items (("history" 400000) ("exchange" 40000))))
              (baseline (prompt-cache-baseline-create
-                        (prompt-cache-tests--usage 100000 99000) :prefix prefix))
-             (declined (prompt-cache-tests--usage 108000 98936))
-             (recovery (prompt-cache-tests--usage 109000 recovered)))
+                        (prompt-cache-tests/usage 100000 99000) :prefix prefix))
+             (declined (prompt-cache-tests/usage 108000 98936))
+             (recovery (prompt-cache-tests/usage 109000 recovered)))
         (test-assert (null (prompt-cache-miss-detect baseline declined :prefix grown))
                      "a small decline stays quiet")
         (setf baseline (prompt-cache-baseline-advance baseline declined :prefix grown))
@@ -168,7 +168,7 @@
                      (format nil "~A after a small decline is not a stall" description))
         (setf baseline (prompt-cache-baseline-advance baseline recovery :prefix grown))
         (let ((miss (prompt-cache-miss-detect
-                     baseline (prompt-cache-tests--usage 109000 (- recovered 128))
+                     baseline (prompt-cache-tests/usage 109000 (- recovered 128))
                      :prefix grown)))
           (test-assert (and (eq (getf miss :kind) ':shrunk)
                             (= (getf miss :lost-tokens) 128))
@@ -187,15 +187,15 @@
       (conversation-append-user-message conversation "first")
       (conversation-append-provider-metadata
        conversation
-       (list :request-number 1 :usage (prompt-cache-tests--usage 1500 0)))
+       (list :request-number 1 :usage (prompt-cache-tests/usage 1500 0)))
       (conversation-append-provider-metadata
        conversation
-       (list :request-number 2 :usage (prompt-cache-tests--usage 3000 1400)))
+       (list :request-number 2 :usage (prompt-cache-tests/usage 3000 1400)))
       (conversation-append-provider-metadata
        conversation
        (list :request-number 3 :usage nil))
       (test-assert
-       (eql 3000 (conversation--usage-field (conversation-prompt-cache-usage conversation) "input_tokens"))
+       (eql 3000 (conversation/usage-field (conversation-prompt-cache-usage conversation) "input_tokens"))
        "the newest usage with a prompt size is the saved usage")))
   nil)
 
@@ -264,7 +264,7 @@
                    (setf before (conversation-next-sequence conversation))
                    (funcall status :provider-request-started nil)
                    (funcall status :provider-request-completed
-                            (list :usage        (prompt-cache-tests--usage input cached)
+                            (list :usage        (prompt-cache-tests/usage input cached)
                                   :cache-prefix prefix)))
 
                  (noticed-p ()
@@ -276,11 +276,11 @@
           (setf (application-cache-miss-notices-p application) t)
           (conversation-append-user-message conversation (make-string 8000 :initial-element #\h))
           (let* ((first (project "first temporary tail"))
-                 (usage (prompt-cache-tests--usage 12000 1024)))
+                 (usage (prompt-cache-tests/usage 12000 1024)))
             (complete 12000 1024 first)
             (test-assert
              (equal (rest (assoc "max_output_tokens" (getf (getf first :wire) :fields) :test #'equal))
-                    (provider-cache-prefix--entry 512))
+                    (provider-cache-prefix/entry 512))
              "the cache observer sees the output limit added by mission headroom")
             (let ((stall (getf first :stall)))
               (test-assert (and (eq (getf stall :state) ':mapped)
@@ -309,7 +309,7 @@
                                "growth one character below the ratio threshold does not report"))
                 (dolist (counts '((12000 0) (12000 1023) (1023 1024) (12000 nil) (nil 1024)))
                   (destructuring-bind (input cached) counts
-                    (let* ((unwitnessed (prompt-cache-tests--usage input cached))
+                    (let* ((unwitnessed (prompt-cache-tests/usage input cached))
                            (reference   (prompt-cache-baseline-create unwitnessed :prefix first))
                            (next        (prompt-cache-baseline-advance reference unwitnessed :prefix second)))
                       (test-assert (null (prompt-cache-miss-detect next unwitnessed :prefix current))
@@ -319,10 +319,10 @@
                   (test-assert
                    (and (null (prompt-cache-miss-detect reseed usage :prefix current))
                         (eql 128 (getf (prompt-cache-miss-detect
-                                        unknown (prompt-cache-tests--usage 12000 896) :prefix current)
+                                        unknown (prompt-cache-tests/usage 12000 896) :prefix current)
                                        :lost-tokens)))
                    "missing usage clears stall credit without erasing measured loss"))
-                (let* ((grown (prompt-cache-tests--usage 12000 1052))
+                (let* ((grown (prompt-cache-tests/usage 12000 1052))
                        (next  (prompt-cache-baseline-advance baseline grown :prefix current)))
                   (test-assert (and (null (prompt-cache-miss-detect baseline grown :prefix current))
                                     (null (prompt-cache-miss-detect next grown :prefix current)))
@@ -373,11 +373,11 @@
                 (conversation-clear-ephemeral-input-items conversation)
                 (complete 12000 1024 current)
                 (test-assert (noticed-p) "qualified shared growth reaches the notice ledger")
-                (let ((counts (remove ':code (test-document-spans (application--prompt-cache-miss-notice miss))
+                (let ((counts (remove ':code (test-document-spans (application/prompt-cache-miss-notice miss))
                                       :key #'second :test-not #'eq)))
                   (test-assert
                    (equal (mapcar (lambda (span) (getf span :text)) counts)
-                          (mapcar #'application--token-count-description '(1024 12000)))
+                          (mapcar #'application/token-count-description '(1024 12000)))
                    "stall notices present only measured cache and input token quantities"))
                 (complete 15000 1024 (project "a different request-local tail"))
                 (test-assert (not (noticed-p)) "reporting a stall resets its accumulated growth")
@@ -412,7 +412,7 @@
                 (provider-cache-prefix-observe provider (provider-request-object provider conversation tool-namespaces :goal-context goal-context :compaction-p compaction-p))                (make-instance 'provider-result
                                                                                                                                                                                                :response-id     "cache-observation"
                                                                                                                                                                                                :output-items nil :tool-calls nil
-                                                                                                                                                                                               :usage           (prompt-cache-tests--usage 1000 0)
+                                                                                                                                                                                               :usage           (prompt-cache-tests/usage 1000 0)
                                                                                                                                                                                                :turn-completion ':end))))
        (lambda ()
          (agent-run-user-turn agent "observe this request" :observer observer)))
@@ -525,8 +525,8 @@
                       "Return whether the rendered notice includes the lost and total token counts."
                       (let ((output (output)))
                         (and (notice-p)
-                             (search (application--token-count-description lost) output)
-                             (search (application--token-count-description total) output))))
+                             (search (application/token-count-description lost) output)
+                             (search (application/token-count-description total) output))))
 
                     (request (usage)
                       "Run one request lifecycle completing with USAGE."
@@ -539,8 +539,8 @@
              (conversation-append-provider-metadata
               conversation
               (list :request-number 1
-                    :usage          (prompt-cache-tests--usage 30000 0)))
-             (request (prompt-cache-tests--usage 31000 0))
+                    :usage          (prompt-cache-tests/usage 30000 0)))
+             (request (prompt-cache-tests/usage 31000 0))
              (test-assert (not (notice-p))
                           "disabled notices are omitted")
              (test-assert
@@ -549,7 +549,7 @@
                  31000)
               "every completed request advances the baseline")
              (setf (application-cache-miss-notices-p application) t)
-             (request (prompt-cache-tests--usage 32000 31500))
+             (request (prompt-cache-tests/usage 32000 31500))
              (test-assert (not (notice-p))
                           "cache hits are not reported")
              (setf (application-prompt-cache-baseline application)
@@ -558,21 +558,21 @@
                                   :cached-tokens 32000
                                   :completed-at  (- (get-universal-time) 900)
                                   :model         (config :model configuration)))
-             (request (prompt-cache-tests--usage 33000 0))
+             (request (prompt-cache-tests/usage 33000 0))
              (test-assert (notice-counts-p 32000 33000)
                           "an idle miss reports measured lost cache reads")
-             (let* ((notice (application--prompt-cache-miss-notice
+             (let* ((notice (application/prompt-cache-miss-notice
                               '(:kind :shrunk :lost-tokens 32000 :cached-tokens 0
                                 :prompt-tokens 33000)))
                     (counts (remove ':code (test-document-spans notice) :key #'second :test-not #'eq)))
                (test-assert (eq ':error (getf notice :level))
                             "the cache-miss ledger entry is a failure")
                (test-assert (equal (mapcar (lambda (span) (getf span :text)) counts)
-                                   (mapcar #'application--token-count-description '(32000 0 33000)))
+                                   (mapcar #'application/token-count-description '(32000 0 33000)))
                             "the renderer reports lost reuse, cache reads and input"))
              (test-assert
               (equal (getf (first (last (test-document-spans
-                                         (application--prompt-cache-miss-notice
+                                         (application/prompt-cache-miss-notice
                                           '(:kind :shrunk :lost-tokens 32000 :cached-tokens 0
                                             :prompt-tokens 33000
                                             :wire-change (:fields ("tools") :first-changed-item 4
@@ -582,7 +582,7 @@
               "the notice names what changed in the request as sent")
              (test-assert
               (and (equal (getf (first (last (test-document-spans
-                                              (application--prompt-cache-miss-notice
+                                              (application/prompt-cache-miss-notice
                                                '(:kind :stalled :cached-tokens 16384
                                                  :prompt-tokens 37566
                                                  :history-growth-characters 16900
@@ -590,7 +590,7 @@
                                                                :items 46 :breakpoints-moved-p nil))))))
                                 :text)
                           " · request prefix intact")
-                   (null (application--wire-change-description nil)))
+                   (null (application/wire-change-description nil)))
               "a repeated reusable prefix reads as intact, and no comparison says nothing")
              (setf (application-prompt-cache-baseline application)
                    (make-instance 'prompt-cache-baseline
@@ -599,7 +599,7 @@
                                   :completed-at  (get-universal-time)
                                   :model         (config :model configuration)))
              (request (append
-                       (prompt-cache-tests--usage 73000 63872)
+                       (prompt-cache-tests/usage 73000 63872)
                        (list
                         (list "attribution"
                               (list
@@ -617,7 +617,7 @@
              (test-assert
               (null (application-prompt-cache-baseline application))
               "compaction drops the baseline its rewrite invalidated")
-             (request (prompt-cache-tests--usage 9000 0))
+             (request (prompt-cache-tests/usage 9000 0))
              (test-assert (not (notice-p))
                           "the first request after compaction is expected")
              (let ((resumed
@@ -627,20 +627,20 @@
                (conversation-append-provider-metadata
                 resumed
                 (list :request-number 1
-                      :usage          (prompt-cache-tests--usage 20000 19000)))
+                      :usage          (prompt-cache-tests/usage 20000 19000)))
                (setf (application-conversation application) resumed)
-               (request (prompt-cache-tests--usage 21000 20000))
+               (request (prompt-cache-tests/usage 21000 20000))
                (test-assert (not (notice-p))
                             "the first request after loading a conversation establishes a fresh baseline")
-               (request (prompt-cache-tests--usage 22000 0))
+               (request (prompt-cache-tests/usage 22000 0))
                (test-assert (notice-counts-p 20000 22000)
                             "later misses compare against requests from this session")
                (setf (application-conversation application)
                      (conversation-load (conversation-pathname resumed)))
-               (request (prompt-cache-tests--usage 23000 22000))
+               (request (prompt-cache-tests/usage 23000 22000))
                (test-assert (not (notice-p))
                             "resuming the same conversation again starts a fresh cache window")
-               (request (prompt-cache-tests--usage 24000 0))
+               (request (prompt-cache-tests/usage 24000 0))
                (test-assert (notice-counts-p 22000 24000)
                             "same-conversation resume suppresses only its first request"))))
       (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore)))

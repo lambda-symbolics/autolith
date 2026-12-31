@@ -2,15 +2,15 @@
 
 ;;;; -- Client Recovery Tests --
 
-(-> client-recovery-tests--call (function) null)
-(defun client-recovery-tests--call (function)
+(-> client-recovery-tests/call (function) null)
+(defun client-recovery-tests/call (function)
   "Call FUNCTION with the connection, identifier and target of a live test channel."
   (with-test-configuration (configuration root)
     (let ((configuration (configuration-copy configuration :working-directory root))
           (channel       "client-recovery"))
-      (world-tests--persisted-conversation configuration channel 1000)
+      (world-tests/persisted-conversation configuration channel 1000)
       (onboarding-state-record configuration (onboarding-pages configuration) ':completed)
-      (world-server-tests--call-with-server
+      (world-server-tests/call-with-server
        configuration
        (lambda (server)
          (let ((connection (world-mux-connect (world-server-locator server)
@@ -24,20 +24,20 @@
              (world-mux-close connection)))))))
   nil)
 
-(-> client-recovery-tests--request-error (function) (option keyword))
-(defun client-recovery-tests--request-error (function)
+(-> client-recovery-tests/request-error (function) (option keyword))
+(defun client-recovery-tests/request-error (function)
   "Call FUNCTION and return the public code of a refused request, or NIL on success."
   (handler-case (progn (funcall function) nil)
     (world-mux-request-error (condition)
       (world-mux-request-error-code condition))))
 
-(-> client-recovery-tests--record-texts (list) list)
-(defun client-recovery-tests--record-texts (records)
+(-> client-recovery-tests/record-texts (list) list)
+(defun client-recovery-tests/record-texts (records)
   "Extract the visible text of each transcript record in order."
   (mapcar (lambda (record) (application-client-data-text (getf record :data))) records))
 
-(-> client-recovery-tests--append-results (conversation) null)
-(defun client-recovery-tests--append-results (conversation)
+(-> client-recovery-tests/append-results (conversation) null)
+(defun client-recovery-tests/append-results (conversation)
   "Append tool results to CONVERSATION with distinct visible and private fields."
   (conversation-append-tool-result
    conversation "split"
@@ -67,20 +67,20 @@
    :details   '(:shell-calls ((:details (:shell-logs ("private"))))))
   nil)
 
-(-> client-recovery-tests--results (list) list)
-(defun client-recovery-tests--results (records)
+(-> client-recovery-tests/results (list) list)
+(defun client-recovery-tests/results (records)
   "Return the tool results in RECORDS in transcript order."
   (loop for record in records when (eq (getf record :kind) ':tool-result) collect (getf record :data)))
 
-(-> client-recovery-tests--mentions (list) list)
-(defun client-recovery-tests--mentions (records)
+(-> client-recovery-tests/mentions (list) list)
+(defun client-recovery-tests/mentions (records)
   "Collect the mention bindings of annotated records in transcript order."
   (loop for record in records
         for mentions = (getf (getf record :data) :mentions)
         when mentions collect mentions))
 
-(-> client-recovery-tests--register-child (world-mux-connection configuration conversation) null)
-(defun client-recovery-tests--register-child (connection configuration child)
+(-> client-recovery-tests/register-child (world-mux-connection configuration conversation) null)
+(defun client-recovery-tests/register-child (connection configuration child)
   "Register CHILD and check the relayed change on CONNECTION."
   (multiple-value-bind (route cut) (world-mux-subscribe connection :topics '(:world-changed))
     (world-mux-unsubscribe route)
@@ -99,8 +99,8 @@
       (test-assert changed-p "The sidebar event includes the catalogue and inbox changes.")))
   nil)
 
-(-> client-recovery-tests--notices (list list) null)
-(defun client-recovery-tests--notices (live replay)
+(-> client-recovery-tests/notices (list list) null)
+(defun client-recovery-tests/notices (live replay)
   "Test that the colors and clickable fact references survive a reset."
   (let* ((terminal (make-instance 'recording-terminal :columns 120 :rows 20 :styled-p t))
          (notices  (loop for record in replay when (eq (getf record :kind) ':notice) collect record)))
@@ -131,7 +131,7 @@
 (-> test-client-route-transcript-recovery () null)
 (defun test-client-route-transcript-recovery ()
   "Test that history honors the cut, live delivery follows it, and reattachment can resume or reset."
-  (client-recovery-tests--call
+  (client-recovery-tests/call
    (lambda (connection channel target)
      (let* ((application  (world-channel-target-application target))
             (conversation (application-conversation application))
@@ -140,8 +140,8 @@
             (mention-text (format nil "~A and ~A, @unknown-participant" label label))
             (bindings     (list (list (list :label label :participant-id (participant-identifier human)))))
             (fields       (list :incarnation (world-channel-target-incarnation target) :watches-p t))
-            (notice-text  (document-text (application--related-facts-notice 1 :ids '("m-12345"))))
-            (cache-notice (application--prompt-cache-miss-notice
+            (notice-text  (document-text (application/related-facts-notice 1 :ids '("m-12345"))))
+            (cache-notice (application/prompt-cache-miss-notice
                            '(:cached-tokens 10 :prompt-tokens 100 :lost-tokens 80)))
             (cache-text   (document-text cache-notice))
             (delivered    (sb-thread:make-semaphore))
@@ -159,7 +159,7 @@
                                      '(:count 1 :ids ("m-12345") :facts ("private")))
               (application-side-status-present application "prompt-cache" cache-notice)
               (application-side-status-present application "other" (document-line cache-text))
-              (client-recovery-tests--append-results conversation)
+              (client-recovery-tests/append-results conversation)
               (conversation-append-user-message conversation mention-text)
               (conversation-append-user-message conversation "After the cut")
               (setf prepared
@@ -170,34 +170,34 @@
             (lambda (event)
               (let* ((envelope (rest event))
                      (records  (getf (getf envelope :data) :records))
-                     (texts    (client-recovery-tests--record-texts records)))
+                     (texts    (client-recovery-tests/record-texts records)))
                 (setf live (append live records))
                 (when (member "After the cut" texts :test #'equal)
                   (setf cursor (getf envelope :cursor))
                   (sb-thread:signal-semaphore delivered)))))
          (unwind-protect
               (let* ((snapshot (getf (getf cut :snapshot) :history))
-                     (texts    (client-recovery-tests--record-texts (getf snapshot :records))))
+                     (texts    (client-recovery-tests/record-texts (getf snapshot :records))))
                 (test-assert (and (eq (getf cut :status) ':fresh)
                                   (member "hello from client-recovery" texts :test #'equal)
                                   (not (member notice-text texts :test #'equal))
                                   (not (member "After the cut" texts :test #'equal))
-                                  (equal (client-recovery-tests--record-texts (getf prepared :records))
+                                  (equal (client-recovery-tests/record-texts (getf prepared :records))
                                          '("hello from client-recovery")))
                              "The snapshot and bounded history exclude records published after the cut.")
                 (unless (sb-thread:wait-on-semaphore delivered :timeout 5)
                   (error "The post-cut transcript was not delivered."))
                 (setf epoch (getf cut :epoch))
-                (let* ((results (client-recovery-tests--results live))
+                (let* ((results (client-recovery-tests/results live))
                        (history (world-mux-call connection ':history :channel-id channel :fields '(:after nil))))
-                  (test-assert (and (equal (client-recovery-tests--record-texts live)
+                  (test-assert (and (equal (client-recovery-tests/record-texts live)
                                            (list notice-text cache-text cache-text (format nil "αβ~%bad") "edited"
                                                  (format nil "Error~%~%Backtrace:~%frame")
                                                  "failed" "redacted" "value" mention-text "After the cut"))
                                     (> cursor (getf cut :cursor)))
                                "The live notice precedes the durable results and message, each delivered once.")
                   (dolist (records (list live (getf history :records)))
-                    (test-assert (equal (client-recovery-tests--mentions records) bindings)
+                    (test-assert (equal (client-recovery-tests/mentions records) bindings)
                                  "Live delivery and history bind a repeated label once to its participant.")
                     (test-assert
                      (equal (loop for record in records
@@ -215,7 +215,7 @@
                             (:evaluation (:backtrace "frame"))
                             nil nil nil))
                    "The live results include only the visible sections and the delimiter warning.")
-                  (test-assert (and (equal results (client-recovery-tests--results (getf history :records)))
+                  (test-assert (and (equal results (client-recovery-tests/results (getf history :records)))
                                     (not (search "private" (write-to-string results))))
                                "The history page and the live results agree and exclude private data.")))
            (world-mux-unsubscribe route)))
@@ -229,7 +229,7 @@
               (test-assert (and (eq (getf cut :status) ':resumed)
                                 (null (getf cut :snapshot))
                                 (equal (mapcan (lambda (data)
-                                                 (client-recovery-tests--record-texts (getf data :records)))
+                                                 (client-recovery-tests/record-texts (getf data :records)))
                                                (reverse replayed))
                                        '("While detached")))
                            "Same-epoch replay delivers only the missed record before attach returns.")
@@ -239,16 +239,16 @@
                                            :epoch "old-client-epoch" :cursor cursor)
          (unwind-protect
               (let* ((page   (getf (getf cut :snapshot) :history))
-                     (texts  (client-recovery-tests--record-texts (getf page :records)))
+                     (texts  (client-recovery-tests/record-texts (getf page :records)))
                      (before (position "hello from client-recovery" texts :test #'equal))
                      (notice (position notice-text texts :test #'equal))
                      (after  (position "After the cut" texts :test #'equal))
                      (missed (position "While detached" texts :test #'equal)))
-                (client-recovery-tests--notices live (getf page :records))
-                (test-assert (equal (client-recovery-tests--mentions (getf page :records)) bindings)
+                (client-recovery-tests/notices live (getf page :records))
+                (test-assert (equal (client-recovery-tests/mentions (getf page :records)) bindings)
                              "The reset snapshot resolves the message against the current topology.")
-                (test-assert (equal (client-recovery-tests--results live)
-                                    (client-recovery-tests--results (getf page :records)))
+                (test-assert (equal (client-recovery-tests/results live)
+                                    (client-recovery-tests/results (getf page :records)))
                              "The reset snapshot includes the same tool results as live delivery.")
                 (test-assert (and (eq (getf cut :status) ':reset-required)
                                   (equal (getf cut :epoch) epoch)
@@ -267,19 +267,19 @@
                 (resolve-child ()
                   "Look up the child by the exact channel ID."
                   (world-mux-call connection ':resolve :fields (list :designator identifier))))
-           (test-assert (eq ':not-found (client-recovery-tests--request-error #'history))
+           (test-assert (eq ':not-found (client-recovery-tests/request-error #'history))
                         "History is unavailable before registration.")
-           (test-assert (eq ':not-found (client-recovery-tests--request-error #'resolve-child))
+           (test-assert (eq ':not-found (client-recovery-tests/request-error #'resolve-child))
                         "The child is absent from the catalogue before registration.")
-           (client-recovery-tests--register-child connection configuration offline)
-           (test-assert (equal (client-recovery-tests--mentions (getf (history) :records)) bindings)
+           (client-recovery-tests/register-child connection configuration offline)
+           (test-assert (equal (client-recovery-tests/mentions (getf (history) :records)) bindings)
                         "The offline message contains the mentions from the visible summary.")
            (test-assert (equal (getf (resolve-child) :channel-id) identifier)
                         "The catalogue includes the child after registration."))))))
   nil)
 
-(-> client-recovery-tests--completions (channel-view application) null)
-(defun client-recovery-tests--completions (view application)
+(-> client-recovery-tests/completions (channel-view application) null)
+(defun client-recovery-tests/completions (view application)
   "Exercise operation menus and token previews in an attached composer."
   (let* ((ui      (channel-view-ui view))
          (editor  (terminal-ui-editor ui))
@@ -290,15 +290,15 @@
     (flet ((matches (text)
              (with-terminal-ui-locked (ui)
                (line-editor-set-text editor text :cursor (1- (length text)))
-               (mapcar (lambda (item) (getf item :name)) (terminal-ui--reconcile-completions ui))))
+               (mapcar (lambda (item) (getf item :name)) (terminal-ui/reconcile-completions ui))))
            (complete (subscription method &rest fields)
              (declare (ignore subscription method))
              (push (getf fields :kind) calls)
              (when (and preview (eq (getf fields :kind) ':mention))
                (with-terminal-ui-locked (ui)
                  (test-assert (equal preview
-                                     (mapcar #'terminal--spans-text
-                                             (terminal-ui--completion-rows ui (terminal-columns (terminal-ui-terminal ui)))))
+                                     (mapcar #'terminal/spans-text
+                                             (terminal-ui/completion-rows ui (terminal-columns (terminal-ui-terminal ui)))))
                               "The suggestion rows are visible while the next token lookup is pending.")))
              (case (getf fields :kind)
                (:mention
@@ -319,40 +319,40 @@
          (test-assert (and (member "(usage)" (matches "(Usa)") :test #'equal)
                            (member "(permissions :ask)" (matches "(permissions :a)") :test #'equal))
                       "A longer prefix reveals aliases and finite choices before the paired closer.")
-         (channel-view--complete view :refresh-p t)
+         (channel-view/complete view :refresh-p t)
          (with-terminal-ui-locked (ui)
            (line-editor-set-text editor "try @pe" :cursor 7))
-         (channel-view--complete view)
+         (channel-view/complete view)
          (with-terminal-ui-locked (ui)
            (test-assert (and (equal calls '(:path :mention))
-                             (equal (mapcar (lambda (item) (getf item :name)) (terminal-ui--reconcile-completions ui))
+                             (equal (mapcar (lambda (item) (getf item :name)) (terminal-ui/reconcile-completions ui))
                                     '("@peer" "@peer.lisp")))
                         "Only the token needs remote lookups, with mentions before files."))
          (setf preview (with-terminal-ui-locked (ui)
-                         (mapcar #'terminal--spans-text
-                                 (terminal-ui--completion-rows ui (terminal-columns (terminal-ui-terminal ui))))))
+                         (mapcar #'terminal/spans-text
+                                 (terminal-ui/completion-rows ui (terminal-columns (terminal-ui-terminal ui))))))
          (dolist (text '("try @pee" "try @pe"))
            (terminal-ui-set-input ui text)
-           (channel-view--complete view))
+           (channel-view/complete view))
          (setf preview nil fresh-p t)
          (terminal-ui-set-input ui "")
-         (channel-view--complete view)
+         (channel-view/complete view)
          (terminal-ui-set-input ui "try @pe")
-         (channel-view--complete view)
+         (channel-view/complete view)
          (with-terminal-ui-locked (ui)
-           (test-assert (equal (mapcar (lambda (item) (getf item :name)) (terminal-ui--reconcile-completions ui))
+           (test-assert (equal (mapcar (lambda (item) (getf item :name)) (terminal-ui/reconcile-completions ui))
                                '("@peer-new" "@peer-new.lisp"))
                         "Retyping the same token after clearing the composer fetches fresh suggestions."))
          (setf more-p t)
          (terminal-ui-set-input ui "")
-         (channel-view--complete view)
+         (channel-view/complete view)
          (terminal-ui-set-input ui "try @pe")
-         (channel-view--complete view)
+         (channel-view/complete view)
          (with-terminal-ui-locked (ui)
            (funcall (terminal-ui-completion-more-function ui)))
-         (channel-view--complete-more view)
+         (channel-view/complete-more view)
          (with-terminal-ui-locked (ui)
-           (test-assert (equal (mapcar (lambda (item) (getf item :name)) (terminal-ui--reconcile-completions ui))
+           (test-assert (equal (mapcar (lambda (item) (getf item :name)) (terminal-ui/reconcile-completions ui))
                                '("@peer-new" "@peer-new.lisp" "@peer-next.lisp"))
                         "A larger window replaces the paths and keeps the mentions first."))))
       (matches "(late.echo)")
@@ -363,7 +363,7 @@
                                              :description "Test a late registration."
                                              :parameters  (tool-object-schema (json-object) nil)))
       (channel-subscription-present-event view (list ':event :topic ':state :data (channel-subscription-call view ':state)))
-      (channel-view--refresh-completions view)
+      (channel-view/refresh-completions view)
       (test-assert (equal (matches "(late.echo)") '("(late.echo)"))
                    "The same draft matches a newly registered tool after a state event.")
       (test-assert (and (eq (input-port-complete-type view "(permissions)") ':command)
@@ -376,7 +376,7 @@
 (-> test-channel-view-input-fairness () null)
 (defun test-channel-view-input-fairness ()
   "Test that a second route can process keys and detach while a watcher is blocked in presentation."
-  (client-recovery-tests--call
+  (client-recovery-tests/call
    (lambda (connection channel target)
      (let* ((application   (world-channel-target-application target))
             (incarnation   (world-channel-target-incarnation target))
@@ -400,7 +400,7 @@
                                        (sb-thread:signal-semaphore started)
                                        (sb-thread:wait-on-semaphore release))))
               (test-call-with-function-replacements
-               (list (list 'terminal--terminal-mode-or-nil (constantly t))
+               (list (list 'terminal/terminal-mode-or-nil (constantly t))
                      (list 'terminal-input-ready-p (constantly t))
                      (list 'platform-watch-terminal-resize (constantly nil)))
                (lambda ()
@@ -410,7 +410,7 @@
                            view :attached-function
                            (lambda ()
                              (setf view-id (world-mux-route-identifier (channel-subscription-route view)))
-                             (client-recovery-tests--completions view application)
+                             (client-recovery-tests/completions view application)
                              (application-present-document application (document-line "Pause the watcher"))
                              (unless (sb-thread:wait-on-semaphore started :timeout 5)
                                (error "The watcher's presentation callback did not start.")))))
@@ -418,7 +418,7 @@
               (test-assert (equal (line-editor-text (terminal-ui-editor (channel-view-ui view))) "xy")
                            "Both queued keys reached the local editor in order before detachment.")
               (test-assert
-               (eq (client-recovery-tests--request-error
+               (eq (client-recovery-tests/request-error
                     (lambda () (world-mux-call connection ':state :channel-id channel
                                                :fields                        (list :subscription-id view-id))))
                    ':invalid-arguments)
@@ -426,7 +426,7 @@
               (test-assert
                (and (getf (world-mux-call connection ':state :channel-id channel :route watch) :workspace)
                     (equal connection-id (getf (world-mux-connection-hello connection) :connection-id))
-                    (eq (client-recovery-tests--request-error
+                    (eq (client-recovery-tests/request-error
                          (lambda () (world-mux-call connection ':submit :channel-id channel :route watch
                                                     :fields '(:text "(+ 1 2)"))))
                         ':permission-denied))
@@ -440,7 +440,7 @@
 (-> test-channel-view-accepted-setup-failure () null)
 (defun test-channel-view-accepted-setup-failure ()
   "Test that a failed setup preserves the primary condition, local bindings and route ownership."
-  (client-recovery-tests--call
+  (client-recovery-tests/call
    (lambda (connection channel target)
      (let* ((configuration (application-configuration (world-channel-target-application target)))
             (local         (make-hash-table :test #'eq))
@@ -465,7 +465,7 @@
              (config :keybinds configuration) channel-keys)
        (unwind-protect
             (test-call-with-function-replacements
-             (list (list 'terminal--terminal-mode-or-nil (constantly t))
+             (list (list 'terminal/terminal-mode-or-nil (constantly t))
                    (list 'platform-watch-terminal-resize (constantly t))
                    (list 'platform-unwatch-terminal-resize
                          (lambda (&rest arguments)
@@ -499,7 +499,7 @@
                (test-assert (and subscription
                                  (member ':resize-watch attempts)
                                  (member ':terminal attempts)
-                                 (eq (client-recovery-tests--request-error
+                                 (eq (client-recovery-tests/request-error
                                       (lambda () (world-mux-call connection ':state :channel-id channel
                                                                  :fields                        (list :subscription-id subscription))))
                                      ':invalid-arguments)
@@ -512,7 +512,7 @@
 (-> test-channel-view-form-recovery () null)
 (defun test-channel-view-form-recovery ()
   "Test that unsupported forms and failed callbacks appear before later transcript updates."
-  (client-recovery-tests--call
+  (client-recovery-tests/call
    (lambda (connection identifier target)
      (declare (ignore target))
      (let* ((screen (world-terminal-screen-create :terminal (make-instance 'scripted-terminal :columns 90)))
@@ -522,7 +522,7 @@
             (progn
               (channel-subscription-attach view)
               (let* ((route     (channel-subscription-route view))
-                     (before    (length (channel-record-test--contents ui)))
+                     (before    (length (channel-record-test/contents ui)))
                      (extension (list :future-server-form
                                       :data (json-object "payload" (vector "not-visible" nil (json-false)))))
                      (record    '(:id (:record 1001) :order (1001 0) :kind :future-record :data (:payload "opaque")))
@@ -544,12 +544,12 @@
                                                     (list :event :topic ':transcript :data (list :op ':insert :records (list record))))
                 (channel-subscription-present-event
                  view (list :event :topic ':transcript :data
-                            (list :op ':insert :records (list (channel-record-test--record 1002 "After recovery.")))))
-                (let* ((chunks    (nthcdr before (channel-record-test--contents ui)))
+                            (list :op ':insert :records (list (channel-record-test/record 1002 "After recovery.")))))
+                (let* ((chunks    (nthcdr before (channel-record-test/contents ui)))
                        (originals (append (list extension) packets (list record))))
                   (test-assert (equalp originals
                                        (mapcar (lambda (text)
-                                                 (world-frame-decode (client-protocol-tests--raw-frame text)))
+                                                 (world-frame-decode (client-protocol-tests/raw-frame text)))
                                                (subseq chunks 0 (length originals))))
                                "The transcript contains every original unsupported or failed form in delivery order.")
                   (test-assert (and (search "After recovery." (first (last chunks)))
@@ -625,12 +625,12 @@
              (deliver ':transcript '(:op :insert :records ((:id (:record 1) :order (1 0) :kind :thought
                                                             :data (:text "Check" :start 0 :end 5 :active-p t)))))
              (deliver ':transcript '(:op :append :id (:record 1) :offset 5 :text " versions" :retain-from 0))
-             (test-assert (and (null (channel-record-test--contents ui))
-                               (some (lambda (row) (search "Check versions" (terminal-ui--raw-spans-text row)))
+             (test-assert (and (null (channel-record-test/contents ui))
+                               (some (lambda (row) (search "Check versions" (terminal-ui/raw-spans-text row)))
                                      (terminal-ui-preview-rows ui)))
                           "Live reasoning appears in the prompt preview, outside the transcript.")
-             (deliver ':transcript (list :op ':insert :records (list (channel-record-test--record 2 "Reply" :active-p t))))
-             (let ((chunks (channel-record-test--contents ui)))
+             (deliver ':transcript (list :op ':insert :records (list (channel-record-test/record 2 "Reply" :active-p t))))
+             (let ((chunks (channel-record-test/contents ui)))
                (test-assert (and (null (terminal-ui-preview-rows ui)) (= 2 (length chunks))
                                  (search "Check versions" (first chunks)) (search "Reply" (second chunks)))
                             "The first reply moves the summary into the transcript ahead of the reply."))
@@ -680,15 +680,15 @@
                 (list (list 'world-startup-connect (constantly connection))
                       (list 'world-client-sidebar (constantly panel))
                       (list 'world-terminal-client-screen-create (constantly screen))
-                      (list 'terminal--terminal-mode-or-nil (constantly t))
-                      (list 'main--call-with-channel-loading
+                      (list 'terminal/terminal-mode-or-nil (constantly t))
+                      (list 'main/call-with-channel-loading
                             (lambda (screen title function &key &allow-other-keys)
                               (declare (ignore screen title))
                               (funcall function nil)))
                       (list 'world-client-open (lambda (&rest arguments)
                                                  (declare (ignore arguments))
                                                  (values "bfirst1" nil "incarnation")))
-                      (list 'main--attach-world-channel
+                      (list 'main/attach-world-channel
                             (lambda (connection channel mode &key attached-function &allow-other-keys)
                               (declare (ignore connection channel mode))
                               (funcall attached-function)
@@ -706,11 +706,11 @@
                               (setf relayed (list result session-id)))))
                 (lambda ()
                   (if (eq phase ':primary-error)
-                      (test-assert (and (eq cause (handler-case (main--run-world-client configuration)
+                      (test-assert (and (eq cause (handler-case (main/run-world-client configuration)
                                                     (error (condition) condition)))
                                         (null relayed))
                                    "The original error propagates without relaying an exit.")
-                      (multiple-value-bind (success metadata) (main--run-world-client configuration)
+                      (multiple-value-bind (success metadata) (main/run-world-client configuration)
                         (let ((failures (getf metadata :cleanup-failures)))
                           (test-assert (and success
                                             (equal relayed (list exit "bfirst1"))

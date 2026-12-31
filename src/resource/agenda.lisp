@@ -80,8 +80,8 @@
 
 ;;;; -- URI Resolution --
 
-(-> agenda-resource--current-directory (tool-context) non-empty-string)
-(defun agenda-resource--current-directory (context)
+(-> agenda-resource/current-directory (tool-context) non-empty-string)
+(defun agenda-resource/current-directory (context)
   "Return the canonical agenda directory for CONTEXT's current workspace."
   (agenda-directory-name (tool-context-configuration context)))
 
@@ -115,21 +115,21 @@
     (error 'agenda-resource-identifier-unsupported :identifier identifier))
   (make-instance 'agenda-resource
                  :uri       "agenda:current"
-                 :directory (agenda-resource--current-directory context)))
+                 :directory (agenda-resource/current-directory context)))
 
 (defmethod resource-capabilities
     ((resource agenda-resource) (context tool-context))
   "Return agenda capabilities only if RESOURCE matches CONTEXT's current workspace."
   (if (string= (agenda-resource-directory resource)
-               (agenda-resource--current-directory context))
+               (agenda-resource/current-directory context))
       '(:read :edit)
       nil))
 
 
 ;;;; -- Presentation --
 
-(-> agenda-resource--render-item (agenda-item) string)
-(defun agenda-resource--render-item (item)
+(-> agenda-resource/render-item (agenda-item) string)
+(defun agenda-resource/render-item (item)
   "Return complete model-visible data for agenda ITEM."
   (format nil "~A  [~(~A~)]  ~A~@[  facts: ~{~A~^, ~}~]"
           (agenda-item-identifier item)
@@ -137,61 +137,61 @@
           (agenda-item-text item)
           (agenda-item-fact-identifiers item)))
 
-(-> agenda-resource--render-record ((option workspace-agenda)) string)
-(defun agenda-resource--render-record (record)
+(-> agenda-resource/render-record ((option workspace-agenda)) string)
+(defun agenda-resource/render-record (record)
   "Return the complete model-visible text for agenda RECORD."
   (if (and record (workspace-agenda-items record))
       (format nil "workspace: ~A~%~{~A~^~%~}"
               (workspace-agenda-directory record)
-              (mapcar #'agenda-resource--render-item
+              (mapcar #'agenda-resource/render-item
                       (workspace-agenda-items record)))
       "The workspace agenda is empty."))
 
 
 ;;;; -- Exact Agenda Observation --
 
-(-> agenda-resource--snapshot (non-empty-string (option workspace-agenda)) list)
-(defun agenda-resource--snapshot (directory record)
+(-> agenda-resource/snapshot (non-empty-string (option workspace-agenda)) list)
+(defun agenda-resource/snapshot (directory record)
   "Return an exact detached snapshot for DIRECTORY and optional agenda RECORD."
   (list :directory directory
-        :record    (and record (agenda--record->form record))))
+        :record    (and record (agenda/record->form record))))
 
-(-> agenda-resource--observation-from-state
+(-> agenda-resource/observation-from-state
     (agenda-resource agenda-state)
     agenda-observation)
-(defun agenda-resource--observation-from-state (resource state)
+(defun agenda-resource/observation-from-state (resource state)
   "Return RESOURCE's exact current-workspace observation from validated STATE."
   (let* ((configuration-directory (agenda-resource-directory resource))
          (record                  (agenda-find state configuration-directory))
-         (snapshot                (agenda-resource--snapshot configuration-directory record)))
+         (snapshot                (agenda-resource/snapshot configuration-directory record)))
     (make-instance 'agenda-observation
                    :uri       (resource-uri resource)
                    :revision  (resource-readable-snapshot-digest
                                *agenda-resource-digest-key*
                                snapshot)
-                   :content   (agenda-resource--render-record record)
+                   :content   (agenda-resource/render-record record)
                    :directory configuration-directory
                    :snapshot  snapshot)))
 
-(-> agenda-resource--read-current
+(-> agenda-resource/read-current
     (agenda-resource tool-context)
     (values agenda-observation agenda-state))
-(defun agenda-resource--read-current (resource context)
+(defun agenda-resource/read-current (resource context)
   "Strictly read RESOURCE's current state and return its observation and agenda state."
-  (let ((current-directory (agenda-resource--current-directory context)))
+  (let ((current-directory (agenda-resource/current-directory context)))
     (unless (string= current-directory (agenda-resource-directory resource))
       (error 'resource-revision-stale
              :uri               (resource-uri resource)
              :expected-revision "workspace-context"
              :actual-revision   nil))
-    (let ((state (agenda--read (tool-context-configuration context))))
-      (values (agenda-resource--observation-from-state resource state)
+    (let ((state (agenda/read (tool-context-configuration context))))
+      (values (agenda-resource/observation-from-state resource state)
               state))))
 
 (defmethod resource-observe ((resource agenda-resource) (context tool-context))
   "Observe the complete current workspace agenda under the shared agenda lock."
   (with-recursive-lock-held (*agenda-lock*)
-    (agenda-resource--read-current resource context)))
+    (agenda-resource/read-current resource context)))
 
 
 ;;;; -- Conversation Observation State --
@@ -199,9 +199,9 @@
 
 ;;;; -- Agenda Operation Arguments --
 
-(-> agenda-resource--status (json-object &key (:required boolean))
+(-> agenda-resource/status (json-object &key (:required boolean))
     (option agenda-status))
-(defun agenda-resource--status (arguments &key required)
+(defun agenda-resource/status (arguments &key required)
   "Return the validated agenda status in ARGUMENTS."
   (multiple-value-bind (value present-p)
       (gethash "status" arguments)
@@ -228,10 +228,10 @@
        (error 'tool-error
               :message "Agenda status must be todo, doing, blocked, done, or note.")))))
 
-(-> agenda-resource--fact-identifiers
+(-> agenda-resource/fact-identifiers
     (json-object)
     (values list boolean))
-(defun agenda-resource--fact-identifiers (arguments)
+(defun agenda-resource/fact-identifiers (arguments)
   "Return fact-ids as a list, and true if the argument was given."
   (multiple-value-bind (value present-p)
       (gethash "fact-ids" arguments)
@@ -248,8 +248,8 @@
 
 ;;;; -- Agenda Operations --
 
-(-> agenda-resource--normalize-operation (t) list)
-(defun agenda-resource--normalize-operation (operation)
+(-> agenda-resource/normalize-operation (t) list)
+(defun agenda-resource/normalize-operation (operation)
   "Return one validated normalized agenda resource OPERATION."
   (unless (hash-table-p operation)
     (error 'tool-error
@@ -266,11 +266,11 @@
         :allowed  '("op" "text" "status" "fact-ids")
         :required '("op" "text"))
        (multiple-value-bind (fact-identifiers fact-identifiers-supplied-p)
-           (agenda-resource--fact-identifiers operation)
+           (agenda-resource/fact-identifiers operation)
          (declare (ignore fact-identifiers-supplied-p))
          (list :kind             ':add
                :text             (tool-string-argument operation "text" :required t :empty-p nil)
-               :status           (or (agenda-resource--status operation) ':todo)
+               :status           (or (agenda-resource/status operation) ':todo)
                :fact-identifiers fact-identifiers)))
       ((string= name "agenda-update")
        (resource-item-validate-operation-fields
@@ -281,9 +281,9 @@
        (let ((identifier
                (tool-string-argument operation "id" :required t :empty-p nil))
              (text   (tool-string-argument operation "text" :empty-p nil))
-             (status (agenda-resource--status operation)))
+             (status (agenda-resource/status operation)))
          (multiple-value-bind (fact-identifiers fact-identifiers-supplied-p)
-             (agenda-resource--fact-identifiers operation)
+             (agenda-resource/fact-identifiers operation)
            (unless (or text status fact-identifiers-supplied-p)
              (error 'tool-error
                     :message "agenda-update requires text, status, or fact-ids."))
@@ -308,10 +308,10 @@
               :message
               "Agenda resource operation op must be agenda-add, agenda-update, or agenda-remove.")))))
 
-(-> agenda-resource--apply-operation
+(-> agenda-resource/apply-operation
     (configuration agenda-state list)
     non-empty-string)
-(defun agenda-resource--apply-operation (configuration state operation)
+(defun agenda-resource/apply-operation (configuration state operation)
   "Apply one normalized agenda OPERATION and return its concise summary."
   (case (getf operation :kind)
     (:add
@@ -364,7 +364,7 @@
                (base-observation
                  (resource-item-observation-state-observation state)))
           (multiple-value-bind (current current-state)
-              (agenda-resource--read-current resource context)
+              (agenda-resource/read-current resource context)
             (unless (and
                      (string= (resource-observation-revision current)
                               (resource-observation-revision base-observation))
@@ -376,14 +376,14 @@
                      :actual-revision
                      (resource-observation-revision current)))
             (let* ((operation
-                     (agenda-resource--normalize-operation (first operations)))
+                     (agenda-resource/normalize-operation (first operations)))
                    (summary
-                     (agenda-resource--apply-operation
+                     (agenda-resource/apply-operation
                       (tool-context-configuration context)
                       current-state
                       operation)))
               (values
-               (agenda-resource--observation-from-state resource current-state)
+               (agenda-resource/observation-from-state resource current-state)
                summary))))))))
 
 

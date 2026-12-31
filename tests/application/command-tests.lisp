@@ -2,12 +2,12 @@
 
 ;;;; -- Application Command Protocol Tests --
 
-(-> application-command-tests--command
+(-> application-command-tests/command
     (&key (:definition-name symbol) (:name string) (:aliases list)
           (:busy-behavior keyword) (:terminal-behavior keyword)
           (:handler function))
     application-command)
-(defun application-command-tests--command
+(defun application-command-tests/command
     (&key definition-name name aliases (busy-behavior ':inspect)
           (terminal-behavior ':shared)
           (handler (lambda (application)
@@ -25,10 +25,10 @@
    :terminal-behavior terminal-behavior
    :handler           handler))
 
-(-> application-command-tests--invocation (list) application-command-invocation)
-(defun application-command-tests--invocation (form)
+(-> application-command-tests/invocation (list) application-command-invocation)
+(defun application-command-tests/invocation (form)
   "Construct a native command invocation from literal FORM values."
-  (application-operation--command-invocation
+  (application-operation/command-invocation
    (application-command-find (string-downcase (string (first form))))
    (rest form)))
 
@@ -38,8 +38,8 @@
 (defvar *application-command-tests-interactive-p* nil
   "Whether the semantic command fixture observed interactive command context.")
 
-(-> application-command-tests--macroexpand-error-p (list) boolean)
-(defun application-command-tests--macroexpand-error-p (form)
+(-> application-command-tests/macroexpand-error-p (list) boolean)
+(defun application-command-tests/macroexpand-error-p (form)
   "Return true when macroexpanding FORM signals an error."
   (handler-case
       (progn
@@ -51,10 +51,10 @@
 (-> test-application-command-defining-form () null)
 (defun test-application-command-defining-form ()
   "Test literal command metadata and handler declarations fail closed."
-  (let ((snapshot (application-command--registry-snapshot)))
+  (let ((snapshot (application-command/registry-snapshot)))
     (dolist
         (form
-         '((define-application-command application-command-tests--missing-tip
+         '((define-application-command application-command-tests/missing-tip
                (:name              "missing-tip"
                 :argument          nil
                 :description       "missing tip"
@@ -63,7 +63,7 @@
                (application)
              (declare (ignore application))
              :continue)
-           (define-application-command application-command-tests--blank-tip
+           (define-application-command application-command-tests/blank-tip
                (:name              "blank-tip"
                 :argument          nil
                 :description       "blank tip"
@@ -73,7 +73,7 @@
                (application)
              (declare (ignore application))
              :continue)
-           (define-application-command application-command-tests--bad-busy
+           (define-application-command application-command-tests/bad-busy
                (:name              "bad-busy"
                 :argument          nil
                 :description       "bad busy policy"
@@ -83,7 +83,7 @@
                (application)
              (declare (ignore application))
              :continue)
-           (define-application-command application-command-tests--bad-terminal
+           (define-application-command application-command-tests/bad-terminal
                (:name              "bad-terminal"
                 :argument          nil
                 :description       "bad terminal policy"
@@ -103,7 +103,7 @@
                (application)
              (declare (ignore application))
              :continue)
-           (define-application-command application-command-tests--zero-argument-options
+           (define-application-command application-command-tests/zero-argument-options
                (:name              "zero-argument-options"
                 :description       "static options without a value parameter"
                 :tip               "tests the positional parameter requirement."
@@ -113,7 +113,7 @@
                (application)
              (declare (ignore application))
              :continue)
-           (define-application-command application-command-tests--duplicate-options
+           (define-application-command application-command-tests/duplicate-options
                (:name              "duplicate-options"
                 :argument          "[on|off]"
                 :description       "duplicated finite options"
@@ -125,12 +125,12 @@
              (declare (ignore application value))
              :continue)))
       (test-assert
-       (application-command-tests--macroexpand-error-p form)
+       (application-command-tests/macroexpand-error-p form)
        "invalid command metadata fails during macro expansion"))
     (dolist (options '((t t) (nil nil) (t :on) (nil "off") (ordinary-symbol)))
       (test-assert
-       (application-command-tests--macroexpand-error-p
-        `(define-application-command application-command-tests--invalid-options
+       (application-command-tests/macroexpand-error-p
+        `(define-application-command application-command-tests/invalid-options
              (:name           "invalid-options"
               :description "invalid finite choices" :tip "tests finite option validation."
               :busy-behavior :inspect :terminal-behavior :shared
@@ -140,13 +140,13 @@
            :continue))
        "finite choices reject ambiguous spellings and non-literal symbols"))
     (test-assert
-     (equal snapshot (application-command--registry-snapshot))
+     (equal snapshot (application-command/registry-snapshot))
      "macro expansion never mutates the live command registry"))
   (test-assert
    (handler-case
        (progn
          (application-command-create
-          :definition-name   'application-command-tests--invalid-static-constructor
+          :definition-name   'application-command-tests/invalid-static-constructor
           :name              "invalid-static-constructor"
           :aliases           nil
           :description       "invalid static constructor"
@@ -167,12 +167,12 @@
 (-> test-application-command-semantic-calls () null)
 (defun test-application-command-semantic-calls ()
   "Test ordinary lambda-list and native Lisp semantics for commands."
-  (application-command-tests--native-arguments)
-  (let ((snapshot (application-command--registry-snapshot)))
+  (application-command-tests/native-arguments)
+  (let ((snapshot (application-command/registry-snapshot)))
     (unwind-protect
          (progn
            (eval
-              '(define-application-command application-command-tests--semantic
+              '(define-application-command application-command-tests/semantic
                    (:name              "semantic"
                     :argument          "REQUIRED [OPTIONAL]"
                     :description       "exercise semantic command arguments"
@@ -193,7 +193,7 @@
                           '(required &optional (optional "default"))))
               "command derives its contract from the handler lambda list")
              (let ((invocation
-                     (application-operation--command-invocation command nil)))
+                     (application-operation/command-invocation command nil)))
                (test-assert
                 (and (null (application-command-invocation-arguments invocation))
                      (eq (application-command-busy-action command invocation)
@@ -202,7 +202,7 @@
                 "canonical calls without arguments retain argument-free policy"))
              (dolist (argument '(nil ""))
                (let ((invocation
-                       (application-operation--command-invocation
+                       (application-operation/command-invocation
                         command (list argument))))
                  (test-assert
                   (and (equal (application-command-invocation-arguments invocation)
@@ -226,7 +226,7 @@
               (not *application-command-tests-interactive-p*)
               "direct command execution is noninteractive by default")
              (multiple-value-bind (application root terminal tool)
-                 (application-operation-tests--application)
+                 (application-operation-tests/application)
                (declare (ignore terminal tool))
                (unwind-protect
                     (test-assert
@@ -240,7 +240,7 @@
                  (tool-registry-close-runtime-state (application-tool-registry application))
                  (platform-delete-directory-tree
                   *platform* root :validate t :if-does-not-exist ':ignore)))
-            (let ((invocation (application-operation--command-invocation command '(nil nil))))
+            (let ((invocation (application-operation/command-invocation command '(nil nil))))
               (application-command-execute command nil invocation)
               (test-assert
                (equal *application-command-tests-semantic-call* '(nil nil))
@@ -250,7 +250,7 @@
                  (progn
                    (application-command-execute
                     command nil
-                    (application-operation--command-invocation command nil))
+                    (application-operation/command-invocation command nil))
                    nil)
                (program-error (condition)
                  (null (find-restart 'supply-arguments condition))))
@@ -267,38 +267,38 @@
                            (invoke-restart restart "recovered" nil))))))
                 (application-command-execute
                  command nil
-                 (application-operation--command-invocation command nil)))
+                 (application-operation/command-invocation command nil)))
               (test-assert
                (and restart-seen-p
                     (equal *application-command-tests-semantic-call*
                            '("recovered" nil)))
                "interactive arity recovery retries with replacement arguments"))))
-      (application-command--registry-restore snapshot)))
+      (application-command/registry-restore snapshot)))
   nil)
 
 (-> test-application-command-registry () null)
 (defun test-application-command-registry ()
   "Test ordered replacement, layering, aliases, and collision atomicity."
-  (let ((snapshot (application-command--registry-snapshot)))
+  (let ((snapshot (application-command/registry-snapshot)))
     (unwind-protect
          (progn
-           (application-command--registry-restore nil)
+           (application-command/registry-restore nil)
            (let* ((alpha
-                    (application-command-tests--command
+                    (application-command-tests/command
                      :definition-name
-                     'application-command-tests--alpha
+                     'application-command-tests/alpha
                      :name    "alpha"
                      :aliases '("a")))
                   (beta
-                    (application-command-tests--command
+                    (application-command-tests/command
                      :definition-name
-                     'application-command-tests--beta
+                     'application-command-tests/beta
                      :name    "beta"
                      :aliases nil))
                   (renamed
-                    (application-command-tests--command
+                    (application-command-tests/command
                      :definition-name
-                     'application-command-tests--alpha
+                     'application-command-tests/alpha
                      :name    "renamed"
                      :aliases '("r"))))
              (register-application-command alpha :source ':runtime)
@@ -315,9 +315,9 @@
                    (eq (application-command-find "R") renamed))
               "renaming a command removes stale names and resolves aliases")
              (let ((shadow
-                     (application-command-tests--command
+                     (application-command-tests/command
                       :definition-name
-                      'application-command-tests--shadow
+                      'application-command-tests/shadow
                       :name    "renamed"
                       :aliases '("layered-command"))))
                (register-application-command shadow :source ':user)
@@ -325,16 +325,16 @@
                 (eq (application-command-find "renamed") shadow)
                 "a later layer shadows the same canonical command")
                (unregister-application-command
-                'application-command-tests--shadow
+                'application-command-tests/shadow
                 :source ':user)
                (test-assert
                 (eq (application-command-find "renamed") renamed)
                 "removing a layer reveals the preceding command"))
-             (let* ((before (application-command--registry-snapshot))
+             (let* ((before (application-command/registry-snapshot))
                     (collision
-                      (application-command-tests--command
+                      (application-command-tests/command
                        :definition-name
-                       'application-command-tests--collision
+                       'application-command-tests/collision
                        :name    "collision"
                        :aliases '("beta"))))
                (test-assert
@@ -348,43 +348,43 @@
                     t))
                 "an effective alias collision is rejected")
                (test-assert
-                (equal before (application-command--registry-snapshot))
+                (equal before (application-command/registry-snapshot))
                 "a rejected collision leaves every registry projection unchanged"))))
-      (application-command--registry-restore snapshot)))
+      (application-command/registry-restore snapshot)))
   nil)
 
 (-> test-application-command-policies () null)
 (defun test-application-command-policies ()
   "Test structured invocations and invocation-sensitive command policies."
-  (let ((snapshot (application-command--registry-snapshot)))
+  (let ((snapshot (application-command/registry-snapshot)))
     (unwind-protect
          (progn
-           (application-command--registry-restore nil)
+           (application-command/registry-restore nil)
            (dolist
                (command
                 (list
-                 (application-command-tests--command
-                   :definition-name 'application-command-tests--peek
+                 (application-command-tests/command
+                   :definition-name 'application-command-tests/peek
                    :name            "peek"
                    :aliases         '("i")
                   :busy-behavior    ':inspect)
-                 (application-command-tests--command
-                  :definition-name   'application-command-tests--picker
+                 (application-command-tests/command
+                  :definition-name   'application-command-tests/picker
                   :name              "picker"
                   :aliases           nil
                   :busy-behavior     ':apply
                   :terminal-behavior ':exclusive)
-                 (application-command-tests--command
-                  :definition-name   'application-command-tests--conditional
+                 (application-command-tests/command
+                  :definition-name   'application-command-tests/conditional
                   :name              "conditional"
                   :aliases           nil
                   :busy-behavior     ':execute
                   :terminal-behavior ':exclusive-without-arguments)))
              (register-application-command command :source ':runtime))
-           (let* ((inspection               (application-command-tests--invocation '(i)))
-                  (inspection-with-argument (application-command-tests--invocation '(peek "alpha" "beta")))
-                  (picker                   (application-command-tests--invocation '(picker)))
-                  (conditional              (application-command-tests--invocation '(conditional "value"))))
+           (let* ((inspection               (application-command-tests/invocation '(i)))
+                  (inspection-with-argument (application-command-tests/invocation '(peek "alpha" "beta")))
+                  (picker                   (application-command-tests/invocation '(picker)))
+                  (conditional              (application-command-tests/invocation '(conditional "value"))))
              (test-assert
               (and (string= (application-command-name (application-command-invocation-command inspection)) "peek")
                    (eq (application-command-invocation-command inspection)
@@ -423,7 +423,7 @@
                 (application-command-invocation-command conditional)
                 conditional)))
              "terminal ownership follows each command's declared policy")))
-      (application-command--registry-restore snapshot)))
+      (application-command/registry-restore snapshot)))
   nil)
 
 (-> test-built-in-application-command-policies () null)
@@ -440,7 +440,7 @@
          ((vault-restore) :execute)
          ((vault-discard) :execute)))
     (destructuring-bind (form expected) case
-      (let* ((invocation (application-command-tests--invocation form))
+      (let* ((invocation (application-command-tests/invocation form))
              (command    (application-command-invocation-command invocation)))
         (test-assert
          (eq (application-command-busy-action command invocation) expected)
@@ -453,7 +453,7 @@
          ((compact) nil)
          ((exit) nil)))
     (destructuring-bind (form expected) case
-      (let* ((invocation (application-command-tests--invocation form))
+      (let* ((invocation (application-command-tests/invocation form))
              (command    (application-command-invocation-command invocation)))
         (test-assert
          (eq (not
@@ -472,7 +472,7 @@
   (dolist (objective '("fix argument mismatches without crashing the application"
                        "Fix the \"widget="))
     (let ((invocation
-            (application-command-tests--invocation `(goal ,objective))))
+            (application-command-tests/invocation `(goal ,objective))))
       (test-assert
        (equal (application-command-invocation-arguments invocation)
               (list objective))
@@ -496,7 +496,7 @@
   (dolist (form '((mcp :refresh :typo) (permissions :auto :garbage)))
     (test-assert
      (handler-case
-         (let* ((invocation (application-command-tests--invocation form))
+         (let* ((invocation (application-command-tests/invocation form))
                 (command    (application-command-invocation-command invocation)))
            (application-command-execute command nil invocation)
            nil)
@@ -524,7 +524,7 @@
                                                      :conversation  conversation)))
       (let ((*application-command-interactive-p* nil))
         (test-assert
-         (handler-case (progn (application--builtin-open-command application) nil)
+         (handler-case (progn (application/builtin-open-command application) nil)
            (configuration-error ()
              t))
          "The server rejects attempts to switch channels outside the client."))))
@@ -534,7 +534,7 @@
 (defun test-rename-command ()
   "Test (rename) naming this channel's agent or a designated participant for @mentions."
   (multiple-value-bind (application root terminal tool)
-      (application-operation-tests--application)
+      (application-operation-tests/application)
     (declare (ignore terminal tool))
     (unwind-protect
          (let ((presented nil))
@@ -545,22 +545,22 @@
                           (declare (ignore candidate options))
                           (push document presented))))
             (lambda ()
-              (application--builtin-rename-command application "helper")
+              (application/builtin-rename-command application "helper")
               (test-assert (search "is now @helper" (document-text (first presented)))
                            "without a target the channel's agent is renamed")
-              (application--builtin-rename-command application "helper" "worker")
+              (application/builtin-rename-command application "helper" "worker")
               (test-assert (search "@helper is now @worker" (document-text (first presented)))
                            "a participant is designated by its name")
-              (application--builtin-rename-command application "user" "lukas")
+              (application/builtin-rename-command application "user" "lukas")
               (test-assert (search "@user is now @lukas" (document-text (first presented)))
                            "the person can take a name too")
               (test-assert (handler-case
-                               (progn (application--builtin-rename-command application "bad name")
+                               (progn (application/builtin-rename-command application "bad name")
                                       nil)
                               (application-command-invalid-choice () t))
                            "a name that no @mention could use is refused")
               (test-assert (handler-case
-                               (progn (application--builtin-rename-command application "nobody" "x")
+                               (progn (application/builtin-rename-command application "nobody" "x")
                                       nil)
                               (application-command-invalid-choice () t))
                            "an unknown participant is refused"))))
@@ -572,7 +572,7 @@
 (defun test-channel-id-command ()
   "Test (channel-id) shows the current channel's ID and yields it to a Lisp caller."
   (multiple-value-bind (application root terminal tool)
-      (application-operation-tests--application)
+      (application-operation-tests/application)
     (declare (ignore terminal tool))
     (unwind-protect
          (let ((identifier (conversation-identifier (application-conversation application)))
@@ -596,7 +596,7 @@
 (defun test-call-with-typed-control-application (function)
   "Call FUNCTION with an isolated public-operation application and observed service actions."
   (multiple-value-bind (application root terminal tool)
-      (application-operation-tests--application)
+      (application-operation-tests/application)
     (declare (ignore terminal tool))
     (let ((observations (list nil)))
       (unwind-protect
@@ -606,7 +606,7 @@
               (list 'application-present-document
                     (lambda (candidate document &rest options)
                       (declare (ignore candidate document options)) t))
-              (list 'application--install-configuration
+              (list 'application/install-configuration
                     (lambda (candidate replacement &key conversation)
                       (declare (ignore conversation))
                       (setf (application-configuration candidate) replacement)))
@@ -692,7 +692,7 @@
        (dolist (mode '((:ask . :ask) (:auto . :auto) (:full . :full-access)))
          (application-operation-call application 'permissions (first mode))
          (test-assert (and (eq (application-permission-mode application) (rest mode))
-                           (eq (application--saved-permission-mode
+                           (eq (application/saved-permission-mode
                                 configuration (application-conversation application))
                                (rest mode)))
                       "keyword permission actions persist the channel's effective mode"))
@@ -728,7 +728,7 @@
          t)))
      (lambda ()
        (test-assert
-        (eq (application--builtin-mcp-command application ':reload) ':continue)
+        (eq (application/builtin-mcp-command application ':reload) ':continue)
         "/mcp reload completes after reporting capability changes")
        (let* ((documents       (nreverse presented))
               (change-document (first documents)))
@@ -738,12 +738,12 @@
                (string= (document-text change-document)
                         "tools added: alpha.add, zeta.add; removed: beta.remove")
                (equal (mapcar (lambda (span) (getf span :kind))
-                              (command-view-tests--spans change-document))
+                              (command-view-tests/spans change-document))
                       '(:hint :success :hint :failure))
                (document-p (second documents)))
           "/mcp reload renders one deterministic added and removed tool chip"))
        (setf presented nil)
-       (application--builtin-mcp-command application ':reload)
+       (application/builtin-mcp-command application ':reload)
        (test-assert
         (and (= (length presented) 1) (document-p (first presented)))
         "/mcp reload omits the capability chip when the tool-name set is unchanged")))
@@ -855,8 +855,8 @@
        (test-application-typed-setting-values application))))
   nil)
 
-(-> test-application--setting-value-document (application list keyword) null)
-(defun test-application--setting-value-document (application document name)
+(-> test-application/setting-value-document (application list keyword) null)
+(defun test-application/setting-value-document (application document name)
   "Test that DOCUMENT contains a Lisp query for NAME and the value returned in APPLICATION."
   (let* ((blocks                  (getf document :blocks))
          (text                    (document-text document))
@@ -898,7 +898,7 @@
                          (record  (first (last (getf history :records)))))
                     (getf record :data))))
            (test-assert
-            (eq (application--builtin-settings-command application) ':continue)
+            (eq (application/builtin-settings-command application) ':continue)
             "(settings) completes through the canonical command")
            (test-assert
             (let ((listing (document-text (presented))))
@@ -914,35 +914,35 @@
                        (first (last (terminal-status-details (application-status-state application)))))))
                (test-assert (equal (label) id) "A channel without a resident shows its ID.")
                (conversation-append-user-message conversation "Start a channel.")
-               (application--builtin-rename-command application "feature-devel")
+               (application/builtin-rename-command application "feature-devel")
                (test-assert (equal (label) "@feature-devel") "The agent name appears after a rename.")
-               (application--builtin-settings-command application "modeline-title-p" t)
+               (application/builtin-settings-command application "modeline-title-p" t)
                (test-assert (equal (label) "Status test") "The title appears after the setting changes.")
                (setf (conversation-title conversation) nil)
                (test-assert (equal (label) "@feature-devel") "An untitled channel shows the agent name.")
                (setf (conversation-title conversation) "Updated title")
-               (application--builtin-settings-command application "modeline-title-p" nil)
+               (application/builtin-settings-command application "modeline-title-p" nil)
                (test-assert (equal (label) "@feature-devel") "The agent name appears when title display is off.")))
-           (application--builtin-settings-command application "cache-miss-notices-p" t)
+           (application/builtin-settings-command application "cache-miss-notices-p" t)
            (test-assert
             (application-cache-miss-notices-p application)
             "a named setting changes through the command")
-           (test-application--setting-value-document
+           (test-application/setting-value-document
              application (presented) ':cache-miss-notices-p)
            (dolist (name '(:model :channel-idle-minutes :terminal-theme))
-             (test-application--setting-value-document
-              application (application--setting-value-document application name) name))
+             (test-application/setting-value-document
+              application (application/setting-value-document application name) name))
            (test-assert
             (eq (configuration-setting-source configuration :cache-miss-notices-p) ':session)
             "an interactive change records the session source")
-           (application--builtin-settings-command application "cache-miss-notices-p")
+           (application/builtin-settings-command application "cache-miss-notices-p")
            (test-assert
             (search "Cache miss notices is on (this session)" (document-text (presented)))
             "a named setting without a value is described")
            (test-assert
             (handler-case
                 (progn
-                  (application--builtin-settings-command application "immutable-p" t)
+                  (application/builtin-settings-command application "immutable-p" t)
                   nil)
               (configuration-error (condition)
                 (not (null (search "cannot change" (format nil "~A" condition))))))
@@ -950,14 +950,14 @@
            (test-assert
             (handler-case
                 (progn
-                  (application--builtin-settings-command application "no-such-setting" t)
+                  (application/builtin-settings-command application "no-such-setting" t)
                   nil)
               (setting-unknown () t))
             "unknown settings are refused")
            (test-assert
             (handler-case
                 (progn
-                  (application--builtin-settings-command application "compaction-threshold-percent" "abc")
+                  (application/builtin-settings-command application "compaction-threshold-percent" "abc")
                   nil)
               (setting-invalid () t))
             "values are validated by the setting"))
@@ -970,7 +970,7 @@
   (with-test-environment (("AUTOLITH_MODEL" nil))
     (with-test-configuration (configuration)
       (setf (config :model configuration) *default-model*)
-      (let ((snapshot (provider--registry-snapshot))
+      (let ((snapshot (provider/registry-snapshot))
             (output   (make-string-output-stream))
             (logins   0))
         (unwind-protect
@@ -993,7 +993,7 @@
                (test-assert (equal (getf (preferences-load-values configuration) :model)
                                    *default-model*)
                             "startup persists the existing model selection"))
-          (provider--registry-restore snapshot)))))
+          (provider/registry-restore snapshot)))))
   nil)
 
 (-> test-application-grouped-settings () null)
@@ -1001,7 +1001,7 @@
   "Test every visible setting is listed once, each group in one contiguous run."
   (with-test-configuration (configuration root)
     (declare (ignore root))
-    (let* ((grouped (application--grouped-settings configuration))
+    (let* ((grouped (application/grouped-settings configuration))
            (runs    (loop for (setting next) on grouped
                           when (or (null next)
                                    (not (eq (setting-group setting) (setting-group next))))
@@ -1028,14 +1028,14 @@
   (declare (ignore object stream))
   (error 'configuration-error :message "A command argument was printed."))
 
-(-> application-command-tests--native-arguments () null)
-(defun application-command-tests--native-arguments ()
+(-> application-command-tests/native-arguments () null)
+(defun application-command-tests/native-arguments ()
   "Exercise native value transport and ordinary keyword argument binding."
-  (let ((snapshot (application-command--registry-snapshot)))
+  (let ((snapshot (application-command/registry-snapshot)))
     (unwind-protect
          (progn
            (eval
-            '(define-application-command application-command-tests--native
+            '(define-application-command application-command-tests/native
                  (:name "native-values" :argument "[VALUES...]"
                   :description "test native command values"
                   :tip         "tests native command values."
@@ -1060,10 +1060,10 @@
                    (every #'eq arguments *application-command-tests-semantic-call*))
               "symbols, NIL, numbers, paths, nested and opaque values retain identity")
              ;; A submitted invocation owns its handler snapshot.
-             (let ((old        (application-operation--command-invocation command '("old")))
-                   (registered (application-command--registry-snapshot)))
+             (let ((old        (application-operation/command-invocation command '("old")))
+                   (registered (application-command/registry-snapshot)))
                (eval
-                '(define-application-command application-command-tests--native
+                '(define-application-command application-command-tests/native
                      (:name "native-values" :argument "[VALUES...]"
                       :description "replacement native command"
                       :tip         "tests command replacement."
@@ -1077,7 +1077,7 @@
                 (application-command-invocation-command old) application old)
                (test-assert (equal *application-command-tests-semantic-call* '("old"))
                             "submitted invocations retain captured handler behavior")
-               (let ((new (application-operation--command-invocation
+               (let ((new (application-operation/command-invocation
                            (application-command-find "native-values") '("new value"))))
                  (application-command-execute
                   (application-command-invocation-command new) application new)
@@ -1085,8 +1085,8 @@
                   (equal *application-command-tests-semantic-call*
                          '(:replacement "new value"))
                   "new invocations use the replacement command behavior"))
-               (application-command--registry-restore registered)
-               (let ((restored (application-operation--command-invocation
+               (application-command/registry-restore registered)
+               (let ((restored (application-operation/command-invocation
                                 (application-command-find "native-values")
                                 '("restored \"literal\""))))
                  (application-command-execute
@@ -1096,7 +1096,7 @@
                          '("restored \"literal\""))
                   "restoring a registration restores its captured handler"))))
            (eval
-            '(define-application-command application-command-tests--options
+            '(define-application-command application-command-tests/options
                  (:name "native-options" :static-options (:on "MiXeD")
                   :description "native finite choices" :tip "tests typed option completion."
                   :busy-behavior :inspect :terminal-behavior :shared)
@@ -1107,7 +1107,7 @@
            (let ((application (make-instance 'application))
                  (lisp-values nil)
                  (*read-eval* nil))
-             (dolist (entry (application-operation--command-option-completion-entries))
+             (dolist (entry (application-operation/command-option-completion-entries))
                (when (equal (getf entry :primary) "(native-options")
                  (let* ((source (getf entry :name))
                         (evaluation
@@ -1119,7 +1119,7 @@
              (test-assert (equal (reverse lisp-values) '(:on "MiXeD"))
                           "Lisp option completions retain keyword types and string case"))
            (eval
-            '(define-application-command application-command-tests--keywords
+            '(define-application-command application-command-tests/keywords
                  (:name "native-keywords" :argument "[VALUE] [:PAYLOAD VALUE]"
                   :description "test keyword command values"
                   :tip         "tests keyword command values."
@@ -1155,14 +1155,14 @@
                   "unknown or incomplete keyword arguments signal PROGRAM-ERROR")
                  (test-assert (eq before *application-command-tests-semantic-call*)
                               "invalid keyword invocation has no handler effects")))))
-      (application-command--registry-restore snapshot)))
+      (application-command/registry-restore snapshot)))
   nil)
 
 
 ;;;; -- Command View Semantics --
 
-(-> command-view-tests--spans (list) list)
-(defun command-view-tests--spans (document)
+(-> command-view-tests/spans (list) list)
+(defun command-view-tests/spans (document)
   "Return the spans of all inline texts in the blocks of DOCUMENT."
   (remove-if-not
    #'consp
@@ -1182,13 +1182,13 @@
                                      (list (getf (rest block) :label) (getf (rest block) :note))))
                       append (document-inline-parts text)))))
 
-(-> command-view-tests--kind-p (list keyword string) boolean)
-(defun command-view-tests--kind-p (document kind text)
+(-> command-view-tests/kind-p (list keyword string) boolean)
+(defun command-view-tests/kind-p (document kind text)
   "Return true if DOCUMENT contains TEXT in a span of KIND."
   (not (null (find-if (lambda (span)
                         (and (eq (getf span :kind) kind)
                              (search text (getf span :text))))
-                      (command-view-tests--spans document)))))
+                      (command-view-tests/spans document)))))
 
 (-> test-command-view-fields-and-mcp () null)
 (defun test-command-view-fields-and-mcp ()
@@ -1211,7 +1211,7 @@
     (test-assert (document-p entry) "MCP status is a document")
     (dolist (role '((:success "ready") (:failure "failed") (:failure "connection refused")
                     (:warning "required") (:warning "task execution") (:detail "optional")))
-      (test-assert (command-view-tests--kind-p entry (first role) (second role))
+      (test-assert (command-view-tests/kind-p entry (first role) (second role))
                    "connection state, failure, policy and unavailable tools retain severity")))
   nil)
 
@@ -1228,7 +1228,7 @@
       (test-call-with-function-replacements
        (list (list 'provider-refresh-models (lambda (&rest options)
                                               (declare (ignore options)) (list failure)))
-             (list 'application--credentialed-provider-names
+             (list 'application/credentialed-provider-names
                    (lambda (application) (declare (ignore application)) (list provider)))
              (list 'application-present-document (lambda (application entry &rest options)
                                                     (declare (ignore application options))
@@ -1238,9 +1238,9 @@
          (test-assert (= (length entries) 1) "native model discovery presents its view")
          (dolist (entry entries)
            (test-assert (document-p entry) "model discovery returns a document")
-           (test-assert (command-view-tests--kind-p entry ':code model) "model identifiers use code style")
-           (test-assert (command-view-tests--kind-p entry ':success "current") "current model is distinguished")
-           (test-assert (command-view-tests--kind-p entry ':warning "discovery unavailable")
+           (test-assert (command-view-tests/kind-p entry ':code model) "model identifiers use code style")
+           (test-assert (command-view-tests/kind-p entry ':success "current") "current model is distinguished")
+           (test-assert (command-view-tests/kind-p entry ':warning "discovery unavailable")
                         "partial model discovery errors use warning severity"))))))
   nil)
 
@@ -1267,18 +1267,18 @@
          (application-operation-call application 'permissions ':list)
          (test-assert (= (length entries) 1) "the native command lists saved approvals")
          (test-assert (every (lambda (entry)
-                              (and (command-view-tests--kind-p entry ':code "echo 猫")
-                                   (command-view-tests--kind-p entry ':code "server.lookup {}")
-                                   (command-view-tests--kind-p entry ':detail "external-tool"))) entries)
+                              (and (command-view-tests/kind-p entry ':code "echo 猫")
+                                   (command-view-tests/kind-p entry ':code "server.lookup {}")
+                                   (command-view-tests/kind-p entry ':detail "external-tool"))) entries)
                       "saved shell and external requests retain code styling and domain metadata")
          (setf entries nil)
          (application-operation-call application 'permissions ':full)
-         (test-assert (and (command-view-tests--kind-p (first entries) ':warning "permissions")
-                           (command-view-tests--kind-p (first entries) ':code "full-access"))
+         (test-assert (and (command-view-tests/kind-p (first entries) ':warning "permissions")
+                           (command-view-tests/kind-p (first entries) ':code "full-access"))
                       "full-access receipt distinguishes mode and warning severity")
          (application-operation-call application 'permissions ':ask)
          (test-assert (and (eq (getf (first entries) :level) ':success)
-                           (command-view-tests--kind-p (first entries) ':code "ask"))
+                           (command-view-tests/kind-p (first entries) ':code "ask"))
                       "ordinary permission changes distinguish mode and success severity")))))
   nil)
 

@@ -5,25 +5,25 @@
 (defclass mission-review-tool (tool) ()
   (:documentation "Tools for optional mission reviews, restricted to the primary agent."))
 
-(-> mission-review--application (tool-context) application)
-(defun mission-review--application (context)
+(-> mission-review/application (tool-context) application)
+(defun mission-review/application (context)
   "Return the owning application only for its agent."
   (let* ((mission     (mission-context-find (tool-context-conversation context)))
          (application (and mission (mission-context-application mission))))
     (unless application
-      (mission--reject ':missing "Mission review requires a mission."))
+      (mission/reject ':missing "Mission review requires a mission."))
     (unless (eq (tool-context-agent context) (application-agent application))
-      (mission--reject ':review-authority "Mission review is owned by the primary agent."))
+      (mission/reject ':review-authority "Mission review is owned by the primary agent."))
     application))
 
 (defmethod tool-execute ((tool mission-review-tool) (context tool-context) arguments)
   "Execute review operations without granting decision authority to reviewers."
-  (let* ((application (mission-review--application context))
+  (let* ((application (mission-review/application context))
          (operation   (tool-operation tool))
          (result
            (case operation
              (:configure
-              (task--validate-tool-arguments arguments
+              (task/validate-tool-arguments arguments
                                             '("id" "phase" "inputs" "context" "models" "turn-limit" "token-limit" "run-limit")
                                             "mission-review.configure")
               (application-mission-review-configure
@@ -43,11 +43,11 @@
                      :token-limit (tool-argument arguments "token-limit")
                      :run-limit   (tool-argument arguments "run-limit"))))
              (:trigger
-              (task--validate-tool-arguments arguments '("id") "mission-review.trigger")
+              (task/validate-tool-arguments arguments '("id") "mission-review.trigger")
               (application-mission-review-trigger application (tool-argument arguments "id")
                                                   :tool-context context))
              (:decide
-              (task--validate-tool-arguments arguments '("id" "finding" "decision" "reason") "mission-review.decide")
+              (task/validate-tool-arguments arguments '("id" "finding" "decision" "reason") "mission-review.decide")
               (application-mission-review-decide
                application (tool-argument arguments "id") (tool-argument arguments "finding")
                :agent    (tool-context-agent context)
@@ -57,11 +57,11 @@
                                 ':reject))
                :reason   (tool-argument arguments "reason")))
              (:inspect
-              (task--validate-tool-arguments arguments nil "mission-review.inspect")
+              (task/validate-tool-arguments arguments nil "mission-review.inspect")
               (copy-tree (getf (application-goal application) :reviews)))
              (t
-              (mission--reject ':invalid "Unknown mission review operation.")))))
-    (task-tool-result (task--write-readable-sexp result :pretty-p t) result)))
+              (mission/reject ':invalid "Unknown mission review operation.")))))
+    (task-tool-result (task/write-readable-sexp result :pretty-p t) result)))
 
 (-> mission-review-augment-tool-registry (tool-registry) tool-registry)
 (defun mission-review-augment-tool-registry (registry)

@@ -14,8 +14,8 @@
 (-> fact-text (fact) string)
 (defun fact-text (node)
   "Return the prose or rendered formal assertion of NODE."
-  (or (fact--text node)
-      (setf (fact--text node)
+  (or (fact/text node)
+      (setf (fact/text node)
             (or (fact-content node)
                 (and (node-proposition node)
                      (proposition-display (node-proposition node) (node-schema node)))
@@ -97,8 +97,8 @@
 (-> fact-relevance (fact list) (integer 0))
 (defun fact-relevance (fact terms)
   "Return how many lowercase TERMS appear in FACT's prose or proposition."
-  (let ((haystack (or (fact--haystack fact)
-                      (setf (fact--haystack fact)
+  (let ((haystack (or (fact/haystack fact)
+                      (setf (fact/haystack fact)
                             (string-downcase
                              (format nil "~A ~@[~A~] ~{~A~^ ~} ~S"
                                      (fact-text fact) (fact-title fact) (fact-tags fact)
@@ -108,8 +108,8 @@
 
 ;;;; -- Explanations --
 
-(-> knowledge--explain-support (knowledge-view list) list)
-(defun knowledge--explain-support (view support)
+(-> knowledge/explain-support (knowledge-view list) list)
+(defun knowledge/explain-support (view support)
   "Return the root observation and conjunctive prerequisites of evaluated SUPPORT."
   (let* ((evidence (loop for id in (knowledge-support-evidence-identifiers support)
                          for record = (knowledge-base-evidence-record (knowledge-view-base view) id)
@@ -124,15 +124,15 @@
           :text        (if evidence (format nil "~{~A~^ + ~}" (mapcar #'knowledge-evidence-text evidence)) "assumed")
           :observed-at (and root (getf root :observed-at)))))
 
-(-> knowledge--stored-node (knowledge-view string) (option fact))
-(defun knowledge--stored-node (view identifier)
+(-> knowledge/stored-node (knowledge-view string) (option fact))
+(defun knowledge/stored-node (view identifier)
   "Return the visible fact IDENTIFIER from the base of VIEW, even if it is forgotten."
   (let* ((base  (knowledge-view-base view))
          (claim (knowledge-base-claim base identifier)))
     (when (and claim
                (knowledge-visible-p (getf claim :scope) (getf claim :workspace)
                                     (knowledge-view-workspace view) :owner (getf claim :owner)))
-      (let ((node (fact--snapshot base claim)))
+      (let ((node (fact/snapshot base claim)))
         (setf (fact-supports node)
               (mapcar (lambda (support)
                         (multiple-value-bind (state reason)
@@ -141,12 +141,12 @@
                       (reverse (fact-supports node))))
         node))))
 
-(-> knowledge--node-premises (knowledge-view fact) list)
-(defun knowledge--node-premises (view node)
+(-> knowledge/node-premises (knowledge-view fact) list)
+(defun knowledge/node-premises (view node)
   "Return the fact prerequisites of stored supports and rule proofs of NODE."
   (remove-duplicates
    (append (loop for support in (fact-supports node)
-                 append (getf (knowledge--explain-support view support) :premises))
+                 append (getf (knowledge/explain-support view support) :premises))
            (loop for proof in (node-justifications node) append (getf proof :premises)))
    :test #'string=))
 
@@ -167,7 +167,7 @@ marked :MORE and its identifier joins the returned cursor."
     (loop while queue
           do (let* ((identifier (pop queue))
                     (node       (or (view-node view identifier)
-                                    (knowledge--stored-node view identifier))))
+                                    (knowledge/stored-node view identifier))))
                (cond
                  ((gethash identifier trees))
                  ((null node)
@@ -187,7 +187,7 @@ marked :MORE and its identifier joins the returned cursor."
                               :bases         (node-bases node)
                               :conflicts     (node-conflicts node)
                               :supports      (mapcar (lambda (support)
-                                                       (knowledge--explain-support view support))
+                                                       (knowledge/explain-support view support))
                                                      (fact-supports node))
                               :justifications
                               (mapcar (lambda (justification)
@@ -197,7 +197,7 @@ marked :MORE and its identifier joins the returned cursor."
                                               :bindings (getf justification :bindings)
                                               :premises (getf justification :premises)))
                                       (node-justifications node))))
-                  (setf queue (append queue (knowledge--node-premises view node)))))))
+                  (setf queue (append queue (knowledge/node-premises view node)))))))
     (labels ((tree (identifier seen)
                (let ((entry (copy-list (gethash identifier trees))))
                  (dolist (kind '(:supports :justifications))
@@ -233,30 +233,30 @@ can be traced through the same fact graph."
                          :key        (and (node-schema node)
                                           (proposition-key (node-proposition node)
                                                            (node-schema node)))
-                         :premises   (knowledge--node-premises view node)
+                         :premises   (knowledge/node-premises view node)
                          :conflicted (and (node-conflicts node) t)))
    #'string< :key (lambda (entry) (getf entry :claim))))
 
-(-> knowledge--withdrawal-causes (knowledge-view list) list)
-(defun knowledge--withdrawal-causes (view entry)
+(-> knowledge/withdrawal-causes (knowledge-view list) list)
+(defun knowledge/withdrawal-causes (view entry)
   "Return sentences explaining why snapshot ENTRY's claim is no longer supported."
   (let ((node (or (view-node view (getf entry :claim))
-                  (knowledge--stored-node view (getf entry :claim)))))
+                  (knowledge/stored-node view (getf entry :claim)))))
     (cond
       ((and node (fact-supports node) (null (getf entry :premises)))
        (loop for support in (fact-supports node)
              unless (eq (getf support :state) ':current)
-               collect (let ((explained (knowledge--explain-support view support)))
+               collect (let ((explained (knowledge/explain-support view support)))
                          (format nil "~A ~A" (getf explained :text)
                                  (knowledge-applicability-text (getf support :state)
                                                                (getf support :reason))))))
       ((getf entry :premises)
        (loop for premise in (getf entry :premises)
              for premise-node = (or (view-node view premise)
-                                    (knowledge--stored-node view premise))
+                                    (knowledge/stored-node view premise))
              unless (and premise-node (node-supported-p premise-node))
                append (if premise-node
-                          (let ((reasons (knowledge--withdrawal-causes
+                          (let ((reasons (knowledge/withdrawal-causes
                                           view (list :claim premise))))
                             (list (format nil "~A ~(~A~)~@[: ~{~A~^; ~}~]"
                                           (fact-text premise-node)
@@ -295,7 +295,7 @@ another), :NEW, :WITHDRAWN (with :CAUSES), or :CONFLICT."
                          :claim  (getf entry :claim)
                          :from   (getf replaced :text)
                          :to     (getf entry :text)
-                         :causes (knowledge--withdrawal-causes view replaced))
+                         :causes (knowledge/withdrawal-causes view replaced))
                    changes))
             (t
              (push (list :kind ':new :claim (getf entry :claim) :text (getf entry :text))
@@ -306,7 +306,7 @@ another), :NEW, :WITHDRAWN (with :CAUSES), or :CONFLICT."
         (push (list :kind   ':withdrawn
                     :claim  (getf entry :claim)
                     :text   (getf entry :text)
-                    :causes (knowledge--withdrawal-causes view entry))
+                    :causes (knowledge/withdrawal-causes view entry))
               changes)))
     (dolist (entry current)
       (let ((old (gethash (getf entry :claim) before)))

@@ -110,7 +110,7 @@
     (declare (ignore root))
     (let* ((configuration (configuration-copy initial :reasoning-effort "xhigh" :codex-fast-mode-p t))
            (registry      (task-augment-tool-registry (make-default-tool-registry)))
-           (parent        (task-tests--primary-agent configuration "spawnparent" registry))
+           (parent        (task-tests/primary-agent configuration "spawnparent" registry))
            (origin        (agent-conversation parent))
            (context       (make-instance 'tool-context :configuration configuration :worker nil
                                         :conversation origin :registry registry :agent parent)))

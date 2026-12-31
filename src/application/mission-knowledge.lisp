@@ -3,17 +3,17 @@
 ;;;; -- Mission Observations --
 
 
-(-> mission-knowledge--identity (mission-context) string)
-(defun mission-knowledge--identity (context)
+(-> mission-knowledge/identity (mission-context) string)
+(defun mission-knowledge/identity (context)
   "Return the entity ID used for CONTEXT's mission in facts."
   (format nil "mission/~A/~D"
           (conversation-identifier
            (application-conversation (mission-context-application context)))
           (getf (mission-context-goal context) :created-at)))
 
-(-> mission-knowledge--record
+(-> mission-knowledge/record
     (mission-context string &key (:arguments list) (:detail string)) null)
-(defun mission-knowledge--record (context predicate &key arguments detail)
+(defun mission-knowledge/record (context predicate &key arguments detail)
   "Record PREDICATE with ARGUMENTS for CONTEXT's mission, using DETAIL as the description.
 Record only when knowledge capture is enabled. Knowledge storage errors do not
 fail the mission; only the observation is lost."
@@ -21,7 +21,7 @@ fail the mission; only the observation is lost."
          (configuration (application-configuration application)))
     (when (knowledge-capture-p configuration)
       (handler-case
-          (let* ((identity (mission-knowledge--identity context))
+          (let* ((identity (mission-knowledge/identity context))
                  (schema   (knowledge-base-schema (knowledge-base-read configuration) predicate)))
             (knowledge-replace-observation
              configuration
@@ -38,7 +38,7 @@ fail the mission; only the observation is lost."
 (defun mission-knowledge-record-status (context status)
   "Record that CONTEXT's mission now has STATUS."
   (let ((name (string-downcase (symbol-name status))))
-    (mission-knowledge--record context "autolith.mission.status"
+    (mission-knowledge/record context "autolith.mission.status"
                                :arguments (list name)
                                :detail    name)))
 
@@ -46,6 +46,6 @@ fail the mission; only the observation is lost."
 (defun mission-knowledge-record-gate (context gate status)
   "Record that gate GATE of CONTEXT's mission now has STATUS."
   (let ((name (string-downcase (symbol-name status))))
-    (mission-knowledge--record context "autolith.mission.gate"
+    (mission-knowledge/record context "autolith.mission.gate"
                                :arguments (list gate name)
                                :detail    (format nil "~A ~A" gate name))))

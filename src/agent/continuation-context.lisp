@@ -30,7 +30,7 @@ the state of each reference the model was last told.")
    "Return the current state of the thing REFERENCE of KIND names, as a short string.
 
 Return NIL for a thing that is gone and for a kind whose things never change.
-AUTHORITIES is the result of CONTINUATION--AUTHORITIES.")
+AUTHORITIES is the result of CONTINUATION/AUTHORITIES.")
   (:method ((kind t) reference authorities)
     (declare (ignore reference authorities))
     nil))
@@ -41,7 +41,7 @@ AUTHORITIES is the result of CONTINUATION--AUTHORITIES.")
                      (getf authorities :plan)
                      (workspace-plan-steps (getf authorities :plan))))
          (index (position (getf reference :step) steps
-                          :key #'continuation--plan-step-key :test #'equal)))
+                          :key #'continuation/plan-step-key :test #'equal)))
     (when index
       (format nil "~(~A~)~@[, ~A~]"
               (plan-step-status (nth index steps))
@@ -57,7 +57,7 @@ passed on, and when they cannot be read to tell. The inputs are fingerprinted
 as the mission does it; the gate is neither run nor changed."
   (let* ((mission (getf authorities :mission))
          (gate    (and mission
-                       (equal (getf reference :mission) (mission-knowledge--identity mission))
+                       (equal (getf reference :mission) (mission-knowledge/identity mission))
                        (find (getf reference :gate) (getf (mission-context-goal mission) :gates)
                              :key (lambda (gate) (getf gate :id)) :test #'equal))))
     (when gate
@@ -110,12 +110,12 @@ shows its state now."
         (conversation  (agent-conversation agent)))
     (take *continuation-catalog-maximum-references*
           (remove-duplicates
-           (append (continuation--authority-references
+           (append (continuation/authority-references
                     configuration conversation
-                    (continuation--authorities configuration conversation))
-                   (mapcar #'continuation--job-reference (getf unfinished-work :jobs))
+                    (continuation/authorities configuration conversation))
+                   (mapcar #'continuation/job-reference (getf unfinished-work :jobs))
                    (getf prior :references)
-                   (mapcar #'continuation--evidence-reference evidence))
+                   (mapcar #'continuation/evidence-reference evidence))
            :key (lambda (reference) (getf reference :handle)) :test #'string= :from-end t))))
 
 (define-context-contributor continuation-changes (request)
@@ -130,15 +130,15 @@ reported again until the state changes once more."
                                :key (lambda (reference) (getf reference :observed)))))
     (when observed
       (let ((identifier (conversation-identifier conversation))
-            (turn       (fact-context--turn-key conversation)))
+            (turn       (fact-context/turn-key conversation)))
         (destructuring-bind (&optional cached-turn advice checkpoint told)
             (gethash identifier *continuation-context-turn-changes*)
           (if (and (eql cached-turn turn) (eq checkpoint continuation))
               advice
               (multiple-value-bind (advice states)
-                  (continuation--changes
-                   (continuation--authorities (request-context-configuration request)
-                                              conversation)
+                  (continuation/changes
+                   (continuation/authorities (request-context-configuration request)
+                                             conversation)
                    observed
                    :told (and (eq checkpoint continuation) told)
                    :turn turn)
@@ -149,8 +149,8 @@ reported again until the state changes once more."
 
 ;;;; -- Private Functions --
 
-(-> continuation--reference (keyword string list) list)
-(defun continuation--reference (kind label identity)
+(-> continuation/reference (keyword string list) list)
+(defun continuation/reference (kind label identity)
   "Return a reference of KIND, described by LABEL, to the thing IDENTITY names.
 
 IDENTITY is a property list. The handle is a digest of KIND and IDENTITY, so
@@ -162,18 +162,18 @@ one thing keeps one handle from checkpoint to checkpoint."
          :label  label
          identity))
 
-(-> continuation--excerpt ((option string)) string)
-(defun continuation--excerpt (text)
+(-> continuation/excerpt ((option string)) string)
+(defun continuation/excerpt (text)
   "Return the single-line start of TEXT that a reference's label quotes."
   (single-line-excerpt (or text "") *continuation-label-characters*))
 
-(-> continuation--plan-step-key (plan-step) string)
-(defun continuation--plan-step-key (step)
+(-> continuation/plan-step-key (plan-step) string)
+(defun continuation/plan-step-key (step)
   "Return what names STEP in a reference: its identifier, or else its whole text."
   (or (plan-step-identifier step) (plan-step-text step)))
 
-(-> continuation--authorities (configuration conversation) list)
-(defun continuation--authorities (configuration conversation)
+(-> continuation/authorities (configuration conversation) list)
+(defun continuation/authorities (configuration conversation)
   "Return what the references of one request are resolved against, each read once.
 
 That is the workspace plan and how its steps read, the current knowledge view,
@@ -193,9 +193,9 @@ input outside the workspace."
                                                      :conversation  conversation
                                                      :worker        nil))))
 
-(-> continuation--changes
+(-> continuation/changes
     (list list &key (:told list) (:turn integer)) (values (option context-contribution) list))
-(defun continuation--changes (authorities references &key told turn)
+(defun continuation/changes (authorities references &key told turn)
   "Return advice on REFERENCES whose state differs from what the model knows, and their states now.
 
 The states are resolved against AUTHORITIES. TOLD maps a handle to the state
@@ -227,8 +227,8 @@ advice is delivered once in turn number TURN."
                   :deduplication-key (format nil "continuation-changes:~D" turn)))
             states)))
 
-(-> continuation--authority-references (configuration conversation list) list)
-(defun continuation--authority-references (configuration conversation authorities)
+(-> continuation/authority-references (configuration conversation list) list)
+(defun continuation/authority-references (configuration conversation authorities)
   "Return a reference to each plan step, mission gate and given fact, with its state now.
 
 The facts are those CONVERSATION was given, at most
@@ -237,7 +237,7 @@ view. A fact's label gives the address the fact resource reads it at."
   (destructuring-bind (&key workspace plan view mission &allow-other-keys) authorities
     (flet ((observe (kind label identity)
              "Return a reference that also holds the state of its thing now."
-             (let ((reference (continuation--reference kind label identity)))
+             (let ((reference (continuation/reference kind label identity)))
                (append reference
                        (list :observed
                              (continuation-reference-state kind reference authorities))))))
@@ -245,13 +245,13 @@ view. A fact's label gives the address the fact resource reads it at."
        (loop for step in (and plan (workspace-plan-steps plan))
              collect (observe ':plan-step
                               (format nil "plan step ~S"
-                                      (continuation--excerpt (plan-step-text step)))
+                                      (continuation/excerpt (plan-step-text step)))
                               (list :workspace workspace
-                                    :step      (continuation--plan-step-key step))))
+                                    :step      (continuation/plan-step-key step))))
        (loop for gate in (and mission (getf (mission-context-goal mission) :gates))
              collect (observe ':gate
                               (format nil "mission gate ~A" (getf gate :id))
-                              (list :mission (mission-knowledge--identity mission)
+                              (list :mission (mission-knowledge/identity mission)
                                     :gate    (getf gate :id))))
        (loop for entry in (and view
                                (take *continuation-maximum-claims*
@@ -262,19 +262,19 @@ view. A fact's label gives the address the fact resource reads it at."
              collect (observe ':claim
                               (format nil "fact ~A: ~A"
                                       (resource-item-uri "fact" (getf entry :claim))
-                                      (continuation--excerpt (getf entry :text)))
+                                      (continuation/excerpt (getf entry :text)))
                               (list :claim (getf entry :claim))))))))
 
-(-> continuation--job-reference (list) list)
-(defun continuation--job-reference (job)
+(-> continuation/job-reference (list) list)
+(defun continuation/job-reference (job)
   "Return a reference to JOB, one row of an unfinished-work snapshot."
-  (continuation--reference
+  (continuation/reference
    ':job
    (format nil "job ~A, ~(~A~) at the checkpoint" (getf job :job-id) (getf job :status))
    (list :execution-id (getf job :execution-id))))
 
-(-> continuation--evidence-reference (list) list)
-(defun continuation--evidence-reference (evidence)
+(-> continuation/evidence-reference (list) list)
+(defun continuation/evidence-reference (evidence)
   "Return a reference to the user message or tool result EVIDENCE describes.
 
 Its label gives the channel history address and record sequence so the record
@@ -284,12 +284,12 @@ can be read after another conversation adopts the checkpoint."
     (let ((identity (list :conversation conversation :sequence sequence))
           (address  (format nil "channel:id/~A sequence ~D" conversation sequence)))
       (if call-id
-          (continuation--reference
+          (continuation/reference
            ':tool-result
            (format nil "~A result at ~A, call ~A~@[, ~(~A~)~]: ~A"
-                   (or tool "tool") address call-id status (continuation--excerpt text))
+                   (or tool "tool") address call-id status (continuation/excerpt text))
            (append identity (list :call-id call-id)))
-          (continuation--reference
+          (continuation/reference
            ':message
-           (format nil "user message at ~A: ~A" address (continuation--excerpt text))
+           (format nil "user message at ~A: ~A" address (continuation/excerpt text))
            identity)))))

@@ -5,8 +5,8 @@
 (defparameter *conversation-input-history-index-stride* 64
   "Maximum deduplicated inputs between persisted seek points.")
 
-(-> conversation-input-history-index--read (conversation &optional integer) (option list))
-(defun conversation-input-history-index--read
+(-> conversation-input-history-index/read (conversation &optional integer) (option list))
+(defun conversation-input-history-index/read
     (conversation &optional (expected (conversation-input-history-last-sequence conversation)))
   "Load a current seek manifest and check conversation identity and input sequence."
   (let ((identity (conversation-pathname conversation)))
@@ -16,7 +16,7 @@
      :stride       *conversation-input-history-index-stride*
      :header-epoch (lambda (header) (getf (rest header) :epoch))
      :validate     (lambda (metadata header tail)
-                     (and (conversation-input-history--header-p conversation header)
+                     (and (conversation-input-history/header-p conversation header)
                           (equal (getf metadata :id) (conversation-identifier conversation))
                           (eql (getf metadata :created-at) (conversation-created-at conversation))
                           (eql (getf metadata :sequence) expected)
@@ -26,8 +26,8 @@
                                    (eql (getf (rest tail) :seq) expected)
                                    (equal (getf (rest tail) :source) (getf metadata :previous)))))))))
 
-(-> conversation-input-history-index--build (conversation) null)
-(defun conversation-input-history-index--build (conversation)
+(-> conversation-input-history-index/build (conversation) null)
+(defun conversation-input-history-index/build (conversation)
   "Build seek offsets for nonduplicate editable inputs."
   (let* ((identity (conversation-pathname conversation))
          (metadata (list :id         (conversation-identifier conversation)
@@ -51,8 +51,8 @@
                                 (not (equal input previous))))))))
   nil)
 
-(-> conversation-input-history-index--note (conversation list integer) null)
-(defun conversation-input-history-index--note (conversation record position)
+(-> conversation-input-history-index/note (conversation list integer) null)
+(defun conversation-input-history-index/note (conversation record position)
   "Index a durable append unless its input repeats the previous one."
   (let* ((identity (conversation-pathname conversation))
          (metadata (copy-list (conversation-input-history-index-metadata conversation)))
@@ -71,10 +71,10 @@
              :leaf-pathname (lambda (block) (conversation-input-history-index-pathname identity block))))))
   nil)
 
-(-> conversation-input-history-index--page
+(-> conversation-input-history-index/page
     (conversation list &key (:skip integer) (:limit integer)
                             (:start (option integer)) (:before (option integer))) list)
-(defun conversation-input-history-index--page (conversation metadata &key skip limit start before)
+(defun conversation-input-history-index/page (conversation metadata &key skip limit start before)
   "Read requested input records newest first and return chronological entries."
   (let* ((total      (getf metadata :count))
          (end        (cond
@@ -105,21 +105,21 @@
               (push (getf (rest record) :source) page)))
     page))
 
-(-> conversation-input-history-index--recent (conversation integer) list)
-(defun conversation-input-history-index--recent (conversation limit)
+(-> conversation-input-history-index/recent (conversation integer) list)
+(defun conversation-input-history-index/recent (conversation limit)
   "Read the active chunk newest first and return up to LIMIT inputs in chronological order."
   (let ((entries nil)
         (count   0))
     (when (plusp limit)
-      (conversation--call-with-record-mapper
+      (conversation/call-with-record-mapper
        (lambda (record)
-         (let ((input (conversation-input-history--record-input record)))
+         (let ((input (conversation-input-history/record-input record)))
            (when (and input (not (equal input (first entries))))
              (push input entries)
              (when (= (incf count) limit)
-               (return-from conversation-input-history-index--recent entries)))))
+               (return-from conversation-input-history-index/recent entries)))))
        (lambda (visit)
-         (conversation--map-window-segment
+         (conversation/map-window-segment
           (conversation-pathname conversation) (conversation-log-pathname conversation) visit :low 1))))
     entries))
 
@@ -137,16 +137,16 @@ START is inclusive. BEFORE is an exclusive upper index for older entries."
      (conversation-picker-source-lock-pathname (conversation-pathname conversation))
      (lambda ()
        (let ((metadata (unless (conversation-maintenance-running-p conversation)
-                         (conversation-input-history-index--read conversation))))
+                         (conversation-input-history-index/read conversation))))
          (when metadata
            (handler-case
                (return-from conversation-input-history-index-page
-                 (values (conversation-input-history-index--page
+                 (values (conversation-input-history-index/page
                           conversation metadata :skip skip :limit limit :start start :before before)
                          (getf metadata :count) t))
              (error () nil)))
          (setf (conversation-input-history-repair-pending-p conversation) t)
-         (let* ((recent (conversation-input-history-index--recent conversation (max limit 64)))
+         (let* ((recent (conversation-input-history-index/recent conversation (max limit 64)))
                 (total  (length recent))
                 (end    (cond
                           (start
@@ -176,7 +176,7 @@ during the repair, the next pass only reads the records after the published inde
          (dotimes (retry 3)
            (conversation-maintenance-check)
            (when (conversation-input-history-repair-pending-p conversation)
-             (conversation-input-history--rebuild
+             (conversation-input-history/rebuild
               conversation
               :call-with-publication
               (lambda (publish)
@@ -188,12 +188,12 @@ during the repair, the next pass only reads the records after the published inde
                      (funcall publish)))))))
            (with-recursive-lock-held ((conversation-append-lock conversation))
              (setf (conversation-input-history-repair-pending-p conversation)
-                   (null (conversation-input-history-index--read conversation))))
+                   (null (conversation-input-history-index/read conversation))))
            (unless (conversation-input-history-repair-pending-p conversation) (return)))
          (list :input-complete-p (not (conversation-input-history-repair-pending-p conversation))))
     (with-recursive-lock-held ((conversation-append-lock conversation))
       (setf (conversation-maintenance-running-p conversation) nil
             (conversation-input-history-repair-pending-p conversation)
-            (null (conversation-input-history-index--read conversation))
+            (null (conversation-input-history-index/read conversation))
             (conversation-input-history-loaded-p conversation)
             (not (conversation-input-history-repair-pending-p conversation))))))

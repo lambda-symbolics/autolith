@@ -40,8 +40,8 @@
 (defparameter *chatgpt-authentication-method* ':browser
   "The dynamically selected ChatGPT authentication method.")
 
-(-> provider--parse-authentication-method ((option string)) (option keyword))
-(defun provider--parse-authentication-method (text)
+(-> provider/parse-authentication-method ((option string)) (option keyword))
+(defun provider/parse-authentication-method (text)
   "Parse authentication method TEXT from command-line input."
   (cond
     ((null text)
@@ -54,8 +54,8 @@
      (error 'authentication-error
             :message "ChatGPT authentication method must be browser or device-code."))))
 
-(-> provider--authentication-method (model-provider t) keyword)
-(defun provider--authentication-method (provider method)
+(-> provider/authentication-method (model-provider t) keyword)
+(defun provider/authentication-method (provider method)
   "Validate METHOD for PROVIDER, defaulting to browser authentication."
   (unless (member method '(nil :browser :device-code))
     (error 'authentication-error
@@ -75,15 +75,15 @@
     (provider method &key stream open-browser-p)
   "Authenticate PROVIDER using its selected METHOD."
   (let ((*chatgpt-authentication-method*
-          (provider--authentication-method provider method)))
+          (provider/authentication-method provider method)))
     (provider-authenticate provider
                            :stream         stream
                            :open-browser-p open-browser-p)))
 
-(-> provider--authentication-completion-message
+(-> provider/authentication-completion-message
     (model-provider string)
     string)
-(defun provider--authentication-completion-message (provider message)
+(defun provider/authentication-completion-message (provider message)
   "Refresh PROVIDER's dynamic model catalog and append any warning to MESSAGE."
   (let ((registration (model-provider-registration provider)))
     (if (and registration
@@ -112,7 +112,7 @@
                         :stream         stream
                         :open-browser-p open-browser-p)
                (call-next-method))))
-    (provider--authentication-completion-message provider message)))
+    (provider/authentication-completion-message provider message)))
 
 (defmethod provider-authenticate ((provider model-provider)
                                   &key stream open-browser-p)
@@ -277,7 +277,7 @@ Bind the authentication construction context so account adapters can recover
 credentials and model metadata independently of their cached wire routes.
 An empty catalog never requires discovery before the first login."
   (let* ((*provider-authentication-bootstrap-p* t)
-         (canonical                             (provider--canonical-name name))
+         (canonical                             (provider/canonical-name name))
          (registration                          (provider-registration-find canonical)))
     (unless registration
       (error 'configuration-error
@@ -437,8 +437,8 @@ dramatically overrun the shared subtree budget.")
 Mission accounting retains this entire reservation in its ledger. Final request
 admission may lower the transport allowance to fit the encoded context.")
 
-(-> provider--model-output-limit (model-provider) (option (integer 1)))
-(defun provider--model-output-limit (provider)
+(-> provider/model-output-limit (model-provider) (option (integer 1)))
+(defun provider/model-output-limit (provider)
   "Return the output limit of the model that PROVIDER uses, or NIL if it is unknown."
   (let ((configuration (provider-configuration provider)))
     (provider-model-output-limit-for (config :model configuration)
@@ -451,15 +451,15 @@ admission may lower the transport allowance to fit the encoded context.")
 The ceiling is *PROVIDER-MAXIMUM-OUTPUT-TOKENS*. If the output limit of the model
 is smaller, the ceiling is that limit."
   (when *provider-maximum-output-tokens*
-    (let ((limit (provider--model-output-limit provider)))
+    (let ((limit (provider/model-output-limit provider)))
       (if limit
           (min limit *provider-maximum-output-tokens*)
           *provider-maximum-output-tokens*))))
 
-(-> provider--codex-prompt-cache-key
+(-> provider/codex-prompt-cache-key
     (codex-subscription-provider conversation)
     non-empty-string)
-(defun provider--codex-prompt-cache-key (provider conversation)
+(defun provider/codex-prompt-cache-key (provider conversation)
   "Return CONVERSATION's prompt-cache routing key.
 
 The provider session remains broader than one resumable conversation, so the
@@ -474,8 +474,8 @@ root's key, as the Codex reference does at commit 6f51c65958."
 ;; for Fast mode, only when the current model advertises support. This follows
 ;; Codex reference commit 287587c32c9cbc1e78edbf2aaae6a6d84f5b0c56.
 
-(-> provider--codex-responses-request-fields (codex-subscription-provider conversation) list)
-(defun provider--codex-responses-request-fields (provider conversation)
+(-> provider/codex-responses-request-fields (codex-subscription-provider conversation) list)
+(defun provider/codex-responses-request-fields (provider conversation)
   "Return Codex fields shared by the concrete and generic Responses views.
 
 Every request allows parallel calls, a compaction request too: the service
@@ -485,17 +485,17 @@ With another value there, a live compaction request read nothing from the cache.
     (append
      (list "parallel_tool_calls" t
            "include" (json-array "reasoning.encrypted_content")
-           "prompt_cache_key" (provider--codex-prompt-cache-key
+           "prompt_cache_key" (provider/codex-prompt-cache-key
                                provider conversation)
            "text" (json-object "verbosity" "low"))
      (when (configuration-codex-fast-mode-active-p configuration)
        (list "service_tier" "priority")))))
 
-(-> provider--codex-request-headers
+(-> provider/codex-request-headers
     (codex-subscription-provider oauth-credentials conversation
      &key (:accept string))
     list)
-(defun provider--codex-request-headers
+(defun provider/codex-request-headers
     (provider credentials conversation &key accept)
   "Return authenticated Codex headers for one request to CONVERSATION.
 
@@ -548,7 +548,7 @@ grew to 11392 of 11491 without it."
      (credentials oauth-credentials)
      (conversation conversation))
   "Return ChatGPT standalone web search headers."
-  (provider--codex-request-headers
+  (provider/codex-request-headers
    provider credentials conversation :accept "application/json"))
 
 (defmethod provider-open-response-stream
@@ -569,7 +569,7 @@ the requests of a turn for the same reason, at commit 6f51c65958."
     (provider-post-event-stream
      (config :provider-endpoint configuration)
      (json-encode-utf8 request)
-     :headers      (provider--codex-request-headers
+     :headers      (provider/codex-request-headers
                     provider credentials conversation :accept "text/event-stream")
      :keep-alive-p t)))
 
@@ -586,8 +586,8 @@ the requests of a turn for the same reason, at commit 6f51c65958."
     "organization_usage_limit_exceeded")
   "HTTP 429 error codes reporting an exhausted ChatGPT allowance.")
 
-(-> provider--codex-usage-limit-error (t) (option json-object))
-(defun provider--codex-usage-limit-error (body)
+(-> provider/codex-usage-limit-error (t) (option json-object))
+(defun provider/codex-usage-limit-error (body)
   "Return the error object of an HTTP 429 BODY reporting an exhausted allowance.
 
 A plain rate limit keeps its bounded retries. An exhausted plan allowance is
@@ -616,16 +616,16 @@ and codes follow the Codex reference at commit 6f51c65958."
                                          *codex-usage-limit-error-codes*)))
       error)))
 
-(-> provider--epoch-local-time (integer) string)
-(defun provider--epoch-local-time (seconds)
+(-> provider/epoch-local-time (integer) string)
+(defun provider/epoch-local-time (seconds)
   "Return POSIX epoch SECONDS as a compact local date and time."
   (multiple-value-bind (second minute hour date month year)
       (decode-universal-time (unix-time->universal-time seconds))
     (declare (ignore second))
     (format nil "~4,'0D-~2,'0D-~2,'0D ~2,'0D:~2,'0D" year month date hour minute)))
 
-(-> provider--codex-usage-limit-message (json-object) string)
-(defun provider--codex-usage-limit-message (error)
+(-> provider/codex-usage-limit-message (json-object) string)
+(defun provider/codex-usage-limit-message (error)
   "Return the user-facing explanation of usage-limit ERROR."
   (let ((type      (json-get error "type"))
         (plan      (json-get error "plan_type"))
@@ -635,24 +635,24 @@ and codes follow the Codex reference at commit 6f51c65958."
                 "The ChatGPT subscription does not include usage of this model"
                 "The ChatGPT usage limit was reached")
             (and (non-empty-string-p plan) plan)
-            (and (integerp resets-at) (provider--epoch-local-time resets-at)))))
+            (and (integerp resets-at) (provider/epoch-local-time resets-at)))))
 
-(-> provider--codex-signal-status-failure
+(-> provider/codex-signal-status-failure
     (codex-subscription-provider integer &key (:headers t) (:raw-body t))
     null)
-(defun provider--codex-signal-status-failure (provider status &key headers raw-body)
+(defun provider/codex-signal-status-failure (provider status &key headers raw-body)
   "Signal HTTP STATUS as terminal for an exhausted allowance, else as the shared failure."
-  (if-let ((error (and (= status 429) (provider--codex-usage-limit-error raw-body))))
+  (if-let ((error (and (= status 429) (provider/codex-usage-limit-error raw-body))))
       (error 'provider-error
-             :message    (provider--codex-usage-limit-message error)
+             :message    (provider/codex-usage-limit-message error)
              :status     status
              :request-id (provider--response-request-id headers)
              :response   nil)
       (provider--signal-http-status-failure
        provider status :headers headers :raw-body raw-body)))
 
-(-> provider--authentication-detail (t &key (:limit (integer 1 *))) (option string))
-(defun provider--authentication-detail (value &key (limit *provider-error-detail-limit*))
+(-> provider/authentication-detail (t &key (:limit (integer 1 *))) (option string))
+(defun provider/authentication-detail (value &key (limit *provider-error-detail-limit*))
   "Return detached, redacted, bounded single-line text for an auth diagnostic."
   (when (non-empty-string-p value)
     (let* ((redacted (provider--sanitize-wire-string value))
@@ -668,8 +668,8 @@ and codes follow the Codex reference at commit 6f51c65958."
         ;; BOUNDED-STRING appends a multiline truncation notice; this field must not.
         (subseq text 0 (min (length text) limit))))))
 
-(-> provider--unauthorized-body-fields (t) (values (option string) (option string)))
-(defun provider--unauthorized-body-fields (raw-body)
+(-> provider/unauthorized-body-fields (t) (values (option string) (option string)))
+(defun provider/unauthorized-body-fields (raw-body)
   "Read one bounded body and return only sanitized JSON message and code strings."
   (handler-case
       (let* ((body    (provider--error-body-text
@@ -680,8 +680,8 @@ and codes follow the Codex reference at commit 6f51c65958."
              (detail  (and (json-object-p decoded) (json-get decoded "error"))))
         (if (json-object-p detail)
             ;; JSON escapes can conceal exact credentials until after decoding.
-            (values (provider--authentication-detail (json-get detail "message"))
-                    (provider--authentication-detail (json-get detail "code") :limit 80))
+            (values (provider/authentication-detail (json-get detail "message"))
+                    (provider/authentication-detail (json-get detail "code") :limit 80))
             (values nil nil)))
     (error ()
       (values nil nil))))
@@ -695,7 +695,7 @@ and codes follow the Codex reference at commit 6f51c65958."
   "Signal the shared HTTP failure classification."
   (provider-signal-http-failure provider condition))
 
-(define-condition provider--unauthorized-without-message (provider-unauthorized) ()
+(define-condition provider/unauthorized-without-message (provider-unauthorized) ()
   (:documentation "Unauthorized response without a usable provider body message."))
 
 (defmethod provider-signal-transport-failure :around
@@ -706,20 +706,20 @@ and codes follow the Codex reference at commit 6f51c65958."
                       (dexador.error:response-headers condition))))
         (provider-note-response-headers provider headers)
         (multiple-value-bind (message code)
-            (provider--unauthorized-body-fields
+            (provider/unauthorized-body-fields
              (handler-case
                  (dexador.error:response-body condition)
                (error ()
                  nil)))
           (error (if message
                      'provider-unauthorized
-                     'provider--unauthorized-without-message)
+                     'provider/unauthorized-without-message)
                  :message    (or message
                                  (format nil "The provider rejected the current ~A credentials."
                                          (provider-account-label provider)))
                  :status     401
                  :code       code
-                 :request-id (provider--authentication-detail
+                 :request-id (provider/authentication-detail
                               (provider--response-request-id headers) :limit 200)
                  :response   nil)))
       (call-next-method)))
@@ -730,7 +730,7 @@ and codes follow the Codex reference at commit 6f51c65958."
   (let ((headers (provider--sanitize-wire-value
                   (dexador.error:response-headers condition))))
     (provider-note-response-headers provider headers)
-    (provider--codex-signal-status-failure
+    (provider/codex-signal-status-failure
      provider
      (dexador.error:response-status condition)
      :headers  headers
@@ -746,8 +746,8 @@ and codes follow the Codex reference at commit 6f51c65958."
 (setf *sse-read-line-function* #'sse-read-line-within-inactivity-deadline)
 (setf *stream-limit-error-class* 'response-stream-limit-error)
 
-(-> provider--call-with-sse-inactivity-deadline (function) t)
-(defun provider--call-with-sse-inactivity-deadline (function)
+(-> provider/call-with-sse-inactivity-deadline (function) t)
+(defun provider/call-with-sse-inactivity-deadline (function)
   "Call FUNCTION with an SSE inactivity deadline renewed by data lines."
   (let ((seconds *sse-inactivity-seconds*))
     (if (and seconds (plusp seconds))
@@ -778,8 +778,8 @@ and codes follow the Codex reference at commit 6f51c65958."
 
 ;;;; -- Rate Limit Snapshots --
 
-(-> provider--parse-decimal (string) (option real))
-(defun provider--parse-decimal (text)
+(-> provider/parse-decimal (string) (option real))
+(defun provider/parse-decimal (text)
   "Parse non-negative decimal TEXT such as 28 or 28.5 without the Lisp reader."
   (handler-case
       (let* ((trimmed (string-trim " " text))
@@ -796,13 +796,13 @@ and codes follow the Codex reference at commit 6f51c65958."
     (error ()
       nil)))
 
-(-> provider--rate-limit-window (t string) (option list))
-(defun provider--rate-limit-window (headers prefix)
+(-> provider/rate-limit-window (t string) (option list))
+(defun provider/rate-limit-window (headers prefix)
   "Return one portable rate limit window parsed from HEADERS under PREFIX."
   (let ((used (response-header headers
                                (format nil "~A-used-percent" prefix))))
     (when (non-empty-string-p used)
-      (let ((used-percent (provider--parse-decimal used))
+      (let ((used-percent (provider/parse-decimal used))
             (minutes      (response-header headers
                                            (format nil "~A-window-minutes" prefix)))
             (resets       (response-header headers
@@ -821,8 +821,8 @@ and codes follow the Codex reference at commit 6f51c65958."
 (-> provider-rate-limit-snapshot (t) (option list))
 (defun provider-rate-limit-snapshot (headers)
   "Return the portable subscription rate limit snapshot carried by HEADERS."
-  (let ((primary   (provider--rate-limit-window headers "x-codex-primary"))
-        (secondary (provider--rate-limit-window headers "x-codex-secondary")))
+  (let ((primary   (provider/rate-limit-window headers "x-codex-primary"))
+        (secondary (provider/rate-limit-window headers "x-codex-secondary")))
     (when (or primary secondary)
       (list :captured-at (get-universal-time)
             :primary     primary
@@ -836,12 +836,12 @@ and codes follow the Codex reference at commit 6f51c65958."
       (setf (provider-rate-limits provider) snapshot))
     snapshot))
 
-(-> provider--open-response-stream
+(-> provider/open-response-stream
     (model-provider hash-table
      &key (:credentials oauth-credentials)
           (:conversation conversation))
     *)
-(defun provider--open-response-stream (provider request &key credentials conversation)
+(defun provider/open-response-stream (provider request &key credentials conversation)
   "Open an authenticated product request through portable transport normalization."
   ;; Normalize HTTP failures within the credential and encoded body scope of this request.
   (handler-case
@@ -915,14 +915,14 @@ are request-scoped and included in transport and result redaction."))
                       ;; Every Ollama line contains data. SSE keepalives do not.
                       :call-with-deadline (if (typep adapter 'cl-llm-provider-api:ollama-cloud-provider)
                                               #'funcall
-                                              #'provider--call-with-sse-inactivity-deadline)
+                                              #'provider/call-with-sse-inactivity-deadline)
                       :event-callback     event-callback
                       :transport          (lambda (request)
-                                            (provider--open-response-stream
+                                            (provider/open-response-stream
                                              adapter request :credentials credentials
                                              :conversation                conversation))
                       :completion         (lambda () (context-delivery-complete delivery)))))
-               (provider--restore-call-namespaces (provider-result-tool-calls result) tool-namespaces)
+               (provider/restore-call-namespaces (provider-result-tool-calls result) tool-namespaces)
                (when *provider-result-diagnostic-function*
                  ;; Diagnostic capture cannot change paid request settlement.
                  (handler-case (funcall *provider-result-diagnostic-function* result)
@@ -930,7 +930,7 @@ are request-scoped and included in transport and result redaction."))
                result))))
        :conversation conversation))))
 
-(define-condition provider--authentication-failure (authentication-error)
+(define-condition provider/authentication-failure (authentication-error)
   ((status :initarg :status :reader provider-error-status
            :type (or null integer) :documentation "The rejected HTTP status.")
    (code :initarg :code :reader provider-error-code
@@ -941,31 +941,31 @@ are request-scoped and included in transport and result redaction."))
    "A detached terminal auth diagnostic outside provider retry classification."))
 
 (defmethod cl-llm-provider-api:provider-api-error-message
-    ((condition provider--authentication-failure))
+    ((condition provider/authentication-failure))
   "Return the authentication error message, including any provider details."
   (autolith-error-message condition))
 
-(defmethod provider-error-response-id ((condition provider--authentication-failure))
+(defmethod provider-error-response-id ((condition provider/authentication-failure))
   "No response object was returned on HTTP 401."
   (declare (ignore condition))
   nil)
 
-(defmethod provider-error-response ((condition provider--authentication-failure))
+(defmethod provider-error-response ((condition provider/authentication-failure))
   "Never retain an arbitrary provider body in terminal authentication failures."
   (declare (ignore condition))
   nil)
 
-(-> provider--authentication-condition
+(-> provider/authentication-condition
     (subscription-provider provider-unauthorized &key (:refreshable-p boolean))
     authentication-error)
-(defun provider--authentication-condition (provider condition &key refreshable-p)
+(defun provider/authentication-condition (provider condition &key refreshable-p)
   "Preserve the existing auth hint and append available detached provider diagnostics."
   (let* ((status     (provider-error-status condition))
-         (code       (provider--authentication-detail (provider-error-code condition) :limit 80))
-         (request-id (provider--authentication-detail
+         (code       (provider/authentication-detail (provider-error-code condition) :limit 80))
+         (request-id (provider/authentication-detail
                       (provider-error-request-id condition) :limit 200))
-         (message    (unless (typep condition 'provider--unauthorized-without-message)
-                       (provider--authentication-detail
+         (message    (unless (typep condition 'provider/unauthorized-without-message)
+                       (provider/authentication-detail
                         (cl-llm-provider-api:provider-api-error-message condition))))
          (hint       (if refreshable-p
                          (format nil "~A rejected Autolith's credentials after a bounded refresh."
@@ -978,7 +978,7 @@ are request-scoped and included in transport and result redaction."))
                              (when request-id (list (format nil "request ~A" request-id)))
                              (when code (list (format nil "code ~A" code)))
                              (when message (list message)))))
-    (make-condition 'provider--authentication-failure
+    (make-condition 'provider/authentication-failure
                     :message    (if details
                                     (format nil "~A (~{~A~^, ~})" hint details)
                                     hint)
@@ -999,10 +999,10 @@ are request-scoped and included in transport and result redaction."))
   (declare (ignore provider condition))
   (provider-jittered-retry-delay retry-number))
 
-(-> provider--call-with-bounded-retries
+(-> provider/call-with-bounded-retries
     (subscription-provider function function)
     t)
-(defun provider--call-with-bounded-retries
+(defun provider/call-with-bounded-retries
     (provider attempt-function event-callback)
   "Call ATTEMPT-FUNCTION with bounded authentication and persistent transport recovery.
 
@@ -1037,7 +1037,7 @@ streaming safety limit."
                   :refreshable-p refreshable-p
                   :exhausted-function
                   (lambda (condition)
-                    (error (provider--authentication-condition
+                    (error (provider/authentication-condition
                             provider condition :refreshable-p refreshable-p)))))))
       (handler-case
           (call-with-streaming-retries #'attempt-with-authentication #'observe
@@ -1072,7 +1072,7 @@ streaming safety limit."
   "Stream one subscription turn with bounded authentication and transport retries."
   (declare (type vector tool-namespaces)
            (type function event-callback))
-  (provider--call-with-bounded-retries
+  (provider/call-with-bounded-retries
    provider
    (lambda (force-refresh attempt-callback)
      (provider-attempt-turn
@@ -1088,18 +1088,18 @@ streaming safety limit."
 
 ;;;; -- Refused Output --
 
-(-> provider--output-refusal-p (t) boolean)
-(defun provider--output-refusal-p (value)
+(-> provider/output-refusal-p (t) boolean)
+(defun provider/output-refusal-p (value)
   "Recognize refusal items, including refusals nested inside message content."
   (typecase value
     (hash-table
      (or (equal (json-get value "type") "refusal")
          (non-empty-string-p (json-get value "refusal"))
          (loop for child being the hash-values of value
-               thereis (provider--output-refusal-p child))))
+               thereis (provider/output-refusal-p child))))
     (string
      nil)
     (vector
-     (some #'provider--output-refusal-p value))
+     (some #'provider/output-refusal-p value))
     (t
      nil)))

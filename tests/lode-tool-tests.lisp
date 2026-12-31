@@ -2,8 +2,8 @@
 
 ;;;; -- Lode Tool Tests --
 
-(-> lode-tool-tests--context (configuration tool-registry) tool-context)
-(defun lode-tool-tests--context (configuration registry)
+(-> lode-tool-tests/context (configuration tool-registry) tool-context)
+(defun lode-tool-tests/context (configuration registry)
   "Return a tool context for the mutating lode tools."
   (make-instance 'tool-context
                  :configuration configuration
@@ -12,23 +12,23 @@
                                                      :identifier "lode-tool-tests")
                  :registry      registry))
 
-(-> lode-tool-tests--call
+(-> lode-tool-tests/call
     (configuration tool-registry &key (:name string) (:system string))
     tool-result)
-(defun lode-tool-tests--call (configuration registry &key name system)
+(defun lode-tool-tests/call (configuration registry &key name system)
   "Execute the lode tool NAME for SYSTEM through REGISTRY and return its result."
   (tool-registry-execute-native-call
    registry
    (json-object "namespace" "lode" "name" name
                 "arguments" (json-object "system" system))
-   (lode-tool-tests--context configuration registry)))
+   (lode-tool-tests/context configuration registry)))
 
-(-> lode-tool-tests--declare-fixture (string) null)
-(defun lode-tool-tests--declare-fixture (name)
+(-> lode-tool-tests/declare-fixture (string) null)
+(defun lode-tool-tests/declare-fixture (name)
   "Declare the lode fixture NAME with its directory as a :file source."
   (declare-lode :system name
                 :source (list ':file
-                              (namestring (lode-activation-tests--fixture-directory name))))
+                              (namestring (lode-activation-tests/fixture-directory name))))
   nil)
 
 (-> test-lode-install-tool-activates-and-enables () null)
@@ -39,27 +39,27 @@
           (*lode-runs*           (make-hash-table :test #'equal))
           (*lode-installations*  (make-hash-table :test #'eq))
           (*lode-skill-registry* (make-hash-table :test #'equal)))
-      (lode-status-tests--call-with-empty-registry
+      (lode-status-tests/call-with-empty-registry
        (lambda ()
-         (lode-status-tests--call-with-context
+         (lode-status-tests/call-with-context
           (lambda ()
             (let ((registry   (make-instance 'tool-registry))
                   (configured 0))
               (declare-lode :system "lode-basic"
-                            :source (list ':file (namestring (lode-activation-tests--fixture-directory "lode-basic")))
+                            :source (list ':file (namestring (lode-activation-tests/fixture-directory "lode-basic")))
                             :config (lambda ()
                                       (when (= (incf configured) 1)
                                         (signal 'serious-condition))))
-              (lode-tool-tests--declare-fixture "lode-broken")
+              (lode-tool-tests/declare-fixture "lode-broken")
               (lode-register-tools registry)
               (unwind-protect
                    (flet ((call (operation system)
-                            (lode-tool-tests--call configuration registry :name operation :system system)))
+                            (lode-tool-tests/call configuration registry :name operation :system system)))
                      (setf (lode-state configuration "lode-basic") ':disabled)
                      (test-assert (eq (tool-result-error-code (call "install" "lode-basic")) ':activation-failed)
                                   "a serious configuration failure aborts installation")
                      (test-assert (and (eq (lode-state configuration "lode-basic") ':disabled)
-                                       (not (lode--active-run-p (lode-run-for "lode-basic")))
+                                       (not (lode/active-run-p (lode-run-for "lode-basic")))
                                        (null (tool-registry-find registry "lode-basic" "echo")))
                                   "the failed installation preserves state and removes contributions")
                      (let ((result (call "install" "lode-basic")))
@@ -80,7 +80,7 @@
                                     "activation retries the failed entry point")
                        (test-assert (not (eq failed (lode-run-for "lode-broken")))
                                     "the retry records a new run")))
-                (dolist (run (lode-activation-tests--active-runs))
+                (dolist (run (lode-activation-tests/active-runs))
                   (lode-deactivate run :registry registry))
                 (tool-registry-close-runtime-state registry)))))))))
   nil)
@@ -93,29 +93,29 @@
           (*lode-runs*           (make-hash-table :test #'equal))
           (*lode-installations*  (make-hash-table :test #'eq))
           (*lode-skill-registry* (make-hash-table :test #'equal)))
-      (lode-activation-tests--register-fixture "lode-basic")
-      (lode-status-tests--call-with-empty-registry
+      (lode-activation-tests/register-fixture "lode-basic")
+      (lode-status-tests/call-with-empty-registry
        (lambda ()
-         (lode-status-tests--call-with-context
+         (lode-status-tests/call-with-context
           (lambda ()
-            (lode-tool-tests--declare-fixture "lode-basic")
+            (lode-tool-tests/declare-fixture "lode-basic")
             (let ((registry (make-instance 'tool-registry)))
               (lode-register-tools registry)
               (setf (lode-state configuration "lode-basic") ':disabled)
               (test-call-with-function-replacements
-               (list (list 'lode-state--write
+               (list (list 'lode-state/write
                            (lambda (configuration entries)
                              (declare (ignore entries))
                              (error 'file-error :pathname (lode-state-file configuration)))))
                (lambda ()
-                 (let ((result (lode-tool-tests--call configuration registry :name "activate" :system "lode-basic")))
+                 (let ((result (lode-tool-tests/call configuration registry :name "activate" :system "lode-basic")))
                    (test-assert (eq (tool-result-error-code result) ':activation-failed)
                                 "activation reports a state write failure"))))
               (test-assert (and (eq (lode-state configuration "lode-basic") ':disabled)
-                                (not (lode--active-run-p (lode-run-for "lode-basic")))
+                                (not (lode/active-run-p (lode-run-for "lode-basic")))
                                 (null (tool-registry-find registry "lode-basic" "echo")))
                            "the failed activation preserves state and removes contributions")
-              (let ((result (lode-tool-tests--call configuration registry :name "activate" :system "lode-basic")))
+              (let ((result (lode-tool-tests/call configuration registry :name "activate" :system "lode-basic")))
                (test-assert (tool-result-success-p result)
                             (format nil "lode.activate succeeds: ~A"
                                     (tool-result-content result)))
@@ -126,14 +126,14 @@
                             "the activation run is active")
                (test-assert (tool-registry-find registry "lode-basic" "echo")
                             "activation installs the lode tool")
-               (test-assert (lode-activation-tests--installed-skill "lode-basic.greeting")
+               (test-assert (lode-activation-tests/installed-skill "lode-basic.greeting")
                             "activation installs the lode skill"))
-              (let ((result (lode-tool-tests--call configuration registry :name "activate" :system "lode-basic")))
+              (let ((result (lode-tool-tests/call configuration registry :name "activate" :system "lode-basic")))
                (test-assert (not (tool-result-success-p result))
                             "a second activation fails")
                (test-assert (eq (tool-result-error-code result) ':already-active)
                             "the second activation reports its code"))
-              (let ((result (lode-tool-tests--call configuration registry :name "activate" :system "lode-unknown")))
+              (let ((result (lode-tool-tests/call configuration registry :name "activate" :system "lode-unknown")))
                (test-assert (not (tool-result-success-p result))
                             "an undeclared activation fails")
                (test-assert (eq (tool-result-error-code result) ':unknown-lode)
@@ -148,19 +148,19 @@
           (*lode-runs*           (make-hash-table :test #'equal))
           (*lode-installations*  (make-hash-table :test #'eq))
           (*lode-skill-registry* (make-hash-table :test #'equal)))
-      (lode-activation-tests--register-fixture "lode-basic")
-      (lode-status-tests--call-with-empty-registry
+      (lode-activation-tests/register-fixture "lode-basic")
+      (lode-status-tests/call-with-empty-registry
        (lambda ()
-         (lode-status-tests--call-with-context
+         (lode-status-tests/call-with-context
           (lambda ()
-            (lode-tool-tests--declare-fixture "lode-basic")
+            (lode-tool-tests/declare-fixture "lode-basic")
             (let ((registry (make-instance 'tool-registry)))
               (lode-register-tools registry)
-              (let ((result (lode-tool-tests--call configuration registry :name "activate" :system "lode-basic")))
+              (let ((result (lode-tool-tests/call configuration registry :name "activate" :system "lode-basic")))
                (test-assert (tool-result-success-p result)
                             "the activation succeeds"))
               (let* ((run    (lode-run-for "lode-basic"))
-                     (result (lode-tool-tests--call configuration registry :name "deactivate" :system "lode-basic")))
+                     (result (lode-tool-tests/call configuration registry :name "deactivate" :system "lode-basic")))
                 (test-assert (tool-result-success-p result)
                              (format nil "lode.deactivate succeeds: ~A"
                                      (tool-result-content result)))
@@ -168,7 +168,7 @@
                              "deactivation finishes the run")
                 (test-assert (null (tool-registry-find registry "lode-basic" "echo"))
                              "deactivation removes the lode tool")
-                (test-assert (null (lode-activation-tests--installed-skill "lode-basic.greeting"))
+                (test-assert (null (lode-activation-tests/installed-skill "lode-basic.greeting"))
                              "deactivation removes the lode skill")
                 (test-assert (zerop (hash-table-count *lode-installations*))
                              "deactivation leaves no installation behind")
@@ -176,7 +176,7 @@
                              "deactivation forgets the run")
                 (test-assert (eq (lode-state configuration "lode-basic") ':disabled)
                              "deactivation marks the lode disabled"))
-              (let ((result (lode-tool-tests--call configuration registry :name "deactivate" :system "lode-basic")))
+              (let ((result (lode-tool-tests/call configuration registry :name "deactivate" :system "lode-basic")))
                (test-assert (not (tool-result-success-p result))
                             "deactivation of an inactive lode fails")
                (test-assert (eq (tool-result-error-code result) ':not-active)
@@ -191,25 +191,25 @@
           (*lode-runs*           (make-hash-table :test #'equal))
           (*lode-installations*  (make-hash-table :test #'eq))
           (*lode-skill-registry* (make-hash-table :test #'equal)))
-      (lode-activation-tests--register-fixture "lode-basic")
-      (lode-status-tests--call-with-empty-registry
+      (lode-activation-tests/register-fixture "lode-basic")
+      (lode-status-tests/call-with-empty-registry
        (lambda ()
-         (lode-status-tests--call-with-context
+         (lode-status-tests/call-with-context
           (lambda ()
-            (lode-tool-tests--declare-fixture "lode-basic")
+            (lode-tool-tests/declare-fixture "lode-basic")
             (let ((registry (make-instance 'tool-registry)))
               (lode-register-tools registry)
-              (let ((result (lode-tool-tests--call configuration registry
+              (let ((result (lode-tool-tests/call configuration registry
                                                    :name "activate" :system "lode-basic")))
                 (test-assert (tool-result-success-p result)
                              "the fixture lode activates"))
-              (let ((result (lode-tool-tests--call configuration registry
+              (let ((result (lode-tool-tests/call configuration registry
                                                    :name "uninstall" :system "lode-basic")))
                 (test-assert (not (tool-result-success-p result))
                              "an active lode cannot be uninstalled")
                 (test-assert (eq (tool-result-error-code result) ':active)
                              "the active uninstall reports its code"))
-              (let ((result (lode-tool-tests--call configuration registry
+              (let ((result (lode-tool-tests/call configuration registry
                                                    :name "deactivate" :system "lode-basic")))
                 (test-assert (tool-result-success-p result)
                              "the fixture lode deactivates"))
@@ -225,7 +225,7 @@
                                 (lode-change-root configuration "lode-basic"))
                "(:lode-change-current :version 1 :id \"probe\")")
               (setf (lode-state configuration "lode-basic") :enabled)
-              (let ((result (lode-tool-tests--call configuration registry
+              (let ((result (lode-tool-tests/call configuration registry
                                                    :name "uninstall" :system "lode-basic")))
                 (test-assert (not (tool-result-success-p result))
                              "an enabled lode cannot be uninstalled")
@@ -241,7 +241,7 @@
                      (when (eq target registry)
                        (lambda () (setf drained t))))))
                 (test-assert
-                 (tool-result-success-p (lode-tool-tests--call configuration registry
+                 (tool-result-success-p (lode-tool-tests/call configuration registry
                                                                :name "uninstall" :system "lode-basic"))
                  "An inactive lode with residual registrations uninstalls.")
                 (test-assert drained "Uninstall runs the cleanup of residual native registrations."))
@@ -264,21 +264,21 @@
                  "uninstall keeps unrelated checkouts")
                 (test-assert (null (asdf:registered-system "lode-basic"))
                              "uninstall clears the registered ASDF system"))
-              (let ((result (lode-tool-tests--call configuration registry
+              (let ((result (lode-tool-tests/call configuration registry
                                                    :name "uninstall" :system "lode-basic")))
                 (test-assert (not (tool-result-success-p result))
                              "a declared lode without state cannot be uninstalled")
                 (test-assert (eq (tool-result-error-code result) ':not-installed)
                              "the uninstalled declaration reports its code"))
               (setf (lode-state configuration "lode-basic") :enabled)
-              (lode--registry-restore nil)
-              (let ((result (lode-tool-tests--call configuration registry
+              (lode/registry-restore nil)
+              (let ((result (lode-tool-tests/call configuration registry
                                                    :name "uninstall" :system "lode-basic")))
                 (test-assert (tool-result-success-p result)
                              "an undeclared previously installed lode uninstalls")
                 (test-assert (null (lode-state configuration "lode-basic"))
                              "uninstall forgets the undeclared lode state"))
-              (let ((result (lode-tool-tests--call configuration registry
+              (let ((result (lode-tool-tests/call configuration registry
                                                    :name "uninstall" :system "missing-lode")))
                 (test-assert (not (tool-result-success-p result))
                              "an unknown lode cannot be uninstalled")
@@ -286,15 +286,15 @@
                              "the unknown uninstall reports its code")))))))))
   nil)
 
-(-> lode-tool-tests--write-unregistered-lode
+(-> lode-tool-tests/write-unregistered-lode
     (pathname string &key (:marker (option string)))
     pathname)
-(defun lode-tool-tests--write-unregistered-lode (directory system &key marker)
+(defun lode-tool-tests/write-unregistered-lode (directory system &key marker)
   "Write a lode SYSTEM outside ASDF discovery, with optional echo MARKER."
   (let ((manifest (merge-pathnames (format nil "~A.asd" system) directory))
         (source   (merge-pathnames "source.lisp" directory))
         (fixture  (merge-pathnames "source.lisp"
-                                  (lode-activation-tests--fixture-directory "lode-basic"))))
+                                  (lode-activation-tests/fixture-directory "lode-basic"))))
     (ensure-directories-exist directory)
     (with-open-file (stream manifest
                             :direction         :output
@@ -319,11 +319,11 @@
         (uiop:copy-file fixture source))
     directory))
 
-(-> lode-tool-tests--check-declared-source
+(-> lode-tool-tests/check-declared-source
     (&key (:root pathname) (:configuration configuration)
      (:registered-p boolean) (:loaded-p boolean))
     null)
-(defun lode-tool-tests--check-declared-source (&key root configuration registered-p loaded-p)
+(defun lode-tool-tests/check-declared-source (&key root configuration registered-p loaded-p)
   "Test that declared sources match registered manifests before install or activation."
   (let* ((system   (string-downcase (symbol-name (gensym "lode-origin-"))))
          (first    (merge-pathnames (format nil "~A/first/" system) root))
@@ -332,9 +332,9 @@
          (original nil)
          (selected (if registered-p first second))
          (marker   (if registered-p "first checkout" "second checkout")))
-    (lode-tool-tests--write-unregistered-lode first system :marker "first checkout")
-    (lode-tool-tests--write-unregistered-lode second system :marker "second checkout")
-    (lode--registry-restore nil)
+    (lode-tool-tests/write-unregistered-lode first system :marker "first checkout")
+    (lode-tool-tests/write-unregistered-lode second system :marker "second checkout")
+    (lode/registry-restore nil)
     (lode-register-tools registry)
     (unwind-protect
          (progn
@@ -342,14 +342,14 @@
              (asdf:load-asd (merge-pathnames (format nil "~A.asd" system) first))
              (setf original (asdf:registered-system system))
              (when loaded-p
-               (lode--ensure-load-hook)
+               (lode/ensure-load-hook)
                (asdf:load-system system)))
            (declare-lode :system system :source (list ':file (namestring second)))
            (setf (lode-state configuration system) :disabled)
            (if registered-p
                (progn
                  (dolist (operation '("install" "activate"))
-                   (let ((result (lode-tool-tests--call configuration registry
+                   (let ((result (lode-tool-tests/call configuration registry
                                                        :name operation :system system)))
                      (test-assert (not (tool-result-success-p result))
                                   "a conflicting declaration fails before installation")
@@ -374,11 +374,11 @@
                                    *platform* (lode-source-conflict-declared-location condition))
                                   (platform-truename *platform* second)))))
                   "forced activation reports both origins in a typed conflict")
-                 (lode--registry-restore nil)
+                 (lode/registry-restore nil)
                  (declare-lode :system system :source (list ':file (namestring first))))
                (test-assert (null (asdf:find-system system nil))
                             "ASDF cannot discover an unregistered declared source"))
-           (let ((result (lode-tool-tests--call configuration registry
+           (let ((result (lode-tool-tests/call configuration registry
                                                :name "activate" :system system)))
              (test-assert (tool-result-success-p result)
                           (format nil "the matching declared source activates: ~A"
@@ -391,7 +391,7 @@
                              registry
                              (json-object "namespace" system "name" "echo"
                                           "arguments" (json-object "text" "probe"))
-                             (lode-tool-tests--context configuration registry))))
+                             (lode-tool-tests/context configuration registry))))
                       (test-assert (tool-result-success-p result)
                                    "the selected checkout supplies a callable tool")
                       (test-assert (string= marker (tool-result-content result))
@@ -406,7 +406,7 @@
                                                (namestring link))
                (unwind-protect
                     (progn
-                      (lode--registry-restore nil)
+                      (lode/registry-restore nil)
                       (declare-lode :system system :source (list ':file (namestring alias)))
                       (test-assert (eq (asdf:registered-system system)
                                        (lode-register-declared-system
@@ -433,12 +433,12 @@
           (*lode-skill-registry* (make-hash-table :test #'equal)))
       (test-call-with-temporary-root
        (lambda (root)
-         (lode-status-tests--call-with-empty-registry
+         (lode-status-tests/call-with-empty-registry
           (lambda ()
-            (lode-status-tests--call-with-context
+            (lode-status-tests/call-with-context
              (lambda ()
                (dolist (state '((nil nil) (t nil) (t t)))
-                 (lode-tool-tests--check-declared-source
+                 (lode-tool-tests/check-declared-source
                   :root root :configuration configuration
                   :registered-p (first state) :loaded-p (second state)))))))))))
   nil)
@@ -477,23 +477,23 @@
                            "(error \"The registered system owns this dependency.\")")
           (lode-register-tools registry)
           (unwind-protect
-               (lode-status-tests--call-with-empty-registry
+               (lode-status-tests/call-with-empty-registry
                 (lambda ()
-                  (lode-status-tests--call-with-context
+                  (lode-status-tests/call-with-context
                    (lambda ()
                      (declare-lode :system "lode-transitive"
                                    :source (list ':file (namestring (if explicit-p manifest directory))))
-                     (let ((result (lode-tool-tests--call configuration registry
+                     (let ((result (lode-tool-tests/call configuration registry
                                                          :name "install" :system "lode-transitive")))
                        (test-assert (tool-result-success-p result) (tool-result-content result)))
-                     (test-assert (lode--active-run-p (lode-run-for "lode-transitive")) "the lode is active")
+                     (test-assert (lode/active-run-p (lode-run-for "lode-transitive")) "the lode is active")
                      (test-assert
                       (equal (platform-truename *platform* helper)
                              (asdf:system-source-file (asdf:registered-system "lode-transitive-helper")))
                       "ASDF loaded the sibling manifest")
                      (test-assert (eq alexandria (asdf:registered-system "alexandria"))
                                   "the existing library supplied the dependency")))))
-            (dolist (run (lode-activation-tests--active-runs))
+            (dolist (run (lode-activation-tests/active-runs))
               (lode-deactivate run :registry registry))
             (tool-registry-close-runtime-state registry)
             (asdf:clear-system "lode-transitive")
@@ -508,15 +508,15 @@
           (*lode-runs*           (make-hash-table :test #'equal))
           (*lode-installations*  (make-hash-table :test #'eq))
           (*lode-skill-registry* (make-hash-table :test #'equal)))
-      (lode-activation-tests--register-fixture "lode-basic")
-      (lode-status-tests--call-with-empty-registry
+      (lode-activation-tests/register-fixture "lode-basic")
+      (lode-status-tests/call-with-empty-registry
        (lambda ()
-         (lode-status-tests--call-with-context
+         (lode-status-tests/call-with-context
           (lambda ()
-            (lode-tool-tests--declare-fixture "lode-basic")
+            (lode-tool-tests/declare-fixture "lode-basic")
             (let ((registry (make-instance 'tool-registry)))
               (lode-register-tools registry)
-              (let ((result (lode-tool-tests--call configuration registry :name "activate" :system "lode-basic")))
+              (let ((result (lode-tool-tests/call configuration registry :name "activate" :system "lode-basic")))
                (test-assert (tool-result-success-p result)
                             (format nil "lode.activate succeeds: ~A"
                                     (tool-result-content result))))
@@ -535,7 +535,7 @@
                         registry
                         (json-object "namespace" "lode-basic" "name" "echo"
                                      "arguments" arguments)
-                        (lode-tool-tests--context configuration registry))))
+                        (lode-tool-tests/context configuration registry))))
                 (let ((result (echo (json-object "text" "hi"))))
                   (test-assert (tool-result-success-p result)
                                "the declared parameter reaches the handler"))
@@ -555,7 +555,7 @@
                                     :lode nil :name "empty" :description "d"
                                     :usage "u" :handler #'identity
                                     :parameters '()))
-         (schema     (lode--tool-parameters definition))
+         (schema     (lode/tool-parameters definition))
          (properties (json-get schema "properties")))
     (test-assert (and (json-object-p properties)
                       (zerop (hash-table-count properties)))
@@ -600,7 +600,7 @@
                            :skills (list skill)))
       (let ((registry (make-instance 'tool-registry)))
         (lode-register-tools registry)
-        (let ((result (lode-tool-tests--call configuration registry
+        (let ((result (lode-tool-tests/call configuration registry
                                              :name "info" :system "info-fixture")))
           (test-assert (tool-result-success-p result)
                        (format nil "lode.info reads an active lode: ~A"
@@ -609,7 +609,7 @@
                        "lode.info lists the lode commands")
           (test-assert (search "info-fixture.usage" (tool-result-content result))
                        "lode.info lists the lode skills"))
-        (let ((result (lode-tool-tests--call configuration registry
+        (let ((result (lode-tool-tests/call configuration registry
                                              :name "info" :system "missing")))
           (test-assert (not (tool-result-success-p result))
                        "lode.info rejects an inactive lode")
@@ -629,7 +629,7 @@
         (handler-case
             (progn
               (tool-execute tool
-                            (lode-tool-tests--context configuration registry)
+                            (lode-tool-tests/context configuration registry)
                             (json-object "system" "missing-lode"))
               (test-assert nil "lode.status rejects an undeclared system"))
           (tool-error (condition)
@@ -647,16 +647,16 @@
           (*lode-runs*           (make-hash-table :test #'equal))
           (*lode-installations*  (make-hash-table :test #'eq))
           (*lode-skill-registry* (make-hash-table :test #'equal)))
-      (lode-activation-tests--register-fixture "lode-basic")
-      (lode-status-tests--call-with-empty-registry
+      (lode-activation-tests/register-fixture "lode-basic")
+      (lode-status-tests/call-with-empty-registry
        (lambda ()
-         (lode-status-tests--call-with-context
+         (lode-status-tests/call-with-context
           (lambda ()
-            (lode-tool-tests--declare-fixture "lode-basic")
+            (lode-tool-tests/declare-fixture "lode-basic")
             (let ((registry (make-instance 'tool-registry)))
               (lode-register-tools registry)
               (lode-change-register-tools registry)
-              (let ((result (lode-tool-tests--call configuration registry
+              (let ((result (lode-tool-tests/call configuration registry
                                                    :name "activate" :system "lode-basic")))
                 (test-assert (tool-result-success-p result)
                              (format nil "lode.activate succeeds: ~A"
@@ -668,7 +668,7 @@
                                  :registry registry)
               (test-assert (= 1 (length (lode-change-pending configuration "lode-basic")))
                            "the change is journaled")
-              (let ((result (lode-tool-tests--call configuration registry
+              (let ((result (lode-tool-tests/call configuration registry
                                                    :name "commit" :system "lode-basic")))
                 (test-assert (tool-result-success-p result)
                              (format nil "lode.commit without a title succeeds: ~A"
@@ -723,9 +723,9 @@
   (with-test-configuration (configuration)
     (let ((registry (make-instance 'tool-registry)))
       (lode-change-register-tools registry)
-      (lode-change--write (lode-change-current-pathname configuration "lode-basic")
-                          '(:not-a-lode-change-current))
-      (let ((result (lode-tool-tests--call configuration registry
+      (lode-change/write (lode-change-current-pathname configuration "lode-basic")
+                         '(:not-a-lode-change-current))
+      (let ((result (lode-tool-tests/call configuration registry
                                            :name "diff" :system "lode-basic")))
         (test-assert (not (tool-result-success-p result))
                      "lode.diff rejects a malformed change journal")

@@ -113,105 +113,105 @@ Responses may not excessively quote or draw on a specific source. There are seve
   - If the user asked for a verbatim quote, the response should provide a short compliant excerpt and then answer with paraphrases and summaries.
 - Again, this limit does not apply to reddit, as long as you indicate that those are direct quotes via a markdown blockquote starting with \">\", copy the text verbatim, and link the source.")
 
-(-> web--object-schema (json-object &key (:required list)) json-object)
-(defun web--object-schema (properties &key required)
+(-> web/object-schema (json-object &key (:required list)) json-object)
+(defun web/object-schema (properties &key required)
   "Return the open JSON object schema used by Codex's web.run command model."
   (cl-llm-provider-api:provider-open-object-schema properties :required required))
 
-(-> web--array-schema (json-object string) json-object)
-(defun web--array-schema (items description)
+(-> web/array-schema (json-object string) json-object)
+(defun web/array-schema (items description)
   "Return an array schema containing ITEMS and described by DESCRIPTION."
   (cl-llm-provider-api:provider-array-schema items description))
 
-(-> web--enum-schema (list string) json-object)
-(defun web--enum-schema (values description)
+(-> web/enum-schema (list string) json-object)
+(defun web/enum-schema (values description)
   "Return the string enum schema containing VALUES and DESCRIPTION."
   (cl-llm-provider-api:provider-enum-schema values description))
 
-(-> web--string-array-schema (string) json-object)
-(defun web--string-array-schema (description)
+(-> web/string-array-schema (string) json-object)
+(defun web/string-array-schema (description)
   "Return a documented array schema containing strings."
-  (web--array-schema (json-object "type" "string") description))
+  (web/array-schema (json-object "type" "string") description))
 
-(-> web--search-query-schema () json-object)
-(defun web--search-query-schema ()
+(-> web/search-query-schema () json-object)
+(defun web/search-query-schema ()
   "Return the schema for a Codex web.run search query."
-  (web--object-schema
+  (web/object-schema
    (json-object
     "q"       (tool-string-property "Search query.")
     "recency" (tool-integer-property
                 "Recency filter, expressed as a number of recent days.")
-    "domains" (web--string-array-schema
+    "domains" (web/string-array-schema
                 "Domains to restrict the search to."))
    :required '("q")))
 
-(-> web--open-operation-schema () json-object)
-(defun web--open-operation-schema ()
+(-> web/open-operation-schema () json-object)
+(defun web/open-operation-schema ()
   "Return the schema for a Codex web.run open-page command."
-  (web--object-schema
+  (web/object-schema
    (json-object
     "ref_id" (tool-string-property "Reference id or URL to open.")
     "lineno" (tool-integer-property "Line number to position the page at."))
    :required '("ref_id")))
 
-(-> web--click-operation-schema () json-object)
-(defun web--click-operation-schema ()
+(-> web/click-operation-schema () json-object)
+(defun web/click-operation-schema ()
   "Return the schema for a Codex web.run link-click command."
-  (web--object-schema
+  (web/object-schema
    (json-object
     "ref_id" (tool-string-property "Reference ID of the page containing the numbered link.")
     "id"     (tool-integer-property "Numbered link id to open."))
    :required '("ref_id" "id")))
 
-(-> web--find-operation-schema () json-object)
-(defun web--find-operation-schema ()
+(-> web/find-operation-schema () json-object)
+(defun web/find-operation-schema ()
   "Return the schema for a Codex web.run find-in-page command."
-  (web--object-schema
+  (web/object-schema
    (json-object
     "ref_id"  (tool-string-property "Reference id or URL to search within.")
     "pattern" (tool-string-property "Text pattern to find."))
    :required '("ref_id" "pattern")))
 
-(-> web--screenshot-operation-schema () json-object)
-(defun web--screenshot-operation-schema ()
+(-> web/screenshot-operation-schema () json-object)
+(defun web/screenshot-operation-schema ()
   "Return the schema for a Codex web.run PDF screenshot command."
-  (web--object-schema
+  (web/object-schema
    (json-object
     "ref_id" (tool-string-property "Reference id or URL to screenshot.")
     "pageno" (tool-integer-property "Zero-indexed PDF page number."))
    :required '("ref_id" "pageno")))
 
-(-> web--finance-operation-schema () json-object)
-(defun web--finance-operation-schema ()
+(-> web/finance-operation-schema () json-object)
+(defun web/finance-operation-schema ()
   "Return the schema for a Codex web.run finance lookup."
-  (web--object-schema
+  (web/object-schema
    (json-object
     "ticker" (tool-string-property "Ticker symbol to look up.")
-    "type"   (web--enum-schema '("equity" "fund" "crypto" "index")
-                                "Asset type to look up.")
+    "type"   (web/enum-schema '("equity" "fund" "crypto" "index")
+                               "Asset type to look up.")
     "market" (tool-string-property
               "ISO 3166-1 alpha-3 country code, OTC, or an empty string for cryptocurrency."))
    :required '("ticker" "type")))
 
-(-> web--weather-operation-schema () json-object)
-(defun web--weather-operation-schema ()
+(-> web/weather-operation-schema () json-object)
+(defun web/weather-operation-schema ()
   "Return the schema for a Codex web.run weather lookup."
-  (web--object-schema
+  (web/object-schema
    (json-object
     "location" (tool-string-property "Location in Country, Area, City format.")
     "start"    (tool-string-property "Start date in YYYY-MM-DD format. Defaults to today.")
     "duration" (tool-integer-property "Number of days to return. Defaults to 7."))
    :required '("location")))
 
-(-> web--sports-operation-schema () json-object)
-(defun web--sports-operation-schema ()
+(-> web/sports-operation-schema () json-object)
+(defun web/sports-operation-schema ()
   "Return the schema for a Codex web.run sports lookup."
-  (web--object-schema
+  (web/object-schema
    (json-object
-    "tool"      (web--enum-schema '("sports") "Tool name for sports requests.")
-    "fn"        (web--enum-schema '("schedule" "standings")
-                                   "Sports function to call.")
-    "league"    (web--enum-schema
+    "tool"      (web/enum-schema '("sports") "Tool name for sports requests.")
+    "fn"        (web/enum-schema '("schedule" "standings")
+                                  "Sports function to call.")
+    "league"    (web/enum-schema
                   '("nba" "wnba" "nfl" "nhl" "mlb" "epl" "ncaamb" "ncaawb" "ipl")
                   "League to look up.")
     "team"      (tool-string-property
@@ -223,10 +223,10 @@ Responses may not excessively quote or draw on a specific source. There are seve
     "locale"    (tool-string-property "Locale for the lookup."))
    :required '("fn" "league")))
 
-(-> web--time-operation-schema () json-object)
-(defun web--time-operation-schema ()
+(-> web/time-operation-schema () json-object)
+(defun web/time-operation-schema ()
   "Return the exact time lookup object accepted by Codex's web.run tool."
-  (web--object-schema
+  (web/object-schema
    (json-object "utc_offset"
                 (tool-string-property "UTC offset formatted like +03:00."))
    :required '("utc_offset")))
@@ -238,40 +238,40 @@ Responses may not excessively quote or draw on a specific source. There are seve
 The subscription Responses Lite backend reserves this namespaced function and
 validates its schema. Keep the command surface aligned with Codex reference
 commit ba42e6866cef4baed7ad92c73e6be8cd42e49d8b."
-  (web--object-schema
+  (web/object-schema
    (json-object
-    "search_query"    (web--array-schema
-                       (web--search-query-schema)
+    "search_query"    (web/array-schema
+                       (web/search-query-schema)
                        "Query the internet search engine for a given list of queries.")
-    "image_query"     (web--array-schema
-                       (web--search-query-schema)
+    "image_query"     (web/array-schema
+                       (web/search-query-schema)
                        "Query the image search engine for a given list of queries.")
-    "open"            (web--array-schema
-                       (web--open-operation-schema)
+    "open"            (web/array-schema
+                       (web/open-operation-schema)
                        "Open pages by reference id or URL.")
-    "click"           (web--array-schema
-                       (web--click-operation-schema)
+    "click"           (web/array-schema
+                       (web/click-operation-schema)
                        "Open links from previously opened pages.")
-    "find"            (web--array-schema
-                       (web--find-operation-schema)
+    "find"            (web/array-schema
+                       (web/find-operation-schema)
                        "Find text patterns in pages.")
-    "screenshot"      (web--array-schema
-                       (web--screenshot-operation-schema)
+    "screenshot"      (web/array-schema
+                       (web/screenshot-operation-schema)
                        "Take screenshots of PDF pages.")
-    "finance"         (web--array-schema
-                       (web--finance-operation-schema)
+    "finance"         (web/array-schema
+                       (web/finance-operation-schema)
                        "Look up prices for the given stock symbols.")
-    "weather"         (web--array-schema
-                       (web--weather-operation-schema)
+    "weather"         (web/array-schema
+                       (web/weather-operation-schema)
                        "Look up weather forecasts.")
-    "sports"          (web--array-schema
-                       (web--sports-operation-schema)
+    "sports"          (web/array-schema
+                       (web/sports-operation-schema)
                        "Look up sports schedules and standings.")
-    "time"            (web--array-schema
-                       (web--time-operation-schema)
+    "time"            (web/array-schema
+                       (web/time-operation-schema)
                        "Get time for the given UTC offsets.")
-    "response_length" (web--enum-schema '("short" "medium" "long")
-                                         "Set the length of the response to be returned."))))
+    "response_length" (web/enum-schema '("short" "medium" "long")
+                                        "Set the length of the response to be returned."))))
 
 (defmethod tool-parameters ((tool web-run-tool))
   "Return the reserved argument schema for TOOL."
@@ -292,8 +292,8 @@ commit ba42e6866cef4baed7ad92c73e6be8cd42e49d8b."
                "strict" (json-false)
                "parameters" (web-run-parameters)))
 
-(-> web--search-content-item (json-object (member :user :assistant)) (option json-object))
-(defun web--search-content-item (item role)
+(-> web/search-content-item (json-object (member :user :assistant)) (option json-object))
+(defun web/search-content-item (item role)
   "Return ITEM as a standalone-search text content item for ROLE, or NIL."
   (let ((type   (json-get item "type"))
         (text   (json-get item "text"))
@@ -307,8 +307,8 @@ commit ba42e6866cef4baed7ad92c73e6be8cd42e49d8b."
                (member type (list native "text") :test #'string=))
       (json-object "type" native "text" text))))
 
-(-> web--search-message (json-object) (option json-object))
-(defun web--search-message (item)
+(-> web/search-message (json-object) (option json-object))
+(defun web/search-message (item)
   "Return a text-only recent user or assistant ITEM for standalone search."
   (let ((role (item-role item)))
     (when (and (message-item-p item)
@@ -318,15 +318,15 @@ commit ba42e6866cef4baed7ad92c73e6be8cd42e49d8b."
                    (loop for part across (json-get item "content")
                          for normalized =
                            (and (json-object-p part)
-                                (web--search-content-item part role))
+                                (web/search-content-item part role))
                          when normalized
                            collect normalized)))
         (json-object "type" "message"
                      "role" (json-get item "role")
                      "content" (coerce content 'vector))))))
 
-(-> web--search-history (conversation configuration) vector)
-(defun web--search-history (conversation configuration)
+(-> web/search-history (conversation configuration) vector)
+(defun web/search-history (conversation configuration)
   "Return Codex's recent visible text-message tail for standalone web search."
   (let* ((messages
            (loop for item in (conversation-input-items-for-family
@@ -334,7 +334,7 @@ commit ba42e6866cef4baed7ad92c73e6be8cd42e49d8b."
                               (model-family (config :model configuration)
                                             (config :model-provider configuration)))
                  for message = (and (json-object-p item)
-                                    (web--search-message item))
+                                    (web/search-message item))
                  when message
                    collect message))
          (user-indices
@@ -347,8 +347,8 @@ commit ba42e6866cef4baed7ad92c73e6be8cd42e49d8b."
                     0)))
     (coerce (nthcdr start messages) 'vector)))
 
-(-> web--external-web-access (configuration) (or (eql t) (satisfies json-false-p) string))
-(defun web--external-web-access (configuration)
+(-> web/external-web-access (configuration) (or (eql t) (satisfies json-false-p) string))
+(defun web/external-web-access (configuration)
   "Return Codex's standalone endpoint access value for CONFIGURATION."
   (case (config :web-search-mode configuration)
     (:cached
@@ -360,23 +360,23 @@ commit ba42e6866cef4baed7ad92c73e6be8cd42e49d8b."
     (t
      (json-false))))
 
-(-> web--search-request (tool-context model-provider json-object) json-object)
-(defun web--search-request (context provider commands)
+(-> web/search-request (tool-context model-provider json-object) json-object)
+(defun web/search-request (context provider commands)
   "Return the standalone search request represented by COMMANDS."
   (let ((configuration (provider-configuration provider)))
     (json-object
      "id" (provider-session-id provider)
      "model" (config :model configuration)
-     "input" (web--search-history (tool-context-conversation context) configuration)
+     "input" (web/search-history (tool-context-conversation context) configuration)
      "commands" commands
      "settings"
      (json-object
       "allowed_callers" (json-array "direct")
-      "external_web_access" (web--external-web-access configuration))
+      "external_web_access" (web/external-web-access configuration))
      "max_output_tokens" 4000)))
 
-(-> web--context-provider (tool-context) (option model-provider))
-(defun web--context-provider (context)
+(-> web/context-provider (tool-context) (option model-provider))
+(defun web/context-provider (context)
   "Return the active or configured provider for a standalone web tool."
   (let ((agent         (tool-context-agent context))
         (configuration (tool-context-configuration context)))
@@ -388,10 +388,10 @@ commit ba42e6866cef4baed7ad92c73e6be8cd42e49d8b."
           (configuration-error ()
             nil)))))
 
-(-> web--search-route (tool-context) (values model-provider string))
-(defun web--search-route (context)
+(-> web/search-route (tool-context) (values model-provider string))
+(defun web/search-route (context)
   "Return the provider and standalone search URL for CONTEXT, or signal TOOL-ERROR."
-  (let* ((provider (web--context-provider context))
+  (let* ((provider (web/context-provider context))
          (endpoint (and provider (provider-standalone-web-search-endpoint provider))))
     (unless endpoint
       (error 'tool-error
@@ -408,7 +408,7 @@ commit ba42e6866cef4baed7ad92c73e6be8cd42e49d8b."
       (multiple-value-bind (body status headers)
           (dexador:post endpoint
                         :headers (provider-web-search-request-headers provider credentials conversation)
-                        :content (json-encode (web--search-request context provider commands)))
+                        :content (json-encode (web/search-request context provider commands)))
         (declare (ignore headers))
         (unless (= status 200)
           (error 'tool-error
@@ -422,5 +422,5 @@ commit ba42e6866cef4baed7ad92c73e6be8cd42e49d8b."
 (defmethod tool-execute ((tool web-run-tool) (context tool-context) (arguments hash-table))
   "Run one standalone web command batch on the selected provider."
   (declare (ignore tool))
-  (multiple-value-bind (provider endpoint) (web--search-route context)
+  (multiple-value-bind (provider endpoint) (web/search-route context)
     (provider-web-run provider :context context :endpoint endpoint :commands arguments)))

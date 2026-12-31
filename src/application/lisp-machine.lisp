@@ -54,8 +54,8 @@ are presented by the evaluator."
       :text            text
       :image-pathnames (user-message-input-image-pathnames input)))))
 
-(-> application-lisp--control-condition-p (condition) boolean)
-(defun application-lisp--control-condition-p (condition)
+(-> application-lisp/control-condition-p (condition) boolean)
+(defun application-lisp/control-condition-p (condition)
   "Return true when CONDITION belongs to Autolith's own control boundary."
   (typep condition
          '(or application-turn-cancelled
@@ -67,14 +67,14 @@ are presented by the evaluator."
 (defparameter *application-lisp-restart-reports* nil
   "Bounded snapshot reports keyed by live restart identity during one selection.")
 
-(-> application-lisp--restart-report (restart) string)
-(defun application-lisp--restart-report (restart)
+(-> application-lisp/restart-report (restart) string)
+(defun application-lisp/restart-report (restart)
   "Sanitize RESTART's captured report; an uncaptured restart has no report."
   (let ((entry (assoc restart *application-lisp-restart-reports* :test #'eq)))
     (sanitize-text (if entry (rest entry) "") :single-line-p t)))
 
-(-> application-lisp--restart-arguments (string) list)
-(defun application-lisp--restart-arguments (source)
+(-> application-lisp/restart-arguments (string) list)
+(defun application-lisp/restart-arguments (source)
   "Evaluate one Lisp SOURCE form in AUTOLITH and return all restart arguments."
   (let ((*package* (find-package '#:autolith)))
     (multiple-value-list (eval (self-read-form source)))))
@@ -111,11 +111,11 @@ Return values, status, condition report, restart names, and selected restart nam
                                collect (cons restart (getf description :report)))))
                   (funcall restart-selector (debug-session-condition session) restarts))))
            :condition-p        debug-condition-p
-           :passthrough-p      #'application-lisp--control-condition-p
+           :passthrough-p      #'application-lisp/control-condition-p
            :restart-p          (lambda (restart)
                                  (and (restart-name restart)
                                       (not (eq (restart-name restart) 'abort))))
-           :evaluate-source    #'application-lisp--restart-arguments
+           :evaluate-source    #'application-lisp/restart-arguments
            :observer
            (when application
              (lambda (event payload)
@@ -205,7 +205,7 @@ journaling or provider conversation projection."
           (*trace-output*    output-stream)
           (*package*         (find-package '#:autolith)))
       (multiple-value-bind (rendered-values value-kinds)
-          (application-lisp--render-values raw-values application)
+          (application-lisp/render-values raw-values application)
         (application-lisp-evaluation-create
          :status                status
          :output                (get-output-stream-string output-stream)
@@ -234,7 +234,7 @@ Values start with ⇒ and failures start with !."
                do (unless first-p
                     (terpri stream))
                   (if (eq kind ':handoff)
-                      (write-string (application-lisp--handoff-text value) stream)
+                      (write-string (application-lisp/handoff-text value) stream)
                       (format stream "⇒ ~A" value)))
          (write-string "⇒ no values" stream)))
       (:aborted
@@ -243,8 +243,8 @@ Values start with ⇒ and failures start with !."
        (format stream "! error: ~A" (or (application-lisp-evaluation-condition evaluation)
                                         "unknown local evaluation failure"))))))
 
-(-> application-lisp--handoff (string list) list)
-(defun application-lisp--handoff (tool-name handoff)
+(-> application-lisp/handoff (string list) list)
+(defun application-lisp/handoff (tool-name handoff)
   "Return the background job of the tool HANDOFF of TOOL-NAME as a plist.
 The plist contains the :TOOL, :JOB-ID, :STATE and :REASON of the job."
   (let ((job (getf (rest handoff) :job)))
@@ -253,43 +253,43 @@ The plist contains the :TOOL, :JOB-ID, :STATE and :REASON of the job."
           :state  (getf job :state)
           :reason (getf (rest handoff) :handoff-reason))))
 
-(-> application-lisp--handoff-data (list) list)
-(defun application-lisp--handoff-data (handoff)
+(-> application-lisp/handoff-data (list) list)
+(defun application-lisp/handoff-data (handoff)
   "Return the data of the output record of the tool HANDOFF."
-  (append (application-transcript--text ':plain (application-lisp--handoff-text handoff) :name "handoff")
+  (append (application-transcript/text ':plain (application-lisp/handoff-text handoff) :name "handoff")
           handoff))
 
-(-> application-lisp--handoff-text (list) string)
-(defun application-lisp--handoff-text (handoff)
+(-> application-lisp/handoff-text (list) string)
+(defun application-lisp/handoff-text (handoff)
   "Return the background job of the tool HANDOFF as plain text."
   (format nil "↪ ~A: background job ~A is ~(~A~)"
           (getf handoff :tool) (getf handoff :job-id) (getf handoff :state)))
 
-(-> application-lisp--debugger-choice
+(-> application-lisp/debugger-choice
     (string string &key (:group string) (:name (option string)) (:report (option string))
      (:action (option keyword)) (:argument-schema list) (:role keyword)) list)
-(defun application-lisp--debugger-choice (id label &key group name report action argument-schema (role ':restart))
+(defun application-lisp/debugger-choice (id label &key group name report action argument-schema (role ':restart))
   "Return a semantic debugger choice with an opaque ID and optional argument schema."
   (append (list :id id :label label :group group :name name :report report :role role)
           (when action (list :action action))
           (when argument-schema (list :argument-schema argument-schema))))
 
-(-> application-lisp--restart-items (list) list)
-(defun application-lisp--restart-items (restarts)
+(-> application-lisp/restart-items (list) list)
+(defun application-lisp/restart-items (restarts)
   "Return numeric choices for the ordered live RESTARTS."
   (loop for restart in restarts
         for index from 0
         for name = (restart-name restart)
-        collect (application-lisp--debugger-choice
+        collect (application-lisp/debugger-choice
                  (make-identifier) (format nil "~D" index)
                  :group "live restarts" :name (format nil "~(~A~)" name)
-                 :report          (application-lisp--restart-report restart)
+                 :report          (application-lisp/restart-report restart)
                  :role            (if (eq name 'abort-user-operation) ':abort ':restart)
                  :argument-schema (when (member name *application-lisp-value-restart-names*)
                                     '(:type :string)))))
 
-(-> application-lisp--debugger-condition-data (condition) list)
-(defun application-lisp--debugger-condition-data (condition)
+(-> application-lisp/debugger-condition-data (condition) list)
+(defun application-lisp/debugger-condition-data (condition)
   "Return the plain condition report, typed fields and source location."
   (let* ((snapshot *application-debugger-snapshot*)
          (metadata (or (getf snapshot :condition-metadata) (condition-metadata condition))))
@@ -299,8 +299,8 @@ The plist contains the :TOOL, :JOB-ID, :STATE and :REASON of the job."
                         collect (list :name (getf field :label) :value (getf field :value)))
           :location (copy-list (getf metadata :location)))))
 
-(-> application-lisp--read-restart-value (application-interaction) (option string))
-(defun application-lisp--read-restart-value (interaction)
+(-> application-lisp/read-restart-value (application-interaction) (option string))
+(defun application-lisp/read-restart-value (interaction)
   "Ask for a Lisp argument form through INTERACTION and return the submitted source."
   (when (application-interaction-revise
          interaction :content '(:message "enter one Lisp form; its multiple values become restart arguments")
@@ -310,8 +310,8 @@ The plist contains the :TOOL, :JOB-ID, :STATE and :REASON of the job."
     (multiple-value-bind (action source) (application-interaction-await interaction)
       (when (eq action ':submit) source))))
 
-(-> application-lisp--preferred-restart-index (list) (integer 0))
-(defun application-lisp--preferred-restart-index (restarts)
+(-> application-lisp/preferred-restart-index (list) (integer 0))
+(defun application-lisp/preferred-restart-index (restarts)
   "Return the most useful initial selector index for live RESTARTS."
   (or (position-if
        (lambda (restart)
@@ -322,17 +322,17 @@ The plist contains the :TOOL, :JOB-ID, :STATE and :REASON of the job."
       (position 'abort-user-operation restarts :key #'restart-name :test #'eq)
       0))
 
-(-> application-lisp--select-restart
+(-> application-lisp/select-restart
     (application condition list)
     (values (option (or restart recovery)) (option string)))
-(defun application-lisp--select-restart (application condition restarts)
+(defun application-lisp/select-restart (application condition restarts)
   "Offer live RESTARTS and model recoveries through an owned interaction.
 Return the selected restart or recovery and any Lisp argument source, or two NIL values."
   (unless (application-interaction-available-p application ':restart)
-    (return-from application-lisp--select-restart (values nil nil)))
-  (let* ((live-items     (application-lisp--restart-items restarts))
-         (default-id     (getf (nth (application-lisp--preferred-restart-index restarts) live-items) :id))
-         (condition-data (application-lisp--debugger-condition-data condition))
+    (return-from application-lisp/select-restart (values nil nil)))
+  (let* ((live-items     (application-lisp/restart-items restarts))
+         (default-id     (getf (nth (application-lisp/preferred-restart-index restarts) live-items) :id))
+         (condition-data (application-lisp/debugger-condition-data condition))
          (recovery-ids   (loop repeat (length *application-debugger-recovery-names*) collect (make-identifier)))
          (diagnose-id    (make-identifier))
          (cancel-id      (make-identifier))
@@ -350,22 +350,22 @@ Return the selected restart or recovery and any Lisp argument source, or two NIL
                          (list
                           (if diagnosing-p
                               (if running-p
-                                  (application-lisp--debugger-choice
+                                  (application-lisp/debugger-choice
                                    cancel-id "cancel-diagnosis" :group "Autolith diagnosis" :action ':cancel-diagnosis
                                    :name "cancel diagnosis" :role ':cancel)
-                                  (application-lisp--debugger-choice
+                                  (application-lisp/debugger-choice
                                    info-id "diagnosis" :group "Autolith diagnosis" :action ':back
                                    :name "diagnosis" :role ':diagnosis
                                    :report (or (getf snapshot :failure) (getf snapshot :explanation)
                                                "Diagnosis completed without an explanation.")))
-                              (application-lisp--debugger-choice
+                              (application-lisp/debugger-choice
                                diagnose-id "ask-autolith" :group "Autolith diagnosis" :action ':diagnose
                                :name "Ask Autolith why this failed" :role ':diagnose)))
                          (when diagnosing-p
                            (loop for proposal in (reverse (getf snapshot :proposals))
                                  for id in recovery-ids
                                  for name in *application-debugger-recovery-names*
-                                 collect (application-lisp--debugger-choice
+                                 collect (application-lisp/debugger-choice
                                           id name :group "Autolith recoveries"
                                           :name name :role ':recovery :report (recovery-report proposal)))))))
                  (values (list :choices items :default-id default-id :condition condition-data :search-p nil)
@@ -394,7 +394,7 @@ Return the selected restart or recovery and any Lisp argument source, or two NIL
                  (if index
                      (let ((restart (nth index restarts)))
                        (if (getf (nth index live-items) :argument-schema)
-                           (let ((source (application-lisp--read-restart-value interaction)))
+                           (let ((source (application-lisp/read-restart-value interaction)))
                              (values (and source restart) source))
                            (values restart nil)))
                      (let ((index (position id recovery-ids :test #'equal)))
@@ -410,7 +410,7 @@ Return the selected restart or recovery and any Lisp argument source, or two NIL
                  (multiple-value-bind (action id) (application-interaction-await interaction)
                    (case action
                      (:choose
-                      (return-from application-lisp--select-restart (choose id)))
+                      (return-from application-lisp/select-restart (choose id)))
                      (:diagnose
                       (setf session (make-instance 'application-debugger-session
                                                    :snapshot *application-debugger-snapshot* :application application))
@@ -437,21 +437,21 @@ Return the selected restart or recovery and any Lisp argument source, or two NIL
           (application-debugger-cancel-diagnosis session)))))
   (values nil nil))
 
-(-> application-lisp--present-source (application string) null)
-(defun application-lisp--present-source (application source)
+(-> application-lisp/present-source (application string) null)
+(defun application-lisp/present-source (application source)
   "Present admitted Lisp SOURCE as one input record."
   (application-transcript-local application :kind ':input
-                                          :data   (application-transcript--text ':lisp source))
+                                          :data   (application-transcript/text ':lisp source))
   nil)
 
-(-> application-lisp--publish-output (application application-lisp-evaluation) null)
-(defun application-lisp--publish-output (application evaluation)
+(-> application-lisp/publish-output (application application-lisp-evaluation) null)
+(defun application-lisp/publish-output (application evaluation)
   "Publish captured output from EVALUATION in the transcript of APPLICATION.
 Publish the rendered values on success or the message on failure or cancellation."
   (flet ((output (name format text)
            "Publish TEXT in FORMAT with NAME identifying the part of the evaluation."
            (application-transcript-local
-            application :kind ':output :data (application-transcript--text format text :name name))))
+            application :kind ':output :data (application-transcript/text format text :name name))))
     (let ((text (application-lisp-evaluation-output evaluation)))
       (when (non-empty-string-p text)
         (output "stdout" ':plain text)))
@@ -464,7 +464,7 @@ Publish the rendered values on success or the message on failure or cancellation
                    do (case kind
                         (:handoff
                          (application-transcript-local
-                          application :kind ':output :data (application-lisp--handoff-data value)))
+                          application :kind ':output :data (application-lisp/handoff-data value)))
                         (:text
                          (output "value" ':plain value))
                         (otherwise
@@ -476,12 +476,12 @@ Publish the rendered values on success or the message on failure or cancellation
        (output "error" ':plain (or (application-lisp-evaluation-condition evaluation) "Evaluation failed.")))))
   nil)
 
-(-> application-lisp--finish-input (application string application-lisp-evaluation) keyword)
-(defun application-lisp--finish-input (application source evaluation)
+(-> application-lisp/finish-input (application string application-lisp-evaluation) keyword)
+(defun application-lisp/finish-input (application source evaluation)
   "Present and durably retain the final outcome of local Lisp SOURCE."
   (let ((status (application-lisp-evaluation-status evaluation))
         (result (application-lisp-evaluation-text evaluation)))
-    (application-lisp--publish-output application evaluation)
+    (application-lisp/publish-output application evaluation)
     (conversation-append-user-operation
      (application-conversation application)
      :kind   ':lisp
@@ -506,7 +506,7 @@ INTERACTIVE-P permits command pickers and restart selection. Present completed
 evaluation results before durable retention so a persistence failure cannot
 conceal local side effects. The persistence failure still propagates to the
 caller."
-  (application-lisp--present-source application source)
+  (application-lisp/present-source application source)
   (let ((evaluation
           (let ((*application-local-user-evaluation-p*               t)
                 (*application-command-interactive-p*                 interactive-p)
@@ -516,9 +516,9 @@ caller."
              :application      application
              :restart-selector (and interactive-p
                                     (lambda (condition restarts)
-                                      (application-lisp--select-restart
+                                      (application-lisp/select-restart
                                        application condition restarts)))))))
-    (application-lisp--finish-input application source evaluation)))
+    (application-lisp/finish-input application source evaluation)))
 
 (-> application-record-lisp-input
     (application string &key (:status (option application-lisp-evaluation-status)) (:text (option string)))
@@ -532,21 +532,21 @@ printed value if STATUS is :OK. An :OK outcome without TEXT has no values.
 For any other STATUS, TEXT is the message of the condition."
   (cond
     ((null status)
-     (application-lisp--present-source application source))
+     (application-lisp/present-source application source))
     ((eq status ':ok)
-     (application-lisp--finish-input
+     (application-lisp/finish-input
       application source
       (application-lisp-evaluation-create :status      ':ok
                                           :values      (when text (list text))
                                           :value-kinds (when text (list ':lisp)))))
     (t
-     (application-lisp--finish-input
+     (application-lisp/finish-input
       application source (application-lisp-evaluation-create :status status :condition text))))
   nil)
 
-(-> application-lisp--render-values
+(-> application-lisp/render-values
     (list (option application)) (values list list))
-(defun application-lisp--render-values (values application)
+(defun application-lisp/render-values (values application)
   "Snapshot VALUES for display and return each one's kind beside it.
 A :LISP or :TEXT value is display text. A :HANDOFF value is the finished entry
 of a background handoff. Use tool presentation only for unambiguous, unchanged
@@ -561,7 +561,7 @@ content identities. No raw values or tool objects escape in the returned lists."
               (push (first snapshot) texts)
               (push (third snapshot) kinds))
             (progn
-              (push (application-lisp--render-value
+              (push (application-lisp/render-value
                      value :columns        77
                            :initial-column 2)
                     texts)

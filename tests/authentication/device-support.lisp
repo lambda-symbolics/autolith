@@ -17,8 +17,8 @@
   (setf *device-authentication-test-saved-credentials* credentials)
   credentials)
 
-(-> device-authentication-test--request (list string) (option list))
-(defun device-authentication-test--request (requests suffix)
+(-> device-authentication-test/request (list string) (option list))
+(defun device-authentication-test/request (requests suffix)
   "Return the first recorded request whose URL ends in SUFFIX."
   (find-if
    (lambda (request)
@@ -26,10 +26,10 @@
        (uiop:string-suffix-p url suffix)))
    requests))
 
-(-> device-authentication-test--signals
+(-> device-authentication-test/signals
     (function keyword &key (:status (option integer)) (:code (option string)))
     null)
-(defun device-authentication-test--signals
+(defun device-authentication-test/signals
     (function stage &key status code)
   "Assert that FUNCTION signals a safe device error for STAGE."
   (let ((signaled-p nil))

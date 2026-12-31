@@ -110,8 +110,8 @@
     :documentation "The model that served that request, or NIL when unknown."))
   (:documentation "Previous request measurements, not proof of a reusable prefix."))
 
-(-> prompt-cache--qualify-prefix (list (integer 0) (option (integer 0))) list)
-(defun prompt-cache--qualify-prefix (prefix input cached)
+(-> prompt-cache/qualify-prefix (list (integer 0) (option (integer 0))) list)
+(defun prompt-cache/qualify-prefix (prefix input cached)
   "Add the CACHED tokens to a mapped PREFIX if they are at least the smallest possible cache read."
   (let ((stall (getf prefix :stall)))
     (if (eq (getf stall :state) ':mapped)
@@ -123,8 +123,8 @@
           completed)
         prefix)))
 
-(-> prompt-cache--stall-extends-p (list list) boolean)
-(defun prompt-cache--stall-extends-p (previous current)
+(-> prompt-cache/stall-extends-p (list list) boolean)
+(defun prompt-cache/stall-extends-p (previous current)
   "Check qualified scope, durable history, and wire continuity through the old end."
   (let* ((old      (getf previous :stall))
          (new      (getf current :stall))
@@ -147,9 +147,9 @@
     (option prompt-cache-baseline))
 (defun prompt-cache-baseline-create (usage &key completed-at model prefix)
   "Return request measurements from USAGE and PREFIX, or NIL without a prompt size."
-  (when-let ((prompt-tokens (conversation--usage-field usage "input_tokens")))
-    (let* ((cached-tokens (conversation--usage-field usage "cached_input_tokens"))
-           (completed     (prompt-cache--qualify-prefix prefix prompt-tokens cached-tokens)))
+  (when-let ((prompt-tokens (conversation/usage-field usage "input_tokens")))
+    (let* ((cached-tokens (conversation/usage-field usage "cached_input_tokens"))
+           (completed     (prompt-cache/qualify-prefix prefix prompt-tokens cached-tokens)))
       (make-instance 'prompt-cache-baseline
                      :prompt-tokens          prompt-tokens
                      :cached-tokens          cached-tokens
@@ -193,8 +193,8 @@ Preserve measured loss independently of the qualified stall reference."
                         :loss-reference-tokens  (or (prompt-cache-baseline-loss-reference-tokens baseline)
                                                     previous-cached)
                         :prefix                 current
-                        :stall-reference-prefix (if (and (prompt-cache--stall-extends-p reference previous)
-                                                         (prompt-cache--stall-extends-p previous current))
+                        :stall-reference-prefix (if (and (prompt-cache/stall-extends-p reference previous)
+                                                         (prompt-cache/stall-extends-p previous current))
                                                     reference
                                                     (prompt-cache-baseline-stall-reference-prefix next))
                         :completed-at           completed-at
@@ -202,13 +202,13 @@ Preserve measured loss independently of the qualified stall reference."
       (t
        next))))
 
-(-> prompt-cache--miss-cause
+(-> prompt-cache/miss-cause
     (&key (:model-changed-p boolean)
           (:idle-seconds (option (integer 0)))
           (:shrunk-p boolean)
           (:completed-at (option timestamp)))
     prompt-cache-miss-cause)
-(defun prompt-cache--miss-cause
+(defun prompt-cache/miss-cause
     (&key model-changed-p idle-seconds shrunk-p completed-at)
   "Return a known local observation, never infer a prefix change from token counts."
   (cond
@@ -223,8 +223,8 @@ Preserve measured loss independently of the qualified stall reference."
     (t
      ':unknown)))
 
-(-> prompt-cache--usage-entry (t string) t)
-(defun prompt-cache--usage-entry (usage name)
+(-> prompt-cache/usage-entry (t string) t)
+(defun prompt-cache/usage-entry (usage name)
   "Return the nested value NAME carries in portable or wire USAGE data."
   (cond
     ((json-object-p usage)
@@ -234,29 +234,29 @@ Preserve measured loss independently of the qualified stall reference."
     (t
      nil)))
 
-(-> prompt-cache--attribution-uncached (t string) (option (integer 0)))
-(defun prompt-cache--attribution-uncached (usage field)
+(-> prompt-cache/attribution-uncached (t string) (option (integer 0)))
+(defun prompt-cache/attribution-uncached (usage field)
   "Return measured uncached tokens for request FIELD from server attribution.
 
 Attribution separates instruction and tool usage when the provider reports it.
 It does not establish why those tokens were uncached. NIL means no attribution."
-  (let* ((attribution (prompt-cache--usage-entry usage "attribution"))
+  (let* ((attribution (prompt-cache/usage-entry usage "attribution"))
          (fields      (and attribution
-                           (prompt-cache--usage-entry attribution "request_fields")))
-         (entry       (and fields (prompt-cache--usage-entry fields field)))
-         (input       (and entry (prompt-cache--usage-entry entry "input_tokens")))
-         (cached      (and entry (prompt-cache--usage-entry entry "cached_tokens"))))
+                           (prompt-cache/usage-entry attribution "request_fields")))
+         (entry       (and fields (prompt-cache/usage-entry fields field)))
+         (input       (and entry (prompt-cache/usage-entry entry "input_tokens")))
+         (cached      (and entry (prompt-cache/usage-entry entry "cached_tokens"))))
     (when (and (integerp input) (integerp cached))
       (max 0 (- input cached)))))
 
-(-> prompt-cache--stall-growth (list list list) (option (integer 0)))
-(defun prompt-cache--stall-growth (reference previous current)
+(-> prompt-cache/stall-growth (list list list) (option (integer 0)))
+(defun prompt-cache/stall-growth (reference previous current)
   "Measure shared durable growth through a guaranteed lookup end, or return NIL."
   (let ((old (getf previous :stall))
         (new (getf current :stall))
         (ref (getf reference :stall)))
-    (when (and (prompt-cache--stall-extends-p reference previous)
-               (prompt-cache--stall-extends-p previous current)
+    (when (and (prompt-cache/stall-extends-p reference previous)
+               (prompt-cache/stall-extends-p previous current)
                (< (getf ref :end) (getf old :end))
                ;; Other historical endings are not guaranteed lookup candidates,
                ;; unless the cache can match every prefix.
@@ -266,9 +266,9 @@ It does not establish why those tokens were uncached. NIL means no attribution."
       (max 0 (- (min (provider-cache-prefix-shared-characters old new) (getf old :characters))
                 (getf ref :characters))))))
 
-(-> prompt-cache--anomaly (prompt-cache-baseline (integer 0) (integer 0) &key (:prefix list))
+(-> prompt-cache/anomaly (prompt-cache-baseline (integer 0) (integer 0) &key (:prefix list))
     (values (option prompt-cache-anomaly-kind) (option (integer 0)) (integer 0)))
-(defun prompt-cache--anomaly (baseline prompt-tokens cached-tokens &key prefix)
+(defun prompt-cache/anomaly (baseline prompt-tokens cached-tokens &key prefix)
   "Return anomaly kind, lost cache reads, and qualified shared history growth."
   (let* ((previous-cached (prompt-cache-baseline-cached-tokens baseline))
          (loss-reference  (or (prompt-cache-baseline-loss-reference-tokens baseline) previous-cached)))
@@ -279,9 +279,9 @@ It does not establish why those tokens were uncached. NIL means no attribution."
        (values ':shrunk (- loss-reference cached-tokens) 0))
       (t
        (let* ((reference (prompt-cache-baseline-stall-reference-prefix baseline))
-              (growth    (prompt-cache--stall-growth
+              (growth    (prompt-cache/stall-growth
                           reference (prompt-cache-baseline-prefix baseline)
-                          (prompt-cache--qualify-prefix prefix prompt-tokens cached-tokens))))
+                          (prompt-cache/qualify-prefix prefix prompt-tokens cached-tokens))))
          (if (and growth
                   (>= growth (max *prompt-cache-stall-minimum-characters*
                                   (floor (* (getf (getf reference :stall) :characters) *prompt-cache-stall-ratio*)))))
@@ -303,13 +303,13 @@ Requests without comparable counters or sufficient evidence return NIL.
   (block nil
     (unless baseline
       (return nil))
-    (let* ((prompt-tokens (conversation--usage-field usage "input_tokens"))
-           (cached-tokens (conversation--usage-field usage "cached_input_tokens"))
+    (let* ((prompt-tokens (conversation/usage-field usage "input_tokens"))
+           (cached-tokens (conversation/usage-field usage "cached_input_tokens"))
            (expected      (prompt-cache-baseline-prompt-tokens baseline)))
       (unless (and prompt-tokens cached-tokens)
         (return nil))
       (multiple-value-bind (kind lost-tokens history-growth-characters)
-          (prompt-cache--anomaly baseline prompt-tokens cached-tokens :prefix prefix)
+          (prompt-cache/anomaly baseline prompt-tokens cached-tokens :prefix prefix)
         (unless kind
           (return nil))
         (let* ((completed-at   (prompt-cache-baseline-completed-at baseline))
@@ -324,7 +324,7 @@ Requests without comparable counters or sufficient evidence return NIL.
                 :prompt-tokens             prompt-tokens
                 :cached-tokens             cached-tokens
                 :previous-cached-tokens    (prompt-cache-baseline-cached-tokens baseline)
-                :cause                     (prompt-cache--miss-cause
+                :cause                     (prompt-cache/miss-cause
                                             :model-changed-p (and model
                                                                   baseline-model
                                                                   (string/= model baseline-model)
@@ -334,9 +334,9 @@ Requests without comparable counters or sufficient evidence return NIL.
                                             :completed-at    completed-at)
                 :idle-seconds              idle-seconds
                 :instructions-uncached
-                (prompt-cache--attribution-uncached usage "instructions")
+                (prompt-cache/attribution-uncached usage "instructions")
                 :tools-uncached
-                (prompt-cache--attribution-uncached usage "tools")
+                (prompt-cache/attribution-uncached usage "tools")
                 :wire-change
                 (provider-cache-wire-change
                  (getf (prompt-cache-baseline-prefix baseline) :wire)

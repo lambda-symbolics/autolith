@@ -150,7 +150,7 @@ The challenge must close successfully before credentials can be saved."
        :stage   ':poll
        :message "The device authorization poll returned an invalid result."))
     (let ((credentials
-            (device-authentication--exchange-code
+            (device-authentication/exchange-code
              :client             client
              :authorization-code authorization-code
              :source-path        (credential-source-pathname primary-source))))
@@ -196,7 +196,7 @@ The challenge must close successfully before credentials can be saved."
                  :request-function
                  (or request-function #'device-authentication-request)
                  :poll-function
-                 (or poll-function #'device-authentication--poll-for-code)
+                 (or poll-function #'device-authentication/poll-for-code)
                  :sleep-function   sleep-function
                  :clock-function   clock-function
                  :browser-function browser-function
@@ -205,10 +205,10 @@ The challenge must close successfully before credentials can be saved."
 
 ;;;; -- Private ChatGPT Device Flow --
 
-(-> device-authentication--poll-for-code
+(-> device-authentication/poll-for-code
     (device-authentication-client device-authorization)
     device-authorization-code)
-(defun device-authentication--poll-for-code (client authorization)
+(defun device-authentication/poll-for-code (client authorization)
   "Poll CLIENT until AUTHORIZATION succeeds, fails, or reaches its deadline."
   (let* ((clock      (device-authentication-client-clock-function client))
          (started-at (funcall clock))
@@ -279,13 +279,13 @@ The challenge must close successfully before credentials can be saved."
               :status  status
               :code    code))))))))
 
-(-> device-authentication--exchange-code
+(-> device-authentication/exchange-code
     (&key
      (:client device-authentication-client)
      (:authorization-code device-authorization-code)
      (:source-path pathname))
     oauth-credentials)
-(defun device-authentication--exchange-code
+(defun device-authentication/exchange-code
     (&key client authorization-code source-path)
   "Exchange AUTHORIZATION-CODE and record SOURCE-PATH in the credentials."
   (let* ((redirect-url

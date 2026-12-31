@@ -12,8 +12,8 @@
   (declare (ignore service))
   (agentcomms:acp-agent-capabilities :load-session t :embedded-context t :mcp-http t :close t))
 
-(-> acp-service--modes (acp-session) hash-table)
-(defun acp-service--modes (session)
+(-> acp-service/modes (acp-session) hash-table)
+(defun acp-service/modes (session)
   "Advertise currently available permission modes for SESSION."
   (agentcomms:json-object
    "modes"
@@ -27,15 +27,15 @@
 (-> acp-json->native (t) t)
 (defun acp-json->native (value)
   "Return bounded native JSON values or signal invalid ACP parameters."
-  (handler-case (application-client--json-data value)
+  (handler-case (application-client/json-data value)
     (application-client-invalid-argument (condition)
       (agentcomms:acp-invalid-params (autolith-error-message condition)))
     (portable-value-error ()
       (agentcomms:acp-invalid-params "The JSON value exceeds its structural limit."))))
 
-(-> acp-service--open-session
+(-> acp-service/open-session
     (acp-service &key (:cwd string) (:identifier (option string)) (:mcp-servers t)) acp-session)
-(defun acp-service--open-session (service &key cwd identifier mcp-servers)
+(defun acp-service/open-session (service &key cwd identifier mcp-servers)
   "Open a channel for CWD and return the attached ACP session."
   (with-lock-held ((acp-service-lock service))
     (when (acp-service-closed-p service)
@@ -70,7 +70,7 @@
              (agentcomms:acp-invalid-params "Use the canonical conversation identifier."))
            (handler-case
                (if identifier
-                   (acp-session--attach-load session)
+                   (acp-session/attach-load session)
                    (channel-subscription-attach session))
              (world-mux-interrupted (condition)
                (acp-mux-interrupted condition))
@@ -87,8 +87,8 @@
            session)
       (unless completed-p (channel-subscription-close session)))))
 
-(-> acp-session--attach-load (acp-session) list)
-(defun acp-session--attach-load (session)
+(-> acp-session/attach-load (acp-session) list)
+(defun acp-session/attach-load (session)
   "Capture a cut and finish durable replay before attaching the live route."
   (multiple-value-bind (route cut)
       (world-mux-subscribe (channel-subscription-connection session)
@@ -96,7 +96,7 @@
                            :topics     nil
                            :fields     (list :incarnation (getf (channel-subscription-fields session) :incarnation)))
     (world-mux-unsubscribe route)
-    (acp-session--replay-through session (getf cut :record-sequence))
+    (acp-session/replay-through session (getf cut :record-sequence))
     (setf (acp-session-load-cut session) cut)
     (channel-subscription-attach session :epoch (getf cut :epoch) :cursor (getf cut :cursor))))
 
@@ -106,8 +106,8 @@
   (declare (ignore params))
   (when additional-directories
     (agentcomms:acp-invalid-params "Additional directories are not supported."))
-  (let ((session (acp-service--open-session service :cwd cwd :mcp-servers mcp-servers)))
-    (values (channel-subscription-identifier session) (acp-service--modes session))))
+  (let ((session (acp-service/open-session service :cwd cwd :mcp-servers mcp-servers)))
+    (values (channel-subscription-identifier session) (acp-service/modes session))))
 
 (defmethod agentcomms:agent-load-session
     ((service acp-service) &key session-id cwd mcp-servers additional-directories params)
@@ -115,8 +115,8 @@
   (declare (ignore params))
   (when additional-directories
     (agentcomms:acp-invalid-params "Additional directories are not supported."))
-  (acp-service--modes
-   (acp-service--open-session service :cwd cwd :identifier session-id :mcp-servers mcp-servers)))
+  (acp-service/modes
+   (acp-service/open-session service :cwd cwd :identifier session-id :mcp-servers mcp-servers)))
 
 (-> acp-prompt->text (list) string)
 (defun acp-prompt->text (blocks)
@@ -171,7 +171,7 @@
 (defmethod agentcomms:agent-prompt ((service acp-service) session-id prompt &key params)
   "Run one editor prompt in the session's channel."
   (declare (ignore params))
-  (acp-session-prompt (acp-service--session service session-id) (acp-prompt->text prompt)))
+  (acp-session-prompt (acp-service/session service session-id) (acp-prompt->text prompt)))
 
 (defmethod agentcomms:agent-cancel ((service acp-service) session-id)
   "Enqueue exact cancellation without waiting in the ACP notification reader."
@@ -184,7 +184,7 @@
 (defmethod agentcomms:agent-set-mode ((service acp-service) session-id mode-id &key params)
   "Request a permission mode through channel admission; follow actual state events."
   (declare (ignore params))
-  (let* ((session (acp-service--session service session-id))
+  (let* ((session (acp-service/session service session-id))
          (mode    (find mode-id (acp-session-modes session) :test #'string-equal :key #'symbol-name)))
     (unless mode
       (agentcomms:acp-invalid-params "Unknown mode ~A." mode-id))
@@ -208,7 +208,7 @@
 (defmethod agentcomms:agent-close-session ((service acp-service) session-id params)
   "Leave the session's channel."
   (declare (ignore params))
-  (acp-session-close (acp-service--session service session-id)))
+  (acp-session-close (acp-service/session service session-id)))
 
 (defmethod agentcomms:peer-connection-closed :before ((service acp-service) connection reason)
   "Stop ACP admission and interrupt native I/O before the library joins handlers."
@@ -220,7 +220,7 @@
 (defmethod channel-subscription-forget ((session acp-session) &key wire-p reason)
   "Remove SESSION from both registries."
   (declare (ignore wire-p reason))
-  (acp-session--withdraw-approvals session)
+  (acp-session/withdraw-approvals session)
   (let ((service    (acp-session-service session))
         (identifier (channel-subscription-identifier session)))
     (with-lock-held ((acp-service-lock service))

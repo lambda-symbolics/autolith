@@ -2,8 +2,8 @@
 
 ;;;; -- Channel Deletion --
 
-(-> application-client--deletion-route-live-p (world-mux-route) boolean)
-(defun application-client--deletion-route-live-p (route)
+(-> application-client/deletion-route-live-p (world-mux-route) boolean)
+(defun application-client/deletion-route-live-p (route)
   "Return true if ROUTE can receive its result. Hold the connection lock."
   (let ((connection (world-mux-route-connection route)))
     (and (world-mux-route-ready-p route)
@@ -12,8 +12,8 @@
          (not (world-mux-connection-draining-p connection))
          t)))
 
-(-> application-client--authorize-deletion (application world-mux-route) null)
-(defun application-client--authorize-deletion (application route)
+(-> application-client/authorize-deletion (application world-mux-route) null)
+(defun application-client/authorize-deletion (application route)
   "Require a live, writable route with an authenticated principal."
   (unless (and (world-mux-route-principal route)
                (equal *application-interaction-owner* (world-mux-route-principal route))
@@ -21,15 +21,15 @@
     (world-mux-reject ':permission-denied "This subscription cannot delete channels."))
   (unless (and (application-client-route-attached-p application route)
                (with-lock-held ((world-mux-connection-lock (world-mux-route-connection route)))
-                 (application-client--deletion-route-live-p route)))
+                 (application-client/deletion-route-live-p route)))
     (world-mux-reject ':conflict "The subscription is no longer admitted."))
   nil)
 
-(-> application-client--deletion-source-live-p (application string) boolean)
-(defun application-client--deletion-source-live-p (application source)
+(-> application-client/deletion-source-live-p (application string) boolean)
+(defun application-client/deletion-source-live-p (application source)
   "Return true if SOURCE is the live host of APPLICATION."
   (let* ((server (application-world-server application))
-         (host   (world-server--find-host server source)))
+         (host   (world-server/find-host server source)))
     (and host (eq application (world-host-application host)) (world-host-live-p host))))
 
 (-> application-client-resolve-deletion (application world-mux-route (option string)) list)
@@ -48,10 +48,10 @@
       (row
        (when (channel-inbox-p row)
          (world-mux-reject ':permission-denied "The inbox cannot be deleted."))
-       (append (list :source source :target target :channels (channel--subtree world target))
+       (append (list :source source :target target :channels (channel/subtree world target))
                (when-let ((title (channel-title row)))
                  (list :title title))))
-      ((and (equal target source) (application-client--deletion-source-live-p application source))
+      ((and (equal target source) (application-client/deletion-source-live-p application source))
        (when (conversation-inbox-p conversation)
          (world-mux-reject ':permission-denied "The inbox cannot be deleted."))
        (append (list :source source :target source :channels (list source))
@@ -60,15 +60,15 @@
       (t
        (world-mux-reject ':not-found "The target is not a recorded channel.")))))
 
-(-> application-client--prepare-fresh-deletion (application string &key (:target string) (:scope list)) null)
-(defun application-client--prepare-fresh-deletion (application source &key target scope)
+(-> application-client/prepare-fresh-deletion (application string &key (:target string) (:scope list)) null)
+(defun application-client/prepare-fresh-deletion (application source &key target scope)
   "Register an unrecorded SOURCE after confirming its exact singleton SCOPE.
 A later refusal retains the registration. A registration failure may leave the conversation persisted."
   (let ((configuration (application-configuration application))
         (conversation  (application-conversation application)))
     (when (and (equal source target) (equal scope (list source))
                (not (world-channel-find (world-load configuration) source)))
-      (unless (and (application-client--deletion-source-live-p application source)
+      (unless (and (application-client/deletion-source-live-p application source)
                    (not (conversation-inbox-p conversation)))
         (world-mux-reject ':conflict "The deletion source is no longer available."))
       (unless (world-inbox-channel (world-load configuration))
@@ -84,32 +84,32 @@ A later refusal retains the registration. A registration failure may leave the c
       (world-register-conversation configuration conversation)))
   nil)
 
-(-> application-client--quiesce-deletion-source (application world-mux-route string) null)
-(defun application-client--quiesce-deletion-source (application route operation)
+(-> application-client/quiesce-deletion-source (application world-mux-route string) null)
+(defun application-client/quiesce-deletion-source (application route operation)
   "Retire the invoking route and wait for its exact host to release its lease."
   (let* ((server (application-world-server application))
          (source (world-mux-route-channel-id route))
-         (host   (world-server--find-host server source)))
+         (host   (world-server/find-host server source)))
     (unless (and host (eq application (world-host-application host)))
       (world-mux-reject ':stale-incarnation "The subscribed channel is unavailable."))
-    (let ((state (world-server--commit-idle-close host :route route :operation-id operation)))
+    (let ((state (world-server/commit-idle-close host :route route :operation-id operation)))
       (case state
         (:closing
          (let ((thread (world-host-thread host)))
            (when (and thread (not (eq thread (current-thread))))
              (sb-thread:join-thread thread :default nil)))
          (when (world-host-reserved-p host)
-           (channel--busy source :state ':hosted)))
+           (channel/busy source :state ':hosted)))
         (:stale
          (world-mux-reject ':conflict "The subscription is no longer admitted."))
         (otherwise
-         (channel--busy source :state state)))))
+         (channel/busy source :state state)))))
   nil)
 
 (-> application-client-delete-channel (application world-mux-route list) list)
 (defun application-client-delete-channel (application route fields)
   "Delete exactly the channels listed in FIELDS and return the physical receipt."
-  (application-client--authorize-deletion application route)
+  (application-client/authorize-deletion application route)
   (let* ((configuration (application-configuration application))
          (source        (world-mux-route-channel-id route))
          (target        (getf fields :target))
@@ -122,7 +122,7 @@ A later refusal retains the registration. A registration failure may leave the c
       (world-mux-reject ':invalid-arguments "The deletion source must match the subscription."))
     (handler-case
         (progn
-          (application-client--prepare-fresh-deletion application source :target target :scope scope)
+          (application-client/prepare-fresh-deletion application source :target target :scope scope)
           (channel-remove
            configuration (list target)
            :expected-scope scope
@@ -132,10 +132,10 @@ A later refusal retains the registration. A registration failure may leave the c
                (when (and current-p (not inbox))
                  (world-mux-reject ':conflict "There is no inbox to move to. Nothing was deleted."))
                (setf destination (and inbox (channel-identifier inbox))))
-             (channel--quiesce configuration (remove source channels :test #'equal))
-             (application-client--authorize-deletion application route)
+             (channel/quiesce configuration (remove source channels :test #'equal))
+             (application-client/authorize-deletion application route)
              (when current-p
-               (application-client--quiesce-deletion-source application route operation)))
+               (application-client/quiesce-deletion-source application route operation)))
            :on-commit      (lambda () (setf committed-p t))))
       (error (condition)
         (cond
@@ -151,14 +151,14 @@ A later refusal retains the registration. A registration failure may leave the c
                                      (or (handler-case
                                              (not (null (world-channel-find (world-load configuration) source)))
                                            ((or autolith-error file-error) () nil))
-                                         (application-client--deletion-source-live-p application source)))))
+                                         (application-client/deletion-source-live-p application source)))))
           (t
            (error condition)))))
     (append (list :status ':deleted :source source :target target :operation-id operation)
             (when destination
               (list :destination destination)))))
 
-(define-application-command application--builtin-delete-command
+(define-application-command application/builtin-delete-command
     (:name              "delete"
      :argument          "[TARGET]"
      :description       "delete an idle channel and its nested channels"

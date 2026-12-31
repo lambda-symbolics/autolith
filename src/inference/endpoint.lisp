@@ -8,54 +8,54 @@
 (defclass rlm-endpoint (image-daemon:daemon-runtime)
   ((provider
     :initarg       :provider
-    :reader        rlm-endpoint--provider
+    :reader        rlm-endpoint/provider
     :type          model-provider
     :documentation "The provider serving proxied sub-inferences.")
    (configuration
     :initarg       :configuration
-    :reader        rlm-endpoint--configuration
+    :reader        rlm-endpoint/configuration
     :type          configuration
     :documentation "The configuration serving proxied sub-inferences.")
    (budget
     :initarg       :budget
-    :reader        rlm-endpoint--budget
+    :reader        rlm-endpoint/budget
     :type          rlm-budget
     :documentation "The root budget subtree every proxied call descends.")
    (ledger
     :initarg       :ledger
     :initform      nil
-    :reader        rlm-endpoint--ledger
+    :reader        rlm-endpoint/ledger
     :type          (option function)
     :documentation "An optional function recording one plist per served operation.")
    (activity-callback
     :initarg       :activity-callback
     :initform      nil
-    :reader        rlm-endpoint--activity-callback
+    :reader        rlm-endpoint/activity-callback
     :type          (option function)
     :documentation "An optional function receiving compact proxied activity.")
    (activity-lock
     :initform      (make-recursive-lock "Autolith inference endpoint activity")
-    :reader        rlm-endpoint--activity-lock
+    :reader        rlm-endpoint/activity-lock
     :type          t
     :documentation "The lock serializing activity publication with revocation.")
    (activity-enabled-p
     :initform      t
-    :accessor      rlm-endpoint--activity-enabled-p
+    :accessor      rlm-endpoint/activity-enabled-p
     :type          boolean
     :documentation "True while proxied operations may publish activity.")
    (final-value
     :initform      nil
-    :accessor      rlm-endpoint--final-value
+    :accessor      rlm-endpoint/final-value
     :type          t
     :documentation "The value the environment recorded through finish.")
    (final-p
     :initform      nil
-    :accessor      rlm-endpoint--final-p
+    :accessor      rlm-endpoint/final-p
     :type          boolean
     :documentation "True once the environment recorded a final value.")
    (frame-set
     :initform      nil
-    :accessor      rlm-endpoint--frames
+    :accessor      rlm-endpoint/frames
     :type          (option rlm-frame-set)
     :documentation "The background frames the environment submitted, once it has."))
   (:documentation
@@ -71,90 +71,90 @@
   "Return ENDPOINT's inherited capability token."
   (image-daemon:daemon-runtime-token endpoint))
 
-(-> rlm-endpoint--lock (rlm-endpoint) t)
-(defun rlm-endpoint--lock (endpoint)
+(-> rlm-endpoint/lock (rlm-endpoint) t)
+(defun rlm-endpoint/lock (endpoint)
   "Return ENDPOINT's inherited lifecycle lock."
   (image-daemon:daemon-runtime-lock endpoint))
 
 (-> rlm-endpoint-final (rlm-endpoint) (values t boolean))
 (defun rlm-endpoint-final (endpoint)
   "Return the environment's recorded final value and whether one exists."
-  (with-lock-held ((rlm-endpoint--lock endpoint))
-    (values (rlm-endpoint--final-value endpoint)
-            (rlm-endpoint--final-p endpoint))))
+  (with-lock-held ((rlm-endpoint/lock endpoint))
+    (values (rlm-endpoint/final-value endpoint)
+            (rlm-endpoint/final-p endpoint))))
 
-(-> rlm-endpoint--admit (rlm-endpoint) null)
-(defun rlm-endpoint--admit (endpoint)
+(-> rlm-endpoint/admit (rlm-endpoint) null)
+(defun rlm-endpoint/admit (endpoint)
   "Atomically admit one inference operation unless the run finished.
 
 Admission and the finished check share one lock, so no operation can
 start after a finish commits; operations admitted earlier complete
 normally, bounded by the shared budget."
-  (with-lock-held ((rlm-endpoint--lock endpoint))
-    (when (rlm-endpoint--final-p endpoint)
+  (with-lock-held ((rlm-endpoint/lock endpoint))
+    (when (rlm-endpoint/final-p endpoint)
       (error 'rlm-inference-error
              :message "The run already recorded its final value.")))
   nil)
 
-(-> rlm-endpoint--call-admitted (rlm-endpoint t function) list)
-(defun rlm-endpoint--call-admitted (endpoint admit-p function)
+(-> rlm-endpoint/call-admitted (rlm-endpoint t function) list)
+(defun rlm-endpoint/call-admitted (endpoint admit-p function)
   "Call FUNCTION after checking that admitted operations may still start."
   (when admit-p
-    (rlm-endpoint--admit endpoint))
+    (rlm-endpoint/admit endpoint))
   (funcall function))
 
-(-> rlm-endpoint--record (rlm-endpoint list) null)
-(defun rlm-endpoint--record (endpoint record)
+(-> rlm-endpoint/record (rlm-endpoint list) null)
+(defun rlm-endpoint/record (endpoint record)
   "Append one served-operation RECORD to ENDPOINT's ledger, when any.
 
 The ledger links every child trace to the root run even when the
 environment's Lisp discards the returned trace identifiers, so a run
 leaves a machine-readable invocation tree instead of orphaned frames."
-  (when-let ((ledger (rlm-endpoint--ledger endpoint)))
+  (when-let ((ledger (rlm-endpoint/ledger endpoint)))
     (handler-case
         (funcall ledger
                  (append record
                          (list :calls-remaining
                                (rlm-budget-remaining-calls
-                                (rlm-endpoint--budget endpoint))
+                                (rlm-endpoint/budget endpoint))
                                :tokens-remaining
                                (rlm-budget-remaining-tokens
-                                (rlm-endpoint--budget endpoint)))))
+                                (rlm-endpoint/budget endpoint)))))
       (error (condition)
         (format *error-output*
                 "~&The inference run ledger failed: ~A~%" condition))))
   nil)
 
-(-> rlm-endpoint--frame-set (rlm-endpoint &key (:create-p boolean)) rlm-frame-set)
-(defun rlm-endpoint--frame-set (endpoint &key create-p)
+(-> rlm-endpoint/frame-set (rlm-endpoint &key (:create-p boolean)) rlm-frame-set)
+(defun rlm-endpoint/frame-set (endpoint &key create-p)
   "Return ENDPOINT's background frames, creating them first when CREATE-P.
 
 Every frame descends one level of the root budget and records its outcome in
 the ledger as it ends, so frames the environment never collects stay linked
 to the run."
-  (with-lock-held ((rlm-endpoint--lock endpoint))
-    (or (rlm-endpoint--frames endpoint)
+  (with-lock-held ((rlm-endpoint/lock endpoint))
+    (or (rlm-endpoint/frames endpoint)
         (if create-p
-            (setf (rlm-endpoint--frames endpoint)
+            (setf (rlm-endpoint/frames endpoint)
                   (rlm-frame-set-create
                    :contract            ':text
-                   :budget              (rlm-budget-descend (rlm-endpoint--budget endpoint)
+                   :budget              (rlm-budget-descend (rlm-endpoint/budget endpoint)
                                                             :task "rlm-submit")
-                   :provider            (rlm-endpoint--provider endpoint)
-                   :configuration       (rlm-endpoint--configuration endpoint)
-                   :activity-callback   (rlm-endpoint--operation-activity-callback
+                   :provider            (rlm-endpoint/provider endpoint)
+                   :configuration       (rlm-endpoint/configuration endpoint)
+                   :activity-callback   (rlm-endpoint/operation-activity-callback
                                          endpoint ':submit)
                    :completion-function (lambda (handle result)
-                                          (rlm-endpoint--record
+                                          (rlm-endpoint/record
                                            endpoint
                                            (list* :operation :frame
                                                   :handle    handle
-                                                  (rlm-endpoint--child-record result))))))
+                                                  (rlm-endpoint/child-record result))))))
             (error 'rlm-inference-error
                    :message "No inference frames were submitted.")))))
 
-(-> rlm-endpoint--child-record (list) list)
-(defun rlm-endpoint--child-record (result)
+(-> rlm-endpoint/child-record (list) list)
+(defun rlm-endpoint/child-record (result)
   "Return the ledger fields describing one frame RESULT."
   (append (list :task (getf result ':task))
           (cond
@@ -167,30 +167,30 @@ to the run."
              (list :child-trace (getf result ':trace)
                    :tokens      (getf result ':tokens))))))
 
-(-> rlm-endpoint--child-route
+(-> rlm-endpoint/child-route
     (rlm-endpoint t t)
     (values (option string) (option string) configuration))
-(defun rlm-endpoint--child-route (endpoint model effort)
+(defun rlm-endpoint/child-route (endpoint model effort)
   "Return a validated child model, effort and provider-pinned configuration."
-  (rlm--child-route (rlm-endpoint--configuration endpoint) model effort))
+  (rlm/child-route (rlm-endpoint/configuration endpoint) model effort))
 
-(-> rlm-endpoint--routed-tasks (rlm-endpoint t list) list)
-(defun rlm-endpoint--routed-tasks (endpoint tasks arguments)
+(-> rlm-endpoint/routed-tasks (rlm-endpoint t list) list)
+(defun rlm-endpoint/routed-tasks (endpoint tasks arguments)
   "Return TASKS as plists carrying validated models and efforts.
 
 A task's own :MODEL and :EFFORT win over the call's in ARGUMENTS."
   (mapcar (lambda (task)
-            (let ((item (rlm-map--normalize-task task)))
+            (let ((item (rlm-map/normalize-task task)))
               (multiple-value-bind (model effort)
-                  (rlm-endpoint--child-route
+                  (rlm-endpoint/child-route
                    endpoint
                    (or (getf item ':model) (getf arguments ':model))
                    (or (getf item ':effort) (getf arguments ':effort)))
                 (list* :model model :effort effort item))))
           tasks))
 
-(-> rlm-endpoint--handles (list) list)
-(defun rlm-endpoint--handles (arguments)
+(-> rlm-endpoint/handles (list) list)
+(defun rlm-endpoint/handles (arguments)
   "Return the handle list in proxied ARGUMENTS, accepting one handle string."
   (let ((handles (getf arguments ':handles)))
     (when (stringp handles)
@@ -200,36 +200,36 @@ A task's own :MODEL and :EFFORT win over the call's in ARGUMENTS."
              :message "Frame calls take one handle or a list of handles."))
     handles))
 
-(-> rlm-endpoint--close-frames (rlm-endpoint) null)
-(defun rlm-endpoint--close-frames (endpoint)
+(-> rlm-endpoint/close-frames (rlm-endpoint) null)
+(defun rlm-endpoint/close-frames (endpoint)
   "Cancel and stop ENDPOINT's background frames, if any."
-  (when-let ((frames (with-lock-held ((rlm-endpoint--lock endpoint))
-                       (rlm-endpoint--frames endpoint))))
+  (when-let ((frames (with-lock-held ((rlm-endpoint/lock endpoint))
+                       (rlm-endpoint/frames endpoint))))
     (rlm-frame-set-close frames))
   nil)
 
-(-> rlm-endpoint--operation-activity-callback
+(-> rlm-endpoint/operation-activity-callback
     (rlm-endpoint keyword)
     (option function))
-(defun rlm-endpoint--operation-activity-callback (endpoint operation)
+(defun rlm-endpoint/operation-activity-callback (endpoint operation)
   "Return ENDPOINT's revocable activity callback for proxied OPERATION."
-  (when-let ((callback (rlm-endpoint--activity-callback endpoint)))
+  (when-let ((callback (rlm-endpoint/activity-callback endpoint)))
     (lambda (activity)
-      (with-lock-held ((rlm-endpoint--activity-lock endpoint))
-        (when (rlm-endpoint--activity-enabled-p endpoint)
-          (rlm--note-activity
+      (with-lock-held ((rlm-endpoint/activity-lock endpoint))
+        (when (rlm-endpoint/activity-enabled-p endpoint)
+          (rlm/note-activity
            callback
            (format nil "~(~A~) · ~A" operation activity)))))))
 
-(-> rlm-endpoint--dispatch (rlm-endpoint keyword list) list)
-(defun rlm-endpoint--dispatch (endpoint operation arguments)
+(-> rlm-endpoint/dispatch (rlm-endpoint keyword list) list)
+(defun rlm-endpoint/dispatch (endpoint operation arguments)
   "Serve one authenticated environment OPERATION and return its response."
-  (let ((provider      (rlm-endpoint--provider endpoint))
-        (configuration (rlm-endpoint--configuration endpoint))
-        (budget        (rlm-endpoint--budget endpoint))
+  (let ((provider      (rlm-endpoint/provider endpoint))
+        (configuration (rlm-endpoint/configuration endpoint))
+        (budget        (rlm-endpoint/budget endpoint))
         (activity-callback
-          (rlm-endpoint--operation-activity-callback endpoint operation)))
-    (rlm-endpoint--call-admitted
+          (rlm-endpoint/operation-activity-callback endpoint operation)))
+    (rlm-endpoint/call-admitted
      endpoint
      (member operation '(:infer :map :run :submit))
      (lambda ()
@@ -253,14 +253,14 @@ A task's own :MODEL and :EFFORT win over the call's in ARGUMENTS."
                                policy)))
               (multiple-value-bind (value trace-identifier tokens-spent)
                   (multiple-value-bind (model effort routed-configuration)
-                      (rlm-endpoint--child-route endpoint
+                      (rlm-endpoint/child-route endpoint
                                                  (getf arguments ':model)
                                                  (getf arguments ':effort))
                    (rlm-run task
                             :model             model
                             :effort            effort
                             :policy            policy
-                            :context           (rlm--context-designators
+                            :context           (rlm/context-designators
                                                 (getf arguments ':context))
                             :contract          (or (getf arguments ':contract) ':text)
                             :budget            run-budget
@@ -272,7 +272,7 @@ A task's own :MODEL and :EFFORT win over the call's in ARGUMENTS."
                               (if (and (integerp requested) (plusp requested))
                                   requested
                                   *rlm-map-default-concurrency*))))
-                (rlm-endpoint--record endpoint
+                (rlm-endpoint/record endpoint
                                       (list :operation   :run
                                             :task        task
                                             :policy      policy
@@ -288,7 +288,7 @@ A task's own :MODEL and :EFFORT win over the call's in ARGUMENTS."
                      :message "An environment infer call requires task text."))
             (multiple-value-bind (value trace-identifier tokens-spent)
                 (multiple-value-bind (model effort routed-configuration)
-                    (rlm-endpoint--child-route endpoint
+                    (rlm-endpoint/child-route endpoint
                                                (getf arguments ':model)
                                                (getf arguments ':effort))
                  (infer task
@@ -301,7 +301,7 @@ A task's own :MODEL and :EFFORT win over the call's in ARGUMENTS."
                         :provider          provider
                         :configuration     routed-configuration
                         :activity-callback activity-callback))
-              (rlm-endpoint--record endpoint
+              (rlm-endpoint/record endpoint
                                     (list :operation   :infer
                                           :task        task
                                           :child-trace trace-identifier
@@ -319,7 +319,7 @@ A task's own :MODEL and :EFFORT win over the call's in ARGUMENTS."
                      (format nil "An environment map call fans out 1 to ~D tasks."
                              *rlm-endpoint-map-maximum-tasks*)))
             (let ((results
-                    (rlm-map (rlm-endpoint--routed-tasks endpoint tasks arguments)
+                    (rlm-map (rlm-endpoint/routed-tasks endpoint tasks arguments)
                              :contract          (or (getf arguments ':contract) ':text)
                              :budget            (rlm-budget-descend budget :task "rlm-map")
                              :provider          provider
@@ -330,11 +330,11 @@ A task's own :MODEL and :EFFORT win over the call's in ARGUMENTS."
                                    requested
                                    *rlm-map-default-concurrency*))
                              :activity-callback activity-callback)))
-              (rlm-endpoint--record
+              (rlm-endpoint/record
                endpoint
                (list :operation :map
                      :children
-                     (mapcar #'rlm-endpoint--child-record results)))
+                     (mapcar #'rlm-endpoint/child-record results)))
               (list :rlm-response :status :ok :value results))))
          (:submit
           (let ((tasks (getf arguments ':tasks)))
@@ -346,38 +346,38 @@ A task's own :MODEL and :EFFORT win over the call's in ARGUMENTS."
                      (format nil "An environment submit call starts 1 to ~D tasks."
                              *rlm-endpoint-map-maximum-tasks*)))
             (let ((handles (rlm-frame-set-submit
-                            (rlm-endpoint--frame-set endpoint :create-p t)
-                            (rlm-endpoint--routed-tasks endpoint tasks arguments)
+                            (rlm-endpoint/frame-set endpoint :create-p t)
+                            (rlm-endpoint/routed-tasks endpoint tasks arguments)
                             :contract (getf arguments ':contract))))
-              (rlm-endpoint--record endpoint (list :operation :submit :handles handles))
+              (rlm-endpoint/record endpoint (list :operation :submit :handles handles))
               (list :rlm-response :status :ok :value handles))))
          (:status
           (list :rlm-response :status :ok
-                :value (rlm-frame-set-status (rlm-endpoint--frame-set endpoint)
-                                             (rlm-endpoint--handles arguments))))
+                :value (rlm-frame-set-status (rlm-endpoint/frame-set endpoint)
+                                             (rlm-endpoint/handles arguments))))
          (:collect
           (let ((timeout (getf arguments ':timeout)))
             (unless (typep timeout '(or null (real 0)))
               (error 'rlm-inference-error
                      :message "A collect timeout is a nonnegative number of seconds."))
             (list :rlm-response :status :ok
-                  :value (rlm-frame-set-collect (rlm-endpoint--frame-set endpoint)
-                                                (rlm-endpoint--handles arguments)
+                  :value (rlm-frame-set-collect (rlm-endpoint/frame-set endpoint)
+                                                (rlm-endpoint/handles arguments)
                                                 :timeout-seconds timeout))))
          (:cancel
           (list :rlm-response :status :ok
-                :value (rlm-frame-set-cancel (rlm-endpoint--frame-set endpoint)
-                                             (rlm-endpoint--handles arguments))))
+                :value (rlm-frame-set-cancel (rlm-endpoint/frame-set endpoint)
+                                             (rlm-endpoint/handles arguments))))
          (:finish
-          (with-lock-held ((rlm-endpoint--lock endpoint))
-            (when (rlm-endpoint--final-p endpoint)
+          (with-lock-held ((rlm-endpoint/lock endpoint))
+            (when (rlm-endpoint/final-p endpoint)
               (error 'rlm-inference-error
                      :message "The run already recorded its final value."))
-            (setf (rlm-endpoint--final-value endpoint) (getf arguments ':value)
-                  (rlm-endpoint--final-p endpoint) t))
-          (rlm-endpoint--record endpoint (list :operation :finish))
+            (setf (rlm-endpoint/final-value endpoint) (getf arguments ':value)
+                  (rlm-endpoint/final-p endpoint) t))
+          (rlm-endpoint/record endpoint (list :operation :finish))
           ;; Frames still running cannot change the recorded answer.
-          (rlm-endpoint--close-frames endpoint)
+          (rlm-endpoint/close-frames endpoint)
           (list :rlm-response :status :ok :value ':finished)))))))
 
 (defmethod image-daemon:daemon-runtime-request-valid-p
@@ -394,7 +394,7 @@ A task's own :MODEL and :EFFORT win over the call's in ARGUMENTS."
   "Format a rejected or failed ENDPOINT request as an rlm response."
   (when (typep condition 'rlm-partial-result)
     (let ((observation (rlm-partial-result-observation condition)))
-      (rlm-endpoint--record
+      (rlm-endpoint/record
        endpoint (list :operation ':incomplete :result observation))))
   (list :rlm-response :status ':error
         :message
@@ -403,16 +403,16 @@ A task's own :MODEL and :EFFORT win over the call's in ARGUMENTS."
               (format nil "~A~%~S" condition observation))
             (princ-to-string condition))))
 
-(-> rlm-endpoint--request
+(-> rlm-endpoint/request
     (rlm-endpoint list &key (:socket t) (:stream t))
     null)
-(defun rlm-endpoint--request (endpoint request &key socket stream)
+(defun rlm-endpoint/request (endpoint request &key socket stream)
   "Dispatch one library-authenticated environment request."
   (declare (ignore socket))
   (let ((fields (rest request)))
     (daemon-write-packet
      stream
-     (rlm-endpoint--dispatch endpoint
+     (rlm-endpoint/dispatch endpoint
                               (getf fields ':operation)
                               (getf fields ':arguments))))
   nil)
@@ -431,7 +431,7 @@ A task's own :MODEL and :EFFORT win over the call's in ARGUMENTS."
           (image-daemon:daemon-runtime-create
            :publish-p        nil
            :token            (daemon-random-token)
-           :request-function #'rlm-endpoint--request
+           :request-function #'rlm-endpoint/request
            :class            'rlm-endpoint
            :initargs         (list :provider          provider
                                    :configuration     configuration
@@ -444,8 +444,8 @@ A task's own :MODEL and :EFFORT win over the call's in ARGUMENTS."
 (-> rlm-endpoint-stop (rlm-endpoint) null)
 (defun rlm-endpoint-stop (endpoint)
   "Stop background frames, revoke activity publication, then stop ENDPOINT's runtime."
-  (rlm-endpoint--close-frames endpoint)
-  (with-lock-held ((rlm-endpoint--activity-lock endpoint))
-    (setf (rlm-endpoint--activity-enabled-p endpoint) nil))
+  (rlm-endpoint/close-frames endpoint)
+  (with-lock-held ((rlm-endpoint/activity-lock endpoint))
+    (setf (rlm-endpoint/activity-enabled-p endpoint) nil))
   (image-daemon:daemon-runtime-stop endpoint)
   nil)

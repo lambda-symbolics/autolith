@@ -40,10 +40,10 @@
 
 ;;;; -- Durable Compaction Traces --
 
-(-> experience-tests--record (configuration string string &key (:time timestamp)) list)
-(defun experience-tests--record (configuration id goal &key (time (get-universal-time)))
+(-> experience-tests/record (configuration string string &key (:time timestamp)) list)
+(defun experience-tests/record (configuration id goal &key (time (get-universal-time)))
   "Return a flat trace fixture scoped to CONFIGURATION."
-  (list :experience-trace-recorded :id id :workspace (knowledge--workspace configuration)
+  (list :experience-trace-recorded :id id :workspace (knowledge/workspace configuration)
         :time time :goal goal :circumstances "" :approaches "" :corrections ""
         :outcomes "" :uncertainty ""
         :sources (list (list :kind ':conversation-range :conversation "fixture" :after 0 :through 1))))
@@ -70,7 +70,7 @@
             do (test-assert
                 (equal expected
                        (mapcar #'conversation-chunk-start-sequence
-                               (experience--recovery-segments
+                               (experience/recovery-segments
                                 segments
                                 :recovered-p (lambda (segment)
                                                (eql recovered (conversation-chunk-start-sequence segment)))
@@ -86,7 +86,7 @@
   (with-test-configuration (base root)
     (let* ((configuration                   (configuration-copy base :working-directory root :annealing-p t))
            (conversation                    (conversation-create configuration))
-           (workspace                       (knowledge--workspace configuration))
+           (workspace                       (knowledge/workspace configuration))
            (*experience-recovery-positions* (make-hash-table :test #'equal))
            (*annealing-base-turns*          3)
            (note                            (list :kind ':completed :text "The attempted operation succeeded." :refs nil))
@@ -139,7 +139,7 @@
                            (knowledge-base-experience-traces-table (knowledge-base-read configuration))))
                    "compaction publication does not depend on a knowledge-log write")
       (test-call-with-function-replacements
-       (list (list 'experience--record
+       (list (list 'experience/record
                    (lambda (&rest arguments)
                      (declare (ignore arguments))
                      (error 'simple-error :format-control "Simulated indexing outage."))))
@@ -168,7 +168,7 @@
         (test-assert (zerop (experience-recover-compactions configuration
                                                             (conversation-load (conversation-pathname conversation))))
                      "replaying the checkpoint reports no new traces")
-        (let ((replayed (knowledge-tests--reread configuration)))
+        (let ((replayed (knowledge-tests/reread configuration)))
           (test-assert (and (= revision (knowledge-base-revision replayed))
                             (= 7 (hash-table-count (knowledge-base-experience-traces-table replayed))))
                        "replay does not append another record or count the same trace twice"))
@@ -216,6 +216,6 @@
                        "Compaction and refused responses add no credit.")
           (clrhash *experience-recovery-positions*)
           (experience-recover-compactions configuration (conversation-load (conversation-pathname conversation)))
-          (test-assert (= revision (knowledge-base-revision (knowledge-tests--reread configuration)))
+          (test-assert (= revision (knowledge-base-revision (knowledge-tests/reread configuration)))
                        "Replay adds no credit again.")))))
   nil)

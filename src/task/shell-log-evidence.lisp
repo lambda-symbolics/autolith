@@ -2,13 +2,13 @@
 
 ;;;; -- Structured Evidence Dependencies on Managed Captures --
 
-(-> shell-log--reference-parts (t) (option list))
-(defun shell-log--reference-parts (reference)
+(-> shell-log/reference-parts (t) (option list))
+(defun shell-log/reference-parts (reference)
   "Parse only the canonical opaque stream identity, without accessing storage."
   (when (and (stringp reference) (uiop:string-prefix-p "shell-log:" reference))
     (let ((parts (uiop:split-string (subseq reference 10) :separator "/")))
       (when (and (= (length parts) 4)
-                 (every #'shell-log--component-p parts)
+                 (every #'shell-log/component-p parts)
                  (member (fourth parts) '("output" "error") :test #'string=))
         parts))))
 
@@ -17,49 +17,49 @@
   "Recognize a bounded set of canonical stream identities in a tool source."
   (and (proper-list-p references)
        (<= (length references) 32)
-       (every #'shell-log--reference-parts references)
+       (every #'shell-log/reference-parts references)
        t))
 
-(-> shell-log--validated-reference
+(-> shell-log/validated-reference
     (configuration string &key (:require-present-p boolean))
     (values pathname list))
-(defun shell-log--validated-reference (configuration reference &key (require-present-p t))
+(defun shell-log/validated-reference (configuration reference &key (require-present-p t))
   "Return REFERENCE's exact containing directory and validated manifest.
 
 Existing evidence can name deleted storage. New evidence must name an
 existing regular capture in the exact manifest, never another artifact's URI."
-  (let ((parts (shell-log--reference-parts reference)))
+  (let ((parts (shell-log/reference-parts reference)))
     (unless parts
-      (knowledge--fail ':invalid-shell-reference reference "Malformed managed stream reference."))
+      (knowledge/fail ':invalid-shell-reference reference "Malformed managed stream reference."))
     (destructuring-bind (root execution artifact stream-name) parts
       (let* ((directory (merge-pathnames
                          (format nil "~A/shell-log/~A/" execution artifact)
-                         (task--artifact-group-root configuration root)))
-             (manifest  (shell-log--manifest-path directory))
+                         (task/artifact-group-root configuration root)))
+             (manifest  (shell-log/manifest-path directory))
              (stream    (if (string= stream-name "output") ':output ':error)))
-        (shell-log--safe-path configuration directory)
+        (shell-log/safe-path configuration directory)
         (unless (probe-file manifest)
           (if require-present-p
-              (knowledge--fail ':unavailable-shell-reference reference
+              (knowledge/fail ':unavailable-shell-reference reference
                                "The managed stream has no retained manifest.")
-              (return-from shell-log--validated-reference (values directory nil))))
-        (let* ((metadata (shell-log--read-manifest configuration directory :measure-p nil))
+              (return-from shell-log/validated-reference (values directory nil))))
+        (let* ((metadata (shell-log/read-manifest configuration directory :measure-p nil))
                (capture  (find stream (getf metadata :captures)
                                :key (lambda (capture) (getf capture :stream)))))
           (unless (and (equal root (getf metadata :root-conversation))
                        (equal execution (getf metadata :execution-id))
                        (equal artifact (getf metadata :artifact-id)))
-            (knowledge--fail ':invalid-shell-reference reference
+            (knowledge/fail ':invalid-shell-reference reference
                              "Managed stream and manifest identities disagree."))
           (when require-present-p
-            (unless (and capture (shell-log--capture-file-p (getf capture :file)))
-              (knowledge--fail ':unavailable-shell-reference reference
+            (unless (and capture (shell-log/capture-file-p (getf capture :file)))
+              (knowledge/fail ':unavailable-shell-reference reference
                                "The managed stream is not retained."))
-            (let* ((path   (shell-log--safe-path
+            (let* ((path   (shell-log/safe-path
                             configuration (merge-pathnames (getf capture :file) directory)))
                    (status (platform-path-status *platform* path :follow-links-p nil)))
               (unless (and status (eq (platform-file-status-kind status) ':file))
-                (knowledge--fail ':unavailable-shell-reference reference
+                (knowledge/fail ':unavailable-shell-reference reference
                                  "The managed capture is not a regular retained file."))))
           (values directory metadata))))))
 
@@ -71,31 +71,31 @@ existing regular capture in the exact manifest, never another artifact's URI."
                           (getf details :shell-logs)))
          (references nil))
     (unless (and (proper-list-p logs) (<= (length logs) 16))
-      (knowledge--fail ':invalid-shell-reference logs "Tool shell metadata is not bounded."))
+      (knowledge/fail ':invalid-shell-reference logs "Tool shell metadata is not bounded."))
     (dolist (log logs)
       (unless (and (proper-list-p log) (evenp (length log))
                    (proper-list-p (getf log :captures))
                    (<= (length (getf log :captures)) 2))
-        (knowledge--fail ':invalid-shell-reference log "Malformed tool capture metadata."))
+        (knowledge/fail ':invalid-shell-reference log "Malformed tool capture metadata."))
       (dolist (capture (getf log :captures))
         (unless (and (proper-list-p capture) (evenp (length capture)))
-          (knowledge--fail ':invalid-shell-reference capture "Malformed tool stream metadata."))
+          (knowledge/fail ':invalid-shell-reference capture "Malformed tool stream metadata."))
         (let* ((reference (getf capture :reference))
-               (parts     (shell-log--reference-parts reference)))
+               (parts     (shell-log/reference-parts reference)))
           (unless (and parts
                        (equal (second parts) (getf log :execution-id))
                        (equal (third parts) (getf log :artifact-id))
                        (eq (getf capture :stream)
                            (if (string= (fourth parts) "output") ':output ':error)))
-            (knowledge--fail ':invalid-shell-reference reference
+            (knowledge/fail ':invalid-shell-reference reference
                              "Tool stream metadata and its reference disagree."))
-          (shell-log--validated-reference configuration reference)
+          (shell-log/validated-reference configuration reference)
           (pushnew reference references :test #'equal))))
     (nreverse references)))
 
-(-> shell-log--file-evidence-reference (configuration list &key (:require-present-p boolean))
+(-> shell-log/file-evidence-reference (configuration list &key (:require-present-p boolean))
     (option string))
-(defun shell-log--file-evidence-reference (configuration evidence &key (require-present-p nil))
+(defun shell-log/file-evidence-reference (configuration evidence &key (require-present-p nil))
   "Return an exact managed capture identity for FILE evidence, or NIL for other files."
   (let* ((source     (getf evidence :source))
          (properties (rest source))
@@ -107,46 +107,46 @@ existing regular capture in the exact manifest, never another artifact's URI."
          (components (and relative (rest (pathname-directory relative)))))
     (when (and (= (length components) 4)
                (equal (third components) "shell-log")
-               (every #'shell-log--component-p
+               (every #'shell-log/component-p
                       (list (first components) (second components) (fourth components))))
       (let* ((directory (uiop:pathname-directory-pathname path))
-             (manifest  (shell-log--manifest-path directory)))
-        (shell-log--safe-path configuration path)
+             (manifest  (shell-log/manifest-path directory)))
+        (shell-log/safe-path configuration path)
         (when (and require-present-p (not (probe-file manifest)))
-          (knowledge--fail ':unavailable-shell-reference (namestring path)
+          (knowledge/fail ':unavailable-shell-reference (namestring path)
                            "Managed FILE evidence has no retained capture manifest."))
         (when (probe-file manifest)
-          (let* ((metadata (shell-log--read-manifest configuration directory :measure-p nil))
+          (let* ((metadata (shell-log/read-manifest configuration directory :measure-p nil))
                  (capture  (find (file-namestring path) (getf metadata :captures)
                                  :key (lambda (capture) (getf capture :file)) :test #'equal)))
             (when (and require-present-p (not capture))
-              (knowledge--fail ':invalid-shell-reference (namestring path)
+              (knowledge/fail ':invalid-shell-reference (namestring path)
                                "Managed FILE evidence does not name a manifest capture."))
             (when capture
               (let* ((artifact  (make-instance 'shell-log-artifact :configuration configuration
                                               :capture-directory directory :metadata metadata))
                      (reference (shell-log-reference artifact (getf capture :stream))))
                 (unless (equal directory
-                               (shell-log--validated-reference
+                               (shell-log/validated-reference
                                 configuration reference :require-present-p require-present-p))
-                  (knowledge--fail ':invalid-shell-reference path
+                  (knowledge/fail ':invalid-shell-reference path
                                    "File evidence is outside the named managed artifact."))
                 reference))))))))
 
-(-> shell-log--evidence-references (configuration list &key (:require-present-p boolean)) list)
-(defun shell-log--evidence-references (configuration evidence &key require-present-p)
+(-> shell-log/evidence-references (configuration list &key (:require-present-p boolean)) list)
+(defun shell-log/evidence-references (configuration evidence &key require-present-p)
   "Project declared tool references or an exact managed FILE dependency."
   (let ((source (getf evidence :source)))
     (case (first source)
       (:tool
        (let ((references (getf (rest source) :shell-logs)))
          (unless (shell-log-evidence-references-p references)
-           (knowledge--fail ':invalid-shell-reference source "Malformed stored stream dependencies."))
+           (knowledge/fail ':invalid-shell-reference source "Malformed stored stream dependencies."))
          (dolist (reference references)
-           (shell-log--validated-reference configuration reference :require-present-p require-present-p))
+           (shell-log/validated-reference configuration reference :require-present-p require-present-p))
          references))
       (:file
-       (when-let ((reference (shell-log--file-evidence-reference
+       (when-let ((reference (shell-log/file-evidence-reference
                               configuration evidence :require-present-p require-present-p))) (list reference))))))
 
 (-> shell-log-validate-evidence-records (configuration knowledge-base list) null)
@@ -163,7 +163,7 @@ existing regular capture in the exact manifest, never another artifact's URI."
         (dolist (identifier identifiers)
           (unless (gethash identifier checked)
             (setf (gethash identifier checked) t)
-            (shell-log--evidence-references
+            (shell-log/evidence-references
              configuration (knowledge-base-evidence-record base identifier) :require-present-p t))))))
   nil)
 
@@ -184,8 +184,8 @@ existing regular capture in the exact manifest, never another artifact's URI."
              (let* ((evidence (knowledge-base-evidence-record base id))
                     (expires  (getf evidence :valid-until)))
                (when (and evidence (or (null expires) (<= now expires)))
-                 (dolist (reference (shell-log--evidence-references configuration evidence))
-                   (setf (gethash (namestring (shell-log--validated-reference
+                 (dolist (reference (shell-log/evidence-references configuration evidence))
+                   (setf (gethash (namestring (shell-log/validated-reference
                                                configuration reference :require-present-p nil)) pins)
                          t))))))))
      (knowledge-base-supports base))

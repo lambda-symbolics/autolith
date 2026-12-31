@@ -55,8 +55,8 @@
   (or (pop (compaction-recovery-anthropic-results provider))
       (agent-test-result "summary" (list (agent-test-checkpoint-call)))))
 
-(-> compaction-recovery-test--anthropic-blocks (json-object) list)
-(defun compaction-recovery-test--anthropic-blocks (request)
+(-> compaction-recovery-test/anthropic-blocks (json-object) list)
+(defun compaction-recovery-test/anthropic-blocks (request)
   "Return all content blocks across every Anthropic message in REQUEST in wire order."
   (loop for message across (or (json-get request "messages") #())
         for content = (json-get message "content")
@@ -138,15 +138,15 @@
         (conversation-append-provider-item conversation (agent-test-message "old answer"))
         (conversation-append-user-message conversation "continue")
         (conversation-append-provider-item conversation current)
-        (conversation-append-provider-item conversation (compaction-tail-tests--call "current-call"))
+        (conversation-append-provider-item conversation (compaction-tail-tests/call "current-call"))
         (conversation-append-tool-result conversation "current-call"
                                          :tool-name "test.inspect" :output "current output" :success-p t)
         (let ((tail          (mapcar #'json-encode (last (conversation-input-items conversation) 4)))
-              (note-original (symbol-function 'agent--note-compaction-request)))
+              (note-original (symbol-function 'agent/note-compaction-request)))
           (compaction-recovery-test-small-context
            (lambda ()
              (test-call-with-function-replacements
-              (list (list 'agent--note-compaction-request
+              (list (list 'agent/note-compaction-request
                           (lambda (owner observer &rest options)
                             (multiple-value-prog1 (apply note-original owner observer options)
                               (conversation-append-user-message conversation "Concurrent arrival.")
@@ -286,7 +286,7 @@
            (old          (json-object "type" "reasoning" "encrypted_content" "old encrypted"))
            (plain        (json-object "type" "reasoning" "summary" #("plaintext reasoning")))
            (paired       (json-object "type" "reasoning" "encrypted_content" "paired encrypted"))
-           (call         (compaction-tail-tests--call "paired"))
+           (call         (compaction-tail-tests/call "paired"))
            (output       (function-call-output-item "paired" "answer"))
            (after-output (json-object "type" "reasoning" "encrypted_content" "after output"))
            (anchor       (json-object "type" "compaction" "encrypted_content" "native anchor"))
@@ -343,7 +343,7 @@
                                                                                 (json-object "type" "thinking"
                                                                                              "thinking" "old reasoning"
                                                                                              "signature" old-signature))))
-             (old-call                                  (compaction-tail-tests--call "old-call"))
+             (old-call                                  (compaction-tail-tests/call "old-call"))
              (old-output                                (function-call-output-item "old-call" "old tool output"))
              (mixed-item                                (json-object "type" "message" "role" "assistant"
                                                                      "content" (json-array
@@ -359,7 +359,7 @@
                                                                                 (json-object "type" "thinking"
                                                                                              "thinking" "middle reasoning"
                                                                                              "signature" "middle-signature"))))
-             (middle-call                               (compaction-tail-tests--call "middle-call"))
+             (middle-call                               (compaction-tail-tests/call "middle-call"))
              (middle-output                             (function-call-output-item "middle-call"
                                                                                    (make-string 1200 :initial-element #\m)))
              (current-item                              (json-object "type" "message" "role" "assistant"
@@ -367,7 +367,7 @@
                                                                                 (json-object "type" "thinking"
                                                                                              "thinking" "current reasoning"
                                                                                              "signature" "current-signature"))))
-             (current-call                              (compaction-tail-tests--call "current-call"))
+             (current-call                              (compaction-tail-tests/call "current-call"))
              (current-output                            (function-call-output-item "current-call" "current output"))
              (failure                                   nil))
         (conversation-append-user-message conversation "older exchange")
@@ -396,7 +396,7 @@
           (test-assert (= 3 (getf stage ':removed-items))
                        "Tier 1 counts all three removed Anthropic thinking parts across two messages."))
         (let* ((sent     (compaction-recovery-anthropic-last-request provider))
-               (blocks   (compaction-recovery-test--anthropic-blocks sent))
+               (blocks   (compaction-recovery-test/anthropic-blocks sent))
                (uses     (loop for block in blocks
                                when (json-string= (json-get block "type") "tool_use")
                                  collect (json-get block "id")))
@@ -426,7 +426,7 @@
                (next-request (compaction-recovery-test-small-context
                               (lambda ()
                                 (provider-request-object provider loaded #()))))
-               (next-blocks  (compaction-recovery-test--anthropic-blocks next-request))
+               (next-blocks  (compaction-recovery-test/anthropic-blocks next-request))
                (next-uses    (loop for block in next-blocks
                                    when (json-string= (json-get block "type") "tool_use")
                                      collect (json-get block "id")))
@@ -577,8 +577,8 @@
            (a            (function-call-output-item "a" (make-string 12000 :initial-element #\a)))
            (b            (function-call-output-item "b" (make-string 12000 :initial-element #\b)))
            (items        (list (json-object "type" "message" "role" "user" "content" "old")
-                          (compaction-tail-tests--call "a") a
-                          (compaction-tail-tests--call "b") b
+                          (compaction-tail-tests/call "a") a
+                          (compaction-tail-tests/call "b") b
                           (json-object "type" "message" "role" "user"
                                        "content" (make-string 180000 :initial-element #\p))))
            (view         (compaction-recovery-view state (conversation-compaction-summary-view conversation items)))
@@ -631,12 +631,12 @@
     (let* ((conversation (conversation-create configuration))
            (state        (make-compaction-recovery))
            (items        (list (json-object "type" "message" "role" "user" "content" "old")
-                               (compaction-tail-tests--call "tiny") (function-call-output-item "tiny" "ok")
-                               (compaction-tail-tests--call "large")
+                               (compaction-tail-tests/call "tiny") (function-call-output-item "tiny" "ok")
+                               (compaction-tail-tests/call "large")
                                (function-call-output-item "large" (make-string 12000 :initial-element #\a))
                                (json-object "type" "message" "role" "user" "content"
                                             (make-string 180000 :initial-element #\p))
-                               (compaction-tail-tests--call "protected")
+                               (compaction-tail-tests/call "protected")
                                (function-call-output-item "protected" (make-string 12000 :initial-element #\b))))
            (view         (compaction-recovery-view state (conversation-compaction-summary-view conversation items)))
            (tiny         (find "tiny" (conversation-input-items view)
@@ -655,7 +655,7 @@
                      "Each Tier2 replacement reduces the encoded candidate.")))
     (let* ((conversation (conversation-create configuration))
            (state        (make-compaction-recovery))
-           (items        (list (compaction-tail-tests--call "boundary")
+           (items        (list (compaction-tail-tests/call "boundary")
                                (function-call-output-item "boundary" "old output")
                                (json-object "type" "compaction" "encrypted_content" "native")
                                (json-object "type" "message" "role" "user" "content"
@@ -685,7 +685,7 @@
                                                                                             :usage (if (eq mode :unknown)
                                                                                                        (json-object)
                                                                                                        (json-object "input_tokens" 1 "output_tokens" 1))))))
-               (application                               (mission-inference-test--application configuration provider))
+               (application                               (mission-inference-test/application configuration provider))
                (conversation                              (application-conversation application))
                (agent                                     (agent-create :configuration configuration :conversation conversation
                                                            :provider provider :tool-registry (make-instance 'tool-registry)))
@@ -699,7 +699,7 @@
           (conversation-append-provider-item
            conversation (agent-test-message (make-string 300 :initial-element #\l)))
           (conversation-append-user-message conversation "continue")
-          (application-mission-start application (mission-test--specification :tokens 100000 :turns 8))
+          (application-mission-start application (mission-test/specification :tokens 100000 :turns 8))
           (let ((context (mission-context-find conversation)))
             (compaction-recovery-test-small-context
              (lambda ()
@@ -827,7 +827,7 @@
                                                                                                    (agent-test-result
                                                                                                     "answer" (list (agent-test-message "OK"))
                                                                                                     :usage (json-object "input_tokens" 2 "output_tokens" 1)))))
-               (application                               (mission-inference-test--application configuration provider))
+               (application                               (mission-inference-test/application configuration provider))
                (conversation                              (application-conversation application))
                (agent                                     (agent-create :configuration configuration :conversation conversation
                                                                         :provider provider :tool-registry (make-instance 'tool-registry)))
@@ -837,7 +837,7 @@
           (conversation-append-user-message conversation "old exchange")
           (conversation-append-provider-item conversation (agent-test-message (make-string 40000 :initial-element #\h)))
           (conversation-append-user-message conversation "continue")
-          (application-mission-start application (mission-test--specification :tokens 100000 :turns 16))
+          (application-mission-start application (mission-test/specification :tokens 100000 :turns 16))
           (unwind-protect
                (let ((context (mission-context-find conversation)))
                  (compaction-recovery-test-small-context
@@ -846,13 +846,13 @@
                      (list (list 'credential-manager-credentials
                                  (lambda (&rest arguments)
                                    (declare (ignore arguments))
-                                   (provider-tests--credentials configuration)))
+                                   (provider-tests/credentials configuration)))
                            (list 'agent-should-compact-p
                                  (lambda (agent &key &allow-other-keys) (declare (ignore agent)) nil)))
                      (lambda ()
                        (handler-case
                            (if reactive-p
-                               (agent--run-provider-loop agent (make-instance 'agent-observer))
+                               (agent/run-provider-loop agent (make-instance 'agent-observer))
                                (application-compact application))
                          (error (condition) (setf failure condition)))))))
                  (let ((ledger (mission-context-goal context)))
@@ -886,16 +886,16 @@
     (test-assert (null (compaction-recovery-notice nil)) "Absent audit has no notice."))
   nil)
 
-(-> compaction-image-tests--image (integer) json-object)
-(defun compaction-image-tests--image (size)
+(-> compaction-image-tests/image (integer) json-object)
+(defun compaction-image-tests/image (size)
   "Build synthetic media without opening or decoding an image."
   (json-object "type" "input_image" "detail" "high"
                "image_url" (concatenate 'string "data:image/png;base64,PAYLOAD-MARKER"
                                          (make-string size :initial-element #\a))
                "private_metadata" "IMAGE-SECRET-MARKER"))
 
-(-> compaction-image-tests--items (integer &key (:separate-p boolean)) list)
-(defun compaction-image-tests--items (size &key separate-p)
+(-> compaction-image-tests/items (integer &key (:separate-p boolean)) list)
+(defun compaction-image-tests/items (size &key separate-p)
   "Build forty-seven recent fs.view-image-style correlated outputs."
   (let ((items nil))
     (unless separate-p
@@ -908,15 +908,15 @@
                            (format nil "Recent instruction ~D ~A" index (make-string 680 :initial-element #\u)))
               items))
       (let ((id (format nil "image-call-~D" index)))
-        (push (compaction-tail-tests--call id) items)
+        (push (compaction-tail-tests/call id) items)
         (push (json-object "type" "function_call_output" "call_id" id
                            "output" (vector (json-object "type" "input_text" "text" "Viewed synthetic PNG")
-                                            (compaction-image-tests--image size)))
+                                            (compaction-image-tests/image size)))
               items)))
     (nreverse items)))
 
-(-> compaction-image-tests--transcript (conversation) list)
-(defun compaction-image-tests--transcript (view)
+(-> compaction-image-tests/transcript (conversation) list)
+(defun compaction-image-tests/transcript (view)
   "Read the structured exchanges from an emergency text projection."
   (loop for item in (conversation-input-items view)
         append (coerce (json-decode (json-get (aref (json-get item "content") 0) "text")) 'list)))
@@ -931,20 +931,20 @@
                (state        (make-compaction-recovery))
                (literal      "literal data:image/png;base64,ORDINARY-TEXT")
                (items        (list (json-object "type" "message" "id" "old-user" "role" "user"
-                                                "content" (vector (compaction-image-tests--image size)))
-                                   (compaction-tail-tests--call "paired-image")
+                                                "content" (vector (compaction-image-tests/image size)))
+                                   (compaction-tail-tests/call "paired-image")
                                    (json-object "type" "function_call_output" "call_id" "paired-image"
                                                 "output" (vector (json-object "type" "input_text" "text" literal)
                                                                  (json-object "type" "input_image" "image_url"
                                                                               "https://example.invalid/?token=URL-SECRET-MARKER")))
                                    (json-object "type" "message" "id" "newest-user" "role" "user"
                                                 "content" (vector (json-object "type" "input_text" "text" "LATEST-INSTRUCTION")
-                                                                  (compaction-image-tests--image size)))))
+                                                                  (compaction-image-tests/image size)))))
                (before       (mapcar #'json-encode items))
                (source       (conversation-compaction-summary-view conversation items))
                (view         (compaction-recovery-text-view state (compaction-recovery-view state source)))
                (encoded      (json-encode (coerce (conversation-input-items view) 'vector)))
-               (restored     (compaction-image-tests--transcript view)))
+               (restored     (compaction-image-tests/transcript view)))
           (push (length encoded) lengths)
           (test-assert (< (length encoded) 3000) "Emergency image payload is bounded independently of bytes.")
           (dolist (secret '("PAYLOAD-MARKER" "IMAGE-SECRET-MARKER" "URL-SECRET-MARKER"))
@@ -986,7 +986,7 @@
                            (list (json-object "type" "message" "role" "user"
                                               "content" (vector part)))))
                (view      (compaction-recovery-text-view state source))
-               (projected (aref (json-get (first (compaction-image-tests--transcript view)) "content") 0))
+               (projected (aref (json-get (first (compaction-image-tests/transcript view)) "content") 0))
                (audit     (find :plain-text (compaction-recovery-notes state)
                                 :key        (lambda (note) (getf note :tier)))))
           (test-assert (= (if image-p 1 0) (getf audit :images-omitted))
@@ -1008,7 +1008,7 @@
         (let* ((conversation (conversation-create configuration))
                (provider     (make-instance 'compaction-recovery-test-provider :configuration configuration))
                (state        (make-compaction-recovery))
-               (items        (compaction-image-tests--items 100000 :separate-p separate-p))
+               (items        (compaction-image-tests/items 100000 :separate-p separate-p))
                (before       (mapcar #'json-encode items))
                (source       (conversation-compaction-summary-view conversation items))
                (view         (compaction-recovery-text-view state (compaction-recovery-view state source))))
@@ -1016,7 +1016,7 @@
            (lambda ()
              (let* ((raw     (provider-request-object provider source #() :compaction-p t))
                     (request (provider-request-object provider view #() :compaction-p t))
-                    (decoded (compaction-image-tests--transcript view))
+                    (decoded (compaction-image-tests/transcript view))
                     (outputs (remove-if-not (lambda (item) (json-string= (json-get item "type") "function_call_output")) decoded)))
                (test-assert (> (provider-request-input-token-estimate provider raw) 600000)
                             "The unknown-model conservative raw image allowance exceeds this window.")
@@ -1044,9 +1044,9 @@
            (state        (make-compaction-recovery))
            (source       (conversation-compaction-summary-view
                           conversation (list (json-object "type" "message" "role" "user" "content"
-                                                           (vector (compaction-image-tests--image 1000000))))))
+                                                           (vector (compaction-image-tests/image 1000000))))))
            (view         (compaction-recovery-text-view state source))
-           (notice       (aref (json-get (first (compaction-image-tests--transcript view)) "content") 0)))
+           (notice       (aref (json-get (first (compaction-image-tests/transcript view)) "content") 0)))
       (test-assert (json-string= (json-get notice "type") "input_text") "Newest image-only input becomes useful text.")
       (test-assert (search "unavailable" (or (json-get notice "text") "")) "No invented visual description is supplied.")
       (test-assert (null (compaction-recovery-drop-exchange view)) "Newest exchange is never dropped.")
@@ -1057,7 +1057,7 @@
                                       (vector (json-object "type" "input_text" "text" literal))))
                  (text    (compaction-recovery-text-view
                            (make-compaction-recovery) (conversation-compaction-summary-view conversation (list item)))))
-            (test-assert (test-object-contains-string-p (compaction-image-tests--transcript text) literal)
+            (test-assert (test-object-contains-string-p (compaction-image-tests/transcript text) literal)
                          "Ordinary image-looking text is preserved verbatim.")
             (push (provider-request-input-token-estimate
                    provider (json-object "input" (coerce (conversation-input-items text) 'vector))) counts)))
@@ -1077,7 +1077,7 @@
                                           :results       (list (agent-test-result
                                                                 "summary" (list (agent-test-checkpoint-call))
                                                                 :usage (json-object "input_tokens" 120 "output_tokens" 30)))))
-             (items        (compaction-image-tests--items 100000))
+             (items        (compaction-image-tests/items 100000))
              (source       (conversation-compaction-summary-view conversation items))
              (before       (mapcar #'json-encode items))
              (state        (make-compaction-recovery))
@@ -1155,8 +1155,8 @@
     (let ((callback (shiftf (compaction-owner-input-on-close stream) nil)))
       (when callback (funcall callback)))))
 
-(-> compaction-owner-test--sse (provider-result) string)
-(defun compaction-owner-test--sse (result)
+(-> compaction-owner-test/sse (provider-result) string)
+(defun compaction-owner-test/sse (result)
   "Encode fixture data as standard created, output-item and completed response events."
   (with-output-to-string (stream)
     (write-string (test-sse-event-string
@@ -1187,14 +1187,14 @@
     (format t "~&EXPANDED-STREAM role=~S sequence=~D~%" (if summary-p :summary :answer)
             (length (compaction-owner-input-snapshots provider)))
     (values (make-instance 'compaction-owner-input-stream
-                           :source   (make-string-input-stream (compaction-owner-test--sse result))
+                           :source   (make-string-input-stream (compaction-owner-test/sse result))
                            :on-close callback)
             200 nil)))
 
 ;; Couple small histories to an earlier soft threshold and a bounded hard window.
 ;; Keep the actual system instructions and encoded request admission in every cell.
-(-> compaction-owner-test--soft-pressure (application) null)
-(defun compaction-owner-test--soft-pressure (application)
+(-> compaction-owner-test/soft-pressure (application) null)
+(defun compaction-owner-test/soft-pressure (application)
   "Configure the smaller fixture's soft limit and check actual input pressure."
   (setf (config :compaction-threshold-percent (application-configuration application)) 35)
   (let* ((agent         (application-agent application))
@@ -1209,8 +1209,8 @@
             input threshold (config :context-window configuration)))
   nil)
 
-(-> compaction-owner-test--refusal-budget (provider-context-budget-error) null)
-(defun compaction-owner-test--refusal-budget (condition)
+(-> compaction-owner-test/refusal-budget (provider-context-budget-error) null)
+(defun compaction-owner-test/refusal-budget (condition)
   "Require a measured hard overflow from the original final-request guard."
   (let ((input   (provider-context-budget-error-estimated-input-tokens condition))
         (reserve (provider-context-budget-error-output-reserve condition))
@@ -1220,8 +1220,8 @@
     (format t "~&FINAL-REFUSAL input=~D reserve=~D window=~D~%" input reserve window))
   nil)
 
-(-> compaction-owner-test--fixture (function &key (:owned-p boolean) (:large-p boolean)) null)
-(defun compaction-owner-test--fixture (function &key owned-p large-p)
+(-> compaction-owner-test/fixture (function &key (:owned-p boolean) (:large-p boolean)) null)
+(defun compaction-owner-test/fixture (function &key owned-p large-p)
   "Call FUNCTION with a real application, optional mission, and inert Codex transport."
   (with-test-environment (("AUTOLITH_CONTEXT_WINDOW" "144000")
                           ("AUTOLITH_CONTEXT_OUTPUT_RESERVE" "8192"))
@@ -1235,7 +1235,7 @@
                                                                    (agent-test-result
                                                                     "answer" (list (agent-test-message "Resumed answer."))
                                                                     :usage (json-object "input_tokens" 20 "output_tokens" 10)))))
-             (application  (mission-inference-test--application configuration provider))
+             (application  (mission-inference-test/application configuration provider))
              (conversation (application-conversation application))
              (agent        (agent-create :configuration configuration :conversation conversation
                                          :provider provider :tool-registry (make-instance 'tool-registry))))
@@ -1245,17 +1245,17 @@
         (conversation-append-provider-item
          conversation (agent-test-message (if large-p (make-string 190000 :initial-element #\h) "Earlier answer.")))
         (conversation-append-user-message conversation "Continue the actual work.")
-        (when large-p (compaction-owner-test--soft-pressure application))
+        (when large-p (compaction-owner-test/soft-pressure application))
         (when owned-p
-          (application-mission-start application (mission-test--specification :tokens 2000000 :turns 32)))
+          (application-mission-start application (mission-test/specification :tokens 2000000 :turns 32)))
         (unwind-protect
              (funcall function application provider)
           (when owned-p (mission-detach application))
           (remhash application *mission-schedule-services*)))))
   nil)
 
-(-> compaction-owner-test--append-exchange (conversation string string) (values json-object json-object))
-(defun compaction-owner-test--append-exchange (conversation call-id output)
+(-> compaction-owner-test/append-exchange (conversation string string) (values json-object json-object))
+(defun compaction-owner-test/append-exchange (conversation call-id output)
   "Append a call and its result to CONVERSATION. Return both items in that order."
   (let* ((call   (conversation-append-provider-item
                   conversation (json-object "type" "function_call" "call_id" call-id
@@ -1264,10 +1264,10 @@
                   conversation call-id :tool-name "test.inspect" :success-p t :output output)))
     (values call result)))
 
-(-> compaction-owner-test--prefix-fixture (function &key (:owned-p boolean)) null)
-(defun compaction-owner-test--prefix-fixture (function &key owned-p)
+(-> compaction-owner-test/prefix-fixture (function &key (:owned-p boolean)) null)
+(defun compaction-owner-test/prefix-fixture (function &key owned-p)
   "Test that FUNCTION sends the captured prefix and publishes the retained tail."
-  (compaction-owner-test--fixture
+  (compaction-owner-test/fixture
    (lambda (application provider)
      (let* ((conversation (application-conversation application))
             (start        (conversation-input-items-for-request conversation :include-ephemeral-p nil))
@@ -1276,12 +1276,12 @@
        (setf (gethash private (conversation-input-item-families conversation)) ':other-family)
        (let* ((displaced-result
                 (nth-value 1
-                 (compaction-owner-test--append-exchange
+                 (compaction-owner-test/append-exchange
                   conversation "displaced"
                   (make-string (1+ *conversation-compaction-tail-characters*) :initial-element #\x))))
               (retained
                 (multiple-value-list
-                 (compaction-owner-test--append-exchange conversation "retained" "Newest result.")))
+                 (compaction-owner-test/append-exchange conversation "retained" "Newest result.")))
               (wire-call
                 (json-object "type" "function_call" "call_id" "displaced" "name" "use"
                              "arguments" "{\"name\":\"test.inspect\",\"arguments\":{}}"))
@@ -1299,15 +1299,15 @@
    :owned-p owned-p :large-p t)
   nil)
 
-(-> compaction-owner-test--call-with-credentials (application function) null)
-(defun compaction-owner-test--call-with-credentials (application function)
+(-> compaction-owner-test/call-with-credentials (application function) null)
+(defun compaction-owner-test/call-with-credentials (application function)
   "Call FUNCTION with the fixture's Codex credentials."
   (let ((configuration (application-configuration application)))
     (test-call-with-function-replacements
      (list (list 'credential-manager-credentials
                  (lambda (&rest arguments)
                    (declare (ignore arguments))
-                   (provider-tests--credentials configuration))))
+                   (provider-tests/credentials configuration))))
      function))
   nil)
 
@@ -1315,17 +1315,17 @@
 (defun test-compaction-owner-proactive ()
   "Test that proactive compaction uses the captured prefix before resuming the turn."
   (dolist (owned-p '(nil t))
-    (compaction-owner-test--prefix-fixture
+    (compaction-owner-test/prefix-fixture
      (lambda (application provider)
        (let* ((agent        (application-agent application))
               (conversation (application-conversation application))
               (failure nil) (result nil))
          (test-assert (agent-should-compact-p agent) "The real large-text estimate selects proactive compaction.")
-         (compaction-owner-test--call-with-credentials
+         (compaction-owner-test/call-with-credentials
           application
           (lambda ()
             (handler-case
-                (setf result (agent--run-provider-loop agent (make-instance 'agent-observer)))
+                (setf result (agent/run-provider-loop agent (make-instance 'agent-observer)))
               (error (condition) (setf failure condition)))))
          (format t "~&OWNER-PROACTIVE owner=~S failure=~S flags=~S~%"
                  owned-p (and failure (type-of failure)) (compaction-owner-compaction-flags provider))
@@ -1353,8 +1353,8 @@
 
 ;;;; -- Product Owner Lifecycles --
 
-(-> compaction-owner-test--settled (application integer) null)
-(defun compaction-owner-test--settled (application tokens)
+(-> compaction-owner-test/settled (application integer) null)
+(defun compaction-owner-test/settled (application tokens)
   "Check the actual owner ledger after all admitted work has settled."
   (let ((goal (application-goal application)))
     (test-assert (= tokens (getf goal :tokens-used 0)) "Only completed positive paid usage is charged.")
@@ -1363,8 +1363,8 @@
       (test-assert (zerop (getf goal key 0)) (format nil "No residual ~A." key))))
   nil)
 
-(-> compaction-owner-test--checkpoint (application) null)
-(defun compaction-owner-test--checkpoint (application)
+(-> compaction-owner-test/checkpoint (application) null)
+(defun compaction-owner-test/checkpoint (application)
   "Verify publication from authoritative disk, independently of the active projection."
   (let ((loaded (conversation-load
                  (conversation-pathname (application-conversation application)))))
@@ -1376,10 +1376,10 @@
 (defun test-compaction-owner-manual ()
   "Use manual application compaction with and without a mission owner."
   (dolist (owned-p '(nil t))
-    (compaction-owner-test--prefix-fixture
+    (compaction-owner-test/prefix-fixture
      (lambda (application provider)
        (let ((failure nil))
-         (compaction-owner-test--call-with-credentials
+         (compaction-owner-test/call-with-credentials
           application
           (lambda ()
             (handler-case (application-compact application)
@@ -1387,8 +1387,8 @@
          (format t "~&OWNER-MANUAL owned=~S failure=~S~%" owned-p (type-of failure))
          (test-assert (null failure) "Manual compaction returns normally.")
          (test-assert (equal '(t) (compaction-owner-compaction-flags provider)) "Manual compaction admits one paid summary.")
-         (compaction-owner-test--checkpoint application)
-         (when owned-p (compaction-owner-test--settled application 150))))
+         (compaction-owner-test/checkpoint application)
+         (when owned-p (compaction-owner-test/settled application 150))))
      :owned-p owned-p))
   nil)
 
@@ -1407,7 +1407,7 @@
 (-> test-compaction-owner-reactive () null)
 (defun test-compaction-owner-reactive ()
   "Reject the initial wire envelope with a genuine output allowance, then recover."
-  (compaction-owner-test--fixture
+  (compaction-owner-test/fixture
    (lambda (application provider)
      (let* ((conversation (application-conversation application))
             (agent (application-agent application)) (failure nil)
@@ -1415,24 +1415,24 @@
        (conversation-append-provider-item conversation (agent-test-message (make-string 400000 :initial-element #\h)))
        (conversation-append-user-message conversation "Continue the real text work.")
        (test-assert (not (agent-should-compact-p agent)) "The text conversation is below the real soft threshold.")
-       (compaction-owner-test--call-with-credentials
+       (compaction-owner-test/call-with-credentials
         application
         (lambda ()
-          (handler-case (agent--run-provider-loop agent observer)
+          (handler-case (agent/run-provider-loop agent observer)
             (error (condition) (setf failure condition)))))
        (format t "~&OWNER-REACTIVE failure=~S flags=~S~%" (type-of failure)
                (compaction-owner-compaction-flags provider))
        (test-assert (null failure) "Final admission recovery reaches the checkpoint and the resumed answer.")
        (test-assert (equal '(nil t) (compaction-owner-compaction-flags provider)) "The rejected ordinary wire request is never paid.")
-       (compaction-owner-test--checkpoint application)
-       (compaction-owner-test--settled application 180)))
+       (compaction-owner-test/checkpoint application)
+       (compaction-owner-test/settled application 180)))
    :owned-p t)
   nil)
 
 (-> test-compaction-owner-schedule () null)
 (defun test-compaction-owner-schedule ()
   "Consume a genuine claimed occurrence through the default mission runner."
-  (compaction-owner-test--fixture
+  (compaction-owner-test/fixture
    (lambda (application provider)
      (let* ((now     100)
             (service (mission-schedule-service-create application :clock (lambda () now)
@@ -1441,9 +1441,9 @@
        (application-mission-schedule-add application :id "owner" :content "Inspect scheduled work."
                                         :at 100 :interval 10)
        (let* ((occurrence (first (application-mission-schedules-wake application)))
-              (ticket (mission-schedule-tests--ticket occurrence)) (failure nil))
+              (ticket (mission-schedule-tests/ticket occurrence)) (failure nil))
          (test-assert (eq :claimed (getf occurrence :state)) "The real scheduler persists a claimed ticket before execution.")
-         (compaction-owner-test--call-with-credentials application
+         (compaction-owner-test/call-with-credentials application
           (lambda ()
             (handler-case (application-operation-call application "mission-wakeup" ticket)
               (error (condition) (setf failure condition)))))
@@ -1455,8 +1455,8 @@
            (handler-case (application-operation-call application "mission-wakeup" ticket)
              (mission-error () nil))
            (test-assert (= count (length (compaction-owner-input-snapshots provider))) "Reconsuming the claimed ticket issues no request."))
-         (compaction-owner-test--checkpoint application)
-         (compaction-owner-test--settled application 180)
+         (compaction-owner-test/checkpoint application)
+         (compaction-owner-test/settled application 180)
          (setf now 110
                (compaction-owner-results provider)
                (list (agent-test-result "later" (list (agent-test-message "Later scheduled answer."))
@@ -1464,9 +1464,9 @@
          (let ((next (first (application-mission-schedules-wake application))))
            (test-assert next "The next recurring occurrence is independently eligible.")
            (when next
-               (compaction-owner-test--call-with-credentials
+               (compaction-owner-test/call-with-credentials
                 application (lambda ()
-                             (application-operation-call application "mission-wakeup" (mission-schedule-tests--ticket next))))
+                             (application-operation-call application "mission-wakeup" (mission-schedule-tests/ticket next))))
              (test-assert (= 3 (length (compaction-owner-input-snapshots provider))) "A later recurrence actually answers."))))))
    :owned-p t :large-p t)
   nil)
@@ -1475,28 +1475,28 @@
 (defun test-compaction-owner-terminal-idle ()
   "Run due terminal episodes with and without mission ownership, then accept later input."
   (dolist (owned-p '(nil t))
-    (compaction-owner-test--prefix-fixture
+    (compaction-owner-test/prefix-fixture
      (lambda (application provider)
        (let* ((controller                       (make-instance 'application-input-controller :application application :main-thread (current-thread)))
               (*idle-compaction-clock-function* (lambda () 1180)))
          (setf (application-input-controller application) controller
                (config :prompt-cache-retention-seconds (application-configuration application)) 300)
-         (idle-compaction-tests--prime application)
-         (let ((work (application-input-controller--next-work controller)))
+         (idle-compaction-tests/prime application)
+         (let ((work (application-input-controller/next-work controller)))
            (test-assert (eq :idle-compaction (first work)) "A due real episode selects idle work.")
-           (compaction-owner-test--call-with-credentials application
-            (lambda () (application-input-controller--run-work controller work)))
-           (application-input-controller--finish-work controller)
-           (compaction-owner-test--checkpoint application)
+           (compaction-owner-test/call-with-credentials application
+            (lambda () (application-input-controller/run-work controller work)))
+           (application-input-controller/finish-work controller)
+           (compaction-owner-test/checkpoint application)
            (test-assert (null (application-idle-compaction-episode application)) "The idle opportunity is consumed once.")
            (test-assert (not (application-input-controller-active-p controller)) "The terminal controller releases activity.")
            (test-assert (equal '(t) (compaction-owner-compaction-flags provider)) "Idle maintenance completes one paid summary.")
-           (when owned-p (compaction-owner-test--settled application 150))
-           (compaction-owner-test--call-with-credentials
+           (when owned-p (compaction-owner-test/settled application 150))
+           (compaction-owner-test/call-with-credentials
             application (lambda ()
-                         (application--run-message-input application "Later actual user input." :goal-continuations-p nil)))
+                         (application/run-message-input application "Later actual user input." :goal-continuations-p nil)))
            (test-assert (equal '(nil t) (compaction-owner-compaction-flags provider)) "Later input gets its ordinary answer.")
-           (when owned-p (compaction-owner-test--settled application 180)))
+           (when owned-p (compaction-owner-test/settled application 180)))
          (setf (application-input-controller application) nil)))
      :owned-p owned-p))
   nil)
@@ -1504,9 +1504,9 @@
 
 ;;;; -- Unpublishable Compaction --
 
-(-> compaction-owner-test--no-fit
+(-> compaction-owner-test/no-fit
     (application compaction-owner-test-provider keyword &key (:entry keyword)) null)
-(defun compaction-owner-test--no-fit (application provider phase &key entry)
+(defun compaction-owner-test/no-fit (application provider phase &key entry)
   "Exercise pre-dispatch and postpaid refusal through shared channel owners."
   (setf (config :compaction-threshold-percent (application-configuration application)) 35)
   (let* ((conversation                     (application-conversation application))
@@ -1515,7 +1515,7 @@
                                                (make-instance 'application-input-controller
                                                               :application application :main-thread (current-thread))))
          (*idle-compaction-clock-function* (lambda () 1180))
-         (note-original                    (symbol-function 'agent--note-compaction-request))
+         (note-original                    (symbol-function 'agent/note-compaction-request))
          (arrival nil) (escaped nil) (result nil) (ticket nil) (service nil) (completion-id nil))
     (ecase phase
       (:before
@@ -1531,30 +1531,30 @@
     (setf (application-input-controller application) controller)
     (when (eq entry :terminal)
       (setf (config :prompt-cache-retention-seconds (application-configuration application)) 300)
-      (idle-compaction-tests--prime application))
+      (idle-compaction-tests/prime application))
     (when (eq entry :wakeup)
       (setf service (mission-schedule-service-create
                      application :clock (lambda () 100)
                      :enqueue           (lambda (owner command) (declare (ignore owner command)) t))
             (gethash application *mission-schedule-services*) service)
       (application-mission-schedule-add application :id "no-fit" :content "Perform scheduled work." :at 100 :interval 10)
-      (setf ticket (mission-schedule-tests--ticket (first (application-mission-schedules-wake application)))))
+      (setf ticket (mission-schedule-tests/ticket (first (application-mission-schedules-wake application)))))
     (case entry
       (:prompt
-       (compaction-owner-test--admit-input controller "Actual explicit input."))
+       (compaction-owner-test/admit-input controller "Actual explicit input."))
       (:queue
-       (compaction-owner-test--admit-input controller "Actual queued input.")
-       (compaction-owner-test--admit-input controller "Remaining queued input."))
+       (compaction-owner-test/admit-input controller "Actual queued input.")
+       (compaction-owner-test/admit-input controller "Remaining queued input."))
       (:completion
-       (setf completion-id (compaction-owner-test--ready-completion application))))
+       (setf completion-id (compaction-owner-test/ready-completion application))))
     (test-call-with-function-replacements
-     (list (list 'agent--note-compaction-request
+     (list (list 'agent/note-compaction-request
                  (lambda (agent observer &rest arguments)
                    (multiple-value-prog1 (apply note-original agent observer arguments)
                      (when arrival
                        (funcall (shiftf arrival nil)))))))
      (lambda ()
-       (compaction-owner-test--call-with-credentials
+       (compaction-owner-test/call-with-credentials
         application
         (lambda ()
           (handler-case
@@ -1563,15 +1563,15 @@
                       (:manual
                        (application-compact application))
                       (:turn
-                       (nth-value 1 (application--run-turn application "Perform requested work." :continuation-p t)))
+                       (nth-value 1 (application/run-turn application "Perform requested work." :continuation-p t)))
                       (:message
-                       (application--run-message-input application "Actual mission input."))
+                       (application/run-message-input application "Actual mission input."))
                       (:continuation
-                       (application--run-goal-continuations application))
+                       (application/run-goal-continuations application))
                       (:wakeup
                        (application-operation-call application "mission-wakeup" ticket))
                       ((:terminal :prompt :queue :completion)
-                       (compaction-owner-test--run-next controller))))
+                       (compaction-owner-test/run-next controller))))
             (serious-condition (condition) (setf escaped condition)))))))
     (let* ((records (conversation-records-newest conversation 100))
            (loaded  (conversation-load (conversation-pathname conversation))))
@@ -1584,10 +1584,10 @@
       (test-assert (equal (test-conversation-inputs loaded) (test-conversation-inputs conversation))
                    "Reload preserves the original history and every concurrent arrival.")
       (when completion-id
-        (test-assert (task-completion--delivered-p loaded completion-id) "The claimed job is delivered durably once."))
+        (test-assert (task-completion/delivered-p loaded completion-id) "The claimed job is delivered durably once."))
       (test-assert (= (if (eq phase :after) 1 0) (length (compaction-owner-input-snapshots provider)))
                    "Only an admitted summary incurs usage.")
-      (compaction-owner-test--settled application (if (eq phase :after) 150 0))
+      (compaction-owner-test/settled application (if (eq phase :after) 150 0))
       (when (eq entry :turn)
         (test-assert (eq :failed result) "The shared inference owner stops successful finalization on refusal."))
       (when service
@@ -1613,24 +1613,24 @@
   "Check pre-dispatch exhaustion and post-paid refusal."
   (dolist (phase '(:before :after))
     (dolist (entry '(:manual :turn :message :continuation :wakeup :terminal))
-      (compaction-owner-test--fixture
-       (lambda (application provider) (compaction-owner-test--no-fit application provider phase :entry entry))
+      (compaction-owner-test/fixture
+       (lambda (application provider) (compaction-owner-test/no-fit application provider phase :entry entry))
        :owned-p t)))
   nil)
 
 
 ;;;; -- Prompt and Continuation Refusals --
 
-(-> compaction-owner-test--turn-refusal (keyword) null)
-(defun compaction-owner-test--turn-refusal (entry)
+(-> compaction-owner-test/turn-refusal (keyword) null)
+(defun compaction-owner-test/turn-refusal (entry)
   "Test that channel work finalizes once per refusal."
   (dolist (phase '(:before :after))
-    (compaction-owner-test--matrix-fixture
+    (compaction-owner-test/matrix-fixture
      (lambda (application provider events)
        (let ((agent (application-agent application)))
          (unwind-protect
               (progn
-                (compaction-owner-test--no-fit application provider phase :entry entry)
+                (compaction-owner-test/no-fit application provider phase :entry entry)
                 (test-assert (= 1 (count :work-finished (first events) :key #'first))
                              "Refusal publishes exactly one terminal channel work event.")
                 (test-assert (application-input-controller-queued-work-paused-p (application-input-controller application))
@@ -1638,42 +1638,42 @@
                 (when (eq entry :completion)
                   (test-assert (null (task-completion-pending agent)) "Delivered completion work cannot repeat.")))
            (when (eq entry :completion)
-             (task-orchestrator-close (task-completion--runtime agent))))))
+             (task-orchestrator-close (task-completion/runtime agent))))))
      :owned-p t))
   nil)
 
 (-> test-compaction-owner-no-fit-acp-prompt () null)
 (defun test-compaction-owner-no-fit-acp-prompt ()
   "Test that local refusal finalizes the work and returns a normal ACP response."
-  (compaction-owner-test--turn-refusal ':prompt)
-  (compaction-owner-test--wire-refusal))
+  (compaction-owner-test/turn-refusal ':prompt)
+  (compaction-owner-test/wire-refusal))
 
 (-> test-compaction-owner-no-fit-queue () null)
 (defun test-compaction-owner-no-fit-queue ()
   "Test that recovery consumes queued input once if the context cannot fit."
-  (compaction-owner-test--turn-refusal ':queue))
+  (compaction-owner-test/turn-refusal ':queue))
 
 (-> test-compaction-owner-no-fit-completion () null)
 (defun test-compaction-owner-no-fit-completion ()
   "Test that the channel delivers a completed job once if recovery cannot fit."
-  (compaction-owner-test--turn-refusal ':completion))
+  (compaction-owner-test/turn-refusal ':completion))
 
 
 ;;;; -- Paid Summary Arrival and Terminal Ownership --
 
-(-> compaction-owner-test--owner-snapshot
+(-> compaction-owner-test/owner-snapshot
     (&key (:entry keyword) (:owned-p boolean) (:arrival-size (option (integer 1)))
           (:reuse-p boolean) (:controller-p boolean) (:one-shot-p boolean)) list)
-(defun compaction-owner-test--owner-snapshot
+(defun compaction-owner-test/owner-snapshot
     (&key entry owned-p arrival-size reuse-p controller-p one-shot-p)
   "Observe real owning work and append a canonical arrival after original decoded usage persistence."
   (let ((snapshot nil))
-    (compaction-owner-test--fixture
+    (compaction-owner-test/fixture
      (lambda (application provider)
        (let* ((conversation  (application-conversation application))
               (configuration (application-configuration application))
-              (note-original (symbol-function 'agent--note-compaction-request))
-              (fit-original  (symbol-function 'agent--validate-compaction-projection))
+              (note-original (symbol-function 'agent/note-compaction-request))
+              (fit-original  (symbol-function 'agent/validate-compaction-projection))
               (controller    (if controller-p
                               (application-input-controller-create application :load-pending-p nil)
                               (make-instance 'application-input-controller
@@ -1685,20 +1685,20 @@
          (when (eq entry :wakeup)
            (setf service (mission-schedule-service-create
                           application :clock (lambda () 100) :notify (when controller-p (lambda () nil))
-                          :enqueue (if controller-p #'mission-schedule--queue
+                          :enqueue (if controller-p #'mission-schedule/queue
                                        (lambda (owner command) (declare (ignore owner command)) t)))
                  (gethash application *mission-schedule-services*) service)
            (apply #'application-mission-schedule-add application :id "paid-arrival"
                   :content "Perform scheduled work." :at 100 (unless one-shot-p (list :interval 10)))
-           (setf ticket (mission-schedule-tests--ticket
+           (setf ticket (mission-schedule-tests/ticket
                          (first (application-mission-schedules-wake application)))))
          (test-call-with-function-replacements
           (list
            (list 'credential-manager-credentials
                  (lambda (&rest arguments)
                    (declare (ignore arguments))
-                   (provider-tests--credentials configuration)))
-           (list 'agent--note-compaction-request
+                   (provider-tests/credentials configuration)))
+           (list 'agent/note-compaction-request
                  (lambda (agent observer &rest arguments)
                    (multiple-value-prog1 (apply note-original agent observer arguments)
                      (let ((usage (provider-usage-normalize (getf arguments :usage))))
@@ -1710,13 +1710,13 @@
                        (conversation-append-user-message
                         conversation (make-string arrival-size :initial-element #\n))
                        (push (list :canonical-arrival arrival-size) events)))))
-           (list 'agent--validate-compaction-projection
+           (list 'agent/validate-compaction-projection
                  (lambda (&rest arguments)
                    (push (list :validation-start) events)
                    (handler-bind
                        ((provider-context-budget-error
                           (lambda (condition)
-                            (compaction-owner-test--refusal-budget condition)
+                            (compaction-owner-test/refusal-budget condition)
                             (push (list :validation-refusal (type-of condition)) events))))
                      (multiple-value-prog1 (apply fit-original arguments)
                        (push (list :validation-returned) events))))))
@@ -1734,17 +1734,17 @@
                          (when owned-p
                            (application-input-controller-submit-primary-prompt
                             controller "Later queued user work." :prefer-steering-p nil))
-                         (let ((work (application-input-controller--next-work controller)))
+                         (let ((work (application-input-controller/next-work controller)))
                            (push (list :terminal-work (first work)) events)
                            (unwind-protect
-                                (application-input-controller--run-work controller work)
-                             (application-input-controller--finish-work controller))))
+                                (application-input-controller/run-work controller work)
+                             (application-input-controller/finish-work controller))))
                         (:wakeup
                          (if controller-p
-                             (let ((work (application-input-controller--next-work controller)))
+                             (let ((work (application-input-controller/next-work controller)))
                                (push (list :terminal-work (first work)) events)
-                               (unwind-protect (application-input-controller--run-work controller work)
-                                 (application-input-controller--finish-work controller)))
+                               (unwind-protect (application-input-controller/run-work controller work)
+                                 (application-input-controller/finish-work controller)))
                              (application-operation-call application "mission-wakeup" ticket)))))
               (error (condition)
                 (setf failure condition)))
@@ -1794,7 +1794,7 @@
                           (agent-test-result "reuse-answer" (list (agent-test-message "Later actual answer."))
                                              :usage (json-object "input_tokens" 20 "output_tokens" 10))))
               (handler-case
-                  (setf reuse-result (application--run-message-input
+                  (setf reuse-result (application/run-message-input
                                       application "Later explicit user work." :goal-continuations-p nil))
                 (error (condition)
                   (setf reuse-failure condition)))
@@ -1807,8 +1807,8 @@
      :owned-p owned-p :large-p t)
     snapshot))
 
-(-> compaction-owner-test--paid-snapshot-checks (list) null)
-(defun compaction-owner-test--paid-snapshot-checks (snapshot)
+(-> compaction-owner-test/paid-snapshot-checks (list) null)
+(defun compaction-owner-test/paid-snapshot-checks (snapshot)
   "Check genuine paid completion, canonical arrival and original final guard in order."
   (let* ((events (getf snapshot :events))
          (kinds  (mapcar #'first events))
@@ -1833,7 +1833,7 @@
 (defun test-compaction-owner-paid-arrival-fixture ()
   "Qualify original-once usage interleaving with and without a small arrival."
   (dolist (arrival-size '(nil 64))
-    (let ((snapshot (compaction-owner-test--owner-snapshot
+    (let ((snapshot (compaction-owner-test/owner-snapshot
                      :entry ':manual :owned-p t :arrival-size arrival-size)))
       (test-assert (null (getf snapshot :failure)) "A fitting control returns normally.")
       (test-assert (getf snapshot :checkpoint-p) "Fitting controls publish a real validated checkpoint.")
@@ -1847,9 +1847,9 @@
 (defun test-compaction-owner-paid-refusals ()
   "Reject actual post-paid unpublishable projections without aborting manual or scheduled owners."
   (dolist (entry '(:manual :terminal-message :wakeup))
-    (let ((snapshot (compaction-owner-test--owner-snapshot
+    (let ((snapshot (compaction-owner-test/owner-snapshot
                      :entry entry :owned-p t :arrival-size 600000)))
-      (compaction-owner-test--paid-snapshot-checks snapshot)
+      (compaction-owner-test/paid-snapshot-checks snapshot)
       (test-assert (null (getf snapshot :failure)) "The real owner presents an explained refusal normally.")
       (test-assert (not (getf snapshot :aborted-p)) "A definitive fit refusal is not a crashed turn.")
       (test-assert (getf snapshot :notice-p) "The owner durably explains the context refusal.")
@@ -1863,7 +1863,7 @@
 (defun test-compaction-owner-terminal-messages ()
   "Reach real submitted terminal message work with and without a mission owner."
   (dolist (owned-p '(nil t))
-    (let ((snapshot (compaction-owner-test--owner-snapshot :entry ':terminal-message :owned-p owned-p)))
+    (let ((snapshot (compaction-owner-test/owner-snapshot :entry ':terminal-message :owned-p owned-p)))
       (test-assert (null (getf snapshot :failure)) "Compaction does not escape the terminal owner.")
       (test-assert (= 1 (getf snapshot :input-count)) "Real submitted user input is persisted exactly once.")
       (test-assert (equal '(nil t) (getf snapshot :flags)) "One real summary and the original ordinary answer complete.")
@@ -1878,10 +1878,10 @@
 
 ;;;; -- Channel Owner Matrix --
 
-(-> compaction-owner-test--matrix-fixture (function &key (:owned-p boolean)) null)
-(defun compaction-owner-test--matrix-fixture (function &key owned-p)
+(-> compaction-owner-test/matrix-fixture (function &key (:owned-p boolean)) null)
+(defun compaction-owner-test/matrix-fixture (function &key owned-p)
   "Call FUNCTION with the application, provider and recorded channel events."
-  (compaction-owner-test--fixture
+  (compaction-owner-test/fixture
    (lambda (application provider)
      (let ((controller      (make-instance 'application-input-controller
                                            :application application :main-thread (current-thread)))
@@ -1911,26 +1911,26 @@
                                (deque-pop-front (application-input-controller-work-items controller))
                                (setf queued-boundary nil
                                      (application-deferred-goal-continuation application) nil)
-                               (application-input-controller--persist-pending controller))))))
+                               (application-input-controller/persist-pending controller))))))
              (lambda () (funcall function application provider events)))
          (setf (application-input-controller application) nil))))
    :owned-p owned-p :large-p t)
   nil)
 
-(-> compaction-owner-test--matrix-snapshot
+(-> compaction-owner-test/matrix-snapshot
     (&key (:entry keyword) (:owned-p boolean) (:arrival-p boolean) (:image-p boolean)
           (:reuse-p boolean) (:cancel-before-refusal-p boolean)) list)
-(defun compaction-owner-test--matrix-snapshot
+(defun compaction-owner-test/matrix-snapshot
     (&key entry owned-p arrival-p image-p reuse-p cancel-before-refusal-p)
   "Observe channel work, durable recovery and later explicit input."
   (let ((snapshot nil))
-    (compaction-owner-test--matrix-fixture
+    (compaction-owner-test/matrix-fixture
      (lambda (application provider published-events)
        (let* ((conversation                     (application-conversation application))
               (configuration                    (application-configuration application))
               (controller                       (application-input-controller application))
-              (note-original                    (symbol-function 'agent--note-compaction-request))
-              (fit-original                     (symbol-function 'agent--validate-compaction-projection))
+              (note-original                    (symbol-function 'agent/note-compaction-request))
+              (fit-original                     (symbol-function 'agent/validate-compaction-projection))
               (*idle-compaction-clock-function* (lambda () 1180))
               (summaries 0) (events nil) (failure nil) (completion-id nil))
          (setf (compaction-owner-results provider)
@@ -1946,20 +1946,20 @@
          (case entry
            (:idle
             (setf (config :prompt-cache-retention-seconds configuration) 300)
-            (idle-compaction-tests--prime application))
+            (idle-compaction-tests/prime application))
            (:prompt
-            (compaction-owner-test--admit-input controller "Matrix actual client input."))
+            (compaction-owner-test/admit-input controller "Matrix actual client input."))
            (:queue
-            (compaction-owner-test--admit-input controller "Matrix claimed queued input.")
-            (compaction-owner-test--admit-input controller "Matrix unclaimed queued tail."))
+            (compaction-owner-test/admit-input controller "Matrix claimed queued input.")
+            (compaction-owner-test/admit-input controller "Matrix unclaimed queued tail."))
            (:completion
-            (setf completion-id (compaction-owner-test--ready-completion application))))
+            (setf completion-id (compaction-owner-test/ready-completion application))))
          (unwind-protect
               (test-call-with-function-replacements
                (list
                 (list 'credential-manager-credentials
-                      (lambda (&rest arguments) (declare (ignore arguments)) (provider-tests--credentials configuration)))
-                (list 'agent--note-compaction-request
+                      (lambda (&rest arguments) (declare (ignore arguments)) (provider-tests/credentials configuration)))
+                (list 'agent/note-compaction-request
                       (lambda (agent observer &rest arguments)
                         (multiple-value-prog1 (apply note-original agent observer arguments)
                           (let ((usage (provider-usage-normalize (getf arguments :usage))))
@@ -1969,20 +1969,20 @@
                           (when (and arrival-p (= summaries 1))
                             (conversation-append-user-message conversation (make-string 600000 :initial-element #\n))
                             (push (list :canonical-arrival 600000) events)))))
-                (list 'agent--validate-compaction-projection
+                (list 'agent/validate-compaction-projection
                       (lambda (&rest arguments)
                         (push (list :validation-start) events)
                         (handler-bind ((provider-context-budget-error
                                          (lambda (condition)
-                                           (compaction-owner-test--refusal-budget condition)
+                                           (compaction-owner-test/refusal-budget condition)
                                            (push (list :validation-refusal (type-of condition)) events)
                                            (when cancel-before-refusal-p
-                                             (application-input-controller--request-active-turn-cancellation
+                                             (application-input-controller/request-active-turn-cancellation
                                               controller :pause-queued-work-p t)))))
                           (apply fit-original arguments)))))
                (lambda ()
                  (handler-case
-                     (compaction-owner-test--run-next controller)
+                     (compaction-owner-test/run-next controller)
                    (serious-condition (condition) (setf failure condition)))
                  (let* ((records (conversation-records-newest conversation 200))
                         (loaded  (conversation-load (conversation-pathname conversation)))
@@ -2013,15 +2013,15 @@
                                :queue-reloaded-tail-p
                                (and (eq entry :queue)
                                     (let ((reopened (make-instance 'application-input-controller :application application :main-thread nil)))
-                                      (application-input-controller--load-pending reopened)
+                                      (application-input-controller/load-pending reopened)
                                       (equal '("Matrix unclaimed queued tail.")
                                              (mapcar (lambda (work) (user-message-input-text (second work)))
                                                      (deque->list (application-input-controller-work-items reopened))))))
-                               :completion-delivered-p  (and completion-id (task-completion--delivered-p loaded completion-id))
+                               :completion-delivered-p  (and completion-id (task-completion/delivered-p loaded completion-id))
                                :automatic-work-p        (or (with-lock-held ((application-input-controller-lock controller))
-                                                              (application-input-controller--queued-work-ready-locked-p
+                                                              (application-input-controller/queued-work-ready-locked-p
                                                                controller))
-                                                            (application-job-completions--take-work controller)))))
+                                                            (application-job-completions/take-work controller)))))
                  (when reuse-p
                     (let ((before        (length (compaction-owner-input-snapshots provider)))
                           (history       (test-conversation-inputs conversation))
@@ -2040,8 +2040,8 @@
                         (lambda ()
                            (handler-case
                                (progn
-                                 (compaction-owner-test--admit-input controller "Matrix later explicit input.")
-                                 (compaction-owner-test--run-next controller))
+                                 (compaction-owner-test/admit-input controller "Matrix later explicit input.")
+                                 (compaction-owner-test/run-next controller))
                              (serious-condition (condition) (setf later-failure condition))))))
                      (setf (getf snapshot :later-failure) (and later-failure (type-of later-failure))
                             (getf snapshot :later-failure-message) (and later-failure (princ-to-string later-failure))
@@ -2055,12 +2055,12 @@
                            (and (not (application-input-controller-active-p controller))
                                 (zerop (getf (application-goal application) :requests-outstanding 0))
                                 (zerop (getf (application-goal application) :tokens-reserved 0))))))))
-           (when completion-id (task-orchestrator-close (task-completion--runtime (application-agent application)))))))
+           (when completion-id (task-orchestrator-close (task-completion/runtime (application-agent application)))))))
      :owned-p owned-p)
     snapshot))
 
-(-> compaction-owner-test--matrix-checks (list) null)
-(defun compaction-owner-test--matrix-checks (snapshot)
+(-> compaction-owner-test/matrix-checks (list) null)
+(defun compaction-owner-test/matrix-checks (snapshot)
   "Assert that the channel releases ownership and publishes a checkpoint or a local refusal."
   (test-assert (null (getf snapshot :failure)) "A local refusal does not escape as a channel crash.")
   (test-assert (not (getf snapshot :aborted-p)) "A local refusal is not recorded as a crashed model turn.")
@@ -2069,7 +2069,7 @@
   (test-assert (not (getf snapshot :controller-active-p)) "The controller releases ownership.")
   (if (getf snapshot :arrival-size)
       (progn
-        (compaction-owner-test--paid-snapshot-checks snapshot)
+        (compaction-owner-test/paid-snapshot-checks snapshot)
         (test-assert (getf snapshot :notice-p) "A postpaid refusal has a persisted context explanation.")
         (test-assert (not (getf snapshot :automatic-work-p)) "Refusal cannot automatically retry queued or completion work."))
       (progn
@@ -2115,8 +2115,8 @@
   (dolist (entry '(:prompt :queue :completion))
     (dolist (owned-p '(nil t))
       (dolist (arrival-p '(nil t))
-        (compaction-owner-test--matrix-checks
-         (compaction-owner-test--matrix-snapshot :entry entry :owned-p owned-p :arrival-p arrival-p)))))
+        (compaction-owner-test/matrix-checks
+         (compaction-owner-test/matrix-snapshot :entry entry :owned-p owned-p :arrival-p arrival-p)))))
   nil)
 
 (-> test-compaction-owner-idle-matrix () null)
@@ -2124,8 +2124,8 @@
   "Run due idle episodes through the shared owner and submit later input."
   (dolist (owned-p '(nil t))
     (dolist (arrival-p '(nil t))
-      (compaction-owner-test--matrix-checks
-       (compaction-owner-test--matrix-snapshot :entry ':idle :owned-p owned-p :arrival-p arrival-p :reuse-p t))))
+      (compaction-owner-test/matrix-checks
+       (compaction-owner-test/matrix-snapshot :entry ':idle :owned-p owned-p :arrival-p arrival-p :reuse-p t))))
   nil)
 
 (-> test-compaction-owner-image-and-reuse () null)
@@ -2133,8 +2133,8 @@
   "Contrast synthetic image and text owners and role-qualify fitting later ordinary answers."
   (dolist (image-p '(nil t))
     (dolist (arrival-p '(nil t))
-      (compaction-owner-test--matrix-checks
-       (compaction-owner-test--matrix-snapshot :entry ':prompt :owned-p t
+      (compaction-owner-test/matrix-checks
+       (compaction-owner-test/matrix-snapshot :entry ':prompt :owned-p t
                                              :arrival-p arrival-p :image-p image-p :reuse-p t))))
   nil)
 
@@ -2151,23 +2151,23 @@
 (-> test-compaction-owner-return-values () null)
 (defun test-compaction-owner-return-values ()
   "Accept generic extensions returning zero, one, or multiple values at the real terminal owner."
-  (compaction-owner-test--fixture
+  (compaction-owner-test/fixture
    (lambda (application provider)
      (declare (ignore provider))
      (let* ((agent         (application-agent application))
             (primary       (agent-test-result "extension" (list (agent-test-message "Extension result."))))
-            (note-original (symbol-function 'application--note-goal-turn)))
+            (note-original (symbol-function 'application/note-goal-turn)))
        (change-class agent 'compaction-owner-values-agent :return-values nil)
        (dolist (returned (list nil (list primary) (list primary :secondary)))
          (setf (slot-value agent 'return-values) returned)
          (let ((noted :unset) (failure nil) (result nil))
            (test-call-with-function-replacements
-            (list (list 'application--note-goal-turn
+            (list (list 'application/note-goal-turn
                         (lambda (owner value)
                           (setf noted value)
                           (when value (funcall note-original owner value)))))
             (lambda ()
-              (handler-case (setf result (multiple-value-list (application--run-turn application "Extension input.")))
+              (handler-case (setf result (multiple-value-list (application/run-turn application "Extension input.")))
                 (error (condition) (setf failure condition)))))
            (test-assert (null failure) "The actual turn owner accepts the extension's value count.")
            (test-assert (equal (list nil (first returned)) result) "Only the primary extension value is selected.")
@@ -2178,7 +2178,7 @@
 (defun test-compaction-owner-idle-cancellation-refusal ()
   "Give recorded channel cancellation precedence over final-fit idle refusal."
   (dolist (cancel-p '(nil t))
-    (let ((snapshot (compaction-owner-test--matrix-snapshot
+    (let ((snapshot (compaction-owner-test/matrix-snapshot
                      :entry ':idle :owned-p t :arrival-p t :cancel-before-refusal-p cancel-p)))
       (test-assert (= 1 (getf snapshot :summaries)) "The paid summary completed before final validation.")
       (test-assert (= 150 (getf snapshot :paid)) "Paid usage settles once.")
@@ -2199,8 +2199,8 @@
 (-> test-compaction-owner-finalization-errors () null)
 (defun test-compaction-owner-finalization-errors ()
   "Test that goal and title failures stay outside the inference refusal catch."
-  (dolist (target '(application--note-goal-turn application--maybe-name-session))
-    (compaction-owner-test--fixture
+  (dolist (target '(application/note-goal-turn application/maybe-name-session))
+    (compaction-owner-test/fixture
      (lambda (application provider)
        (declare (ignore provider))
        (let* ((agent     (application-agent application))
@@ -2215,7 +2215,7 @@
                 (list 'application-present-context-refusal
                       (lambda (&rest arguments) (declare (ignore arguments)) (incf presented))))
           (lambda ()
-            (handler-case (application--run-turn application "Finalization input.")
+            (handler-case (application/run-turn application "Finalization input.")
               (provider-context-budget-error (failure) (setf caught failure)))))
          (test-assert (eq condition caught) "The original finalization condition escapes to its existing owner.")
          (test-assert (zerop presented) "A finalization failure is not presented as inference context refusal.")))))
@@ -2226,7 +2226,7 @@
   "Consume valid claimed wakeups through the default enqueue, terminal dispatch and default runner."
   (dolist (mode '(:fitting-recurring :refused-recurring :refused-one-shot))
     (let* ((arrival-p (not (eq mode :fitting-recurring)))
-           (snapshot  (compaction-owner-test--owner-snapshot
+           (snapshot  (compaction-owner-test/owner-snapshot
                        :entry :wakeup :owned-p t
                        :controller-p t :one-shot-p (eq mode :refused-one-shot)
                        :arrival-size (when arrival-p 600000))))
@@ -2248,37 +2248,37 @@
                    "No usage remains outstanding, reserved, or unknown.")))
   nil)
 
-(-> compaction-owner-test--admit-input (application-input-controller string) null)
-(defun compaction-owner-test--admit-input (controller text)
+(-> compaction-owner-test/admit-input (application-input-controller string) null)
+(defun compaction-owner-test/admit-input (controller text)
   "Deliver TEXT through the controller's durable message admission path."
   (test-assert (application-input-controller-admit-world-message
                 controller text (format nil "compaction fixture: ~A" text) :prefer-steering-p nil)
                "The channel controller admits the fixture message.")
   nil)
 
-(-> compaction-owner-test--run-next (application-input-controller) null)
-(defun compaction-owner-test--run-next (controller)
+(-> compaction-owner-test/run-next (application-input-controller) null)
+(defun compaction-owner-test/run-next (controller)
   "Dispatch and finalize one genuinely selected channel work item."
-  (let ((work (application-input-controller--next-work controller)))
+  (let ((work (application-input-controller/next-work controller)))
     (unwind-protect
-         (application-input-controller--run-work controller work)
-      (application-input-controller--finish-work controller)))
+         (application-input-controller/run-work controller work)
+      (application-input-controller/finish-work controller)))
   nil)
 
-(-> compaction-owner-test--ready-completion (application) non-empty-string)
-(defun compaction-owner-test--ready-completion (application)
+(-> compaction-owner-test/ready-completion (application) non-empty-string)
+(defun compaction-owner-test/ready-completion (application)
   "Start a real completed job and wait for its automatic continuation deadline."
   (let* ((agent    (application-agent application))
-         (job      (job-completion-tests--start agent (task-completion--runtime agent)))
+         (job      (job-completion-tests/start agent (task-completion/runtime agent)))
          (deadline (+ (get-internal-real-time) (* 10 internal-time-units-per-second))))
-    (loop until (application-job-completions--take-work (application-input-controller application))
+    (loop until (application-job-completions/take-work (application-input-controller application))
           do (when (> (get-internal-real-time) deadline)
                (error "The completed job did not become eligible for channel delivery."))
              (sleep 0.01))
     (session-job-execution-identifier job)))
 
-(-> compaction-owner-test--wire-refusal () null)
-(defun compaction-owner-test--wire-refusal ()
+(-> compaction-owner-test/wire-refusal () null)
+(defun compaction-owner-test/wire-refusal ()
   "Test that a local admission refusal completes and replays over ACP."
   (with-test-environment (("AUTOLITH_CONTEXT_WINDOW" "144000")
                           ("AUTOLITH_CONTEXT_OUTPUT_RESERVE" "8192")
@@ -2288,13 +2288,13 @@
                                      :configuration      configuration
                                      :credential-manager (provider-credential-manager (provider-create configuration))
                                      :results            nil)))
-        (acp-session-test--call-with-client
+        (acp-session-test/call-with-client
          configuration
          (lambda (service client)
            (let* ((root         (test-configuration-root configuration))
                   (identifier   (agentcomms:client-new-session client (namestring root)))
-                  (session      (acp-service--session service identifier))
-                  (application  (acp-session-test--application session))
+                  (session      (acp-service/session service identifier))
+                  (application  (acp-session-test/application session))
                   (conversation (application-conversation application)))
              (setf (config :session-title-generation-p configuration) nil)
              (conversation-append-user-message conversation (make-string 600000 :initial-element #\x))
@@ -2309,7 +2309,7 @@
                           "The hosted channel is already visible in the presentation catalogue.")
              (test-assert (application-world-agent-present-p application)
                           "A hosted-only projection does not refuse agent admission.")
-             (compaction-owner-test--call-with-credentials
+             (compaction-owner-test/call-with-credentials
               application
               (lambda ()
                 (let ((result (agentcomms:client-prompt

@@ -20,7 +20,7 @@
          (schema     (tool-parameters tool))
          (properties (and (json-object-p schema) (json-get schema "properties"))))
     (multiple-value-bind (required optional)
-        (application-operation--tool-property-names tool)
+        (application-operation/tool-property-names tool)
       (with-output-to-string (stream)
         (when (or required optional)
           (format stream "## Arguments~%~%")
@@ -30,12 +30,12 @@
                                      (json-get property "description")))
                    (type        (and (json-object-p property) (json-get property "type"))))
               (format stream "- ~A **~A**~@[ · ~A~]~%~@[  ~A~%~]"
-                      (application-help--inline-code
-                       (application--lisp-key-token name))
+                      (application-help/inline-code
+                       (application/lisp-key-token name))
                       (if (member name required :test #'string=)
                           "required"
                           "optional")
-                      (and (stringp type) (application-help--inline-code type))
+                      (and (stringp type) (application-help/inline-code type))
                       (and (stringp description) description)))))))))
 
 (-> application-operation-help (application &optional t) string)
@@ -45,32 +45,32 @@
 Keyword topics select sections before commands. Other symbols and strings select
 commands before sections. Tool namespaces and command aliases are also accepted."
   (if (null topic)
-      (application-help--overview)
+      (application-help/overview)
       (let* ((operations (application-operation-list application))
-             (name       (application-help--topic-name topic))
+             (name       (application-help/topic-name topic))
              (section-p
                (or (keywordp topic)
                    (and (stringp topic)
                         (uiop:string-prefix-p
                          ":" (string-left-trim serapeum:whitespace topic)))))
-             (operation  (and name (application-help--find-operation name operations)))
+             (operation  (and name (application-help/find-operation name operations)))
              (section    (and name
                               (or section-p (null operation))
-                              (application-help--topic-document name operations))))
+                              (application-help/topic-document name operations))))
         (cond
           ((and section-p section)
            section)
           (operation
-           (application-help--operation-document operation))
+           (application-help/operation-document operation))
           (section
            section)
           (t
            (format nil "# Help~%~%~A~%~%~A"
                    (if name
                         (format nil "No help found for ~A."
-                                (application-help--inline-code name))
+                                (application-help/inline-code name))
                        "Choose a section keyword or a command name.")
-                   (application-help--topic-menu)))))))
+                   (application-help/topic-menu)))))))
 
 (-> application-help-completion-entries (application) list)
 (defun application-help-completion-entries (application)
@@ -78,12 +78,12 @@ commands before sections. Tool namespaces and command aliases are also accepted.
   (let ((command (application-command-find "help")))
     (when (and command
                (eq (application-command-definition-name command)
-                   'application--builtin-help-command))
+                   'application/builtin-help-command))
       (let* ((operations (application-operation-list application))
              (topics     (append (mapcar (lambda (entry) (getf entry :topic))
                                          *application-help-sections*)
                                  '(:local :commands :tools :keybinds :lodes :all)))
-             (namespaces (application-help--tool-namespaces operations)))
+             (namespaces (application-help/tool-namespaces operations)))
         (remove-duplicates
          (append
           (loop for topic in topics
@@ -105,8 +105,8 @@ commands before sections. Tool namespaces and command aliases are also accepted.
 
 ;;;; -- Documents --
 
-(-> application-help--overview () string)
-(defun application-help--overview ()
+(-> application-help/overview () string)
+(defun application-help/overview ()
   "Return the short entry page with executable Lisp examples and topic links."
   (format nil "# Autolith help
 
@@ -124,10 +124,10 @@ Talk to Autolith in plain text. Run local commands as Lisp forms.
 ~A
 
 For one command, use `(help 'open)`. For a tool, use `(help \"lisp.eval\")`."
-          (application-help--topic-menu)))
+          (application-help/topic-menu)))
 
-(-> application-help--topic-menu () string)
-(defun application-help--topic-menu ()
+(-> application-help/topic-menu () string)
+(defun application-help/topic-menu ()
   "Return the topic menu shared by the overview and unknown-subject guidance."
   (with-output-to-string (stream)
     (format stream "## Help topics~%~%")
@@ -141,8 +141,8 @@ Terminal keys: `(help :keybinds)`
 
 All commands: `(help :commands)` · Full reference: `(help :all)`")))
 
-(-> application-help--topic-document (string list) (option string))
-(defun application-help--topic-document (name operations)
+(-> application-help/topic-document (string list) (option string))
+(defun application-help/topic-document (name operations)
   "Return a named section or tool namespace document, or NIL when unknown."
   (let ((section (find name *application-help-sections*
                            :test #'string-equal
@@ -150,25 +150,25 @@ All commands: `(help :commands)` · Full reference: `(help :all)`")))
     (cond
       (section
        (format nil "~A~%~%Use `(help 'NAME)` for a command's usage and details."
-               (application-help--section-document section operations)))
+               (application-help/section-document section operations)))
       ((string= name "commands")
-       (application-help--command-document operations))
+       (application-help/command-document operations))
       ((string= name "tools")
-       (application-help--tool-index operations))
+       (application-help/tool-index operations))
       ((string= name "local")
-       (application-help--operation-list
-        "Local Lisp" (application-help--operations-of-kind operations ':local)))
+       (application-help/operation-list
+        "Local Lisp" (application-help/operations-of-kind operations ':local)))
       ((string= name "all")
        (format nil "~A~%~%~A~%~%~A"
-               (application-help--command-document operations)
-               (application-help--operation-list
-                "Local Lisp" (application-help--operations-of-kind operations ':local))
-               (application-help--operation-list
-                "Tools" (application-help--operations-of-kind operations ':tool))))
+               (application-help/command-document operations)
+               (application-help/operation-list
+                "Local Lisp" (application-help/operations-of-kind operations ':local))
+               (application-help/operation-list
+                "Tools" (application-help/operations-of-kind operations ':tool))))
       ((string= name "lodes")
        (application-help-lodes-document))
-      ((find name (application-help--tool-namespaces operations) :test #'string-equal)
-       (application-help--operation-list
+      ((find name (application-help/tool-namespaces operations) :test #'string-equal)
+       (application-help/operation-list
         (format nil "~A tools" name)
         (remove-if-not
          (lambda (operation)
@@ -178,22 +178,22 @@ All commands: `(help :commands)` · Full reference: `(help :all)`")))
       (t
        nil))))
 
-(-> application-help--operations-of-kind (list keyword) list)
-(defun application-help--operations-of-kind (operations kind)
+(-> application-help/operations-of-kind (list keyword) list)
+(defun application-help/operations-of-kind (operations kind)
   "Select one operation family through its CLOS kind protocol."
   (remove-if-not (lambda (operation) (eq (application-operation-kind operation) kind))
                  operations))
 
-(-> application-help--section-document (list list) string)
-(defun application-help--section-document (section operations)
+(-> application-help/section-document (list list) string)
+(defun application-help/section-document (section operations)
   "Return SECTION's currently registered commands in the preferred order."
-  (application-help--operation-list
+  (application-help/operation-list
    (getf section :title)
-   (application-help--commands-for-topic operations (getf section :topic))
+   (application-help/commands-for-topic operations (getf section :topic))
    (getf section :description)))
 
-(-> application-help--commands-for-topic (list (option keyword)) list)
-(defun application-help--commands-for-topic (operations topic)
+(-> application-help/commands-for-topic (list (option keyword)) list)
+(defun application-help/commands-for-topic (operations topic)
   "Select effective commands by their own topic and rank, preserving ties."
   (stable-sort
    (remove-if-not
@@ -208,33 +208,33 @@ All commands: `(help :commands)` · Full reference: `(help :all)`")))
                           (application-operation-backend second))))
        (and first-order (or (null second-order) (< first-order second-order)))))))
 
-(-> application-help--command-document (list) string)
-(defun application-help--command-document (operations)
+(-> application-help/command-document (list) string)
+(defun application-help/command-document (operations)
   "List commands using the help metadata of their effective registrations."
-  (let ((other (application-help--commands-for-topic operations nil)))
+  (let ((other (application-help/commands-for-topic operations nil)))
     (format nil "# Commands~%~%Use `(help 'NAME)` for usage and details.~%~%~{~A~^~%~%~}~@[~%~%~A~]"
             (loop for section in *application-help-sections*
-                  collect (application-help--section-document section operations))
-            (and other (application-help--operation-list "Other commands" other)))))
+                  collect (application-help/section-document section operations))
+            (and other (application-help/operation-list "Other commands" other)))))
 
-(-> application-help--operation-list (string list &optional (option string)) string)
-(defun application-help--operation-list (title operations &optional description)
+(-> application-help/operation-list (string list &optional (option string)) string)
+(defun application-help/operation-list (title operations &optional description)
   "Return a Markdown list with an optional section DESCRIPTION."
   (with-output-to-string (stream)
     (format stream "## ~A~%~%~@[~A~%~%~]" title description)
     (if operations
         (dolist (operation operations)
           (format stream "- ~A~%  ~A~%"
-                  (application-help--inline-code
+                  (application-help/inline-code
                    (terminal-completion-label (application-operation-completion-entry operation)))
-                  (application-help--summary operation)))
+                  (application-help/summary operation)))
         (format stream "No operations in this section."))))
 
-(-> application-help--operation-document (application-operation) string)
-(defun application-help--operation-document (operation)
+(-> application-help/operation-document (application-operation) string)
+(defun application-help/operation-document (operation)
   "Return one operation's description, highlighted usage, and backend notes."
   (let ((notes (application-help-operation-notes operation))
-        (usage (application-help--usage operation)))
+        (usage (application-help/usage operation)))
     (format nil "# ~A
 
 ~A
@@ -250,27 +250,27 @@ All commands: `(help :commands)` · Full reference: `(help :all)`")))
             (and (find #\[ usage) "Arguments in brackets are optional.")
             (and (plusp (length notes)) notes))))
 
-(defgeneric application-help--usage (operation)
+(defgeneric application-help/usage (operation)
   (:documentation "Return a usage form of OPERATION."))
 
-(defmethod application-help--usage ((operation application-operation))
+(defmethod application-help/usage ((operation application-operation))
   "Return the completion label of OPERATION."
   (terminal-completion-label (application-operation-completion-entry operation)))
 
-(defmethod application-help--usage ((operation application-tool-operation))
+(defmethod application-help/usage ((operation application-tool-operation))
   "Place the keyword arguments of the tool on separate lines."
   (multiple-value-bind (required optional)
-      (application-operation--tool-property-names (application-operation-backend operation))
+      (application-operation/tool-property-names (application-operation-backend operation))
     (format nil "(~A~{~%  ~A~})"
             (application-operation-name operation)
             (loop for name in (append required optional)
-                  collect (application-operation--tool-argument-fragment
+                  collect (application-operation/tool-argument-fragment
                            name (not (null (member name required :test #'string=))))))))
 
-(-> application-help--tool-index (list) string)
-(defun application-help--tool-index (operations)
+(-> application-help/tool-index (list) string)
+(defun application-help/tool-index (operations)
   "List callable tool namespaces rather than dumping every tool's schema."
-  (let ((namespaces (application-help--tool-namespaces operations)))
+  (let ((namespaces (application-help/tool-namespaces operations)))
     (with-output-to-string (stream)
       (format stream "# Tools
 
@@ -280,13 +280,13 @@ Choose a namespace or a tool name, for example `(help :lisp)` or `(help \"lisp.e
       (if namespaces
           (dolist (namespace namespaces)
             (format stream "- ~A · ~D tool~:P · ~A~%"
-                    (application-help--inline-code namespace)
+                    (application-help/inline-code namespace)
                     (count namespace operations :key #'application-operation-namespace :test #'equal)
-                    (application-help--inline-code (format nil "(help ~S)" namespace))))
+                    (application-help/inline-code (format nil "(help ~S)" namespace))))
           (format stream "No callable tools are registered.")))))
 
-(-> application-help--tool-namespaces (list) list)
-(defun application-help--tool-namespaces (operations)
+(-> application-help/tool-namespaces (list) list)
+(defun application-help/tool-namespaces (operations)
   "Return sorted namespaces of the callable tools among OPERATIONS."
   (sort (remove-duplicates (remove nil (mapcar #'application-operation-namespace operations))
                            :test #'string=)
@@ -295,16 +295,16 @@ Choose a namespace or a tool name, for example `(help :lisp)` or `(help \"lisp.e
 
 ;;;; -- Subject and Text Handling --
 
-(-> application-help--topic-name (t) (option string))
-(defun application-help--topic-name (topic)
+(-> application-help/topic-name (t) (option string))
+(defun application-help/topic-name (topic)
   "Normalize a bounded symbol or string help subject without interning user text."
   (when (typep topic '(or string symbol))
     (let ((name (serapeum:trim-whitespace (string topic))))
       (when (and (plusp (length name)) (<= (length name) 200))
         (string-downcase (string-left-trim ":" name))))))
 
-(-> application-help--find-operation (string list) (option application-operation))
-(defun application-help--find-operation (name operations)
+(-> application-help/find-operation (string list) (option application-operation))
+(defun application-help/find-operation (name operations)
   "Find a canonical operation or a command alias in one registry snapshot."
   (or (find name operations :test #'string-equal :key #'application-operation-name)
       (find-if (lambda (entry)
@@ -312,14 +312,14 @@ Choose a namespace or a tool name, for example `(help :lisp)` or `(help \"lisp.e
                    (member name (application-command-aliases command) :test #'string-equal)))
                operations)))
 
-(-> application-help--summary (application-operation) string)
-(defun application-help--summary (operation)
+(-> application-help/summary (application-operation) string)
+(defun application-help/summary (operation)
   "Return the first line of the description of OPERATION."
   (let ((description (application-operation-description operation)))
     (subseq description 0 (position #\Newline description))))
 
-(-> application-help--inline-code (string) string)
-(defun application-help--inline-code (text)
+(-> application-help/inline-code (string) string)
+(defun application-help/inline-code (text)
   "Quote TEXT as a CommonMark code span, including any literal backticks."
   (let ((longest 0)
         (run     0))

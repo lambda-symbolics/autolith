@@ -38,10 +38,10 @@
 
 ;;;; -- Operation Surface Tests --
 
-(-> application-operation-tests--application
+(-> application-operation-tests/application
     ()
     (values application pathname recording-terminal application-operation-test-tool))
-(defun application-operation-tests--application ()
+(defun application-operation-tests/application ()
   "Return one isolated application and its local operation test resources."
   (let* ((base-configuration (test-configuration))
          (root               (test-configuration-root base-configuration))
@@ -83,7 +83,7 @@
 (DEFUN TEST-CHANNEL-SEND-OPERATION ()
   "Test computed local messages, current-channel routing and durable image delivery."
   (MULTIPLE-VALUE-BIND (APPLICATION ROOT TERMINAL TOOL)
-      (APPLICATION-OPERATION-TESTS--APPLICATION)
+      (APPLICATION-OPERATION-TESTS/APPLICATION)
     (DECLARE (IGNORE TERMINAL TOOL))
     (UNWIND-PROTECT
         (LET* ((CONFIGURATION                         (APPLICATION-CONFIGURATION APPLICATION))
@@ -123,7 +123,7 @@
                            (PARTICIPANT-IDENTIFIER (WORLD-HUMAN-PARTICIPANT (WORLD-LOAD CONFIGURATION))))
                   (STRING= (WORLD-DELIVERY-TEXT DELIVERY) "computed request"))
              "omitted destination means the current channel and local sender is the person"))
-          (TEST-CONVERSATION--WRITE-TINY-PNG IMAGE)
+          (TEST-CONVERSATION/WRITE-TINY-PNG IMAGE)
           (LET ((RESULT
                  (APPLICATION-LISP-EVALUATE
                   (FORMAT NIL "(channel.send :text \"diagram\" :images #(~S))"
@@ -148,7 +148,7 @@
                     (APPLICATION-OPERATION-FIND APPLICATION "channel.send"))
                    (BACKEND   (APPLICATION-OPERATION-BACKEND OPERATION))
                    (NATIVE    (LIST :TEXT INPUT))
-                   (ARGUMENTS (APPLICATION-OPERATION--TOOL-ARGUMENTS NATIVE BACKEND)))
+                   (ARGUMENTS (APPLICATION-OPERATION/TOOL-ARGUMENTS NATIVE BACKEND)))
               (TEST-ASSERT
                (AND (STRING= (GETHASH "text" ARGUMENTS)
                              (USER-MESSAGE-INPUT-TEXT INPUT))
@@ -166,7 +166,7 @@
               (TEST-ASSERT
                (HANDLER-CASE
                    (PROGN
-                     (APPLICATION-OPERATION--TOOL-ARGUMENTS
+                     (APPLICATION-OPERATION/TOOL-ARGUMENTS
                       (LIST :TEXT INPUT :IMAGES NIL) BACKEND)
                      NIL)
                  (TOOL-ERROR () T))
@@ -226,13 +226,13 @@
                   ("URL"       "\"URL\"")
                   ("odd key)"  ":|odd key)|")))
     (destructuring-bind (name token) case
-      (test-assert (string= token (application--lisp-key-token name))
+      (test-assert (string= token (application/lisp-key-token name))
                    (format nil "~S is presented as ~A" name token))
-      (test-assert (string= name (application-operation--json-key
+      (test-assert (string= name (application-operation/json-key
                                   (let ((*package* (find-package '#:autolith)))
                                     (read-from-string token))))
                    (format nil "~A names the JSON member ~S" token name))))
-  (test-assert (string= "file-path" (application-operation--json-key ':file-path))
+  (test-assert (string= "file-path" (application-operation/json-key ':file-path))
                "a reader-upcased keyword names its lowercase member")
   nil)
 
@@ -251,7 +251,7 @@
       (test-assert (and (string-equal "test-operation.echo" (symbol-name (first form)))
                         (string= (json-encode arguments)
                                  (json-encode
-                                  (application-operation--tool-arguments
+                                  (application-operation/tool-arguments
                                    (mapcar #'eval (rest form))))))
                    (format nil "the invocation of ~A sends the same arguments" source))))
   (test-assert (string= "(test-operation.echo :text \"hello\" :enabled nil)"
@@ -281,7 +281,7 @@
   (dolist (name '("search" "reverse"))
     (let* ((command
              (application-command-create
-              :definition-name   'application-operation-tests--conflicting-function
+              :definition-name   'application-operation-tests/conflicting-function
               :name              name
               :aliases           nil
               :argument          nil
@@ -295,10 +295,10 @@
               (lambda (application)
                 (declare (ignore application))
                 ':continue)))
-           (operation (application-operation--from-command command))
-           (symbol    (application-operation--function-symbol name))
+           (operation (application-operation/from-command command))
+           (symbol    (application-operation/function-symbol name))
            (existing  (fdefinition symbol))
-           (snapshot  (application-command--registry-snapshot)))
+           (snapshot  (application-command/registry-snapshot)))
       (test-assert
        (handler-case
            (progn
@@ -308,18 +308,18 @@
            t))
        "command registration rejects canonical Lisp function conflicts")
       (test-assert
-       (equal snapshot (application-command--registry-snapshot))
+       (equal snapshot (application-command/registry-snapshot))
        "rejected canonical binding conflicts leave the command registry unchanged")
       (test-assert
-       (null (application-operation--install-binding operation))
+       (null (application-operation/install-binding operation))
        "binding installation skips conflicting legacy operations")
       (test-assert
        (eq (fdefinition symbol) existing)
        "skipped operation bindings preserve the existing function")))
   (dolist (alias '("search" "reverse"))
-    (let ((snapshot (application-command--registry-snapshot))
+    (let ((snapshot (application-command/registry-snapshot))
           (command  (application-command-create
-                     :definition-name 'application-operation-tests--conflicting-alias
+                     :definition-name 'application-operation-tests/conflicting-alias
                      :name "alias-conflict" :aliases (list alias)
                      :description     "An alias conflicting with a Common Lisp function."
                      :tip             "Exercise native alias binding conflicts."
@@ -330,7 +330,7 @@
       (test-assert (handler-case (progn (register-application-command command :source ':test) nil)
                      (configuration-error () t))
                    "registration rejects aliases that shadow existing Lisp functions")
-      (test-assert (equal snapshot (application-command--registry-snapshot))
+      (test-assert (equal snapshot (application-command/registry-snapshot))
                    "rejected aliases are not partially registered")))
   nil)
 
@@ -338,7 +338,7 @@
 (defun test-vault-operation-routing ()
   "Test the narrow immediate admission boundary for vault controls."
   (multiple-value-bind (application root terminal tool)
-      (application-operation-tests--application)
+      (application-operation-tests/application)
     (declare (ignore terminal tool))
     (unwind-protect
          (let ((vault-operation (application-operation-find application 'vault-contents)))
@@ -364,7 +364,7 @@
 (defun test-completion-catalog-invalidation ()
   "Verify registering a tool rebuilds the cached catalog with the new operation."
   (multiple-value-bind (application root terminal tool)
-      (application-operation-tests--application)
+      (application-operation-tests/application)
     (declare (ignore terminal tool))
     (unwind-protect
          (let* ((provider (lambda ()
@@ -441,13 +441,13 @@
          (probe       (make-instance 'tool :namespace "Operation-Index" :name "Probe"
                                      :description "A tool sharing a command alias."
                                      :parameters  (tool-object-schema (json-object) nil)))
-         (command     (application-command-tests--command
-                       :definition-name 'application-operation-tests--index-command
+         (command     (application-command-tests/command
+                       :definition-name 'application-operation-tests/index-command
                        :name "operation-index-command" :aliases '("operation-index.probe")))
-         (shadow      (application-command-tests--command
-                       :definition-name 'application-operation-tests--index-shadow
+         (shadow      (application-command-tests/command
+                       :definition-name 'application-operation-tests/index-shadow
                        :name            "operation-index-command"))
-         (snapshot    (application-command--registry-snapshot)))
+         (snapshot    (application-command/registry-snapshot)))
     (unwind-protect
          (progn
            (tool-registry-register registry probe)
@@ -473,15 +473,15 @@
                    (configuration-error () t))
                  (eq (application-tool-registry application) registry))
             "both initial attachment and replacement reject a conflicting registry")
-           (let ((unshadowed (application-command--registry-snapshot)))
+           (let ((unshadowed (application-command/registry-snapshot)))
              (register-application-command shadow :source ':user)
              (setf (application-tool-registry application) detached)
              (test-assert
               (and (handler-case
                        (progn (unregister-application-command
-                               'application-operation-tests--index-shadow :source ':user) nil)
+                               'application-operation-tests/index-shadow :source ':user) nil)
                      (configuration-error () t))
-                   (handler-case (progn (application-command--registry-restore unshadowed) nil)
+                   (handler-case (progn (application-command/registry-restore unshadowed) nil)
                      (configuration-error () t))
                    (eq (application-command-find "operation-index-command") shadow)
                    (eq (application-operation-backend
@@ -489,10 +489,10 @@
                        probe))
               "unregistering or restoring layers cannot expose an alias over an attached tool")
              (setf (application-tool-registry application) registry)
-             (application-command--registry-restore unshadowed)
+             (application-command/registry-restore unshadowed)
              (test-assert (eq (application-command-find "operation-index.probe") command)
                           "a previously attached registry cannot block command restoration")))
-      (application-command--registry-restore snapshot)))
+      (application-command/registry-restore snapshot)))
   nil)
 
 (-> run-application-operation-tests () boolean)
@@ -503,7 +503,7 @@
   (test-application-operation-binding-conflicts)
   (test-completion-catalog-invalidation)
   (multiple-value-bind (application root)
-      (application-operation-tests--application)
+      (application-operation-tests/application)
     (unwind-protect
          (let* ((tool (tool-registry-find (application-tool-registry application) "test-operation" "echo"))
                 (command-operation
@@ -644,7 +644,7 @@
                "Canonical Lisp dispatch checks a list that contains a file and a directory."))
             (let* ((registry (application-tool-registry application))
                    (result   (test-resource-call
-                              registry (application-operation--tool-context application)
+                              registry (application-operation/tool-context application)
                               :namespace "lisp" :name "paren-check"
                               :arguments (list "path" #("operation-check.lisp" "operation checks/"))))
                    (entry    (application-tool-result-entry
@@ -742,12 +742,12 @@
 
 ;;;; -- On-demand Compaction --
 
-(-> application-operation-tests--call-with-compaction-provider
+(-> application-operation-tests/call-with-compaction-provider
     (model-provider function) null)
-(defun application-operation-tests--call-with-compaction-provider (provider function)
+(defun application-operation-tests/call-with-compaction-provider (provider function)
   "Call FUNCTION with an isolated application using PROVIDER for compaction."
   (multiple-value-bind (application root terminal)
-      (application-operation-tests--application)
+      (application-operation-tests/application)
     (declare (ignore terminal))
     (unwind-protect
          (progn
@@ -773,7 +773,7 @@
                                                "manual-summary"
                                                (list (agent-test-checkpoint-call))
                                                :turn-completion ':end)))))
-    (application-operation-tests--call-with-compaction-provider
+    (application-operation-tests/call-with-compaction-provider
      provider
      (lambda (application)
        (let* ((conversation  (application-conversation application))
@@ -809,7 +809,7 @@
 (defun test-fix-skipped-definitions-operation ()
   "Test optional native direction reaches the queued repair request."
   (let ((provider (make-instance 'scripted-provider :results nil)))
-    (application-operation-tests--call-with-compaction-provider
+    (application-operation-tests/call-with-compaction-provider
      provider
      (lambda (application)
        (let ((*image-replay-skips* nil))
@@ -890,7 +890,7 @@
 (defun test-compact-operation-empty ()
   "Test empty conversations need no connected agent or durable checkpoint."
   (let ((provider (make-instance 'scripted-provider :results nil)))
-    (application-operation-tests--call-with-compaction-provider
+    (application-operation-tests/call-with-compaction-provider
      provider
      (lambda (application)
        (setf (application-agent application) nil)
@@ -928,7 +928,7 @@
               (make-instance 'scripted-provider
                              :configuration (test-configuration)
                              :results       (list result))))
-       (application-operation-tests--call-with-compaction-provider
+       (application-operation-tests/call-with-compaction-provider
         provider
         (lambda (application)
           (let ((conversation (application-conversation application)))
@@ -956,8 +956,8 @@
 
 ;;;; -- Local Lisp Result Presentation --
 
-(-> application-operation-tests--native-result (t &key (:mission-p boolean)) tool-result)
-(defun application-operation-tests--native-result (value &key mission-p)
+(-> application-operation-tests/native-result (t &key (:mission-p boolean)) tool-result)
+(defun application-operation-tests/native-result (value &key mission-p)
   "Construct a native result with the task or mission data contract."
   (make-instance (if mission-p 'mission-tool-result 'task-tool-result)
                  :content (format nil "~S" value)
@@ -968,7 +968,7 @@
 (defun test-application-lisp-result-presentations ()
   "Retain exact native S-expressions without parsing unknown string values."
   (multiple-value-bind (application root terminal tool)
-      (application-operation-tests--application)
+      (application-operation-tests/application)
     (declare (ignore terminal tool))
     (unwind-protect
          (test-call-with-function-replacements
@@ -988,7 +988,7 @@
                               :budget (:tokens 10000000 :calls 1000)) t)
                       (list nil nil)))
               (destructuring-bind (native mission-p) case
-                (let* ((result  (application-operation-tests--native-result native :mission-p mission-p))
+                (let* ((result  (application-operation-tests/native-result native :mission-p mission-p))
                        (content (tool-result-content result))
                        (calls   0))
                   (test-call-with-function-replacements
@@ -1005,7 +1005,7 @@
                                     "(progn (format t \"captured~%\") (values (test-operation.echo :text \"native\") \"(:looks :like :lisp)\"))"
                                     :application application))
                              (values               (application-lisp-evaluation-values evaluation))
-                             (text                 (terminal--spans-text (application-lisp--result-entry (make-instance 'transcript-presenter) evaluation))))
+                             (text                 (terminal/spans-text (application-lisp/result-entry (make-instance 'transcript-presenter) evaluation))))
                             (test-assert (eq ':ok (application-lisp-evaluation-status evaluation))
                                          "Native rendering preserves successful execution.")
                             (test-assert (equal native (read-from-string (first values)))
@@ -1050,7 +1050,7 @@
                                                             (conversation-pathname (application-conversation application)))))))
                                       "Replay preserves the same native display text.")))
                      (test-call-with-function-replacements
-                      (list (list 'application-lisp--native-tool-value
+                      (list (list 'application-lisp/native-tool-value
                                   (lambda (value)
                                     (declare (ignore value))
                                     (error "projection failed"))))
@@ -1061,7 +1061,7 @@
                                             (string= content
                                                      (first (application-lisp-evaluation-values evaluation))))
                                        "Projection failures fall back to the returned string.")))))))))
-            (let ((result (application-operation-tests--native-result '(:goal :id "MUTABLE"))))
+            (let ((result (application-operation-tests/native-result '(:goal :id "MUTABLE"))))
               (test-call-with-function-replacements
                (list (list 'tool-execute (lambda (&rest arguments)
                                           (declare (ignore arguments)) result)))
@@ -1091,7 +1091,7 @@
             ;; A real object printer failure must not hide a successful tool call.
             (let ((result (make-instance 'task-tool-result :content "printer fallback"
                                         :success-p t :category ':success
-                                        :details                    (make-instance 'lisp-values-tests--broken-printer))))
+                                        :details                    (make-instance 'lisp-values-tests/broken-printer))))
               (test-call-with-function-replacements
                (list (list 'tool-execute (lambda (&rest arguments)
                                           (declare (ignore arguments)) result)))
@@ -1110,7 +1110,7 @@
 (defun test-application-lisp-shared-report-identity ()
   "Reject reused content identities, including a native/unknown pair in either order."
   (multiple-value-bind (application root terminal tool)
-      (application-operation-tests--application)
+      (application-operation-tests/application)
     (declare (ignore terminal tool))
     (unwind-protect
          (dolist (kinds '((t t) (t nil) (nil t)))
@@ -1149,7 +1149,7 @@
   (dolist (columns '(60 80 120))
     (let* ((value '(:title "Source inventory" :status :ready :report (:path #P"index.sexp" :format :sexp)
                     :roots ("src" "tests" "docs")))
-           (body  (application-lisp--render-value value :columns (- columns 3) :initial-column 2))
+           (body  (application-lisp/render-value value :columns (- columns 3) :initial-column 2))
            (text  (concatenate 'string "⇒ " body))
            (lines (uiop:split-string text :separator '(#\Newline))))
       (test-assert (every (lambda (line) (< (text-cell-width line) columns)) lines)
@@ -1162,7 +1162,7 @@
 (defun test-application-lisp-report-text ()
   "Present tool report text separately from ordinary and transformed strings."
   (multiple-value-bind (application root terminal tool)
-      (application-operation-tests--application)
+      (application-operation-tests/application)
     (declare (ignore terminal tool))
     (unwind-protect
          (dolist (report (list (format nil "first line~%second \"quoted\" line")
@@ -1178,7 +1178,7 @@
                        (application-lisp-evaluate
                         "(values (test-operation.echo :text \"report\") \"ordinary string\")"
                         :application application))
-                     (entry (application-lisp--result-entry (make-instance 'transcript-presenter) evaluation)))
+                     (entry (application-lisp/result-entry (make-instance 'transcript-presenter) evaluation)))
                 (test-assert (eq ':ok (application-lisp-evaluation-status evaluation))
                              "Tool report rendering preserves successful evaluation.")
                 (test-assert (equal (list report "\"ordinary string\"")
@@ -1221,28 +1221,28 @@
 (defun test-application-lisp-handoff-presentation ()
   "Show a user's background tool call as an agent's handoff is shown, with its job.cancel call."
   (multiple-value-bind (application root terminal tool)
-      (application-operation-tests--application)
+      (application-operation-tests/application)
     (declare (ignore terminal tool))
     (unwind-protect
-         (let ((call (terminal-ui--job-cancel-text "exec:7")))
+         (let ((call (terminal-ui/job-cancel-text "exec:7")))
            (test-call-with-function-replacements
             (list (list 'tool-execute
                         (lambda (&rest arguments)
                           (declare (ignore arguments))
-                          (application-operation-tests--native-result
+                          (application-operation-tests/native-result
                            '(:tool-execution :handed-off-p t :handoff-reason :requested
                              :job (:id "exec:7" :state :running))))))
             (lambda ()
               (let* ((evaluation (application-lisp-evaluate
                                   "(test-operation.echo :text \"background\")"
                                   :application application))
-                     (entry      (application-lisp--result-entry (make-instance 'transcript-presenter) evaluation))
+                     (entry      (application-lisp/result-entry (make-instance 'transcript-presenter) evaluation))
                      (widgets    (remove-if-not #'termdown:widget-p entry))
-                     (text       (terminal--spans-text entry)))
+                     (text       (terminal/spans-text entry)))
                 (test-assert (equal '(:handoff) (application-lisp-evaluation-value-kinds evaluation))
                              "A handed-off tool call has its own presentation kind.")
                 (test-assert (and widgets
-                                  (string= call (terminal--spans-text widgets))
+                                  (string= call (terminal/spans-text widgets))
                                   (every (lambda (widget)
                                            (equal (list ':insert call) (termdown:widget-action widget)))
                                          widgets))

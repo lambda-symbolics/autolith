@@ -41,8 +41,8 @@
 A live source keeps its pathname. Its digest names the content that activation
 uses. A later fetch reports a different digest when the content changes."))
 
-(-> lode--source-error (string &rest t) null)
-(defun lode--source-error (control &rest arguments)
+(-> lode/source-error (string &rest t) null)
+(defun lode/source-error (control &rest arguments)
   "Signal a lode source failure described by CONTROL and ARGUMENTS."
   (error 'lode-declaration-error
          :message (apply #'format nil control arguments)
@@ -103,8 +103,8 @@ BODY...), or (:fetch (specification revision &key configuration) BODY...)."
   "Return the SHA-256 hex digest of PATHNAME's bytes."
   (string-downcase (ironclad:byte-array-to-hex-string (ironclad:digest-file ':sha256 pathname))))
 
-(-> lode--directory-manifests (pathname) list)
-(defun lode--directory-manifests (directory)
+(-> lode/directory-manifests (pathname) list)
+(defun lode/directory-manifests (directory)
   "Return the ASDF manifests below DIRECTORY without changing the source registry."
   (let ((root                                             (platform-truename *platform* (uiop:ensure-directory-pathname directory)))
         (asdf/source-registry:*source-registry*           nil)
@@ -120,24 +120,24 @@ BODY...), or (:fetch (specification revision &key configuration) BODY...)."
              collect manifest)
      :test #'equal)))
 
-(-> lode--manifest-pathnames (pathname) list)
-(defun lode--manifest-pathnames (pathname)
+(-> lode/manifest-pathnames (pathname) list)
+(defun lode/manifest-pathnames (pathname)
   "Return the manifest files that one local lode location holds."
   (cond
     ((uiop:file-exists-p pathname)
      (list pathname))
     ((uiop:directory-exists-p pathname)
-     (sort (lode--directory-manifests pathname) #'string< :key #'namestring))
+     (sort (lode/directory-manifests pathname) #'string< :key #'namestring))
     (t
-     (lode--source-error "The lode source location ~A does not exist."
+     (lode/source-error "The lode source location ~A does not exist."
                          (namestring pathname)))))
 
 (-> lode-source-digest (pathname) string)
 (defun lode-source-digest (pathname)
   "Return the combined SHA-256 digest of one lode's manifest files."
-  (let ((manifests (lode--manifest-pathnames pathname)))
+  (let ((manifests (lode/manifest-pathnames pathname)))
     (unless manifests
-      (lode--source-error "The lode source ~A holds no .asd manifest."
+      (lode/source-error "The lode source ~A holds no .asd manifest."
                           (namestring pathname)))
     (let ((joined (format nil "~{~A~%~}"
                           (mapcar #'lode-file-digest manifests))))
@@ -152,12 +152,12 @@ BODY...), or (:fetch (specification revision &key configuration) BODY...)."
   (:check (specification)
     (let ((checked (lode-source-spec-check specification)))
       (unless (eq (lode-source-kind checked) ':file)
-        (lode--source-error "A :file source specification must have kind :file, not ~S."
+        (lode/source-error "A :file source specification must have kind :file, not ~S."
                             (lode-source-kind checked)))
       (let ((options (lode-source-options checked)))
         (when (or (member ':ref options :test #'eq)
                   (member ':hash options :test #'eq))
-          (lode--source-error "A :file source does not accept :ref or :hash.")))
+          (lode/source-error "A :file source does not accept :ref or :hash.")))
       checked))
   (:versions (specification)
     (let* ((checked  (lode-fetcher-check ':file specification))
@@ -165,7 +165,7 @@ BODY...), or (:fetch (specification revision &key configuration) BODY...)."
            (pathname (lode-source-pathname location)))
       (unless (or (uiop:file-exists-p pathname)
                   (uiop:directory-exists-p pathname))
-        (lode--source-error "The lode source location ~A does not exist." location))
+        (lode/source-error "The lode source location ~A does not exist." location))
       (list (cons nil (lode-source-digest pathname)))))
   (:fetch (specification revision &key configuration)
     (declare (ignore configuration revision))
@@ -182,14 +182,14 @@ BODY...), or (:fetch (specification revision &key configuration) BODY...)."
 
 ;;;; -- HTTP Archive Sources --
 
-(-> lode-http--staging () pathname)
-(defun lode-http--staging ()
+(-> lode-http/staging () pathname)
+(defun lode-http/staging ()
   "Create and return one private directory for an archive download."
   (platform-make-temporary-directory *platform* (uiop:temporary-directory)
                                      "autolith-lode-http-"))
 
-(-> lode-http--download (pathname list) pathname)
-(defun lode-http--download (directory specification)
+(-> lode-http/download (pathname list) pathname)
+(defun lode-http/download (directory specification)
   "Download SPECIFICATION's archive into DIRECTORY and return its pathname."
   (let ((pathname (merge-pathnames "archive.tar" directory))
         (octets   (dexador:get (lode-source-location specification) :force-binary t)))
@@ -201,30 +201,30 @@ BODY...), or (:fetch (specification revision &key configuration) BODY...)."
       (write-sequence octets stream))
     pathname))
 
-(-> lode-http--verify-digest (list string) null)
-(defun lode-http--verify-digest (specification digest)
+(-> lode-http/verify-digest (list string) null)
+(defun lode-http/verify-digest (specification digest)
   "Signal a source failure unless SPECIFICATION's optional :hash matches DIGEST."
   (let ((pin (getf (lode-source-options specification) ':hash)))
     (when (and pin
                (not (and (<= (length pin) (length digest))
                          (string-equal pin digest :end2 (length pin)))))
-      (lode--source-error
+      (lode/source-error
        "The archive ~A has the digest ~A, which does not start with the pin ~A."
        (lode-source-location specification) digest pin))
     nil))
 
-(-> lode-http--unpack
+(-> lode-http/unpack
     (list &key (:configuration configuration)
             (:archive pathname)
             (:digest string))
     pathname)
-(defun lode-http--unpack (specification &key configuration archive digest)
+(defun lode-http/unpack (specification &key configuration archive digest)
   "Unpack ARCHIVE into the store and return its directory."
   (let* ((root   (lode-store-checkout-root configuration))
          (target (uiop:ensure-directory-pathname
                   (merge-pathnames
                    (format nil "~A-~A/"
-                           (lode-store--slug (lode-source-location specification))
+                           (lode-store/slug (lode-source-location specification))
                            (subseq digest 0 (min 12 (length digest))))
                    root))))
     (ensure-directories-exist root)
@@ -240,7 +240,7 @@ BODY...), or (:fetch (specification revision &key configuration) BODY...)."
                    (rename-file staging target)
                  (file-error (condition)
                    (unless (uiop:directory-exists-p target)
-                     (lode--source-error
+                     (lode/source-error
                       "The archive checkout could not be published at ~A: ~A."
                       target condition)))))
           (platform-delete-directory-tree *platform* staging
@@ -251,45 +251,45 @@ BODY...), or (:fetch (specification revision &key configuration) BODY...)."
   (:check (specification)
     (let ((checked (lode-source-spec-check specification)))
       (unless (eq (lode-source-kind checked) ':http)
-        (lode--source-error "An :http source specification must have kind :http, not ~S."
+        (lode/source-error "An :http source specification must have kind :http, not ~S."
                             (lode-source-kind checked)))
       (let ((options (lode-source-options checked)))
         (when (member ':ref options :test #'eq)
-          (lode--source-error "An :http source does not accept :ref."))
+          (lode/source-error "An :http source does not accept :ref."))
         (when (member ':hash options :test #'eq)
-          (unless (lode--hex-string-p (getf options ':hash))
-            (lode--source-error
+          (unless (lode/hex-string-p (getf options ':hash))
+            (lode/source-error
              "An :http source :hash must be a 4 to 64 character hexadecimal string, not ~S."
              (getf options ':hash)))))
       checked))
   (:versions (specification)
     (let* ((checked   (lode-fetcher-check ':http specification))
-           (directory (lode-http--staging)))
+           (directory (lode-http/staging)))
       (unwind-protect
-           (let* ((archive (lode-http--download directory checked))
+           (let* ((archive (lode-http/download directory checked))
                   (digest  (lode-file-digest archive)))
-             (lode-http--verify-digest checked digest)
+             (lode-http/verify-digest checked digest)
              (list (cons nil digest)))
         (platform-delete-directory-tree *platform* directory
                                         :validate t :if-does-not-exist ':ignore))))
   (:fetch (specification revision &key configuration)
     (unless configuration
-      (lode--source-error
+      (lode/source-error
        "An :http source needs a configuration to unpack into the store."))
     (let* ((checked   (lode-fetcher-check ':http specification))
-           (directory (lode-http--staging)))
+           (directory (lode-http/staging)))
       (unwind-protect
-           (let* ((archive (lode-http--download directory checked))
+           (let* ((archive (lode-http/download directory checked))
                   (digest  (lode-file-digest archive)))
-             (lode-http--verify-digest checked digest)
+             (lode-http/verify-digest checked digest)
              (unless (string-equal digest revision)
-               (lode--source-error
+               (lode/source-error
                 "The archive ~A changed from the resolved digest ~A to ~A."
                 (lode-source-location checked) revision digest))
              (make-instance 'lode-source-record
                             :kind     ':http
                             :location (lode-source-location checked)
-                            :pathname (lode-http--unpack checked
+                            :pathname (lode-http/unpack checked
                                                          :configuration configuration
                                                          :archive       archive
                                                          :digest        digest)
@@ -312,10 +312,10 @@ A :file specification reads a local lode in place and reports it as live. The
   (let* ((checked (lode-source-spec-check specification))
          (kind    (lode-source-kind checked)))
     (unless (lode-fetcher-registered-p kind)
-      (lode--source-error "The ~A source kind carries no fetcher." kind))
+      (lode/source-error "The ~A source kind carries no fetcher." kind))
     (let* ((versions (lode-fetcher-versions kind checked))
            (revision (rest (first versions))))
       (unless revision
-        (lode--source-error "The ~A source ~A provides no revision."
+        (lode/source-error "The ~A source ~A provides no revision."
                             kind (lode-source-location checked)))
       (lode-fetcher-fetch kind checked revision :configuration configuration))))

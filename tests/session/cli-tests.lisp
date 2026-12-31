@@ -13,8 +13,8 @@
                      (declare (ignore arguments))
                      configuration))
              (list 'world-startup-selection (constantly nil))
-             (list 'main--interactive-input-p (constantly t))
-             (list 'main--run-world-client
+             (list 'main/interactive-input-p (constantly t))
+             (list 'main/run-world-client
                    (lambda (configuration &rest arguments)
                      (declare (ignore configuration))
                      (push (list (getf arguments :conversation-id)
@@ -47,24 +47,24 @@
                      (assert (and (eq caller connection) (eq method ':catalogue)))
                      (apply #'world-catalogue-page catalogue fields))))
        (lambda ()
-         (multiple-value-bind (total local) (main--welcome-agent-counts connection directory)
+         (multiple-value-bind (total local) (main/welcome-agent-counts connection directory)
            (test-assert (and (= total 3) (= local 2))
                         "Two local agents and one remote agent are counted by workspace.")))))
     (let* ((message (format nil "The channel is busy.~CWait for it.~C" #\Newline #\Escape))
            (refusal (make-condition 'world-mux-request-error :code ':conflict :message message
                                                             :details '("Private recovery data")))
-           (notice  (main--switch-failure (format nil "target~C" #\Escape) refusal)))
+           (notice  (main/switch-failure (format nil "target~C" #\Escape) refusal)))
       (test-assert (and (search (sanitize-text message :single-line-p t) notice)
                         (string= notice (sanitize-text notice :single-line-p t))
                         (not (search "Private" notice)))
                    "Only the sanitized public request message is displayed after a failed switch.")
-      (test-assert (not (search "Private" (main--channel-failure
+      (test-assert (not (search "Private" (main/channel-failure
                                            "Could not open a channel"
                                            (make-condition 'simple-error :format-control "Private diagnostic data"))))
                    "Unexpected conditions are not printed in channel failure messages."))
     (test-call-with-function-replacements
-     (list (list 'terminal--render-spans
-                 (lambda (terminal spans) (declare (ignore terminal)) (terminal--spans-text spans))))
+     (list (list 'terminal/render-spans
+                 (lambda (terminal spans) (declare (ignore terminal)) (terminal/spans-text spans))))
      (lambda ()
        (dolist (geometry '((120 32) (120 10) (60 10) (44 12) (20 8) (1 1)))
          (destructuring-bind (width height) geometry
@@ -74,10 +74,10 @@
                                (make-instance 'update-availability :tag "v99.0.0" :method ':nix)))
                    (failure   (format nil "Could not open a channel: ~C~{~A~^ ~}~C The final detail is visible."
                                       #\Escape (make-list 12 :initial-element "The requested channel is temporarily unavailable.") #\Return))
-                   (failed    (main--welcome-frame screen "/launch/" :total 4 :local 2
+                   (failed    (main/welcome-frame screen "/launch/" :total 4 :local 2
                                                   :immutable-p t :update-notice notice :notice failure))
                    (fail-rows (coerce (clinedi:frame-snapshot-rows failed) 'list))
-                   (frame     (main--welcome-frame screen "/launch/" :total 4 :local 2
+                   (frame     (main/welcome-frame screen "/launch/" :total 4 :local 2
                                                   :immutable-p t :update-notice notice))
                    (rows      (coerce (clinedi:frame-snapshot-rows frame) 'list))
                    (nonempty  (remove-if (lambda (row) (zerop (length (string-trim " " row)))) rows)))
@@ -153,7 +153,7 @@
                 (lambda (ui &rest arguments)
                   (setf context-ui ui)
                   (apply set-context-usage ui arguments)))
-          (list 'main--welcome-agent-counts
+          (list 'main/welcome-agent-counts
                 (lambda (connection directory)
                   (declare (ignore connection directory))
                   (values 0 0)))
@@ -172,7 +172,7 @@
                   (declare (ignore arguments))
                   (setf last-frame frame (world-terminal-screen-frame candidate) frame))))
          (lambda ()
-           (let ((exit (main--welcome-world-client
+           (let ((exit (main/welcome-world-client
                         screen configuration
                         :directory "/launch/"
                         :launch    (list :model    (config :model configuration)
@@ -254,7 +254,7 @@
                 (lambda ()
                   (test-assert (equal (welcome-view-run
                                        screen config (lambda (height)
-                                                       (main--welcome-frame screen "/launch/" :height-limit height)))
+                                                       (main/welcome-frame screen "/launch/" :height-limit height)))
                                       (unless (eq mode ':detach) '(:switch :session-id "from-sidebar")))
                                "Space or Enter is consumed by boot, while Ctrl-C detaches")
                   (unless waiting-p
@@ -267,7 +267,7 @@
 (defun test-client-initial-attach-boot ()
   "Test that the first channel attachment waits for Space only when the client enables the wait."
   (with-test-configuration (configuration)
-    (client-recovery-tests--call
+    (client-recovery-tests/call
      (lambda (connection identifier target)
        (dolist (linger-p '(t nil))
          (let* ((*configuration* (configuration-copy configuration :boot-screen-linger-p linger-p))
@@ -283,7 +283,7 @@
                     (queued-recording-terminal-enqueue terminal '(:insert " ")))
                   (queued-recording-terminal-enqueue terminal ':detach)
                   (test-call-with-function-replacements
-                   (list (list 'terminal--terminal-mode-or-nil (constantly t))
+                   (list (list 'terminal/terminal-mode-or-nil (constantly t))
                          (list 'platform-watch-terminal-resize (constantly nil))
                          (list 'terminal-read-event
                                (lambda (candidate)
@@ -292,7 +292,7 @@
                                      (push (list event (world-terminal-screen-painted-layout screen)) reads))
                                    event))))
                    (lambda ()
-                     (main--attach-world-channel connection identifier ':read-only
+                     (main/attach-world-channel connection identifier ':read-only
                                                  :screen      screen
                                                  :incarnation (world-channel-target-incarnation target))))
                   (test-assert (equal (reverse reads)
@@ -322,13 +322,13 @@
         (unwind-protect
              (flet ((submit (source)
                       "Run the local action for a parsed settings command."
-                      (funcall (channel-view--local-action view (application-client--read-invocation source)))))
+                      (funcall (channel-view/local-action view (application-client/read-invocation source)))))
                (loop for (name initial) in cases
                      do (test-assert (and (submit (format nil "(settings ~S)" name))
                                           (eql initial (config name))
                                           (not (probe-file preferences)))
                                      "Reading a setting returns a value without creating preferences."))
-               (test-assert (null (channel-view--local-action view '(settings :boot-screen-linger-p (not t))))
+               (test-assert (null (channel-view/local-action view '(settings :boot-screen-linger-p (not t))))
                             "A computed setting value is left to server evaluation.")
                (loop for (name nil value) in cases
                      do (submit (format nil "(settings ~S ~S)" name value))
@@ -360,16 +360,16 @@
                (test-assert (string= (product-name) expected-product)
                             "the product name follows AUTOLITH_PRODUCT_NAME")
                (test-assert
-                (string= (main--startup-failure-line "timeout" (make-broadcast-stream))
+                (string= (main/startup-failure-line "timeout" (make-broadcast-stream))
                          (format nil "! ~A could not start: timeout" expected-product))
                 "the startup failure line contains the product name"))
-             (test-assert (string= (clingon:command-name (main--top-level-command))
+             (test-assert (string= (clingon:command-name (main/top-level-command))
                                    expected-command)
                           "the top-level command takes the configured command name")
              (test-assert
               (handler-case
                   (progn
-                    (main--normalize-update-arguments (list "update" "extra"))
+                    (main/normalize-update-arguments (list "update" "extra"))
                     nil)
                 (configuration-error (condition)
                   (string= (autolith-error-message condition)
@@ -382,12 +382,12 @@
   "Test a failed start reports one marked line, styled only for a styled terminal."
   (dolist (styled-p '(nil t))
     (test-call-with-function-replacements
-     (list (list 'main--output-styled-p
+     (list (list 'main/output-styled-p
                  (lambda (stream)
                    (declare (ignore stream))
                    styled-p)))
      (lambda ()
-       (let ((line     (main--startup-failure-line "World server response timeout" *error-output*))
+       (let ((line     (main/startup-failure-line "World server response timeout" *error-output*))
              (expected "! Autolith could not start: World server response timeout")
              (sequence (terminal-style-sequence ':failure)))
          (if (and styled-p sequence)

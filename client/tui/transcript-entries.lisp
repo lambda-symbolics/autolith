@@ -35,69 +35,69 @@ Clicking the rendered call's header inserts it into the composer.")
 
 ;;;; -- Transcript Projection --
 
-(-> application--transcript-width (transcript-presenter) integer)
-(defun application--transcript-width (application)
+(-> application/transcript-width (transcript-presenter) integer)
+(defun application/transcript-width (application)
   "Return APPLICATION's terminal width available to wrapped transcript bodies."
-  (max 1 (- (application--transcript-columns application) 3)))
+  (max 1 (- (application/transcript-columns application) 3)))
 
-(-> application--indented-body (transcript-presenter string) string)
-(defun application--indented-body (application text)
+(-> application/indented-body (transcript-presenter string) string)
+(defun application/indented-body (application text)
   "Return sanitized TEXT wrapped and indented under its transcript header."
   (format nil "~{  ~A~^~%~}"
           (wrap-text (string-right-trim
                       '(#\Space #\Tab #\Newline #\Return)
                       (sanitize-text text))
-                     (application--transcript-width application))))
+                     (application/transcript-width application))))
 
 (defgeneric transcript-presenter-directory (presenter)
   (:documentation "Return the base directory for relative links in the transcript."))
 
-(-> application--markdown-body (transcript-presenter string) list)
-(defun application--markdown-body (application text)
+(-> application/markdown-body (transcript-presenter string) list)
+(defun application/markdown-body (application text)
   "Return sanitized TEXT rendered as Markdown at the current effective pane width."
-  (terminal-ui--markdown-render
+  (terminal-ui/markdown-render
    (list :source text :finished-p t)
-   (application--transcript-columns application)
+   (application/transcript-columns application)
    :base-directory (transcript-presenter-directory application)))
 
-(-> application--render-message (transcript-presenter string list &key (:footer list) (:mentions list)) list)
-(defun application--render-message (application text header &key footer mentions)
+(-> application/render-message (transcript-presenter string list &key (:footer list) (:mentions list)) list)
+(defun application/render-message (application text header &key footer mentions)
   "Return the Markdown TEXT as a styled message between HEADER and FOOTER.
 
 MENTIONS are the bindings of the mentions in TEXT."
-  (terminal-ui--markdown-render
+  (terminal-ui/markdown-render
    (list :source text :header header :footer footer :mentions mentions :finished-p t)
-   (application--transcript-columns application)
+   (application/transcript-columns application)
    :base-directory (transcript-presenter-directory application)))
 
 (defgeneric transcript-presenter-turn-timestamps-p (presenter)
   (:documentation "Return true if turn headers include a timestamp."))
 
-(-> application--turn-timestamp-text
+(-> application/turn-timestamp-text
     (transcript-presenter (option timestamp))
     (option string))
-(defun application--turn-timestamp-text (application timestamp)
+(defun application/turn-timestamp-text (application timestamp)
   "Return TIMESTAMP as a turn-header label when that display is enabled."
   (and timestamp
        (transcript-presenter-turn-timestamps-p application)
-       (application--timestamp-text timestamp)))
+       (application/timestamp-text timestamp)))
 
-(-> application--message-header
+(-> application/message-header
     (transcript-presenter &key (:role (member :user :assistant)) (:timestamp (option timestamp))
                              (:author (option string))) list)
-(defun application--message-header (application &key role timestamp author)
+(defun application/message-header (application &key role timestamp author)
   "Return the participant header for ROLE. Use AUTHOR if the channel supplied a name."
   (let ((name (or author (if (eq role ':user) "user" *world-agent-name*))))
-    (append (application--transcript-entry
+    (append (application/transcript-entry
              application
              :style     (if (eq role ':user) ':user ':brand)
              :header    (format nil "● ~A" (sanitize-text name :single-line-p t))
              :timestamp timestamp)
             (list (terminal-span ':plain (string #\Newline))))))
 
-(-> application--transcript-header
+(-> application/transcript-header
     (string (option string) (integer 1) &key (:style terminal-style)) list)
-(defun application--transcript-header (header detail columns &key (style ':plain))
+(defun application/transcript-header (header detail columns &key (style ':plain))
   "Return HEADER and optional DETAIL fitted to COLUMNS without application state."
   (let ((spans (list (terminal-span style header))))
     (when detail
@@ -113,21 +113,21 @@ MENTIONS are the bindings of the mentions in TEXT."
                                          visible (< (length visible) (length safe-detail)))))))))))
     spans))
 
-(-> application--transcript-entry
+(-> application/transcript-entry
     (transcript-presenter &key (:style terminal-style) (:header string)
                  (:detail (option string)) (:body (option string))
                  (:body-style terminal-style) (:timestamp (option timestamp)))
     list)
-(defun application--transcript-entry
+(defun application/transcript-entry
     (application &key (style ':plain) (header "") detail body
                  (body-style ':dim) timestamp)
   "Return one styled transcript entry with HEADER, optional DETAIL, and BODY rows."
-  (append (application--transcript-header
-           header (or detail (application--turn-timestamp-text application timestamp))
-           (application--transcript-columns application) :style style)
+  (append (application/transcript-header
+           header (or detail (application/turn-timestamp-text application timestamp))
+           (application/transcript-columns application) :style style)
           (when body
             (list (terminal-span ':plain (string #\Newline))
-                  (terminal-span body-style (application--indented-body application body))))))
+                  (terminal-span body-style (application/indented-body application body))))))
 
 
 ;;;; -- Tool Transcript Protocol --
@@ -172,8 +172,8 @@ successful results are visible. Other tools have the generic layout.")
 (defparameter *application-reasoning-summary-paragraph-word-limit* 20
   "The maximum number of words shown in each paragraph of a collapsed reasoning summary.")
 
-(-> application--reasoning-preview-tail (list (integer 1)) (values list boolean))
-(defun application--reasoning-preview-tail (spans lines)
+(-> application/reasoning-preview-tail (list (integer 1)) (values list boolean))
+(defun application/reasoning-preview-tail (spans lines)
   "Return the last LINES logical lines in SPANS and whether earlier lines exist."
   (let ((tail nil))
     (dolist (item (reverse spans) (values tail nil))
@@ -185,12 +185,12 @@ successful results are visible. Other tools have the generic layout.")
                  (when (zerop lines)
                    (when (< (1+ newline) (length text))
                      (push (termdown:item-with-text item (subseq text (1+ newline))) tail))
-                   (return-from application--reasoning-preview-tail (values tail t)))
+                   (return-from application/reasoning-preview-tail (values tail t)))
                  (setf end newline))
         (push item tail)))))
 
-(-> application--reasoning-preview-slice (list integer integer) list)
-(defun application--reasoning-preview-slice (spans start end)
+(-> application/reasoning-preview-slice (list integer integer) list)
+(defun application/reasoning-preview-slice (spans start end)
   "Return the styled character range from START to END within parsed SPANS."
   (loop for item in spans
         for text = (termdown:item-text item)
@@ -202,8 +202,8 @@ successful results are visible. Other tools have the generic layout.")
         when (< left right)
           collect (termdown:item-with-text item (subseq text (- left offset) (- right offset)))))
 
-(-> application--reasoning-preview-rows (transcript-presenter string) list)
-(defun application--reasoning-preview-rows (application summary)
+(-> application/reasoning-preview-rows (transcript-presenter string) list)
+(defun application/reasoning-preview-rows (application summary)
   "Return a tail-biased bounded live preview of reasoning SUMMARY."
   (let* ((end        (loop for end from (length summary) downto 0
                            while (and (plusp end) (find (char summary (1- end)) '(#\Space #\Tab #\Newline #\Return)))
@@ -211,10 +211,10 @@ successful results are visible. Other tools have the generic layout.")
          (source     (make-array end :element-type (array-element-type summary) :displaced-to summary))
          (spans      (termdown:markdown-inline-spans source))
          (body-limit (1- *application-reasoning-preview-row-limit*))
-         (width      (max 1 (- (application--transcript-columns application) 5))))
+         (width      (max 1 (- (application/transcript-columns application) 5))))
     ;; Parse the complete source before selecting logical lines. Inline markers
     ;; can span newlines, so raw source suffixes are not independent fragments.
-    (multiple-value-bind (tail omitted-p) (application--reasoning-preview-tail spans body-limit)
+    (multiple-value-bind (tail omitted-p) (application/reasoning-preview-tail spans body-limit)
       (let* ((text    (with-output-to-string (output)
                         (dolist (item tail) (write-string (termdown:item-text item) output))))
              (wrapped (wrap-text text width))
@@ -229,14 +229,14 @@ successful results are visible. Other tools have the generic layout.")
               for end = (+ start (length row))
               do (when (>= index skip)
                    (push (cons (terminal-span ':dim "  │ ")
-                               (application--reasoning-preview-slice tail start end)) rows))
+                               (application/reasoning-preview-slice tail start end)) rows))
                  (setf cursor end))
         (append (list (list (terminal-span ':hint "◇ reasoning summary")))
                 (when clipped (list (list (terminal-span ':dim "  │ …"))))
                 (nreverse rows))))))
 
-(-> application--reasoning-summary-paragraphs (string) list)
-(defun application--reasoning-summary-paragraphs (text)
+(-> application/reasoning-summary-paragraphs (string) list)
+(defun application/reasoning-summary-paragraphs (text)
   "Return character ranges for non-blank paragraphs in TEXT."
   (let ((paragraphs      nil)
         (line-start      0)
@@ -269,8 +269,8 @@ successful results are visible. Other tools have the generic layout.")
       (push (cons paragraph-start paragraph-end) paragraphs))
     (nreverse paragraphs)))
 
-(-> application--reasoning-summary-word-cut (string integer integer) (values integer boolean))
-(defun application--reasoning-summary-word-cut (text start end)
+(-> application/reasoning-summary-word-cut (string integer integer) (values integer boolean))
+(defun application/reasoning-summary-word-cut (text start end)
   "Return the word-capped end offset in TEXT and whether words were omitted."
   (let ((index start)
         (words 0)
@@ -283,7 +283,7 @@ successful results are visible. Other tools have the generic layout.")
                (when (< index end)
                  (incf words)
                  (when (> words *application-reasoning-summary-paragraph-word-limit*)
-                   (return-from application--reasoning-summary-word-cut
+                   (return-from application/reasoning-summary-word-cut
                      (values cut t)))
                  (loop while (and (< index end)
                                   (not (find (char text index) '(#\Space #\Tab #\Newline #\Return))))
@@ -292,8 +292,8 @@ successful results are visible. Other tools have the generic layout.")
                    (setf cut index)))))
     (values end nil)))
 
-(-> application--reasoning-summary-wrap-spans (list string integer) list)
-(defun application--reasoning-summary-wrap-spans (spans text width)
+(-> application/reasoning-summary-wrap-spans (list string integer) list)
+(defun application/reasoning-summary-wrap-spans (spans text width)
   "Wrap styled SPANS for TEXT at WIDTH without reparsing Markdown."
   (let ((rows   nil)
         (cursor 0))
@@ -302,20 +302,20 @@ successful results are visible. Other tools have the generic layout.")
                         cursor
                         (search row-text text :start2 cursor)))
              (end   (+ start (length row-text))))
-        (push (application--reasoning-preview-slice spans start end) rows)
+        (push (application/reasoning-preview-slice spans start end) rows)
         (setf cursor end)))))
 
-(-> application--reasoning-summary-rows
+(-> application/reasoning-summary-rows
     (transcript-presenter string &key (:collapsed-p boolean))
     (values list boolean))
-(defun application--reasoning-summary-rows (application summary &key collapsed-p)
+(defun application/reasoning-summary-rows (application summary &key collapsed-p)
   "Return styled rows for SUMMARY and whether a collapsed rendering was truncated."
   (let* ((safe-summary
            (string-right-trim '(#\Space #\Tab #\Newline #\Return)
                               (sanitize-text summary)))
          (body-width
            (max 1
-                (- (application--transcript-columns application)
+                (- (application/transcript-columns application)
                    5))))
     (if (not collapsed-p)
         (values
@@ -328,7 +328,7 @@ successful results are visible. Other tools have the generic layout.")
                (text               (with-output-to-string (output)
                                      (dolist (span spans)
                                        (write-string (termdown:item-text span) output))))
-               (paragraphs         (application--reasoning-summary-paragraphs text))
+               (paragraphs         (application/reasoning-summary-paragraphs text))
                (paragraph-limit    (max 0 *application-reasoning-summary-paragraph-limit*))
                (kept-count         (min (length paragraphs) paragraph-limit))
                (omitted-paragraphs (max 0 (- (length paragraphs) paragraph-limit)))
@@ -338,19 +338,19 @@ successful results are visible. Other tools have the generic layout.")
                        for start = (first paragraph)
                        for end = (rest paragraph)
                        collect (multiple-value-bind (cut word-truncated-p)
-                                   (application--reasoning-summary-word-cut text start end)
+                                   (application/reasoning-summary-word-cut text start end)
                                  (when word-truncated-p
                                    (setf truncated-p t))
                                  (list start end cut word-truncated-p))))
                (rows               nil))
           (unless truncated-p
-            (return-from application--reasoning-summary-rows
-              (values (application--reasoning-summary-rows application summary) nil)))
+            (return-from application/reasoning-summary-rows
+              (values (application/reasoning-summary-rows application summary) nil)))
           (loop for (start end cut word-truncated-p) in paragraph-data
                 for first-paragraph-p = t then nil
                 do (let* ((paragraph-end (if word-truncated-p cut end))
                           (sliced-spans
-                            (application--reasoning-preview-slice spans start paragraph-end))
+                            (application/reasoning-preview-slice spans start paragraph-end))
                           (sliced-text   (subseq text start paragraph-end))
                           (paragraph-spans
                             (if word-truncated-p
@@ -361,7 +361,7 @@ successful results are visible. Other tools have the generic layout.")
                                 (concatenate 'string sliced-text "...")
                                 sliced-text))
                           (wrapped
-                            (application--reasoning-summary-wrap-spans
+                            (application/reasoning-summary-wrap-spans
                              paragraph-spans paragraph-text body-width)))
                      (unless first-paragraph-p
                        (push (list (terminal-span ':dim "  │ ")) rows))
@@ -370,7 +370,7 @@ successful results are visible. Other tools have the generic layout.")
           (when (plusp omitted-paragraphs)
             (let* ((note       (format nil "... (+~D more paragraph~:P)" omitted-paragraphs))
                    (note-spans (list (terminal-span ':dim note)))
-                   (wrapped    (application--reasoning-summary-wrap-spans
+                   (wrapped    (application/reasoning-summary-wrap-spans
                                 note-spans note body-width)))
               (dolist (row wrapped)
                 (push (cons (terminal-span ':dim "  │ ") row) rows))))
@@ -379,13 +379,13 @@ successful results are visible. Other tools have the generic layout.")
                  (nreverse rows))
            t)))))
 
-(-> application--reasoning-summary-entry
+(-> application/reasoning-summary-entry
     (transcript-presenter string &key (:collapsed-p boolean) (:toggle-action (option list)))
     list)
-(defun application--reasoning-summary-entry (application summary &key collapsed-p toggle-action)
+(defun application/reasoning-summary-entry (application summary &key collapsed-p toggle-action)
   "Return one railed transcript entry for provider-visible reasoning SUMMARY."
   (multiple-value-bind (rows truncated-p)
-      (application--reasoning-summary-rows application summary :collapsed-p collapsed-p)
+      (application/reasoning-summary-rows application summary :collapsed-p collapsed-p)
     (let ((toggle-p (and toggle-action (or (not collapsed-p) truncated-p))))
       (loop for row in rows
             for first-row-p = t then nil
@@ -403,11 +403,11 @@ successful results are visible. Other tools have the generic layout.")
                        styled-row
                        (cons (terminal-span ':plain (string #\Newline)) styled-row))))))
 
-(-> application--tool-schema-entry (transcript-presenter list) (option list))
-(defun application--tool-schema-entry (application names)
+(-> application/tool-schema-entry (transcript-presenter list) (option list))
+(defun application/tool-schema-entry (application names)
   "Return one width-bounded schema row for ordered namespace NAMES."
   (when names
-    (let ((maximum-width (max 1 (1- (application--transcript-columns application))))
+    (let ((maximum-width (max 1 (1- (application/transcript-columns application))))
           (row           (cons (terminal-span ':tool "▸ tool schemas: ")
                                (loop for name in names
                                      for first-p = t then nil
@@ -418,41 +418,41 @@ successful results are visible. Other tools have the generic layout.")
           (append (termdown:fit-spans row (max 0 (1- maximum-width)))
                   (list (terminal-span ':dim "…")))))))
 
-(-> application--tool-call-invocation (list) (option string))
-(defun application--tool-call-invocation (call)
+(-> application/tool-call-invocation (list) (option string))
+(defun application/tool-call-invocation (call)
   "Return a Lisp invocation if CALL has a name and a complete argument object."
   (when (and (non-empty-string-p (getf call :name)) (getf call :arguments))
     (application-operation-tool-call-form (getf call :name) (getf call :arguments))))
 
-(-> application--call-entry (transcript-presenter list) list)
-(defun application--call-entry (application call)
+(-> application/call-entry (transcript-presenter list) list)
+(defun application/call-entry (application call)
   "Return the transcript entry of CALL.
 
 A click on the header inserts CALL into the composer as a Lisp form."
   (let ((name (getf call :name)))
     (if (equal name "web_search")
-        (application--transcript-entry application :style ':tool
+        (application/transcript-entry application :style  ':tool
                                                   :header "▸ (web search)"
                                                   :detail (getf call :text))
-        (let ((*application-tool-call-invocation* (application--tool-call-invocation call)))
+        (let ((*application-tool-call-invocation* (application/tool-call-invocation call)))
           (application-tool-call-entry (tool-layout name ':layout) application call)))))
 
-(-> application--operation-request-entry (transcript-presenter list t) list)
-(defun application--operation-request-entry (application request timestamp)
+(-> application/operation-request-entry (transcript-presenter list t) list)
+(defun application/operation-request-entry (application request timestamp)
   "Show the operation that generated a model request instead of its text.
 
 A channel message shows its sender and channel instead of an operation."
   (if (getf request :message)
-      (application--channel-message-entry application request timestamp)
-      (application--transcript-entry
+      (application/channel-message-entry application request timestamp)
+      (application/transcript-entry
        application
        :style     ':notice
        :header    (format nil "▸ ~A" (getf request :operation))
        :timestamp timestamp
        :body      (getf request :summary))))
 
-(-> application--job-completion-entry (transcript-presenter list (option timestamp)) list)
-(defun application--job-completion-entry (application completion timestamp)
+(-> application/job-completion-entry (transcript-presenter list (option timestamp)) list)
+(defun application/job-completion-entry (application completion timestamp)
   "Show a bounded job notice without the model-facing completion envelope.
 
 The optional :REASON string of COMPLETION is shown below the notice."
@@ -472,7 +472,7 @@ The optional :REASON string of COMPLETION is shown below the notice."
                        (otherwise
                         "result received"))))
     (append
-     (application--transcript-entry
+     (application/transcript-entry
       application
       :style     (if (eq outcome ':failure) ':failure ':notice)
       :header    (format nil "▸ job ~A" status)
@@ -480,16 +480,16 @@ The optional :REASON string of COMPLETION is shown below the notice."
       :timestamp timestamp
       :body      (when (and (not shell) (eq outcome ':cancellation-pending)
                             (non-empty-string-p summary))
-                   (text--bounded-ellipsis summary 500 :ellipsis "…" :prefix-limit 500)))
+                   (text/bounded-ellipsis summary 500 :ellipsis "…" :prefix-limit 500)))
      (when (shell-output-captured-p (getf shell :details))
-       (application--tool-outcome-body application
-                                      (application--shell-result-rows (getf shell :details))))
+       (application/tool-outcome-body application
+                                      (application/shell-result-rows (getf shell :details))))
      (when-let ((reason (getf completion :reason)))
        (list (terminal-span ':plain (string #\Newline))
              (terminal-span ':notice (format nil "  ~A" reason)))))))
 
-(-> application--transcript-source-value (list function) t)
-(defun application--transcript-source-value (key build)
+(-> application/transcript-source-value (list function) t)
+(defun application/transcript-source-value (key build)
   "Reuse one immutable transform at KEY within the current publication only."
   (if *application-transcript-source-cache*
       (multiple-value-bind (value present-p)
@@ -506,16 +506,16 @@ The optional :REASON string of COMPLETION is shown below the notice."
     (:side-status
      (copy-tree (getf (rest record) :spans)))
     (:operation-request
-     (application--operation-request-entry application (rest record) (getf (rest record) :time)))
+     (application/operation-request-entry application (rest record) (getf (rest record) :time)))
     (:job-completion
-     (application--job-completion-entry application (rest record) (getf (rest record) :time)))
+     (application/job-completion-entry application (rest record) (getf (rest record) :time)))
     (:tool-schemas
-     (application--tool-schema-entry application (getf (rest record) :names)))
+     (application/tool-schema-entry application (getf (rest record) :names)))
     (:assistant-yield
      (let ((jobs   (getf (rest record) :job-count))
            (agents (getf (rest record) :agent-count)))
        (when (or (typep jobs '(integer 1)) (typep agents '(integer 1)))
-         (application--transcript-entry
+         (application/transcript-entry
           application
           :style     ':brand
           :header    (format nil "● ~A" (or (getf (rest record) :author) *world-agent-name*))
@@ -528,30 +528,30 @@ The optional :REASON string of COMPLETION is shown below the notice."
                         (format nil "yielded (~D jobs will wake AL soon)" jobs)))
           :timestamp (getf (rest record) :time)))))
     (:tool-call
-     (application--call-entry application (rest record)))
+     (application/call-entry application (rest record)))
     (:tool-result
-     (when (application--tool-result-visible-p record)
+     (when (application/tool-result-visible-p record)
        (application-tool-result-entry (tool-layout (getf (rest record) :tool) ':layout) application record)))
     (otherwise
      nil)))
 
-(-> application--tool-result-visible-p (list) boolean)
-(defun application--tool-result-visible-p (record)
+(-> application/tool-result-visible-p (list) boolean)
+(defun application/tool-result-visible-p (record)
   "Return true when tool RECORD has a visible standalone result."
   (let* ((fields (rest record))
          (name   (getf fields :tool))
          (status (getf fields :status)))
     (cond
       ((eq status ':ok)
-       (or (not (null (application--tool-execution-handoff (getf fields :details) status)))
+       (or (not (null (application/tool-execution-handoff (getf fields :details) status)))
            (tool-layout name ':compact-visible-p)))
       ((and (eq status ':error) (member (tool-layout name ':layout) '(:resource-read :resource-edit)))
        (non-empty-string-p (getf fields :output)))
       (t
        t))))
 
-(-> application--record-entry-semantics (list list) list)
-(defun application--record-entry-semantics (record entry)
+(-> application/record-entry-semantics (list list) list)
+(defun application/record-entry-semantics (record entry)
   "Describe RECORD's entry kind and spacing independently of its rendered style."
   (let* ((properties   (rest record))
          (single-row-p (notany (lambda (span)
@@ -566,7 +566,7 @@ The optional :REASON string of COMPLETION is shown below the notice."
        (setf group (if single-row-p (getf properties :name) ':call)))
       (:tool-result
        (cond
-        ((application--tool-execution-handoff (getf properties :details) (getf properties :status))
+        ((application/tool-execution-handoff (getf properties :details) (getf properties :status))
          (setf kind ':handoff
                group (when single-row-p
                        (format nil "handoff ~A" (getf properties :tool)))))
@@ -574,8 +574,8 @@ The optional :REASON string of COMPLETION is shown below the notice."
          (setf group ':success)))))
     (list :entry-kind kind :group group)))
 
-(-> application--record-layout (transcript-presenter list &key (:expanded-input-p boolean)) function)
-(defun application--record-layout (application record &key expanded-input-p)
+(-> application/record-layout (transcript-presenter list &key (:expanded-input-p boolean)) function)
+(defun application/record-layout (application record &key expanded-input-p)
   "Retain RECORD's decoded sources and semantic previews across width changes."
   (let ((cache (or *application-transcript-source-cache* (make-hash-table :test #'equal))))
     (lambda (columns)
@@ -584,8 +584,8 @@ The optional :REASON string of COMPLETION is shown below the notice."
             (*application-transcript-source-cache*   cache))
         (conversation-record-entry application record)))))
 
-(-> application--record-source-characters (list) (integer 0))
-(defun application--record-source-characters (record)
+(-> application/record-source-characters (list) (integer 0))
+(defun application/record-source-characters (record)
   "Charge retained RECORD and cached sources, including all preview variants."
   (labels ((weight (value)
              (typecase value
@@ -602,37 +602,37 @@ The optional :REASON string of COMPLETION is shown below the notice."
                 0))))
     (+ (weight record) (weight *application-transcript-source-cache*))))
 
-(-> application--record-source-weight (list) function)
-(defun application--record-source-weight (record)
+(-> application/record-source-weight (list) function)
+(defun application/record-source-weight (record)
   "Return RECORD's live retained weight as its publication gains preview variants."
   (let ((cache *application-transcript-source-cache*))
     (lambda ()
       (let ((*application-transcript-source-cache* cache))
-        (application--record-source-characters record)))))
+        (application/record-source-characters record)))))
 
-(-> application--record-presentation (transcript-presenter list t) (option list))
-(defun application--record-presentation (application record identifier)
+(-> application/record-presentation (transcript-presenter list t) (option list))
+(defun application/record-presentation (application record identifier)
   "Return IDENTIFIER, the styled entry of RECORD and the presentation semantics of the entry."
   (let ((*application-transcript-source-cache* (make-hash-table :test #'equal))
         (*application-tool-entry-description*  nil))
     (let* ((entry                  (conversation-record-entry application record))
            (tool-entry-description *application-tool-entry-description*)
-           (metadata               (append (application--record-entry-semantics record entry)
-                                           (application--record-tool-outcome application record entry))))
+           (metadata               (append (application/record-entry-semantics record entry)
+                                           (application/record-tool-outcome application record entry))))
       (when (and entry (eq (getf metadata :kind) ':call)
                  tool-entry-description (not (getf metadata :source-input)))
         (setf (getf metadata :tool-entry) tool-entry-description))
       (when entry
-        (setf (getf metadata :entry-layout) (application--record-layout application record)
-              (getf metadata :source-characters) (application--record-source-weight record))
+        (setf (getf metadata :entry-layout) (application/record-layout application record)
+              (getf metadata :source-characters) (application/record-source-weight record))
         (when (getf metadata :expandable-input-p)
           (setf (getf metadata :expanded-entry-layout)
-                (application--record-layout application record :expanded-input-p t))))
+                (application/record-layout application record :expanded-input-p t))))
       (when (and entry (eq (getf metadata :entry-kind) ':tool-schemas))
         (let* ((names  (getf (rest record) :names))
                (layout (lambda (names columns)
                          (let ((*application-transcript-layout-columns* columns))
-                           (application--tool-schema-entry application names)))))
+                           (application/tool-schema-entry application names)))))
           (setf (getf metadata :schema-names) names
                 (getf metadata :schema-layout) layout
                 (getf metadata :entry-layout) (lambda (columns) (funcall layout names columns))
@@ -652,8 +652,8 @@ The optional :REASON string of COMPLETION is shown below the notice."
 
 ;;;; -- Session Goal --
 
-(-> application--continuation-entry (string) list)
-(defun application--continuation-entry (label)
+(-> application/continuation-entry (string) list)
+(defun application/continuation-entry (label)
   "Return a hint with the public continuation LABEL."
   (list (terminal-span ':hint label)))
 
@@ -699,8 +699,8 @@ The optional :REASON string of COMPLETION is shown below the notice."
 
 ;;;; -- Channel Messages --
 
-(-> application--channel-message-entry (transcript-presenter list (option timestamp) &key (:mentions list)) list)
-(defun application--channel-message-entry (application request timestamp &key mentions)
+(-> application/channel-message-entry (transcript-presenter list (option timestamp) &key (:mentions list)) list)
+(defun application/channel-message-entry (application request timestamp &key mentions)
   "Return the transcript entry for a message or runtime lifecycle notice.
 
 MENTIONS are the Markdown bindings of the mentions in the text."
@@ -709,7 +709,7 @@ MENTIONS are the Markdown bindings of the mentions in the text."
                                         :single-line-p t))
          (channel        (conversation-identifier-display (or (getf message :target) "?")))
          (kind           (getf message :kind))
-         (timestamp-text (application--timestamp-text timestamp)))
+         (timestamp-text (application/timestamp-text timestamp)))
     (cond
       ((eq (getf message :event) ':idle-subscription)
        (list (terminal-span ':dim "◇ ")
@@ -732,7 +732,7 @@ MENTIONS are the Markdown bindings of the mentions in the text."
         (list (terminal-span ':dim (format nil " mentioned from #~A by ~A~@[ ~A~]~%"
                                            channel name timestamp-text)))))
       (t
-       (application--render-message
+       (application/render-message
         application (or (getf request :summary) "")
         (list (terminal-span ':brand "● ")
               (terminal-span ':agent-name name)
@@ -745,11 +745,11 @@ MENTIONS are the Markdown bindings of the mentions in the text."
               (terminal-span ':plain (string #\Newline)))
         :mentions mentions
         :footer   (when (eq kind ':notice)
-                    (application--channel-link-spans
+                    (application/channel-link-spans
                      (or (getf message :source) (getf message :target)))))))))
 
-(-> application--channel-link-spans ((option string)) list)
-(defun application--channel-link-spans (channel)
+(-> application/channel-link-spans ((option string)) list)
+(defun application/channel-link-spans (channel)
   "Return a line holding the (open ...) form that goes to CHANNEL, or NIL without one.
 
 The form is highlighted Lisp, so a plain terminal shows what to type; in
@@ -762,6 +762,6 @@ fullscreen each of its tokens is a widget that submits it when clicked."
                         (termdown:make-widget (terminal-span-style token)
                                               (terminal-span-text token)
                                               action))
-                      (or (syntax--highlight-spans form :language *application-common-lisp-language*)
+                      (or (syntax/highlight-spans form :language *application-common-lisp-language*)
                           (list (terminal-span ':code form))))
               (list (terminal-span ':plain (format nil "~%")))))))

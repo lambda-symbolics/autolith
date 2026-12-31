@@ -8,7 +8,7 @@
 
 (defmethod platform-file-uri ((platform posix-platform) pathname)
   "Encode POSIX path bytes, preserving literal backslashes as escaped filename characters."
-  (concatenate 'string "file://" (platform--encode-uri-path (uiop:native-namestring pathname))))
+  (concatenate 'string "file://" (platform/encode-uri-path (uiop:native-namestring pathname))))
 
 
 ;;;; -- Failure Translation --
@@ -17,8 +17,8 @@
   "Recognize POSIX permission failures without exposing host errno values."
   (not (null (member code (list sb-posix:eacces sb-posix:eperm)))))
 
-(-> posix--failure-reason (integer) platform-failure-reason)
-(defun posix--failure-reason (errno)
+(-> posix/failure-reason (integer) platform-failure-reason)
+(defun posix/failure-reason (errno)
   "Return the portable failure reason for ERRNO."
   (cond
     ((= errno sb-posix:enoent)
@@ -34,49 +34,49 @@
     (t
      ':failed)))
 
-(-> posix--signal (keyword (option pathname) sb-posix:syscall-error) nil)
-(defun posix--signal (operation pathname condition)
+(-> posix/signal (keyword (option pathname) sb-posix:syscall-error) nil)
+(defun posix/signal (operation pathname condition)
   "Signal PLATFORM-ERROR for CONDITION raised by OPERATION on PATHNAME."
   (let ((errno (sb-posix:syscall-errno condition)))
     (error 'platform-error
            :message   (princ-to-string condition)
            :operation operation
            :pathname  pathname
-           :reason    (posix--failure-reason errno)
+           :reason    (posix/failure-reason errno)
            :code      errno)))
 
-(-> posix--call (keyword (option pathname) function) t)
-(defun posix--call (operation pathname function)
+(-> posix/call (keyword (option pathname) function) t)
+(defun posix/call (operation pathname function)
   "Call FUNCTION, translating native and ls-compat failures of OPERATION."
   (handler-case
       (funcall function)
     (sb-posix:syscall-error (condition)
-      (posix--signal operation pathname condition))
+      (posix/signal operation pathname condition))
     (ls-compat.posix:file-operation-failed (condition)
       (let ((code (ls-compat.posix:file-operation-failed-code condition)))
         (error 'platform-error
                :message   (ls-compat.posix:file-operation-failed-message condition)
                :operation operation
                :pathname  (file-error-pathname condition)
-               :reason    (if code (posix--failure-reason code) ':failed)
+               :reason    (if code (posix/failure-reason code) ':failed)
                :code      code)))))
 
-(-> posix--namestring (pathname) string)
-(defun posix--namestring (pathname)
+(-> posix/namestring (pathname) string)
+(defun posix/namestring (pathname)
   "Return PATHNAME as the native namestring SB-POSIX expects."
   (uiop:native-namestring pathname))
 
 (defmethod platform-ensure-directories-exist ((platform posix-platform) pathname)
   "Create absent parent directories through POSIX so failures retain their errno."
-  (platform--ensure-directories-exist
+  (platform/ensure-directories-exist
    platform pathname
    (lambda (directory)
-     (posix--call ':create directory
-                  (lambda () (sb-posix:mkdir (posix--namestring directory) #o777))))))
+     (posix/call ':create directory
+                  (lambda () (sb-posix:mkdir (posix/namestring directory) #o777))))))
 
 (defmethod platform-open-new-file ((platform posix-platform) pathname)
   "Create PATHNAME exclusively and return a binary output stream."
-  (posix--call ':open pathname
+  (posix/call ':open pathname
                (lambda () (ls-compat.posix:open-new-file pathname))))
 
 
@@ -96,7 +96,7 @@
 (defmethod platform-terminate-process ((platform posix-platform) process-id
                                        &key force)
   "Signal PROCESS-ID with SIGTERM, or SIGKILL when FORCE."
-  (posix--call ':terminate nil
+  (posix/call ':terminate nil
                (lambda ()
                  (signal-process process-id (if force ':kill ':terminate))))
   nil)
@@ -104,14 +104,14 @@
 (defmethod platform-terminate-process-group ((platform posix-platform)
                                              process-group-id &key force)
   "Signal process group PROCESS-GROUP-ID with SIGTERM, or SIGKILL when FORCE."
-  (posix--call ':terminate nil
+  (posix/call ':terminate nil
                (lambda ()
                  (signal-process-group process-group-id (if force ':kill ':terminate))))
   nil)
 
 (defmethod platform-detach-session ((platform posix-platform))
   "Start a new session with SETSID."
-  (posix--call ':detach nil (lambda () (sb-posix:setsid)))
+  (posix/call ':detach nil (lambda () (sb-posix:setsid)))
   nil)
 
 
@@ -124,8 +124,8 @@
 
 ;;;; -- Files --
 
-(-> posix--environment-directory (string pathname) pathname)
-(defun posix--environment-directory (variable fallback)
+(-> posix/environment-directory (string pathname) pathname)
+(defun posix/environment-directory (variable fallback)
   "Return absolute directory VARIABLE, or FALLBACK when it is unset or invalid."
   (let ((value (uiop:getenv variable)))
     (if (and (non-empty-string-p value) (char= (char value 0) #\/))
@@ -158,29 +158,29 @@
                                       ".cache/"))
                                    home)))
     (merge-pathnames (platform-application-directory)
-                     (posix--environment-directory variable fallback))))
+                     (posix/environment-directory variable fallback))))
 
-(-> posix--mode (pathname) integer)
-(defun posix--mode (pathname)
+(-> posix/mode (pathname) integer)
+(defun posix/mode (pathname)
   "Return PATHNAME's current mode bits through ls-compat, following links."
-  (posix--call ':protect pathname
+  (posix/call ':protect pathname
                (lambda ()
                  (ls-compat.posix:file-mode pathname))))
 
-(-> posix--change-mode (pathname integer) null)
-(defun posix--change-mode (pathname mode)
+(-> posix/change-mode (pathname integer) null)
+(defun posix/change-mode (pathname mode)
   "Set PATHNAME's access and special permission bits with CHMOD."
-  (posix--call ':protect pathname
+  (posix/call ':protect pathname
                (lambda ()
-                 (sb-posix:chmod (posix--namestring pathname) (logand mode #o7777))))
+                 (sb-posix:chmod (posix/namestring pathname) (logand mode #o7777))))
   nil)
 
 (defmethod platform-make-private ((platform posix-platform) pathname
                                   &key read-only-p)
   "Set mode 0700 on a directory, 0400 on a read-only file, and 0600 otherwise."
-  (posix--change-mode pathname
+  (posix/change-mode pathname
                       (cond
-                        ((sb-posix:s-isdir (posix--mode pathname))
+                        ((sb-posix:s-isdir (posix/mode pathname))
                          #o700)
                         (read-only-p
                          #o400)
@@ -189,7 +189,7 @@
 
 (defmethod platform-make-read-only ((platform posix-platform) pathname)
   "Set mode 0444 on PATHNAME."
-  (posix--change-mode pathname #o444))
+  (posix/change-mode pathname #o444))
 
 (defmethod platform-file-uri-pathname ((platform posix-platform) decoded-path)
   "Parse the decoded absolute POSIX path of a local file URI."
@@ -198,21 +198,21 @@
 (defmethod platform-file-permissions ((platform posix-platform) pathname)
   "Capture PATHNAME's permission bits."
   (declare (ignore platform))
-  (posix--call ':protect pathname
+  (posix/call ':protect pathname
                (lambda ()
                  (ls-compat.posix:file-permissions pathname))))
 
 (defmethod (setf platform-file-permissions) (permissions (platform posix-platform) pathname)
   "Restore captured permission bits."
   (declare (ignore platform))
-  (posix--call ':protect pathname
+  (posix/call ':protect pathname
                (lambda ()
                  (setf (ls-compat.posix:file-permissions pathname) permissions)))
   permissions)
 
 (defmethod platform-shell-session-delete-directory ((platform posix-platform) pathname)
   "Unlink substituted roots; recursively remove only an observed real directory."
-  (let* ((name   (string-right-trim "/" (posix--namestring pathname)))
+  (let* ((name   (string-right-trim "/" (posix/namestring pathname)))
          (path   (uiop:parse-native-namestring name))
          (status (platform-path-status platform path :follow-links-p nil)))
     (when status
@@ -226,7 +226,7 @@
                                            source target)
   "Copy SOURCE's permission bits onto TARGET."
   (declare (ignore platform))
-  (posix--call ':protect target
+  (posix/call ':protect target
                (lambda ()
                  (ls-compat.posix:copy-file-permissions source target))))
 
@@ -256,8 +256,8 @@
   "Run COMMAND through the POSIX shell."
   (list "/bin/sh" "-c" command))
 
-(-> posix--shell-session-program (string) string)
-(defun posix--shell-session-program (name)
+(-> posix/shell-session-program (string) string)
+(defun posix/shell-session-program (name)
   "Resolve an executable through native POSIX PATH before starting the shell."
   (or (loop for directory in (uiop:split-string (or (uiop:getenv "PATH") "") :separator ":")
             for root = (if (string= directory "") (uiop:getcwd)
@@ -265,7 +265,7 @@
             for candidate = (merge-pathnames name root)
             when (and (uiop:file-exists-p candidate)
                       (handler-case
-                          (zerop (sb-posix:access (posix--namestring candidate) sb-posix:x-ok))
+                          (zerop (sb-posix:access (posix/namestring candidate) sb-posix:x-ok))
                         (sb-posix:syscall-error () nil)))
               ;; Multicall binaries such as GNU Coreutils dispatch on the invocation name.
               return (let ((directory (uiop:pathname-directory-pathname candidate)))
@@ -278,14 +278,14 @@
 (defmethod platform-shell-session-programs ((platform posix-platform))
   "Snapshot native PATH resolution before commands can change shell state."
   (loop for name in '("bash" "mkfifo" "sleep" "rm" "mv" "cat" "printf" "pwd" "head")
-        collect (list name (posix--shell-session-program name))))
+        collect (list name (posix/shell-session-program name))))
 
 (defmethod platform-shell-session-read-record ((platform posix-platform) pathname limit)
   "Reject links and special files at native open, then bound reads from the opened regular file."
-  (posix--call
+  (posix/call
    ':shell-session-read pathname
    (lambda ()
-     (let ((descriptor (sb-posix:open (posix--namestring pathname)
+     (let ((descriptor (sb-posix:open (posix/namestring pathname)
                                       (logior sb-posix:o-rdonly sb-posix:o-nofollow sb-posix:o-nonblock))))
        (unwind-protect
             (progn
@@ -345,7 +345,7 @@
 (defmethod platform-open-url ((platform posix-platform) url)
   "Hand URL to the desktop launcher: open on macOS, xdg-open elsewhere."
   (declare (ignore platform))
-  (platform--launch-quietly (list #+darwin "open" #-darwin "xdg-open" url)))
+  (platform/launch-quietly (list #+darwin "open" #-darwin "xdg-open" url)))
 
 
 ;;;; -- Local Sockets --
@@ -356,7 +356,7 @@
   (let ((listener (make-instance 'sb-bsd-sockets:local-socket :type ':stream)))
     (handler-case
         (progn
-          (sb-bsd-sockets:socket-bind listener (posix--namestring pathname))
+          (sb-bsd-sockets:socket-bind listener (posix/namestring pathname))
           (platform-make-private platform pathname)
           (sb-bsd-sockets:socket-listen listener backlog)
           listener)

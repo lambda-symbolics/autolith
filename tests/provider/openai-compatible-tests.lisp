@@ -1,9 +1,9 @@
 (in-package #:autolith)
 
-(-> openai-compatible-provider-tests--save-key
+(-> openai-compatible-provider-tests/save-key
     (configuration string string)
     oauth-credentials)
-(defun openai-compatible-provider-tests--save-key (configuration provider-name api-key)
+(defun openai-compatible-provider-tests/save-key (configuration provider-name api-key)
   "Save one test API key in CONFIGURATION's private provider-key store."
   (api-key-credential-manager-save-key
    (api-key-credential-manager-create
@@ -11,10 +11,10 @@
     :pathname      (configuration-api-keys-path configuration))
    api-key))
 
-(-> openai-compatible-provider-tests--call-with-input
+(-> openai-compatible-provider-tests/call-with-input
     (string function)
     t)
-(defun openai-compatible-provider-tests--call-with-input (content function)
+(defun openai-compatible-provider-tests/call-with-input (content function)
   "Call FUNCTION with a descriptor-backed input stream containing CONTENT."
   (test-fixture-call-with-descriptor-input *platform* content function))
 
@@ -22,13 +22,13 @@
 (defun test-openai-compatible-provider-environment-key ()
   "Prefer an environment API key while retaining the private-store fallback."
   (with-test-configuration (configuration)
-    (let ((registry-snapshot (provider--registry-snapshot))
+    (let ((registry-snapshot (provider/registry-snapshot))
           (provider-name     "environment-key-test")
           (model             "environment-key/model")
           (variable          "AUTOLITH_TEST_CUSTOM_PROVIDER_KEY"))
       (unwind-protect
            (progn
-             (openai-compatible-provider-tests--save-key
+             (openai-compatible-provider-tests/save-key
               configuration provider-name "stored-secret")
              (register-openai-compatible-provider
               :name                         provider-name
@@ -91,7 +91,7 @@
                 (configuration-error ()
                   t))
               "an empty API-key environment variable is rejected"))
-        (provider--registry-restore registry-snapshot))))
+        (provider/registry-restore registry-snapshot))))
   nil)
 
 (-> test-openai-compatible-provider-tool-schemas () null)
@@ -168,7 +168,7 @@
 (-> test-openai-compatible-provider-bootstrap () null)
 (defun test-openai-compatible-provider-bootstrap ()
   "Test deferred startup validation for user-defined model metadata."
-  (let* ((registry-snapshot      (provider--registry-snapshot))
+  (let* ((registry-snapshot      (provider/registry-snapshot))
          (configuration          (test-configuration))
          (root                   (test-configuration-root configuration))
          (model                  "bootstrap/chat-model")
@@ -185,7 +185,7 @@
             '((:name              "bootstrap/chat-model"
                :reasoning-efforts ("minimal")))
             :source   ':runtime)
-           (let ((selected (preferences-tests--create configuration)))
+           (let ((selected (preferences-tests/create configuration)))
              (test-assert
               (and (string= (config :model selected) model)
                    (string= (config :reasoning-effort selected) "minimal"))
@@ -195,28 +195,28 @@
                     (configuration-copy configuration :model model)
                     :identifier "bootstrap-unserved-model")))
              (unregister-provider "bootstrap-openai" :source ':runtime)
-             (let ((selected (preferences-tests--create configuration)))
+             (let ((selected (preferences-tests/create configuration)))
                (test-assert
                 (and (null (config :model selected))
                      (string= (config :reasoning-effort selected)
                               (config :reasoning-effort configuration)))
                 "a saved model no registered provider serves is dropped"))
              (let ((restored
-                     (application--configuration-for-conversation
+                     (application/configuration-for-conversation
                       configuration
                       conversation)))
                (test-assert
                 (and (string= (config :model restored)
                               (config :model configuration))
                      (member (config :reasoning-effort restored)
-                             (configuration--reasoning-efforts-for
+                             (configuration/reasoning-efforts-for
                               (config :model configuration))
                              :test #'string=))
                 "an unserved conversation model falls back to the active model"))
              (setf (conversation-model conversation) nil
                    (conversation-reasoning-effort conversation) nil)
              (let ((restored
-                     (application--configuration-for-conversation
+                     (application/configuration-for-conversation
                       configuration
                       conversation)))
                (test-assert
@@ -239,7 +239,7 @@
       (if old-environment-effort
           (platform-setenv "AUTOLITH_REASONING_EFFORT" old-environment-effort)
           (platform-unsetenv "AUTOLITH_REASONING_EFFORT"))
-      (provider--registry-restore registry-snapshot)
+      (provider/registry-restore registry-snapshot)
       (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore)))
   nil)
 
@@ -261,8 +261,8 @@
                      (lambda (configuration arguments)
                        (declare (ignore configuration arguments))
                        nil))
-               (list 'main--interactive-input-p (constantly t))
-               (list 'main--run-world-client
+               (list 'main/interactive-input-p (constantly t))
+               (list 'main/run-world-client
                      (lambda (configuration &rest arguments)
                        (declare (ignore arguments))
                        (setf observed-configuration configuration))))
@@ -304,7 +304,7 @@
 (-> test-openai-compatible-provider-bare-auth-selection () null)
 (defun test-openai-compatible-provider-bare-auth-selection ()
   "Test bare authentication selects the persisted registered provider."
-  (let* ((registry-snapshot      (provider--registry-snapshot))
+  (let* ((registry-snapshot      (provider/registry-snapshot))
          (configuration          (test-configuration))
          (root                   (test-configuration-root configuration))
          (model                  "bare-auth/model")
@@ -350,8 +350,8 @@
                        (push (list configuration selection method)
                              authentication-calls)
                        nil))
-               (list 'main--interactive-input-p (constantly t))
-               (list 'main--run-world-client
+               (list 'main/interactive-input-p (constantly t))
+               (list 'main/run-world-client
                      (lambda (configuration &rest arguments)
                        (declare (ignore configuration arguments))
                        nil)))
@@ -383,14 +383,14 @@
           (platform-setenv "AUTOLITH_REASONING_EFFORT"
                           old-environment-effort)
           (platform-unsetenv "AUTOLITH_REASONING_EFFORT"))
-      (provider--registry-restore registry-snapshot)
+      (provider/registry-restore registry-snapshot)
       (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore)))
   nil)
 
 (-> test-openai-compatible-provider-model-cache-boundary () null)
 (defun test-openai-compatible-provider-model-cache-boundary ()
   "Test the model cache persists dynamic metadata without retired static entries."
-  (let* ((registry-snapshot (provider--registry-snapshot))
+  (let* ((registry-snapshot (provider/registry-snapshot))
          (configuration     (test-configuration))
          (root              (test-configuration-root configuration))
          (original-get      (symbol-function 'dexador:get))
@@ -413,7 +413,7 @@
       (unwind-protect
            (progn
              (register '("cache/static"))
-             (openai-compatible-provider-tests--save-key
+             (openai-compatible-provider-tests/save-key
               configuration provider-name "synthetic-cache-key")
              (setf (symbol-function 'dexador:get)
                    (lambda (url &rest arguments)
@@ -439,7 +439,7 @@
               (equal (registration-models) '("cache/live"))
               "cache reload does not resurrect removed static models"))
         (setf (symbol-function 'dexador:get) original-get)
-        (provider--registry-restore registry-snapshot)
+        (provider/registry-restore registry-snapshot)
         (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore))))
   nil)
 
@@ -450,7 +450,7 @@
 (-> test-openai-compatible-provider-discovery () null)
 (defun test-openai-compatible-provider-discovery ()
   "Test OpenAI-compatible model discovery, failures, and interrupts."
-  (let* ((registry-snapshot (provider--registry-snapshot))
+  (let* ((registry-snapshot (provider/registry-snapshot))
          (configuration     (test-configuration))
          (root              (test-configuration-root configuration))
          (original-get      (symbol-function 'dexador:get))
@@ -475,9 +475,9 @@
             :name            "dynamic-only"
             :endpoint        "https://provider.invalid/v1/chat/completions"
             :models-endpoint "https://provider.invalid/v1/models")
-           (openai-compatible-provider-tests--save-key
+           (openai-compatible-provider-tests/save-key
             configuration "dynamic-test" "synthetic-discovery-key")
-           (openai-compatible-provider-tests--save-key
+           (openai-compatible-provider-tests/save-key
             configuration "dynamic-only" "synthetic-discovery-key")
            (setf (symbol-function 'dexador:get)
                  (lambda (url &rest arguments)
@@ -556,7 +556,7 @@
                            (provider-model-identifiers)
                            :test #'string=))
               "invalid model-list entries retain the last successful list"))
-           (let ((snapshot (application--extension-registry-snapshot)))
+           (let ((snapshot (application/extension-registry-snapshot)))
              (setf response-body "{\"data\":[{\"id\":\"dynamic/model-c\"}]}"
                    response-status 200)
              (provider-refresh-models configuration :provider-name "dynamic-test")
@@ -571,7 +571,7 @@
                                   (mapcar #'provider-model-name models)
                                   :test #'string=)))
                 "successful model refresh replaces stale discovered identifiers"))
-             (application--extension-registry-restore snapshot)
+             (application/extension-registry-restore snapshot)
              (let ((models
                      (provider-registration-models
                       (provider-registration-find "dynamic-test"))))
@@ -623,14 +623,14 @@
               t))
           "model discovery does not swallow non-error interrupts")
       (setf (symbol-function 'dexador:get) original-get)
-      (provider--registry-restore registry-snapshot)
+      (provider/registry-restore registry-snapshot)
       (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore)))
   nil)
 
 (-> test-openai-compatible-provider-registration-identity () null)
 (defun test-openai-compatible-provider-registration-identity ()
   "Test reload validation distinguishes user providers from built-ins by source."
-  (let* ((registry-snapshot (provider--registry-snapshot))
+  (let* ((registry-snapshot (provider/registry-snapshot))
          (configuration     (test-configuration))
          (root              (test-configuration-root configuration)))
     (unwind-protect
@@ -674,19 +674,19 @@
            (test-assert
             (handler-case
                 (progn
-                  (application--validate-provider-registration
+                  (application/validate-provider-registration
                    provider configuration)
                   nil)
               (configuration-error () t))
             "reload rejects a same-name user provider replaced by a built-in"))
-      (provider--registry-restore registry-snapshot)
+      (provider/registry-restore registry-snapshot)
       (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore)))
   nil)
 
 (-> test-openai-compatible-provider-authentication-bootstrap () null)
 (defun test-openai-compatible-provider-authentication-bootstrap ()
   "Test named authentication refreshes dynamic models after saving an API key."
-  (let* ((registry-snapshot (provider--registry-snapshot))
+  (let* ((registry-snapshot (provider/registry-snapshot))
          (configuration     (test-configuration))
          (root              (test-configuration-root configuration)))
     (unwind-protect
@@ -772,13 +772,13 @@
                         (provider-model-identifiers)
                         :test #'string=)
                 "failed authentication refresh retains the last dynamic model list"))))
-      (provider--registry-restore registry-snapshot)
+      (provider/registry-restore registry-snapshot)
       (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore)))
   nil)
 
-(-> openai-compatible-provider-tests--compaction-choice
+(-> openai-compatible-provider-tests/compaction-choice
     (openai-compatible-provider conversation) null)
-(defun openai-compatible-provider-tests--compaction-choice (provider conversation)
+(defun openai-compatible-provider-tests/compaction-choice (provider conversation)
   "Test that a rejected forced checkpoint call is retried once with automatic tool selection."
   (let* ((rejection              '(400 "tool_choice: type \"tool\" and \"any\" are not supported for this model"))
          (tools                  (continuation-tool-namespaces))
@@ -813,7 +813,7 @@
       (test-call-with-function-replacements
        (list (list 'provider-post-event-stream #'post))
        (lambda ()
-         (test-assert (agent--compaction-submission (send t) nil nil)
+         (test-assert (agent/compaction-submission (send t) nil nil)
                       "The automatic retry returns a valid checkpoint.")
          (destructuring-bind (retry first) requests
            (test-assert (json-object-p (json-get first "tool_choice"))
@@ -837,7 +837,7 @@
 (-> test-openai-compatible-provider () null)
 (defun test-openai-compatible-provider ()
   "Test registration, product projection, authentication and request policy."
-  (let ((registry-snapshot (provider--registry-snapshot))
+  (let ((registry-snapshot (provider/registry-snapshot))
         (built-in-models   (provider-model-identifiers))
         (configuration     nil)
         (root              nil)
@@ -858,7 +858,7 @@
                                               :reasoning-parameter "reasoning_effort")
          (setf configuration (test-configuration)
                root (test-configuration-root configuration))
-         (openai-compatible-provider-tests--save-key configuration "test-openai" key)
+         (openai-compatible-provider-tests/save-key configuration "test-openai" key)
          (let ((pathname (configuration-api-keys-path configuration)))
            (test-assert (probe-file pathname)
             "API keys are persisted in the private provider-key store")
@@ -919,7 +919,7 @@
                  (equal (provider-model-reasoning-efforts metadata) '("none" "high")))
             "registered models retain context and reasoning metadata")
            (test-assert
-            (and (equal (configuration--reasoning-efforts-for model) '("none" "high"))
+            (and (equal (configuration/reasoning-efforts-for model) '("none" "high"))
                  (string= (config :reasoning-effort provider-configuration)
                           "none"))
             "model selection uses the registered reasoning efforts")
@@ -968,20 +968,20 @@
                      (string= (openai-compatible-provider-display-name named-provider)
                               "test-openai"))
                 "Selecting a provider by name uses the named registration.")))
-           (let ((registered-state (provider--registry-snapshot)))
+           (let ((registered-state (provider/registry-snapshot)))
              (unregister-provider "test-openai" :source ':runtime)
              (test-assert
               (handler-case
                   (progn
-                    (application--validate-provider-registration provider provider-configuration)
+                    (application/validate-provider-registration provider provider-configuration)
                     nil)
                 (configuration-error () t))
               "reload rejects a lost active custom provider instead of falling back")
              ;; Restore the rejected reload before exercising the provider's wire protocol.
-             (provider--registry-restore registered-state))
+             (provider/registry-restore registered-state))
            (let* ((output (make-string-output-stream))
                   (message
-                   (openai-compatible-provider-tests--call-with-input
+                   (openai-compatible-provider-tests/call-with-input
                     (format nil "~A~%" key)
                     (lambda (input)
                       (let ((*standard-input* input) (*standard-output* output))
@@ -1074,7 +1074,7 @@
                                        "openai-compatible-compaction")))
              (conversation-append-user-message conversation "Compact this history.")
              (test-compaction-request provider conversation)
-             (openai-compatible-provider-tests--compaction-choice provider conversation)
+             (openai-compatible-provider-tests/compaction-choice provider conversation)
              (multiple-value-bind (request delivery)
                  (provider-request-object provider conversation #() :compaction-p t)
                (let* ((messages       (json-get request "messages"))
@@ -1094,7 +1094,7 @@
                                                       :reasoning-parameter nil))
                   (prompt-output (make-string-output-stream))
                   (message
-                   (openai-compatible-provider-tests--call-with-input "prompt-keyn"
+                   (openai-compatible-provider-tests/call-with-input "prompt-keyn"
                     (lambda (input)
                       (let ((*standard-input* input) (*standard-output* prompt-output))
                         (provider-authenticate prompt-provider :stream prompt-output
@@ -1141,7 +1141,7 @@
               (not
                (member "init/chat-model" (provider-model-identifiers) :test #'string=))
               "removing init.lisp removes its provider registrations")))
-         (provider--registry-restore registry-snapshot)
+         (provider/registry-restore registry-snapshot)
          (when root
            (uiop/filesystem:delete-directory-tree root :validate t :if-does-not-exist
                                                   ':ignore))))
@@ -1150,14 +1150,14 @@
 (-> test-openai-api-responses () null)
 (defun test-openai-api-responses ()
   "Exercise public API projection, portable tools, transport, and key lifecycle."
-  (let ((snapshot (provider--registry-snapshot)))
+  (let ((snapshot (provider/registry-snapshot)))
     (unwind-protect
          (with-test-configuration (configuration)
            (let* ((registry    (make-default-tool-registry :configuration configuration))
                   (search-tool (tool-registry-find registry "search" "content"))
                   (schemas     (tool-registry-provider-schemas registry :tools (list search-tool)))
                   (canonical   (json-encode (tool-parameters search-tool))))
-             (openai-compatible-provider-tests--save-key configuration "openai-api" "discovery-fixture-key")
+             (openai-compatible-provider-tests/save-key configuration "openai-api" "discovery-fixture-key")
              (test-call-with-function-replacements
               (list (list 'dexador:get
                           (lambda (endpoint &key headers &allow-other-keys)
@@ -1227,7 +1227,7 @@
                                                  "response" (json-object "id" "public-response")))))
                     (requests     nil))
                (conversation-append-user-message conversation "Public API question")
-               (openai-compatible-provider-tests--save-key selected "openai-api" "public-fixture-key")
+               (openai-compatible-provider-tests/save-key selected "openai-api" "public-fixture-key")
                (test-call-with-function-replacements
                 (list (list 'provider-post-event-stream
                             (lambda (endpoint content &key headers &allow-other-keys)
@@ -1271,14 +1271,14 @@
                         (credential-source-load
                          (credential-manager-primary-source (provider-credential-manager provider)))))
                 "replacing the API key updates the private credential store"))))
-      (provider--registry-restore snapshot)))
+      (provider/registry-restore snapshot)))
   nil)
 
 (-> test-openai-compatible-provider-request-headers () null)
 (defun test-openai-compatible-provider-request-headers ()
   "Send conversation-specific headers across repeated requests, resume and reconfiguration."
   (with-test-configuration (configuration)
-    (let ((snapshot  (provider--registry-snapshot))
+    (let ((snapshot  (provider/registry-snapshot))
           (requests  nil)
           (count     0)
           (invalid-p nil))
@@ -1298,7 +1298,7 @@
              (let* ((selected (configuration-copy configuration :model "request-headers/model"))
                     (provider (provider-create selected))
                     (owner    (conversation-create selected :identifier "headers-one")))
-               (openai-compatible-provider-tests--save-key selected "request-headers" "fixture-key")
+               (openai-compatible-provider-tests/save-key selected "request-headers" "fixture-key")
                (conversation-append-user-message owner "Hello.")
                (test-call-with-function-replacements
                 (list (list 'provider-post-event-stream
@@ -1343,14 +1343,14 @@
                      (handler-case (progn (send provider owner) nil)
                        (configuration-error () t))
                      "invalid callback headers signal a configuration error"))))))
-        (provider--registry-restore snapshot))))
+        (provider/registry-restore snapshot))))
   nil)
 
 (-> test-openai-compatible-provider-responses () null)
 (defun test-openai-compatible-provider-responses ()
   "Test registration and streaming through an OpenAI-compatible Responses endpoint."
   (with-test-configuration (configuration)
-    (let ((snapshot           (provider--registry-snapshot))
+    (let ((snapshot           (provider/registry-snapshot))
           (endpoint           "https://provider.invalid/custom/chat/completions")
           (models-endpoint    "https://provider.invalid/custom/models")
           (request-headers    (lambda (conversation)
@@ -1398,7 +1398,7 @@
                                                  (json-object "type" "function" "name" "read"
                                                               "description" "Read." "parameters"
                                                               (json-object "type" "object")))))))
-               (openai-compatible-provider-tests--save-key selected "responses-compatible" "fixture-key")
+               (openai-compatible-provider-tests/save-key selected "responses-compatible" "fixture-key")
                (test-assert
                 (and (typep provider 'registered-openai-compatible-responses-provider)
                      (eq (provider-wire-protocol provider) ':responses-api)
@@ -1479,5 +1479,5 @@
                             "Bearer fixture-key")
                      (member "discovered/model" (provider-model-identifiers) :test #'equal))
                 "model discovery uses the configured endpoint and bearer key")))
-        (provider--registry-restore snapshot))))
+        (provider/registry-restore snapshot))))
   nil)

@@ -2,15 +2,15 @@
 
 ;;;; -- Continuity Ownership and Recovery Boundaries --
 
-(-> task-continuity-tests--fixture (function) t)
-(defun task-continuity-tests--fixture (function)
+(-> task-continuity-tests/fixture (function) t)
+(defun task-continuity-tests/fixture (function)
   "Run FUNCTION with a durable orphan specification and ordinary task registry."
   (with-test-configuration (configuration root)
     (let* ((configuration (configuration-copy configuration :working-directory root))
            (registry
             (task-augment-tool-registry
              (make-default-tool-registry :configuration configuration)))
-           (parent        (task-tests--primary-agent configuration "continuity-owner" registry))
+           (parent        (task-tests/primary-agent configuration "continuity-owner" registry))
            (owner         (conversation-identifier (agent-conversation parent)))
            (orchestrator  (tool-registry-runtime-binding registry 'task-orchestrator))
            (job           (make-instance 'tool-execution-job :identifier "orphan" :execution-identifier "orphan"
@@ -26,8 +26,8 @@
       (unwind-protect (funcall function parent orchestrator context job path)
         (task-orchestrator-close orchestrator)))))
 
-(-> task-continuity-tests--refused-p (function &key (:code (option keyword))) boolean)
-(defun task-continuity-tests--refused-p (function &key code)
+(-> task-continuity-tests/refused-p (function &key (:code (option keyword))) boolean)
+(defun task-continuity-tests/refused-p (function &key code)
   "Return true when FUNCTION signals a typed continuity refusal with optional CODE."
   (handler-case (progn (funcall function) nil)
     (task-continuity-error (condition)
@@ -36,7 +36,7 @@
 (-> test-task-continuity-classification () null)
 (defun test-task-continuity-classification ()
   "Classify lost work, safe declarations, missing checkpoints and abandonment."
-  (task-continuity-tests--fixture
+  (task-continuity-tests/fixture
    (lambda (parent orchestrator context job path)
      (let ((execution (session-job-execution-identifier job)))
        (test-assert
@@ -44,14 +44,14 @@
             (getf (first (task-continuity-inventory parent orchestrator)) :classification))
         "An opaque unfinished task needs a decision")
        (test-assert
-        (task-continuity-tests--refused-p
+        (task-continuity-tests/refused-p
          (lambda () (task-continuity-revive context orchestrator execution :authorized-p t)))
         "An opaque tool job cannot be replayed")
        (test-assert
-        (equal execution (getf (task-continuity--read path) :execution-id))
+        (equal execution (getf (task-continuity/read path) :execution-id))
         "Durable identity links the original execution")
        (test-assert
-        (task-continuity-tests--refused-p
+        (task-continuity-tests/refused-p
          (lambda () (task-continuity-declare parent orchestrator execution
                                              :image "missing-image" :repl "recovery")))
         "Missing worker images cannot become recovery evidence")
@@ -67,13 +67,13 @@
                    (getf (first (task-continuity-inventory parent fresh)) :classification))
                "Classification survives a new runtime")
            (task-orchestrator-close fresh))))))
-  (task-continuity-tests--paging)
+  (task-continuity-tests/paging)
   nil)
 
 (-> test-task-continuity-ownership () null)
 (defun test-task-continuity-ownership ()
   "Reject foreign owners and child replay authority; preserve owned live attachment."
-  (task-continuity-tests--fixture
+  (task-continuity-tests/fixture
    (lambda (parent orchestrator context job path)
      (declare (ignore path))
      (let* ((configuration (agent-configuration parent))
@@ -92,17 +92,17 @@
          (test-assert (null (records other)) "Another conversation has no durable ownership")
          (test-assert (null (records child)) "A child cannot inspect its parent or siblings"))
        (test-assert
-        (task-continuity-tests--refused-p
+        (task-continuity-tests/refused-p
           (lambda () (task-continuity-declare child orchestrator execution :image "image" :repl "recovery"))
           :code ':authority)
         "Children cannot grant checkpoint recovery authority")
        (test-assert
-        (task-continuity-tests--refused-p
+        (task-continuity-tests/refused-p
          (lambda () (task-continuity-abandon child orchestrator execution)) :code ':authority)
         "Child abandonment is an authority refusal")
        (let ((*worker-host-tool-policy* (list :restricted-p t :allowlist nil)))
          (test-assert
-          (task-continuity-tests--refused-p
+          (task-continuity-tests/refused-p
            (lambda () (task-continuity-dispatch context "resource" "read"
                                                 :arguments (json-object "uri" "workspace:file"))) :code ':authority)
           "A withheld recovery capability is an authority refusal"))
@@ -125,13 +125,13 @@
              (remhash (job-identifier job) (cl-jobpond::job-pool--jobs pool))))))))
   nil)
 
-(-> task-continuity-tests--paging () null)
-(defun task-continuity-tests--paging ()
+(-> task-continuity-tests/paging () null)
+(defun task-continuity-tests/paging ()
   "Exercise whole-form pagination and bounded persisted metadata through the registry."
-  (task-continuity-tests--fixture
+  (task-continuity-tests/fixture
    (lambda (parent orchestrator context job path)
      (declare (ignore job))
-     (let* ((record (task-continuity--read path))
+     (let* ((record (task-continuity/read path))
             (root   (uiop:pathname-parent-directory-pathname
                      (uiop:pathname-directory-pathname path)))
             (body   (make-string 20000 :initial-element #\x)))
@@ -144,13 +144,13 @@
                         (getf copy :kind) ':task
                         (getf copy :specification) (list :task body))
                 (ensure-directories-exist target)
-                (task-continuity--write target copy))
-       (task-continuity--write (merge-pathnames "result.sexp" (uiop:pathname-directory-pathname path))
+                (task-continuity/write target copy))
+       (task-continuity/write (merge-pathnames "result.sexp" (uiop:pathname-directory-pathname path))
                          (list :status ':success :output body
                              :duration-ms 321 :request-count 7
                              :usage                  '(("input_tokens" 42))
                              :worktree-artifact-path "patch.sexp"))
-       (let* ((row    (task-continuity-classify (task-continuity--find parent "orphan")
+       (let* ((row    (task-continuity-classify (task-continuity/find parent "orphan")
                                                 parent orchestrator))
               (result (getf row :result)))
          (test-assert (and (= 321 (getf result :duration-ms))
@@ -159,7 +159,7 @@
                            (equal "patch.sexp" (getf result :worktree-artifact-path)))
                       "Inventory retains reported timing, usage and artifact metadata")
          (test-assert (and (null (getf result :output))
-                           (< (length (task--write-readable-sexp row)) 6000))
+                           (< (length (task/write-readable-sexp row)) 6000))
                       "Inventory omits full terminal result bodies"))
        (let ((*task-tool-content-limit* 8000)
              (offset                    0)
@@ -194,7 +194,7 @@
                       "The requested count also bounds each page")
          (dolist (arguments '((:offset -1) (:limit 0) (:limit 101)))
            (test-assert
-            (task-continuity-tests--refused-p
+            (task-continuity-tests/refused-p
              (lambda () (apply #'task-continuity-page parent orchestrator arguments)))
             "Invalid page bounds fail before enumeration"))))))
   nil)
@@ -211,7 +211,7 @@
                                         :tool-registry registry :worker nil))
            (owner         (conversation-identifier (agent-conversation viewer)))
            (directory     (merge-pathnames "owned-execution/"
-                                           (task--artifact-group-root configuration owner)))
+                                           (task/artifact-group-root configuration owner)))
            (path          (merge-pathnames "continuity.sexp" directory))
            (record        (list :version 1 :kind ':tool :job-id "exec:123"
                                 :execution-id "owned-execution" :root-conversation owner
@@ -225,19 +225,19 @@
         (test-assert (resource-context-child-agent-p context)
                      "Hosted child conversations retain private continuity edit restrictions"))
       (ensure-directories-exist path)
-      (task-continuity--write path record)
-      (task-continuity--write (merge-pathnames "terminal.sexp" directory)
-                              (list :state  ':completed
-                                    :result (list :status ':success :content "done" :shell-logs logs)))
+      (task-continuity/write path record)
+      (task-continuity/write (merge-pathnames "terminal.sexp" directory)
+                             (list :state  ':completed
+                                   :result (list :status ':success :content "done" :shell-logs logs)))
       (multiple-value-bind (result result-path identity state)
-          (task--durable-job-result viewer "owned-execution")
+          (task/durable-job-result viewer "owned-execution")
         (test-assert (and (equal "done" (getf result :content))
                           (equal logs (getf result :shell-logs))
                           (equal owner (getf identity :completion-owner-conversation))
                           (eq state :completed) result-path)
                      "Owned tool result, state and shell logs survive durable lookup"))
       (setf (getf record :completion-owner-conversation) "foreign-channel")
-      (task-continuity--write path record)
-      (test-assert (null (task--durable-job-result viewer "owned-execution"))
+      (task-continuity/write path record)
+      (test-assert (null (task/durable-job-result viewer "owned-execution"))
                    "A foreign recorded owner cannot be read from this channel's storage")))
   nil)

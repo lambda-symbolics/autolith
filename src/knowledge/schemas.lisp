@@ -45,20 +45,20 @@
 (defun knowledge-schema-from-json (object)
   "Read a predicate schema from its JSON definition."
   (unless (hash-table-p object)
-    (knowledge--fail ':invalid-schema object "Schema definition must be an object."))
+    (knowledge/fail ':invalid-schema object "Schema definition must be an object."))
   (let ((arguments (gethash "arguments" object))
         (key       (gethash "key" object)))
     (unless (and (vectorp arguments) (not (stringp arguments)))
-      (knowledge--fail ':invalid-schema object "Schema arguments must be an array."))
+      (knowledge/fail ':invalid-schema object "Schema arguments must be an array."))
     (unless (or (null key) (and (vectorp key) (not (stringp key))))
-      (knowledge--fail ':invalid-schema object "Schema key must be an array."))
+      (knowledge/fail ':invalid-schema object "Schema key must be an array."))
     (knowledge-make-schema
      :predicate   (gethash "predicate" object)
      :arguments
      (map 'list
           (lambda (argument)
             (unless (and (hash-table-p argument) (stringp (gethash "type" argument)))
-              (knowledge--fail ':invalid-schema argument "An argument needs a name and a type."))
+              (knowledge/fail ':invalid-schema argument "An argument needs a name and a type."))
             (append (list :name (gethash "name" argument)
                           :type (intern (string-upcase (gethash "type" argument)) :keyword))
                     (when (gethash "unit" argument) (list :unit (gethash "unit" argument)))))

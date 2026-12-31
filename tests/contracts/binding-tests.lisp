@@ -9,7 +9,7 @@
            (conversation  (conversation-create configuration))
            (context       (make-instance 'tool-context :configuration configuration :worker nil
                                                        :registry registry :conversation conversation))
-           (mail          (make-instance 'knowledge-tests--mail-tool
+           (mail          (make-instance 'knowledge-tests/mail-tool
                                          :namespace "mail" :name "send" :description "Send."
                                          :parameters (tool-object-schema
                                                       (json-object "report" (tool-string-property "Report."))
@@ -21,7 +21,7 @@
                         :predicate predicate
                         :arguments '((:name "report" :type :entity)
                                      (:name "owner" :type :entity)))))
-      (knowledge-tests--said configuration "report.owner" '("q3" "alice") :quote "Alice owns q3")
+      (knowledge-tests/said configuration "report.owner" '("q3" "alice") :quote "Alice owns q3")
       (knowledge-define-schema
        configuration (knowledge-make-schema
                       :predicate "report.owner"
@@ -67,10 +67,10 @@
                               (uiop:string-prefix-p content (tool-result-content result))
                               (> (length (tool-result-content result)) (length content)))
                          "a warning is added to the output of the call if a fact could not be recorded")))
-        (knowledge-tests--said configuration "report.owner" '("q3" "bob") :quote "Bob also owns q3")
-        (let ((before (knowledge-tests--mail-tool-calls mail)))
+        (knowledge-tests/said configuration "report.owner" '("q3" "bob") :quote "Bob also owns q3")
+        (let ((before (knowledge-tests/mail-tool-calls mail)))
           (test-assert (and (tool-result-success-p (send))
-                            (= (1+ before) (knowledge-tests--mail-tool-calls mail))
+                            (= (1+ before) (knowledge-tests/mail-tool-calls mail))
                             (knowledge-contract-check
                              configuration
                              (knowledge-contracts-for-call configuration "mail.send" (json-object "report" "q3"))))

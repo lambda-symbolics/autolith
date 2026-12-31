@@ -2,41 +2,41 @@
 
 ;;;; -- Presentation Test Support --
 
-(-> application-tests--presenter (&key (:columns integer)) transcript-presenter)
-(defun application-tests--presenter (&key (columns 40))
+(-> application-tests/presenter (&key (:columns integer)) transcript-presenter)
+(defun application-tests/presenter (&key (columns 40))
   "Return a presenter with a recording terminal of the specified width."
   (make-instance 'terminal-transcript-presenter
                  :ui (terminal-ui-create :terminal (make-instance 'recording-terminal :columns columns))))
 
-(-> application-tests--client-entry
+(-> application-tests/client-entry
     (transcript-presenter list) (option list))
-(defun application-tests--client-entry (application record)
+(defun application-tests/client-entry (application record)
   "Return the transcript entry that the client presenter APPLICATION shows for the journal RECORD, or NIL."
-  (when-let ((wire (application-transcript--durable "scope" record)))
+  (when-let ((wire (application-transcript/durable "scope" record)))
     (conversation-record-entry application (if (eq (getf wire :kind) ':notice)
-                                               (terminal-channel-records--notice application wire)
-                                               (terminal-channel-records--tool wire)))))
+                                               (terminal-channel-records/notice application wire)
+                                               (terminal-channel-records/tool wire)))))
 
-(-> application-tests--projected-tool-results
+(-> application-tests/projected-tool-results
     (application transcript-presenter &key (:tool string) (:category keyword) (:output string) (:details t)) list)
-(defun application-tests--projected-tool-results (server presenter &key tool category output details)
+(defun application-tests/projected-tool-results (server presenter &key tool category output details)
   "Return live and replayed records with the entries presented from each."
   (let* ((conversation (application-conversation server))
-         (scope        (application-client-history--scope conversation))
+         (scope        (application-client-history/scope conversation))
          (call-id      (make-identifier))
          (record       (list ':tool-result :call-id call-id :tool tool :category category
-                             :details (conversation--bounded-tool-details details) :output output)))
+                             :details (conversation/bounded-tool-details details) :output output)))
     (application-transcript-local server :kind ':tool-result
-                                         :data (application-transcript--tool-result scope record))
+                                         :data (application-transcript/tool-result scope record))
     (let* ((locals (application-transcript-local-records server))
            (live   (first (deque-ref locals (1- (deque-count locals))))))
       (conversation-append-tool-result conversation call-id :tool-name tool :output output
                                        :details details :category category :success-p (eq category ':success))
       (let* ((raw    (block newest
-                       (conversation--map-record-window conversation (lambda (record) (return-from newest record)))))
-             (replay (application-transcript--durable scope raw)))
+                       (conversation/map-record-window conversation (lambda (record) (return-from newest record)))))
+             (replay (application-transcript/durable scope raw)))
         (loop for wire in (list live replay)
-              collect (list wire (conversation-record-entry presenter (terminal-channel-records--tool wire))))))))
+              collect (list wire (conversation-record-entry presenter (terminal-channel-records/tool wire))))))))
 
 (defclass gated-provider (scripted-provider)
   ((gate-lock
@@ -123,11 +123,11 @@
   (funcall (application-test-interrupted-tool-on-execute tool))
   (tool-success "tool completed"))
 
-(-> application-tests--conversation-records (conversation) list)
-(defun application-tests--conversation-records (conversation)
+(-> application-tests/conversation-records (conversation) list)
+(defun application-tests/conversation-records (conversation)
   "Return every durable non-header record in CONVERSATION."
   (let ((records nil))
-    (conversation--map-storage-records
+    (conversation/map-storage-records
      (conversation-pathname conversation)
      (lambda (record)
        (push record records)))
@@ -193,7 +193,7 @@
             'application-command
             :name "test-tip"
             :tip  "Try `(let ((label \"(x)\")) (list 'resume label))` (or later), then `'(a (b c))`."))
-         (spans (application--command-tip-spans command)))
+         (spans (application/command-tip-spans command)))
     (test-assert
      (equal (loop for span in spans
                   when (eq (terminal-span-style span) ':code)
@@ -208,11 +208,11 @@
            spans)
      "parenthesized prose keeps its quiet style")
     (test-assert
-     (string= (terminal--spans-text spans)
+     (string= (terminal/spans-text spans)
               "· tip: (test-tip) Try (let ((label \"(x)\")) (list 'resume label)) (or later), then '(a (b c)).")
      "inline delimiters disappear without changing example or prose content")
     (dolist (width '(18 42))
-      (let ((rows (terminal-ui--word-wrap-spans
+      (let ((rows (terminal-ui/word-wrap-spans
                    (make-instance 'recording-terminal :columns width)
                    spans width)))
         (test-assert (> (length rows) 1) "tips wrap through the ordinary terminal path")
@@ -223,18 +223,18 @@
          "code examples and prose fit the available terminal width"))))
   (let* ((*random-state* (make-random-state nil))
          (captured-state (make-random-state *random-state*)))
-    (application--startup-tip-spans)
+    (application/startup-tip-spans)
     (test-assert (equalp *random-state* captured-state)
                  "startup tip selection does not consume saved image RNG state"))
   nil)
 
-(-> application-tests--call-with-choices (application function function) null)
-(defun application-tests--call-with-choices (application select function)
+(-> application-tests/call-with-choices (application function function) null)
+(defun application-tests/call-with-choices (application select function)
   "Call FUNCTION with an admitted client for APPLICATION.
 For each interaction, call SELECT with the offered choices and answer by label."
   (let* ((hub                             (application-client-hub application))
          (*application-interaction-owner* "owner")
-         (*application-client-route*      (interaction-tests--route *application-interaction-owner*))
+         (*application-client-route*      (interaction-tests/route *application-interaction-owner*))
          (await                           (symbol-function 'application-interaction-await)))
     (flet ((choose (interaction)
              "Answer INTERACTION with the identifier of the selected choice."
@@ -242,7 +242,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
                     (choices    (getf (getf descriptor :content) :choices))
                     (label      (funcall select choices))
                     (choice     (find label choices :key (lambda (item) (getf item :label)) :test #'equal)))
-               (unless (and choice (eq ':accepted (interaction-tests--answer
+               (unless (and choice (eq ':accepted (interaction-tests/answer
                                                    application descriptor ':choose :value (getf choice :id))))
                  (error "Could not select ~S in ~S." label choices))
                (funcall await interaction))))
@@ -263,7 +263,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
 (-> test-command-permission-modes () null)
 (defun test-command-permission-modes ()
   "Test session permission commands and fail-closed command authorization."
-  (if (application--command-sandbox-available-p)
+  (if (application/command-sandbox-available-p)
       (let* ((configuration (test-configuration))
              (root          (test-configuration-root configuration))
              (terminal      (make-instance 'recording-terminal :columns 72))
@@ -370,7 +370,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
                         t))
                     "session sandbox mode explicitly rejects after helper loss")
                   (test-assert
-                   (equal (mapcar #'second (application--permission-mode-catalogue)) '(:ask :auto :full))
+                   (equal (mapcar #'second (application/permission-mode-catalogue)) '(:ask :auto :full))
                    "The permission mode choices omit an unavailable sandbox.")
                   (test-assert
                    (handler-case
@@ -445,7 +445,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
                          (test-assert (eq (application-authorize-command application "printf saved" root) ':full-access)
                                       "Auto mode honors saved commands without a sandbox.")
                          (setf (application-permission-mode application) ':ask)
-                         (application-tests--call-with-choices
+                         (application-tests/call-with-choices
                           application
                           (lambda (choices)
                             (test-assert (equal (mapcar (lambda (item) (getf item :id)) choices)
@@ -458,7 +458,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
                          (test-assert (and (eq (application-permission-mode application) ':ask)
                                            (not (permissions-allowed-p state "git log" root)))
                                       "A single approval preserves manual mode without saving the command.")
-                         (test-assert (eq (application--apply-command-authorization-choice
+                         (test-assert (eq (application/apply-command-authorization-choice
                                            application "git log" root :choice ':always)
                                           ':full-access)
                                       "Permanent approval grants full access without a sandbox.")
@@ -474,7 +474,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
                          (values ':full-access "prints a literal"))))
                 (lambda ()
                   (test-assert
-                   (eq (application--apply-command-authorization-choice
+                   (eq (application/apply-command-authorization-choice
                         application "printf picked" root :choice ':auto)
                        ':full-access)
                    "auto classifies the pending command immediately")))
@@ -535,48 +535,48 @@ For each interaction, call SELECT with the offered choices and answer by label."
          (application-input-controller-steering-items controller) content))
       (test-assert
        (equal (mapcar #'agent-steering-input-content
-                      (application-input-controller--take-steering controller))
+                      (application-input-controller/take-steering controller))
               '("first in flight" "second in flight"))
        "ordinary steering delivery drains inputs in FIFO order")
       (dolist (steering '("older steering" "newest steering"))
         (deque-push-back
          (application-input-controller-steering-items controller)
          steering))
-    (application-input-controller--request-active-turn-cancellation controller)
+    (application-input-controller/request-active-turn-cancellation controller)
     (test-assert (not (application-input-controller-stopping-p controller))
                  "an active-turn stop keeps the application running")
     (test-assert (null (application-input-controller-exit-reason controller))
                  "an active-turn stop does not set an application exit reason")
     (test-assert
-     (equal (application-input-controller--state controller :work-items)
+     (equal (application-input-controller/state controller :work-items)
             (list (list ':message "queued")))
      "cancellation defers steering promotion until active work finishes")
     (test-assert
-     (equal (application-input-controller--state controller :steering-items)
+     (equal (application-input-controller/state controller :steering-items)
             (list "older steering" "newest steering"))
      "cancellation preserves pending steering order")
     (test-assert
      (application-input-controller-turn-cancellation-p controller)
      "the cancellation lifecycle remains active until work cleanup finishes")
     (test-assert
-     (application-input-controller--consume-turn-cancellation-delivery-p
+     (application-input-controller/consume-turn-cancellation-delivery-p
       controller)
      "the first active stop records one pending cancellation delivery")
     (test-assert
      (not
-      (application-input-controller--request-active-turn-cancellation
+      (application-input-controller/request-active-turn-cancellation
        controller))
      "turn-only cancellation has a single request winner")
     (test-assert
      (not
-      (application-input-controller--consume-turn-cancellation-delivery-p
+      (application-input-controller/consume-turn-cancellation-delivery-p
        controller))
      "a repeated request does not re-arm cancellation delivery")
-    (application-input-controller--finish-work controller)
+    (application-input-controller/finish-work controller)
     (test-assert
      (not (application-input-controller-turn-cancellation-p controller))
      "work cleanup ends the cancellation lifecycle")
-    (let ((work (application-input-controller--state controller :work-items)))
+    (let ((work (application-input-controller/state controller :work-items)))
       (test-assert
        (and (equal (mapcar (lambda (item) (user-message-input-text (second item))) work)
                    '("first in flight" "second in flight" "older steering" "newest steering" "queued"))
@@ -586,14 +586,14 @@ For each interaction, call SELECT with the offered choices and answer by label."
        "Cancellation promotes in-flight and pending steering in FIFO order and retains the reserved receipts.")))
   nil)
 
-(-> application-tests--serve-host
+(-> application-tests/serve-host
     (application &key (:initial-command (option string)) (:after-work (option function))) null)
-(defun application-tests--serve-host (application &key initial-command after-work)
+(defun application-tests/serve-host (application &key initial-command after-work)
   "Serve APPLICATION with initial work and report completed work through AFTER-WORK."
-  (let ((finish-work (symbol-function 'application-input-controller--finish-work)))
+  (let ((finish-work (symbol-function 'application-input-controller/finish-work)))
     (test-call-with-function-replacements
      (list
-      (list 'application-input-controller--finish-work
+      (list 'application-input-controller/finish-work
             (lambda (controller)
               (let ((kind   (application-input-controller-active-work-kind controller))
                     (status (application-input-controller-work-status controller)))
@@ -602,14 +602,14 @@ For each interaction, call SELECT with the offered choices and answer by label."
                              (eq application (application-input-controller-application controller)))
                     (funcall after-work controller kind status)))))))
      (lambda ()
-       (world-server-tests--call-with-server
+       (world-server-tests/call-with-server
         (application-configuration application)
         (lambda (server)
           (let ((host (make-instance 'world-host :application application)))
             (setf (world-host-thread host) (current-thread))
             (with-lock-held ((world-server-lock server))
               (push host (world-server-hosts server)))
-            (world-server--host server host :initial-command initial-command)
+            (world-server/host server host :initial-command initial-command)
             (when (world-host-failure host)
               (error (world-host-failure host)))))))))
   nil)
@@ -644,14 +644,14 @@ For each interaction, call SELECT with the offered choices and answer by label."
                    (lambda ()
                      (setf (slot-value controller 'main-thread) (current-thread))
                      (handler-case
-                         (let ((work (application-input-controller--next-work controller)))
-                           (list work (not (null (application-input-controller--turn-cancellation-delivery controller)))))
+                         (let ((work (application-input-controller/next-work controller)))
+                           (list work (not (null (application-input-controller/turn-cancellation-delivery controller)))))
                        (application-turn-cancelled ()
                          ':escaped)))
                    :name "Test cancellation before the work handler")))
       (unwind-protect
            (when (sb-thread:wait-on-semaphore ready :timeout 10)
-             (application-input-controller--request-exit controller ':end-of-input)
+             (application-input-controller/request-exit controller ':end-of-input)
              (when (thread-alive-p thread)
                (interrupt-thread thread (lambda () (sb-thread:signal-semaphore delivered)))
                (sb-thread:wait-on-semaphore delivered :timeout 10)))
@@ -691,11 +691,11 @@ For each interaction, call SELECT with the offered choices and answer by label."
                           (lambda ()
                             (when (gated-provider-wait-for-entry provider)
                               (setf entered-p t)
-                              (application-input-controller--request-active-turn-cancellation
+                              (application-input-controller/request-active-turn-cancellation
                                (application-input-controller application))))
                           :name "Autolith active-turn cancellation test")))
       (unwind-protect
-           (application-tests--serve-host
+           (application-tests/serve-host
             application :initial-command "cancel this turn"
             :after-work
             (lambda (controller kind status)
@@ -704,7 +704,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
                       (and (= status 130)
                            (not (application-input-controller-turn-active-p controller))
                            (not (application-input-controller-turn-cancellation-p controller))))
-                (application-input-controller--request-exit controller ':end-of-input))))
+                (application-input-controller/request-exit controller ':end-of-input))))
         (gated-provider-release provider)
         (join-thread producer))
       (test-assert entered-p "The provider reaches the cancellation gate.")
@@ -746,17 +746,17 @@ For each interaction, call SELECT with the offered choices and answer by label."
                                     (application-input-controller-submit-primary-prompt controller input))
                                   (application-input-controller-submit-primary-prompt
                                    controller "ordinary follow-up" :prefer-steering-p nil)
-                                  (application-input-controller--request-active-turn-cancellation controller))))
+                                  (application-input-controller/request-active-turn-cancellation controller))))
                             :name "Autolith steering cancellation test")))
         (unwind-protect
-             (application-tests--serve-host
+             (application-tests/serve-host
               application :initial-command "original request"
               :after-work
               (lambda (controller kind status)
                 (declare (ignore status))
                 (when (eq kind ':message)
                   (when (= (incf finished) 3)
-                    (application-input-controller--request-exit controller ':end-of-input)))))
+                    (application-input-controller/request-exit controller ':end-of-input)))))
           (gated-provider-release provider)
           (join-thread producer))
         (let ((requests (reverse (scripted-provider-input-snapshots provider))))
@@ -765,7 +765,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
             (loop for request in requests
                   collect (loop for item in request
                                 when (equal (json-get item "role") "user")
-                                  collect (context--message-text item)))
+                                  collect (context/message-text item)))
             '(("original request" "first steer" "second steer")
               ("original request" "first steer" "second steer" "ordinary follow-up")))
            "Both steers precede the separately queued follow-up in the next provider request.")))))
@@ -794,7 +794,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
                                             :name "Autolith active command stop-key test"))
          (command-entered-p                nil)
          (command-released-p               nil)
-         (registrations                    (application-command--registry-snapshot))
+         (registrations                    (application-command/registry-snapshot))
          (cancellation-finished-observed-p nil)
          (producer                         nil))
     (unwind-protect
@@ -829,10 +829,10 @@ For each interaction, call SELECT with the offered choices and answer by label."
                                          do (condition-wait command-gate command-lock))
                                    command-entered-p)))
                            (when entered-p
-                             (application-input-controller--request-active-turn-cancellation
+                             (application-input-controller/request-active-turn-cancellation
                               (application-input-controller application)))))
                        :name "Autolith active command cancellation test"))
-                (application-tests--serve-host
+                (application-tests/serve-host
                  application :initial-command "(test-cancel-command)"
                  :after-work
                  (lambda (controller kind status)
@@ -841,7 +841,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
                            (and (= status 130)
                                 (not (application-input-controller-turn-active-p controller))
                                 (not (application-input-controller-turn-cancellation-p controller))))
-                     (application-input-controller--request-exit controller ':end-of-input))))
+                     (application-input-controller/request-exit controller ':end-of-input))))
                 (test-assert cancellation-finished-observed-p
                              "Cancellation interrupts a shared active command and returns to input."))
            (with-lock-held (command-lock)
@@ -850,7 +850,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
            (when producer
              (join-thread producer)
              (setf producer nil))
-           (application-command--registry-restore registrations))
+           (application-command/registry-restore registrations))
       (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore)))
   nil)
 
@@ -891,7 +891,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
            (follow-up   "continue after cancellation")
            (tool-state  nil)
            (statuses    nil)
-           (finish-work #'application-input-controller--finish-work)
+           (finish-work #'application-input-controller/finish-work)
            (tool
              (make-instance
               'application-test-interrupted-tool
@@ -903,13 +903,13 @@ For each interaction, call SELECT with the offered choices and answer by label."
                              (let ((controller (application-input-controller application)))
                                (setf tool-state ':entered)
                                ;; Request cancellation on the host thread.
-                               (application-input-controller--request-active-turn-cancellation controller)
-                               (application-input-controller--deliver-turn-cancellation controller)
+                               (application-input-controller/request-active-turn-cancellation controller)
+                               (application-input-controller/deliver-turn-cancellation controller)
                                (setf tool-state ':completed))))))
       (tool-registry-register registry tool)
       (test-call-with-function-replacements
        (list
-        (list 'application-input-controller--finish-work
+        (list 'application-input-controller/finish-work
               (lambda (controller)
                 (let ((message-p (and (eq (application-input-controller-application controller)
                                           application)
@@ -922,9 +922,9 @@ For each interaction, call SELECT with the offered choices and answer by label."
                     (unless (and (equal statuses '(130))
                                  (eq tool-state ':entered)
                                  (application-input-controller-submit-primary-prompt controller follow-up))
-                      (application-input-controller--request-exit controller ':end-of-input)))))))
+                      (application-input-controller/request-exit controller ':end-of-input)))))))
        (lambda ()
-         (application-tests--serve-host application :initial-command "run the gated tool")))
+         (application-tests/serve-host application :initial-command "run the gated tool")))
       (test-assert (eq tool-state ':entered)
                    "Cancellation interrupts the tool before it can return a result.")
       (test-assert (equal statuses '(0 130))
@@ -939,7 +939,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
                      "cancellation prevents a same-turn tool retry request")
         (test-assert (some (lambda (item)
                              (and (equal (json-get item "role") "user")
-                                  (equal (context--message-text item) follow-up)))
+                                  (equal (context/message-text item) follow-up)))
                            next-request)
                      "the next request includes the follow-up message")
         (test-assert (and output (equal (json-get output "call_id") "interrupted-tool-call"))
@@ -955,10 +955,10 @@ For each interaction, call SELECT with the offered choices and answer by label."
     (let* ((conversation (conversation-create configuration))
            (server       (make-instance 'application :configuration configuration :conversation conversation
                                         :world-server (test-world-server configuration)))
-           (presenter    (application-tests--presenter :columns 100)))
+           (presenter    (application-tests/presenter :columns 100)))
       (dolist (tool '("lisp.source" "self.diff" "resource.read" "search.content"
                       "job.get" "task.run" "child.spawn" "mcp.test.operation"))
-        (dolist (sample (application-tests--projected-tool-results
+        (dolist (sample (application-tests/projected-tool-results
                          server presenter :tool tool :category ':success :output "private result"
                          :details '(:job-get :job (:id "private job" :summary "private metadata"))))
           (test-assert (null (second sample))
@@ -966,23 +966,23 @@ For each interaction, call SELECT with the offered choices and answer by label."
           (test-assert (null (getf (getf (first sample) :data) :details))
                        "Native job and MCP metadata is not part of the public display contract.")))
       (dolist (tool '("unregistered.run" "procedure.example" "resource.read" "shell.run"))
-        (dolist (sample (application-tests--projected-tool-results
+        (dolist (sample (application-tests/projected-tool-results
                          server presenter :tool tool :category ':neutral :output "neutral output"))
           (let* ((wire    (first sample))
-                 (record  (terminal-channel-records--tool wire))
+                 (record  (terminal-channel-records/tool wire))
                  (entry   (second sample))
-                 (outcome (application--record-tool-outcome-basic presenter record entry)))
+                 (outcome (application/record-tool-outcome-basic presenter record entry)))
             (test-assert (and (eq (getf (getf wire :data) :status) ':none)
                               (eq (getf outcome :state) ':neutral)
                               (find ':notice entry :key #'terminal-span-style)
                               (not (find ':failure entry :key #'terminal-span-style))
                               (search "neutral output" (test-terminal-row-text entry)))
                          (format nil "Live and replayed neutral ~A results have no failure verdict." tool)))))
-      (let* ((samples (application-tests--projected-tool-results
+      (let* ((samples (application-tests/projected-tool-results
                        server presenter :tool "unregistered.run" :category ':neutral :output "neutral output"))
              (live    (first (first samples)))
              (replay  (first (second samples)))
-             (call    (application-transcript--record
+             (call    (application-transcript/record
                        "scope" :order '(0 0) :kind ':tool-call
                        :data (list :name "unregistered.run" :call-id (getf (getf live :data) :call-id)
                                    :arguments (json-object)))))
@@ -991,19 +991,19 @@ For each interaction, call SELECT with the offered choices and answer by label."
           (let ((renderer (terminal-channel-records-create ui)))
             (terminal-channel-records-reset renderer (list call) nil)
             (terminal-channel-records-apply renderer (list :op ':insert :records (list live)))
-            (let* ((chunks (channel-record-test--contents ui))
+            (let* ((chunks (channel-record-test/contents ui))
                    (text   (first chunks))
-                   (rows   (channel-record-test--rows ui)))
+                   (rows   (channel-record-test/rows ui)))
               (test-assert (and (= 1 (length chunks))
                                 (search "▸" text) (search "neutral output" text)
                                 (not (search "!" text)))
                            "A live neutral result attaches to the call without a failure marker.")
               (terminal-channel-records-reset renderer (list call replay) nil)
-              (test-assert (and (equal chunks (channel-record-test--contents ui))
-                                (equal rows (channel-record-test--rows ui)))
+              (test-assert (and (equal chunks (channel-record-test/contents ui))
+                                (equal rows (channel-record-test/rows ui)))
                            "A replayed neutral result matches the live call presentation.")))))
       (let* ((output  (format nil "resource.read failed: No file exists at workspace:gone.lisp; resource.edit can create it at the revision below.~%URI: workspace:gone.lisp"))
-             (samples (application-tests--projected-tool-results server presenter :tool "resource.read"
+             (samples (application-tests/projected-tool-results server presenter :tool "resource.read"
                                                                  :category ':failure :output output)))
         (dolist (sample samples)
           (let ((text (test-terminal-row-text (second sample))))
@@ -1011,21 +1011,21 @@ For each interaction, call SELECT with the offered choices and answer by label."
                               (not (search "resource.edit can create it" text)))
                          "A missing resource read shows its cause without the creation notice."))))
       (dolist (tool '("resource.read" "resource.edit"))
-        (dolist (sample (application-tests--projected-tool-results
+        (dolist (sample (application-tests/projected-tool-results
                          server presenter :tool tool :category ':mechanics :output "argument correction"))
           (let ((data (getf (first sample) :data)))
             (test-assert (and (eq (getf data :status) ':error)
                               (zerop (length (getf data :text)))
                               (null (second sample)))
                          "Clients receive the failed resource call status without the model's correction."))))
-      (dolist (sample (application-tests--projected-tool-results
+      (dolist (sample (application-tests/projected-tool-results
                        server presenter :tool "job.get" :category ':failure :output "lookup failed"
                        :details '(:job-get :job (:id "private job" :summary "private metadata"))))
         (let ((text (test-terminal-row-text (second sample))))
           (test-assert (and (search "lookup failed" text) (not (search "private metadata" text)))
                        "A failure uses its public output instead of private native details.")))
       (let* ((sections '(:output "captured output" :values "(list 42)"))
-             (samples  (application-tests--projected-tool-results
+             (samples  (application-tests/projected-tool-results
                         server presenter :tool "self.eval" :category ':success
                         :output (evaluation-text sections) :details (list :evaluation sections))))
         (dolist (sample samples)
@@ -1034,7 +1034,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
                               (find ':syntax-number entry :key #'terminal-span-style))
                          "Visible evaluation results retain their sections and Lisp value styles."))))
       (let* ((sections '(:condition "invalid input" :output "procedure output" :backtrace "procedure frame"))
-             (samples  (application-tests--projected-tool-results
+             (samples  (application-tests/projected-tool-results
                         server presenter :tool "procedure.example" :category ':failure
                         :output (evaluation-failure-text sections) :details (list :evaluation sections))))
         (dolist (sample samples)
@@ -1045,14 +1045,14 @@ For each interaction, call SELECT with the offered choices and answer by label."
                               (search "invalid input" text) (search "procedure output" text)
                               (search "procedure frame" text))
                          "Direct procedure failures retain their evaluation sections in live and replayed results."))))
-      (dolist (sample (application-tests--projected-tool-results
+      (dolist (sample (application-tests/projected-tool-results
                        server presenter :tool "shell.run" :category ':mechanics
                        :output  "shell.run failed: could not start"
                        :details '(:shell-invocation-diagnostic-p t)))
         (let* ((wire    (first sample))
-               (record  (terminal-channel-records--tool wire))
+               (record  (terminal-channel-records/tool wire))
                (entry   (second sample))
-               (outcome (application--record-tool-outcome-basic presenter record entry)))
+               (outcome (application/record-tool-outcome-basic presenter record entry)))
           (test-assert (and (eq (getf (getf wire :data) :status) ':error)
                             (null (getf (getf wire :data) :details))
                             (eq (getf outcome :state) ':failure)
@@ -1060,12 +1060,12 @@ For each interaction, call SELECT with the offered choices and answer by label."
                             (search "could not start" (test-terminal-row-text entry)))
                        "Shell mechanics failures display the projected diagnostic in live and replayed results.")))
       (let ((streams '((:stream :combined :head "shell output" :tail "" :omitted-bytes 0))))
-        (dolist (sample (application-tests--projected-tool-results
+        (dolist (sample (application-tests/projected-tool-results
                          server presenter :tool "shell.run" :category ':success :output "shell output"
                          :details (list :output-streams streams)))
           (test-assert (search "shell output" (test-terminal-row-text (second sample)))
                        "Visible shell results retain their projected output stream.")))
-      (dolist (sample (application-tests--projected-tool-results
+      (dolist (sample (application-tests/projected-tool-results
                        server presenter :tool "resource.edit" :category ':success
                        :output  "Applied replace-lines 3-4."
                        :details '(:resource-edit (:delimiter-warning-p t))))
@@ -1085,7 +1085,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
                      '("[" "1") '("]" "1")))
     (destructuring-bind (marked depths) case
       (let* ((source   (substitute #\) #\] (substitute #\( #\[ marked)))
-             (spans    (syntax--highlight-spans source
+             (spans    (syntax/highlight-spans source
                                                 :language              *application-common-lisp-language*
                                                 :rainbow-parentheses-p t))
              (expected (loop for character across marked
@@ -1113,7 +1113,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
 (-> test-lisp-rainbow-display-scope () null)
 (defun test-lisp-rainbow-display-scope ()
   "Apply nesting colors to Lisp tool and local input, source and values only."
-  (let* ((rows   (application--source-preview-rows
+  (let* ((rows   (application/source-preview-rows
                   (format nil "(list~% (list 1))")
                   :language              *application-common-lisp-language*
                   :prompt                "(p) "
@@ -1123,7 +1123,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
                       (string= "(p) " (terminal-span-text prompt))
                       (find ':syntax-parenthesis-2 (second rows) :key #'terminal-span-style))
                  "The Lisp palette applies across source lines, not to the prompt."))
-  (let ((application (application-tests--presenter :columns 100)))
+  (let ((application (application-tests/presenter :columns 100)))
     (dolist (namespace '("lisp" "self"))
       (let ((entry (conversation-record-entry
                     application
@@ -1135,7 +1135,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
            (call    (list :name "procedure.define" :call-id "procedure-source"
                           :arguments (json-object "id" "sample" "source" source)))
            (entry   (conversation-record-entry application (cons ':tool-call call)))
-           (outcome (application--record-tool-outcome-basic application (cons ':tool-call call) entry)))
+           (outcome (application/record-tool-outcome-basic application (cons ':tool-call call) entry)))
       (test-assert
        (and (find ':syntax-parenthesis-2 entry :key #'terminal-span-style)
             (find ':syntax-string entry :key #'terminal-span-style)
@@ -1147,17 +1147,17 @@ For each interaction, call SELECT with the offered choices and answer by label."
             (equal (getf (getf outcome :source-input) :sources) (list source)))
        "procedure definitions have expandable source input"))
     (dolist (spans (list (application-lisp-code-spans "((1))")
-                        (application-lisp--value-spans "((1))")))
+                        (application-lisp/value-spans "((1))")))
       (test-assert (find ':syntax-parenthesis-2 spans :key #'terminal-span-style)
                    "Local Lisp input and rendered values receive nesting colors."))))
 
 (-> test-evaluation-value-highlighting () null)
 (defun test-evaluation-value-highlighting ()
   "Test projected Lisp values and captured output with their distinct styles."
-  (let ((presenter (application-tests--presenter :columns 100))
+  (let ((presenter (application-tests/presenter :columns 100))
         (sections  '(:output "a captured message" :values "(:answer 42 :text \"hello\")")))
     (dolist (name '("lisp.eval" "lisp.scratchpad-run" "self.eval"))
-      (let ((entry (application-tests--client-entry
+      (let ((entry (application-tests/client-entry
                     presenter (list :tool-result :seq 1 :call-id "evaluation" :tool name :category ':success
                                     :output (evaluation-text sections) :details (list :evaluation sections)))))
         (test-assert (and (find ':syntax-number entry :key #'terminal-span-style)
@@ -1168,19 +1168,19 @@ For each interaction, call SELECT with the offered choices and answer by label."
 (-> test-tool-output-literal-presentation () null)
 (defun test-tool-output-literal-presentation ()
   "Test literal projected output, terminal safety and row bounds."
-  (let ((presenter (application-tests--presenter :columns 100)))
+  (let ((presenter (application-tests/presenter :columns 100)))
     (dolist (output (list (format nil "```json~%{\"answer\":42}~%```")
                           "(:state :ready :message \"hello\")"))
-      (let ((entry (application-tests--client-entry
+      (let ((entry (application-tests/client-entry
                     presenter (list :tool-result :seq 1 :call-id "literal" :tool "unknown.run"
                                     :category ':failure :output output))))
         (test-assert (every (lambda (line) (search line (test-terminal-row-text entry)))
-                            (application--display-lines output))
+                            (application/display-lines output))
                      "Code-like failure text and fences are presented literally.")
         (test-assert (find-if (lambda (span) (search "│" (terminal-span-text span))) entry)
                      "The output has a left rail.")))
     (let* ((output (format nil "```lisp~%#.(error ~S)~%~C[2J~%```" "do not read tool text" #\Esc))
-           (entry  (application-tests--client-entry
+           (entry  (application-tests/client-entry
                     presenter (list :tool-result :seq 1 :call-id "literal" :tool "unknown.run"
                                     :category ':failure :output output))))
       (test-assert (and (not (find #\Esc (test-terminal-row-text entry)))
@@ -1189,7 +1189,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
                    "Literal output is terminal-safe and is not an executable widget."))
     (let* ((*application-tool-output-lines* 4)
            (output                          (format nil "```json~%[~%~{~A~%~}]~%```" (make-list 30 :initial-element "42,")))
-           (entry                           (application-tests--client-entry
+           (entry                           (application-tests/client-entry
                                              presenter (list :tool-result :seq 1 :call-id "literal" :tool "unknown.run"
                                                              :category ':failure :output output))))
       (test-assert (<= (count #\Newline (test-terminal-row-text entry)) 6)
@@ -1198,7 +1198,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
 (-> test-raw-diff-output-presentation () null)
 (defun test-raw-diff-output-presentation ()
   "Test projected diff prefixes and indentation beneath one output rail."
-  (let* ((presenter (application-tests--presenter :columns 100))
+  (let* ((presenter (application-tests/presenter :columns 100))
          (lines     '("diff --git a/demo.lisp b/demo.lisp" "--- a/demo.lisp" "+++ b/demo.lisp"
                       "@@ -1,2 +1,2 @@" " (in-package #:demo)" "-(defun greet () 1)" "+(defun greet () 2)"))
          (diff      (format nil "~{~A~^~%~}" lines)))
@@ -1209,8 +1209,8 @@ For each interaction, call SELECT with the offered choices and answer by label."
                              :details (when shell-p
                                         (list :output-streams
                                               (list (list :stream ':combined :head diff :tail "" :omitted-bytes 0))))))
-             (entry    (application-tests--client-entry presenter record))
-             (rendered (application--display-lines (test-terminal-row-text entry)))
+             (entry    (application-tests/client-entry presenter record))
+             (rendered (application/display-lines (test-terminal-row-text entry)))
              (railed   (remove-if-not (lambda (line) (position #\│ line)) rendered))
              (columns  (mapcar (lambda (line) (position #\│ line)) railed))
              (payload  (mapcar (lambda (line) (subseq line (+ 2 (position #\│ line)))) railed)))
@@ -1224,11 +1224,11 @@ For each interaction, call SELECT with the offered choices and answer by label."
     (let* ((conversation (conversation-create configuration))
            (server       (make-instance 'application :configuration configuration :conversation conversation
                                         :world-server (test-world-server configuration)))
-           (presenter    (application-tests--presenter :columns 100))
+           (presenter    (application-tests/presenter :columns 100))
            (details      '(:tool-execution :handed-off-p t
                            :job (:id "exec:7" :state :running :description "private description"))))
       (dolist (tool '("shell.run" "lisp.source" "unregistered.run"))
-        (let ((samples (application-tests--projected-tool-results
+        (let ((samples (application-tests/projected-tool-results
                         server presenter :tool tool :category ':success :output "background handoff" :details details)))
           (test-assert (equal (getf (first (first samples)) :data)
                               (getf (first (second samples)) :data))
@@ -1245,19 +1245,19 @@ For each interaction, call SELECT with the offered choices and answer by label."
                            "A running handoff includes a cancellation action.")))))
       (dolist (invalid '(nil (:tool-execution :handed-off-p nil :job (:id "exec:1"))
                          (:tool-execution :handed-off-p t :job 7)))
-        (test-assert (null (application--tool-execution-handoff invalid ':ok))
+        (test-assert (null (application/tool-execution-handoff invalid ':ok))
                      "Absent or malformed metadata is not a handoff."))
-      (test-assert (null (application--tool-execution-handoff details ':error))
+      (test-assert (null (application/tool-execution-handoff details ':error))
                    "A failed result is not a handoff.")))
   nil)
 
 (-> test-transcript-entries () null)
 (defun test-transcript-entries ()
   "Test styled transcript entry construction, wrapping, and output bounds."
-  (let ((application (application-tests--presenter :columns 40)))
-    (let* ((narrow-application (application-tests--presenter :columns 20))
+  (let ((application (application-tests/presenter :columns 40)))
+    (let* ((narrow-application (application-tests/presenter :columns 20))
            (entry
-             (application--reasoning-summary-entry
+             (application/reasoning-summary-entry
               narrow-application
               "A deliberately long reasoning summary for a narrow terminal."))
            (text               (test-terminal-row-text entry)))
@@ -1268,9 +1268,9 @@ For each interaction, call SELECT with the offered choices and answer by label."
                    (uiop:split-string text :separator '(#\Newline))))
        "reasoning summaries wrap with room for the rail on narrow terminals"))
     (let* ((narrow-application
-             (application-tests--presenter :columns 32))
+             (application-tests/presenter :columns 32))
            (rows
-             (application--tool-field-rows
+             (application/tool-field-rows
               narrow-application
               (list (list :label "path"
                           :value "/tmp/a-short-path"
@@ -1293,7 +1293,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
     (let* ((call
              (list :tool-call :name "resource.read" :arguments nil))
            (wide-application
-             (application-tests--presenter :columns 80))
+             (application-tests/presenter :columns 80))
            (entry (conversation-record-entry wide-application call))
            (text  (test-terminal-row-text entry)))
       (test-assert
@@ -1301,7 +1301,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
             (not (find #\Newline text)))
        "malformed provider arguments retain the tool header without fabricated fields"))
     (let* ((narrow-application
-             (application-tests--presenter :columns 20))
+             (application-tests/presenter :columns 20))
            (entry
              (conversation-record-entry
               narrow-application
@@ -1319,7 +1319,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
             (char= (char header (1- (length header))) #\…))
        "provider-controlled tool names are sanitized and width-bounded"))
     (let ((inline (conversation-record-entry
-                   (application-tests--presenter :columns 100)
+                   (application-tests/presenter :columns 100)
                    (list :tool-call :name "odd.tool"
                          :arguments (json-decode "{\"z\":false,\"a key)\":true,\"nested\":{\"value\":null}}")))))
       (test-assert (string= (test-terminal-row-text inline)
@@ -1327,7 +1327,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
                    "short call arguments fold into one header line"))
     (let* ((entry
              (conversation-record-entry
-              (application-tests--presenter :columns 40)
+              (application-tests/presenter :columns 40)
               (list :tool-call :name "odd.tool"
                     :arguments (json-decode "{\"z\":false,\"a key)\":true,\"nested\":{\"value\":null}}"))))
            (lines         (rest (uiop:split-string (test-terminal-row-text entry)
@@ -1347,7 +1347,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
       (dolist (uri '("fact:relevant" "workspace:example" "extension:example"))
         (let* ((entry
                  (conversation-record-entry
-                  (application-tests--presenter :columns columns)
+                  (application-tests/presenter :columns columns)
                   (list :tool-call :name "resource.edit"
                         :arguments (json-object
                                     "uri" uri "base-revision" "Rfixture"
@@ -1409,7 +1409,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
             (not (search "{\"forms\"" text)))
        "lisp.eval calls show a parenthesized name above their source rail"))
     (let* ((entry (conversation-record-entry
-                   (application-tests--presenter :columns 100)
+                   (application-tests/presenter :columns 100)
                    (list :tool-call :name "shell.run"
                          :arguments (json-object
                                      "command" "printf hello && printf world"
@@ -1433,7 +1433,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
         (destructuring-bind (namespace name arguments) case
           (let* ((entry
                    (conversation-record-entry
-                    (application-tests--presenter :columns columns)
+                    (application-tests/presenter :columns columns)
                     (list :tool-call :name (format nil "~A.~A" namespace name) :arguments arguments)))
                  (lines (uiop:split-string (test-terminal-row-text entry)
                                            :separator '(#\Newline))))
@@ -1502,7 +1502,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
                         '("Execution" "bytes retained" "shell-log:" "Log:")))
            (format nil "shell.run shows ~A without capture metadata: ~S" label text)))))
     (let* ((entry (conversation-record-entry
-                   (application-tests--presenter :columns 100)
+                   (application-tests/presenter :columns 100)
                    (list :tool-result :seq 8 :time 0 :call-id "edit"
                          :tool "resource.edit" :status ':ok
                          :details (list :resource-edit (list :summary             "Applied replace-lines 3-4."
@@ -1517,7 +1517,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
                                           :output (format nil "Closed papercut abc.~%URI: papercut:id/abc"))))
                  "A successful papercut closure ends at the resolution in the call.")
     (let* ((entry (conversation-record-entry
-                   (application-tests--presenter :columns 100)
+                   (application-tests/presenter :columns 100)
                    (list :tool-result :seq 9 :time 0 :call-id "parens"
                          :tool "lisp.paren-check" :status ':ok
                          :output (format nil "Path: src/~%Checked 1,204 of 1,204 recognized ~
@@ -1562,7 +1562,7 @@ Pass the arguments in this form: {}" "Missing: uri.")
            "the failure header identifies the tool and its body shows only the reason"))))
     (dolist (uri '("workspace:gone.lisp" "workspace:gone;part.lisp"))
       (dolist (details-p '(nil t))
-        (let* ((application (application-tests--presenter :columns 100))
+        (let* ((application (application-tests/presenter :columns 100))
                (cause       (format nil "No file exists at ~A" uri))
                (entry       (conversation-record-entry
                              application
@@ -1570,7 +1570,7 @@ Pass the arguments in this form: {}" "Missing: uri.")
                                    :details (when details-p (list :resource-read (list :cause cause)))
                                    :output  (format nil "resource.read failed: ~A; resource.edit can create it at the revision below.~%URI: ~A~%Revision: R1~%Kind: missing~%Elided: none~%Content:~%"
                                                     cause uri))))
-               (body        (application--entry-body entry)))
+               (body        (application/entry-body entry)))
           (test-assert
            (equal (string-trim '(#\Space #\Newline) (test-terminal-row-text body))
                   (format nil "│ ~A" cause))
@@ -1598,8 +1598,8 @@ Pass the arguments in this form: {}" "Missing: uri.")
                                                 (terminal-span-text span))))
                                  entry))
                    "correctable failures separate condition, restarts, and retry help")))
-  (let ((application (application-tests--presenter :columns 40)))
-    (test-assert (string= (application--indented-body application
+  (let ((application (application-tests/presenter :columns 40)))
+    (test-assert (string= (application/indented-body application
                                                       (format nil "3~%"))
                           "  3")
                  "trailing output newlines leave no blank body row"))
@@ -1617,7 +1617,7 @@ Pass the arguments in this form: {}" "Missing: uri.")
       (dolist (fits-p '(nil t))
         (let* ((columns (+ width (if fits-p 1 0)))
                (entry   (conversation-record-entry
-                         (application-tests--presenter :columns columns)
+                         (application-tests/presenter :columns columns)
                          (list :tool-call :name "odd.tool" :arguments (json-object "value" value))))
                (text    (test-terminal-row-text entry)))
           (test-assert
@@ -1632,7 +1632,7 @@ Pass the arguments in this form: {}" "Missing: uri.")
                        (uiop:split-string text :separator '(#\Newline))))
            "inline and table presentations preserve keyword styling and width bounds")))))
   (let* ((entry (conversation-record-entry
-                 (application-tests--presenter :columns 24)
+                 (application-tests/presenter :columns 24)
                  (list :tool-call :name "odd.tool"
                        :arguments (json-decode "{\"value\":\"alpha beta gamma delta epsilon zeta\"}"))))
          (text  (test-terminal-row-text entry)))
@@ -1648,7 +1648,7 @@ Pass the arguments in this form: {}" "Missing: uri.")
 (defun test-fatal-boundaries-keep-backtraces ()
   "Test each fatal boundary hands recovery the frames of the failure it ends."
   (with-test-configuration (configuration)
-    (let* ((application (mission-test--application configuration))
+    (let* ((application (mission-test/application configuration))
            (reported    nil)
            (origin      nil)
            (failure     (lambda ()
@@ -1661,7 +1661,7 @@ Pass the arguments in this form: {}" "Missing: uri.")
 
             (lambda ()
               (setf reported (catch 'test-fatal
-                               (application--call-with-model-error-handling application failure)))
+                               (application/call-with-model-error-handling application failure)))
               (test-assert (and (consp reported) (every #'stringp reported)
                                 (find "ERROR" reported :test #'search))
                            "a fatal model failure keeps its signal frames")
@@ -1669,7 +1669,7 @@ Pass the arguments in this form: {}" "Missing: uri.")
                      (hooks     (list sb-ext:*invoke-debugger-hook*
                                       (sb-ext:symbol-global-value 'sb-ext:*invoke-debugger-hook*)
                                       (sb-ext:symbol-global-value 'sb-debug::*old-debugger-hook*)))
-                     (hook      (application--fatal-debugger-hook application)))
+                     (hook      (application/fatal-debugger-hook application)))
                 (let ((sb-ext:*invoke-debugger-hook* hook))
                   (setf reported (catch 'test-fatal (invoke-debugger condition))))
                 (test-assert (and (eq (first origin) application)
@@ -1763,18 +1763,18 @@ Pass the arguments in this form: {}" "Missing: uri.")
 (defun test-controller-failure-preserves-pending-during-stop ()
   "Retain accepted input when teardown overtakes fatal pending publication."
   (with-test-configuration (configuration)
-    (let* ((application (mission-test--application configuration))
+    (let* ((application (mission-test/application configuration))
            (controller  (make-instance 'application-input-controller
                                        :application application :main-thread (current-thread)))
-           (persist     (symbol-function 'application-input-controller--persist-pending))
-           (publish     (symbol-function 'application-input-controller--publish-pending-publication))
+           (persist     (symbol-function 'application-input-controller/persist-pending))
+           (publish     (symbol-function 'application-input-controller/publish-pending-publication))
            (stopped-p   nil))
       (setf (application-input-controller application) controller)
       (unwind-protect
            (progn
              (test-assert
-              (and (application-input-controller--enqueue controller ':message "accepted before failure")
-                   (application-input-controller--enqueue controller ':lisp "help"))
+              (and (application-input-controller/enqueue controller ':message "accepted before failure")
+                   (application-input-controller/enqueue controller ':lisp "help"))
               "the controller accepts both pending inputs before failure")
              (flet ((stop-before-publication ()
                       "Run real teardown once before the fatal publication reaches storage."
@@ -1783,33 +1783,33 @@ Pass the arguments in this form: {}" "Missing: uri.")
                         (application-input-controller-stop controller))))
                (test-call-with-function-replacements
                 (list
-                 (list 'application-input-controller--persist-pending
+                 (list 'application-input-controller/persist-pending
                        (lambda (target &key (error-p nil) (sync-vault-p t))
                          (stop-before-publication)
                          (funcall persist target :error-p error-p :sync-vault-p sync-vault-p)))
-                 (list 'application-input-controller--publish-pending-publication
+                 (list 'application-input-controller/publish-pending-publication
                        (lambda (target publication error-p)
                          (stop-before-publication)
                          (funcall publish target publication error-p))))
                 (lambda ()
-                  (application-input-controller--record-failure
+                  (application-input-controller/record-failure
                    controller (make-condition 'simple-error :format-control "Injected controller failure.")
                    (list "CONTROLLER-FRAME")))))
              (test-assert (and stopped-p
-                               (null (application-input-controller--state controller :work-items)))
+                               (null (application-input-controller/state controller :work-items)))
                           "teardown clears the live queue before fatal publication completes")
              (test-assert
               (equal (handler-case
-                         (application-input-controller--next-work controller)
+                         (application-input-controller/next-work controller)
                        (application-input-failed (condition)
                          (application-input-failed-backtrace condition)))
                      '("CONTROLLER-FRAME"))
               "Controller failure reaches the main thread with the captured frames.")
              (let ((restored (make-instance 'application-input-controller
                                             :application application :main-thread (current-thread))))
-               (application-input-controller--load-pending restored)
+               (application-input-controller/load-pending restored)
                (test-assert
-                (equal (application-input-controller--state restored :work-items)
+                (equal (application-input-controller/state restored :work-items)
                        '((:message "accepted before failure") (:lisp "help")))
                 "fatal publication retains the accepted FIFO after teardown clears memory")))
         (setf (application-input-controller application) nil))))
@@ -1863,7 +1863,7 @@ Pass the arguments in this form: {}" "Missing: uri.")
            (application-set-compacting application t)
            (let ((failure nil))
              (handler-case
-                 (application--run-turn application "failing turn")
+                 (application/run-turn application "failing turn")
                (simple-error (condition)
                  (setf failure condition)))
              (test-assert failure
@@ -1884,7 +1884,7 @@ Pass the arguments in this form: {}" "Missing: uri.")
              (make-instance 'image-replay-skip :definition definition :key
                             (definition-key definition) :reason reason :message
                             "skipped"))))
-    (test-assert (null (application--replay-skips-document nil))
+    (test-assert (null (application/replay-skips-document nil))
                  "an image without skips presents no notice")
     (let* ((skips
             (list (skip "(defun zeta-wrapper () 0)" ':tracked-changed)
@@ -1893,7 +1893,7 @@ Pass the arguments in this form: {}" "Missing: uri.")
                    ':revision-moved)
                   (skip "(defun alpha-wrapper () 0)" ':tracked-changed)))
            (entry
-            (application--replay-skips-document skips :commit-identifier
+            (application/replay-skips-document skips :commit-identifier
                                                 "c3ec5281-3622-4c30-9bc9-a223fecccd47"
                                                 :lineage-source-commit
                                                 "07f0e1b86da2be055f1e836a4e62e57fbf9e4b7b"
@@ -1918,7 +1918,7 @@ Pass the arguments in this form: {}" "Missing: uri.")
             (search "tool-execute" text))
        "the notice names the commit, revisions, and every skipped definition")
       (test-assert
-       (command-view-tests--kind-p entry ':command "(fix-skipped-definitions)")
+       (command-view-tests/kind-p entry ':command "(fix-skipped-definitions)")
        "the notice offers the repair operation as a Lisp command")
       (test-assert
        (and changed-title moved-title (< changed-title moved-title)
@@ -1926,7 +1926,7 @@ Pass the arguments in this form: {}" "Missing: uri.")
        "groups follow the reason order and sort their definitions by name")
       (test-assert
        (and (eq (getf entry :level) ':error)
-            (command-view-tests--kind-p entry ':code "alpha-wrapper"))
+            (command-view-tests/kind-p entry ':code "alpha-wrapper"))
        "the notice is a failure and marks the definition names as code")))
   nil)
 
@@ -1965,7 +1965,7 @@ Pass the arguments in this form: {}" "Missing: uri.")
                              :message    "The persisted defun was skipped: it moved."
                              arguments))))
              (let ((prompt
-                     (application--skipped-definitions-prompt
+                     (application/skipped-definitions-prompt
                       (list (skip override ':tracked-changed
                                   :tracked recorded :tracked-recorded-p t)
                             (skip "(defun test-skip-prompt-fresh () 2)"
@@ -2054,18 +2054,18 @@ Pass the arguments in this form: {}" "Missing: uri.")
                        (gated-provider-release provider)))
                    :name "Autolith responsive model submission test")))
            (unwind-protect
-                (application-tests--serve-host
+                (application-tests/serve-host
                  application :initial-command "first message"
                  :after-work
                  (lambda (controller kind status)
                    (declare (ignore status))
                    (when (eq kind ':message)
                      (when (= (incf finished) 2)
-                       (application-input-controller--request-exit controller ':end-of-input)))))
+                       (application-input-controller/request-exit controller ':end-of-input)))))
              (gated-provider-release provider)
              (join-thread producer))
            (let* ((records
-                    (application-tests--conversation-records conversation))
+                    (application-tests/conversation-records conversation))
                   (user-messages
                     (loop for record in records
                           when (and (eq (first record) ':message)
@@ -2099,7 +2099,7 @@ Pass the arguments in this form: {}" "Missing: uri.")
              "Return the command policy for evaluated native ARGUMENTS."
              (let ((command (application-command-find name)))
                (application-command-busy-action
-                command (application-operation--command-invocation command arguments)))))
+                command (application-operation/command-invocation command arguments)))))
     (dolist (case '(("model" ("gpt-5.6-luna") :apply)
                     ("effort" (:high) :apply) ("mcp" (:refresh) :apply)
                     ("permissions" (:full) :apply)
@@ -2132,18 +2132,18 @@ Pass the arguments in this form: {}" "Missing: uri.")
       (setf controller (application-input-controller-create application))
       (unwind-protect
            (progn
-             (application-input-controller--enqueue
+             (application-input-controller/enqueue
               controller ':message "active turn")
-             (application-input-controller--next-work controller)
+             (application-input-controller/next-work controller)
              (test-input-controller-submit
                controller "(settings :turn-timestamps-p t)")
              (test-assert (zerop (length (line-editor-text (terminal-ui-editor ui))))
                           "a boundary application does not return source to the editor")
              (test-input-controller-submit
                controller "(mission :status)")
-             (application-input-controller--enqueue controller ':lisp "(+ 1 2)")
+             (application-input-controller/enqueue controller ':lisp "(+ 1 2)")
              (test-assert
-              (equal (application-input-controller--state controller :work-items)
+              (equal (application-input-controller/state controller :work-items)
                      (list (list ':lisp "(+ 1 2)")))
               "only the explicitly queued input waits for idle")
              (test-assert
@@ -2152,7 +2152,7 @@ Pass the arguments in this form: {}" "Missing: uri.")
                      (list (list ':native-lisp "(settings :turn-timestamps-p t)")
                            (list ':native-lisp "(mission :status)")))
               "both commands queue for the next safe boundary in input order")
-             (application-input-controller--apply-pending-commands controller)
+             (application-input-controller/apply-pending-commands controller)
              (test-assert
               (and (deque-empty-p
                     (application-input-controller-pending-apply-items
@@ -2169,7 +2169,7 @@ Pass the arguments in this form: {}" "Missing: uri.")
                               (setf selected model)
                               nil)))
                 (lambda ()
-                  (application-input-controller--apply-pending-commands controller)))
+                  (application-input-controller/apply-pending-commands controller)))
                (test-assert (equal selected "gpt-5.6-luna")
                             "The requested model applies at the boundary."))
              (test-input-controller-submit
@@ -2179,15 +2179,15 @@ Pass the arguments in this form: {}" "Missing: uri.")
                       (application-input-controller-pending-apply-items controller))
                      (list (list ':native-lisp "(settings :turn-timestamps-p nil)")))
               "canonical Lisp state changes queue for the next safe boundary")
-             (application-input-controller--apply-pending-commands controller)
+             (application-input-controller/apply-pending-commands controller)
              (test-assert
               (not (application-turn-timestamps-p application))
               "canonical Lisp pending changes execute noninteractively")
              (test-input-controller-submit
                controller "(settings :turn-timestamps-p t)")
-             (application-input-controller--finish-work controller)
+             (application-input-controller/finish-work controller)
              (test-assert
-              (equal (application-input-controller--next-work controller)
+              (equal (application-input-controller/next-work controller)
                      (list ':apply-pending))
               "boundary commands missing their turn apply before follow-ups"))
         (when controller
@@ -2201,7 +2201,7 @@ Pass the arguments in this form: {}" "Missing: uri.")
                     (root               (test-configuration-root configuration))
                     (previous-directory (uiop:getcwd))
                     (previous-defaults  *default-pathname-defaults*)
-                    (extensions         (application--extension-registry-snapshot))
+                    (extensions         (application/extension-registry-snapshot))
                     (application        nil)
                     (controller         nil))
                (ensure-directories-exist (merge-pathnames "one/two/" root))
@@ -2231,8 +2231,8 @@ Pass the arguments in this form: {}" "Missing: uri.")
                       (with-terminal-ui (active-ui ui)
                         (setf controller
                               (application-input-controller-create application))
-                        (application-input-controller--enqueue controller ':message "active turn")
-                        (application-input-controller--next-work controller)
+                        (application-input-controller/enqueue controller ':message "active turn")
+                        (application-input-controller/next-work controller)
                         (funcall function :application application :controller controller
                                           :agent agent :root root)))
                  (when controller
@@ -2242,7 +2242,7 @@ Pass the arguments in this form: {}" "Missing: uri.")
                      (tool-registry-close-runtime-state (application-tool-registry application))))
                  (uiop:chdir previous-directory)
                  (setf *default-pathname-defaults* previous-defaults)
-                 (application--extension-registry-restore extensions)
+                 (application/extension-registry-restore extensions)
                  (platform-delete-directory-tree *platform* root
                                                  :validate t :if-does-not-exist ':ignore)))))
     (call-with-busy-workspace
@@ -2253,7 +2253,7 @@ Pass the arguments in this form: {}" "Missing: uri.")
         (and (equal root (config :working-directory (application-configuration application)))
              (deque-empty-p (application-input-controller-steering-items controller)))
         "workspace changes wait outside the steering queue")
-       (application-input-controller--apply-pending-commands controller :agent agent)
+       (application-input-controller/apply-pending-commands controller :agent agent)
        (test-assert
         (and (equal (config :working-directory (application-configuration application))
                     (platform-truename *platform* (merge-pathnames "one/two/" root)))
@@ -2263,14 +2263,14 @@ Pass the arguments in this form: {}" "Missing: uri.")
         "the boundary resolves relative paths in apply order and updates the running agent")
        (let ((nested-turn-p nil))
          (test-call-with-function-replacements
-          (list (list 'application--run-turn
+          (list (list 'application/run-turn
                       (lambda (&rest arguments)
                         (declare (ignore arguments))
                         (setf nested-turn-p t)
                         (error "A boundary command must not start another turn."))))
           (lambda ()
             (test-input-controller-submit controller "(goal \"Review the migration\")")
-            (application-input-controller--apply-pending-commands controller :agent agent)))
+            (application-input-controller/apply-pending-commands controller :agent agent)))
          (test-assert (and (not nested-turn-p)
                            (equal "Review the migration" (getf (application-goal application) :objective)))
                       "a new goal applies without starting a nested turn")))))
@@ -2283,7 +2283,7 @@ Pass the arguments in this form: {}" "Missing: uri.")
              "Return the registered terminal policy with native ARGUMENTS."
              (let ((command (application-command-find name)))
                (application-command-terminal-owner-p
-                command (application-operation--command-invocation command arguments)))))
+                command (application-operation/command-invocation command arguments)))))
     (test-assert (terminal-owner-p "model") "argument-free pickers take terminal ownership")
     (test-assert (terminal-owner-p "permissions") "the permission picker takes terminal ownership")
     (test-assert (not (terminal-owner-p "model" "gpt-5.6-luna")) "explicit model changes do not require exclusive input")
@@ -2304,19 +2304,19 @@ Pass the arguments in this form: {}" "Missing: uri.")
              (list (list ':project-adaptation-offer))))
       (unwind-protect
              (let ((work
-                     (application-input-controller--next-work controller)))
+                     (application-input-controller/next-work controller)))
                (test-assert
                 (and (equal work (list ':project-adaptation-offer))
                      (application-input-controller-active-p controller))
                 "startup adaptation work enters the interruptible active path")
-               (application-input-controller--finish-work controller))
+               (application-input-controller/finish-work controller))
         (application-input-controller-stop controller))))
   (test-assert
-   (equal (application--initial-work-items nil)
+   (equal (application/initial-work-items nil)
           nil)
    "startup without a command does not queue work")
   (test-assert
-   (equal (application--initial-work-items "(resume)")
+   (equal (application/initial-work-items "(resume)")
           (list (list ':lisp "(resume)")))
    "bare command-line resume runs through canonical local Lisp")
   nil)
@@ -2337,10 +2337,10 @@ Pass the arguments in this form: {}" "Missing: uri.")
              :load-pending-p nil))
       (unwind-protect
            (progn
-             (application-input-controller--enqueue
+             (application-input-controller/enqueue
               controller ':lisp "(goal \"ship it\")")
              (test-assert
-              (equal (application-input-controller--next-work controller)
+              (equal (application-input-controller/next-work controller)
                      '(:lisp "(goal \"ship it\")"))
               "the goal command becomes the active work item")
              (multiple-value-bind (accepted-p delivery)
@@ -2369,7 +2369,7 @@ Pass the arguments in this form: {}" "Missing: uri.")
                   (funcall acknowledge
                            (agent-steering-input-identifier (first entries)))
                   (test-assert
-                   (null (application-input-controller--state
+                   (null (application-input-controller/state
                           controller :steering-in-flight-items))
                    "delivered goal steering retires durably"))))
              (multiple-value-bind (accepted-p delivery)
@@ -2388,11 +2388,11 @@ Pass the arguments in this form: {}" "Missing: uri.")
   "An attached channel offers once after successful turn work reaches idle."
   (with-test-configuration (configuration)
     (dolist (picker-p '(nil t))
-      (let* ((application (mission-test--application
-                           configuration :results (loop repeat 9 collect (mission-test--result "done"))))
+      (let* ((application (mission-test/application
+                           configuration :results (loop repeat 9 collect (mission-test/result "done"))))
              (controller  (application-input-controller-create
                            application
-                            :initial-work-items        (application--initial-work-items (and picker-p "(open)"))
+                            :initial-work-items        (application/initial-work-items (and picker-p "(open)"))
                            :project-adaptation-offer-p t
                            :load-pending-p             nil))
              (queue       (application-input-controller-work-items controller))
@@ -2411,12 +2411,12 @@ Pass the arguments in this form: {}" "Missing: uri.")
                     (list 'application-job-completions-awaited-p
                           (lambda (ignored) (declare (ignore ignored)) awaited-p))
                     (list 'application-world-before-turn (constantly nil))
-                    (list 'application-input-controller--run-idle-compaction (constantly nil))
+                    (list 'application-input-controller/run-idle-compaction (constantly nil))
                     (list 'application-job-completions-run
                           (lambda (controller ticket)
                             (declare (ignore controller ticket))
                             (when completed-p
-                              (application--run-turn application "job results" :continuation-p t))
+                              (application/run-turn application "job results" :continuation-p t))
                             nil))
                     (list 'application-maybe-offer-project-adaptation
                           (lambda (ignored) (declare (ignore ignored)) (incf offers) nil)))
@@ -2425,13 +2425,13 @@ Pass the arguments in this form: {}" "Missing: uri.")
                          "Run one controller item through the production finish boundary."
                          (setf (application-input-controller-active-p controller) t
                                (application-input-controller-active-work-kind controller) (first work))
-                         (application-input-controller--run-work controller work)
+                         (application-input-controller/run-work controller work)
                          (setf (application-input-controller-turn-cancellation-p controller) cancelled-p)
-                         (application-input-controller--finish-work controller)))
+                         (application-input-controller/finish-work controller)))
                   (when picker-p
-                    (test-assert (application-input-controller--next-work controller)
+                    (test-assert (application-input-controller/next-work controller)
                                  "picker startup supplies its initial work")
-                    (application-input-controller--finish-work controller))
+                    (application-input-controller/finish-work controller))
                   (run (list ':idle-compaction episode))
                   (run (list ':message "cancelled") :cancelled-p t)
                   (run (list ':job-completion nil))
@@ -2471,16 +2471,16 @@ Pass the arguments in this form: {}" "Missing: uri.")
                        (application-input-controller-stop controller))))))))
     (call-with-controller
      (lambda (controller)
-       (application-input-controller--enqueue
+       (application-input-controller/enqueue
         controller ':message "active message")
        (test-assert
-        (equal (application-input-controller--next-work controller)
+        (equal (application-input-controller/next-work controller)
                '(:message "active message"))
         "the primary message becomes active")
        (let ((identifier
                (application-input-controller-active-work-identifier controller)))
          (test-assert
-          (application-input-controller--acknowledge-active-work
+          (application-input-controller/acknowledge-active-work
            controller identifier)
           "the durable user message clears its pending active record"))
        (test-assert
@@ -2497,7 +2497,7 @@ Pass the arguments in this form: {}" "Missing: uri.")
               (original-submit-prompt (symbol-function 'application-input-controller-submit-primary-prompt)))
          (unwind-protect
               (progn
-                (test-conversation--write-tiny-png image)
+                (test-conversation/write-tiny-png image)
                 (setf input
                       (user-message-input-create
                        :text            "[Image #1] steer active message"
@@ -2513,7 +2513,7 @@ Pass the arguments in this form: {}" "Missing: uri.")
                     controller input :steer-p t)))
                 (let ((observed-input (second observed))
                       (steering-input
-                        (first (application-input-controller--state
+                        (first (application-input-controller/state
                                 controller :steering-items))))
                   (test-assert
                    (and (typep observed-input 'user-message-input)
@@ -2530,9 +2530,9 @@ Pass the arguments in this form: {}" "Missing: uri.")
            (ignore-errors (delete-file image))))))
     (call-with-controller
      (lambda (controller)
-       (application-input-controller--enqueue controller ':lisp "(+ 1 2)")
+       (application-input-controller/enqueue controller ':lisp "(+ 1 2)")
        (test-assert
-        (equal (application-input-controller--next-work controller)
+        (equal (application-input-controller/next-work controller)
                '(:lisp "(+ 1 2)"))
         "local Lisp becomes active work")
        (let* ((observed nil)
@@ -2550,14 +2550,14 @@ Pass the arguments in this form: {}" "Missing: uri.")
          (test-assert
           (and (equal (second observed) "ordinary during local Lisp")
                (null (getf (nthcdr 2 observed) :prefer-steering-p))
-               (null (application-input-controller--state controller :steering-items))
+               (null (application-input-controller/state controller :steering-items))
                (equal (mapcar (lambda (work) (user-message-input-text (second work)))
-                              (application-input-controller--state controller :work-items))
+                              (application-input-controller/state controller :work-items))
                       '("ordinary during local Lisp")))
           "terminal prose invokes the primary composer admission without message steering"))))
     (call-with-controller
      (lambda (controller)
-       (application-input-controller--enqueue
+       (application-input-controller/enqueue
         controller ':message "older follow-up")
        (dolist (text '("first late steer" "second late steer"))
          (multiple-value-bind (accepted-p delivery)
@@ -2567,7 +2567,7 @@ Pass the arguments in this form: {}" "Missing: uri.")
             "late steering intent is accepted as queued work")))
        (test-assert
         (equal (mapcar (lambda (work) (user-message-input-text (second work)))
-                       (application-input-controller--state controller :work-items))
+                       (application-input-controller/state controller :work-items))
                '("first late steer" "second late steer" "older follow-up"))
         "late steering intent precedes older follow-ups without reversing FIFO")
        (test-assert
@@ -2576,14 +2576,14 @@ Pass the arguments in this form: {}" "Missing: uri.")
         "promoted steering records its durable FIFO prefix")))
     (call-with-controller
      (lambda (controller)
-       (application-input-controller--enqueue
+       (application-input-controller/enqueue
         controller ':message "active message")
-       (application-input-controller--next-work controller)
-       (application-input-controller--enqueue
+       (application-input-controller/next-work controller)
+       (application-input-controller/enqueue
         controller ':message "older follow-up")
        (application-input-controller-submit-primary-prompt
         controller "older accepted steer")
-       (application-input-controller--finish-work controller)
+       (application-input-controller/finish-work controller)
        (multiple-value-bind (accepted-p delivery)
            (application-input-controller-submit-primary-prompt
             controller "late accepted steer")
@@ -2591,7 +2591,7 @@ Pass the arguments in this form: {}" "Missing: uri.")
             (and accepted-p
                  (eq delivery ':queued)
                  (equal (mapcar (lambda (work) (user-message-input-text (second work)))
-                                (application-input-controller--state controller :work-items))
+                                (application-input-controller/state controller :work-items))
                         '("older accepted steer" "late accepted steer" "older follow-up")))
             "completion race keeps earlier steering ahead of a late prompt"))))
     (call-with-controller
@@ -2604,9 +2604,9 @@ Pass the arguments in this form: {}" "Missing: uri.")
           (test-assert
            (and (null accepted-p)
                 (eq delivery ':rejected)
-                (null (application-input-controller--state
+                (null (application-input-controller/state
                        controller :steering-items))
-                (null (application-input-controller--state controller :work-items)))
+                (null (application-input-controller/state controller :work-items)))
            "callable prompts cannot bypass unavailable recovery-vault storage"))))
     nil))
 
@@ -2622,29 +2622,29 @@ Pass the arguments in this form: {}" "Missing: uri.")
         (let ((controller (application-input-controller-create application)))
           (unwind-protect
                (progn
-                 (application-input-controller--enqueue
+                 (application-input-controller/enqueue
                   controller ':message "active turn")
                  (test-assert
-                  (equal (application-input-controller--next-work controller)
+                  (equal (application-input-controller/next-work controller)
                          '(:message "active turn"))
                   "the initial submission becomes active work")
-                 (application-input-controller--enqueue
+                 (application-input-controller/enqueue
                   controller ':message "tab follow-up")
                  (application-input-controller-submit-primary-prompt controller "late enter")
-                 (application-input-controller--finish-work controller)
+                 (application-input-controller/finish-work controller)
                  (test-assert
-                  (let ((work (application-input-controller--next-work controller)))
+                  (let ((work (application-input-controller/next-work controller)))
                     (and (eq (first work) ':message)
                          (string= (user-message-input-text (second work)) "late enter")))
                   "unconsumed Enter input moves ahead of Tab follow-ups")
-                 (application-input-controller--finish-work controller)
+                 (application-input-controller/finish-work controller)
                  (test-assert
-                  (equal (application-input-controller--next-work controller) '(:message "tab follow-up"))
+                  (equal (application-input-controller/next-work controller) '(:message "tab follow-up"))
                   "Tab input remains queued after promoted steering.")
                  (application-input-controller-submit-primary-prompt controller "promoted companion")
-                 (application-input-controller--finish-work controller)
+                 (application-input-controller/finish-work controller)
                  (test-input-controller-begin-external-work controller)
-                 (application-input-controller--enqueue controller ':message "last follow-up")
+                 (application-input-controller/enqueue controller ':message "last follow-up")
                  (application-input-controller-submit-primary-prompt controller "new steer")
                  (test-input-controller-finish-external-work controller)
                  (let ((state (input-state-from-form
@@ -2676,8 +2676,8 @@ Pass the arguments in this form: {}" "Missing: uri.")
                               "validate title output"))
              (conversation-append-user-message conversation message))
            (let* ((context    (let ((*application-conversation-title-message-maximum-count* 2))
-                                (application--conversation-title-context conversation)))
-                  (request    (application--conversation-title-request context))
+                                (application/conversation-title-context conversation)))
+                  (request    (application/conversation-title-request context))
                   (json-start (position #\{ request))
                   (payload    (and json-start (json-decode (subseq request json-start)))))
              (test-assert (equal context '("ship </transcript> session titles" "validate title output"))
@@ -2697,13 +2697,13 @@ Pass the arguments in this form: {}" "Missing: uri.")
            (let ((generation-count 0))
              (test-call-with-function-replacements
               (list
-               (list 'application--conversation-title-generate
+               (list 'application/conversation-title-generate
                      (lambda (ignored)
                        (declare (ignore ignored))
                        (incf generation-count)
                        "generated session title")))
               (lambda ()
-                (application--maybe-name-session application)))
+                (application/maybe-name-session application)))
              (test-assert (zerop generation-count)
                           "disabled title generation never calls the provider")
              (test-assert
@@ -2714,16 +2714,16 @@ Pass the arguments in this form: {}" "Missing: uri.")
            (let ((outputs '(nil "generated session title")))
              (test-call-with-function-replacements
               (list
-               (list 'application--conversation-title-generate
+               (list 'application/conversation-title-generate
                      (lambda (ignored)
                        (declare (ignore ignored))
                        (pop outputs))))
               (lambda ()
-                (application--maybe-name-session application)
+                (application/maybe-name-session application)
                 (test-assert
                  (eq (conversation-title-source conversation) ':initial)
                  "malformed provider output leaves the local title intact")
-                (application--maybe-name-session application))))
+                (application/maybe-name-session application))))
            (test-assert
             (and (string= (conversation-title conversation)
                           "Generated session title")
@@ -2765,16 +2765,16 @@ Pass the arguments in this form: {}" "Missing: uri.")
         (dolist (message '("show shell activity" "keep notices with calls" "verify the repair"))
           (conversation-append-user-message conversation message))
         (let ((handle (participant-name (agent configuration conversation))))
-          (application--maybe-name-session application)
+          (application/maybe-name-session application)
           (test-assert (and (eq (conversation-title-source conversation) ':initial)
                             (eq (participant-name-source (agent configuration conversation)) ':initial))
                        "an invalid response leaves the title and the name eligible for retry")
-          (application--maybe-name-session application)
+          (application/maybe-name-session application)
           (test-assert (and (equal (conversation-title conversation) "Fix shell activity visibility")
                             (eq (conversation-title-source conversation) ':generated)
                             (equal (participant-name (agent configuration conversation)) handle))
                        "a valid title is kept while an invalid name leaves the starting handle")
-          (application--maybe-name-session application)
+          (application/maybe-name-session application)
           (let ((named (agent configuration conversation)))
             (test-assert (and (equal (participant-name named) "shell-visibility")
                               (eq (participant-name-source named) ':generated)
@@ -2785,7 +2785,7 @@ Pass the arguments in this form: {}" "Missing: uri.")
                                                                "shell-visibility"))
                                 (participant-identifier named))
                          "the inferred handle is at once the one mentions use"))
-          (application--maybe-name-session application)
+          (application/maybe-name-session application)
           (test-assert (and (= (requests provider) 3)
                             (equal (rlm-inference-test-provider-tool-schema-counts provider) '(0 0 0))
                             (= (conversation-user-turn-count conversation) 3))
@@ -2798,11 +2798,11 @@ Pass the arguments in this form: {}" "Missing: uri.")
                                                        :provider      provider)))
         (conversation-append-user-message conversation "repair the queue")
         (setf (application-action-count application) (1- *application-agent-name-action-count*))
-        (application--maybe-name-session application :title-p nil)
+        (application/maybe-name-session application :title-p nil)
         (test-assert (zerop (requests provider))
                      "an agent that has done little keeps its starting handle")
         (setf (application-action-count application) *application-agent-name-action-count*)
-        (application--maybe-name-session application :title-p nil)
+        (application/maybe-name-session application :title-p nil)
         (test-assert (and (equal (participant-name (agent configuration conversation)) "queue-repair")
                           (eq (conversation-title-source conversation) ':initial))
                      "enough tool calls name the agent after a turn nobody typed, which earns no title")))
@@ -2816,8 +2816,8 @@ Pass the arguments in this form: {}" "Missing: uri.")
           (conversation-append-user-message conversation message))
         (world-participant-rename
          configuration (participant-identifier (agent configuration conversation)) "chosen-name")
-        (application--maybe-name-session application)
-        (application--maybe-name-session application)
+        (application/maybe-name-session application)
+        (application/maybe-name-session application)
         (test-assert (and (equal (participant-name (agent configuration conversation)) "chosen-name")
                           (eq (conversation-title-source conversation) ':generated)
                           (= (requests provider) 1))
@@ -2829,14 +2829,14 @@ Pass the arguments in this form: {}" "Missing: uri.")
         (conversation-append-user-message conversation "repair the queue")
         (setf (application-action-count application) *application-agent-name-action-count*)
         (test-call-with-function-replacements
-         (list (list 'application--conversation-title-generate
+         (list (list 'application/conversation-title-generate
                      (lambda (owner)
                        (declare (ignore owner))
                        (incf calls)
                        (error "Naming provider unavailable."))))
          (lambda ()
            (loop repeat (+ *application-agent-name-attempt-limit* 2)
-                 do (application--maybe-name-session application :title-p nil))))
+                 do (application/maybe-name-session application :title-p nil))))
         (test-assert (= calls *application-agent-name-attempt-limit*)
                      "a failing naming request cannot start a fresh inference every turn")))
     (with-test-configuration (configuration)
@@ -2850,7 +2850,7 @@ Pass the arguments in this form: {}" "Missing: uri.")
         (dolist (message '("show shell activity" "keep notices with calls" "verify the repair"))
           (conversation-append-user-message conversation message))
         (loop repeat (length answers)
-              do (application--maybe-name-session application))
+              do (application/maybe-name-session application))
         (test-assert (and (= (requests provider) *application-agent-name-attempt-limit*)
                           (eq (participant-name-source (agent configuration conversation)) ':initial))
                      "a process stops asking once enough answers brought no usable name"))))
@@ -2864,7 +2864,7 @@ Pass the arguments in this form: {}" "Missing: uri.")
                   ("{\"title\":\"A valid session title\",\"agent_name\":\"Mixed-Case\"}"
                    "A valid session title" "mixed-case")))
     (destructuring-bind (text title name) case
-      (test-assert (equal (multiple-value-list (application--conversation-title-response text))
+      (test-assert (equal (multiple-value-list (application/conversation-title-response text))
                           (list title name))
                    "a response yields the valid title and the valid handle, each on its own")))
   nil)
@@ -2875,8 +2875,8 @@ Pass the arguments in this form: {}" "Missing: uri.")
   (dolist (case '(("sandbox" :sandboxed) ("full" :full-access)))
     (let ((observed-mode nil))
       (test-call-with-function-replacements
-       (list (list 'main--interactive-input-p (constantly t))
-             (list 'main--run-world-client
+       (list (list 'main/interactive-input-p (constantly t))
+             (list 'main/run-world-client
                    (lambda (configuration &key launch &allow-other-keys)
                      (declare (ignore configuration))
                      (setf observed-mode (getf launch :permission-mode))
@@ -2889,14 +2889,14 @@ Pass the arguments in this form: {}" "Missing: uri.")
          (rows   '((:kind :channel :depth 0 :channel-id "active" :name "active")
                    (:kind :channel :depth 0 :channel-id "other" :name "other"))))
     (test-call-with-function-replacements
-     (list (list 'channel-view--catalogue (constantly rows))
+     (list (list 'channel-view/catalogue (constantly rows))
            (list 'channel-view-pick
                  (lambda (candidate descriptor)
                    (declare (ignore candidate))
                    (let ((choices (getf (getf descriptor :content) :choices)))
                      (values ':result (getf (second choices) :id))))))
      (lambda ()
-       (funcall (channel-view--local-action view '(open)))
+       (funcall (channel-view/local-action view '(open)))
        (test-assert (equal (channel-view-exit view) '(:switch :session-id "other"))
                     "The picker switches to the selected channel."))))
   nil)
@@ -2916,7 +2916,7 @@ Pass the arguments in this form: {}" "Missing: uri.")
          (previous-process-directory (uiop:getcwd))
          (previous-defaults          *default-pathname-defaults*)
          (extension-registry-snapshot
-           (application--extension-registry-snapshot))
+           (application/extension-registry-snapshot))
          (pool                       nil)
          (closable-application       nil))
     (ensure-directories-exist workspace)
@@ -2941,13 +2941,13 @@ Pass the arguments in this form: {}" "Missing: uri.")
                    (namestring (truename *default-pathname-defaults*)))
              :stream stream))
          :stream stream)))
-    (test-directory-configuration--write-manifest
+    (test-directory-configuration/write-manifest
      configuration
      (list (namestring workspace)))
-    (test-directory-configuration--write-mcp
+    (test-directory-configuration/write-mcp
      workspace
      (list
-      (test-mcp-configuration--server-form
+      (test-mcp-configuration/server-form
        :name     "workspace-scoped"
        :approval ':deny)))
     (unwind-protect
@@ -3038,7 +3038,7 @@ Pass the arguments in this form: {}" "Missing: uri.")
             (test-assert
              (eq
               (mcp-server-registration-source
-               (test-directory-configuration--registration
+               (test-directory-configuration/registration
                 "workspace-scoped"))
               :directory)
              "workspace switching activates inherited MCP configuration"))
@@ -3067,11 +3067,11 @@ Pass the arguments in this form: {}" "Missing: uri.")
               "invalid workspace changes retain the active configuration")
              (test-assert (equal (uiop:getcwd) (truename workspace))
                           "invalid workspace changes retain the process directory")
-             (test-directory-configuration--write-manifest
+             (test-directory-configuration/write-manifest
               configuration
               (list (namestring workspace)
                     (namestring broken-workspace)))
-             (test-mcp-configuration--write
+             (test-mcp-configuration/write
               (configuration-directory-mcp-path broken-workspace)
               "(:version 99 :servers ())")
              (setf publish-count 0)
@@ -3095,7 +3095,7 @@ Pass the arguments in this form: {}" "Missing: uri.")
                (equal (uiop:getcwd) (truename workspace))
                (eq
                 (mcp-server-registration-source
-                 (test-directory-configuration--registration
+                 (test-directory-configuration/registration
                   "workspace-scoped"))
                 :directory))
               "failed preparation restores the runtime without announcing a commit"))
@@ -3201,7 +3201,7 @@ Pass the arguments in this form: {}" "Missing: uri.")
            (application-tool-registry closable-application))))
       (uiop:chdir previous-process-directory)
       (setf *default-pathname-defaults* previous-defaults)
-      (application--extension-registry-restore extension-registry-snapshot)
+      (application/extension-registry-restore extension-registry-snapshot)
       (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore)))
   nil)
 
@@ -3240,15 +3240,15 @@ Pass the arguments in this form: {}" "Missing: uri.")
                   :conversation       current
                   :conversation-lease current-lease))
            (let ((before
-                   (application-tests--conversation-records target)))
-             (test-conversation--call-with-child-lease
+                   (application-tests/conversation-records target)))
+             (test-conversation/call-with-child-lease
               configuration
               (conversation-identifier target)
               (lambda ()
                 (test-assert
                  (handler-case
                      (progn
-                       (application--conversation-load-owned
+                       (application/conversation-load-owned
                         application
                         configuration
                         (conversation-identifier target))
@@ -3259,7 +3259,7 @@ Pass the arguments in this form: {}" "Missing: uri.")
                 (test-assert
                  (equal
                   before
-                  (application-tests--conversation-records target))
+                  (application-tests/conversation-records target))
                  "the refused load does not append the repair of the interrupted call")))))
       (when application
         (application-release-conversation-lease application))
@@ -3282,7 +3282,7 @@ Pass the arguments in this form: {}" "Missing: uri.")
     (unwind-protect
          (progn
            (configuration-ensure-directories configuration)
-           (test-conversation--call-with-child-lease
+           (test-conversation/call-with-child-lease
             configuration
             first-identifier
             (lambda ()
@@ -3291,7 +3291,7 @@ Pass the arguments in this form: {}" "Missing: uri.")
                         (declare (ignore limit))
                         0)))
                 (multiple-value-bind (conversation lease acquired-p)
-                    (application--conversation-create-owned
+                    (application/conversation-create-owned
                      nil configuration :timestamp timestamp)
                   (unwind-protect
                         (test-assert
@@ -3316,10 +3316,10 @@ Pass the arguments in this form: {}" "Missing: uri.")
   (:documentation
    "A non-error serious condition injected at the runtime retirement boundary."))
 
-(-> application-tests--replacement-registry
+(-> application-tests/replacement-registry
     (string function &key (:resume-function function))
     tool-registry)
-(defun application-tests--replacement-registry
+(defun application-tests/replacement-registry
     (name close-function &key (resume-function (lambda () nil)))
   "Return one task-capable registry exposing marker tool NAME."
   (let ((registry (make-instance 'tool-registry)))
@@ -3382,8 +3382,8 @@ Pass the arguments in this form: {}" "Missing: uri.")
               (null (conversation-input-history-page loaded :limit 0))
               "a disabled editor history returns no inputs")
              (test-assert
-              (and (eql 3000 (conversation--usage-field usage "input_tokens"))
-                   (eql 1400 (conversation--usage-field usage "cached_input_tokens")))
+              (and (eql 3000 (conversation/usage-field usage "input_tokens"))
+                   (eql 1400 (conversation/usage-field usage "cached_input_tokens")))
               "the saved usage loads without retired chunks")
              (conversation-append-provider-metadata loaded '(:usage nil))
              (conversation-append-summary loaded (make-continuation :intent "second checkpoint"))
@@ -3396,15 +3396,15 @@ Pass the arguments in this form: {}" "Missing: uri.")
                        '("first user" "help" "(+ 1 2)" "last user"))
                 "complete editable inputs survive repeated rotation without duplication")
                (test-assert
-                (eql 3000 (conversation--usage-field (conversation-prompt-cache-usage reloaded) "input_tokens"))
+                (eql 3000 (conversation/usage-field (conversation-prompt-cache-usage reloaded) "input_tokens"))
                 "a provider response without usage preserves the previous checkpoint")
                (let ((older-header (copy-tree header)))
                  (remf (rest older-header) :input-history-last-sequence)
                  (remf (rest older-header) :prompt-cache-usage)
-                 (let ((older (conversation--from-header identity active older-header)))
-                   (conversation--map-segment-records
+                 (let ((older (conversation/from-header identity active older-header)))
+                   (conversation/map-segment-records
                     identity active
-                    (lambda (record) (conversation--apply-record older record)))
+                    (lambda (record) (conversation/apply-record older record)))
                    (test-assert
                     (and (equal (test-conversation-inputs older)
                                 '("first user" "help" "(+ 1 2)" "last user"))
@@ -3420,7 +3420,7 @@ Pass the arguments in this form: {}" "Missing: uri.")
                    (setf (getf (rest malformed) (first case)) (second case))
                    (test-assert
                     (handler-case
-                        (progn (conversation--from-header identity active malformed) nil)
+                        (progn (conversation/from-header identity active malformed) nil)
                       (conversation-invariant-error () t))
                     "malformed startup checkpoint state signals a typed corruption error"))))))
       (platform-delete-directory-tree
@@ -3441,7 +3441,7 @@ Pass the arguments in this form: {}" "Missing: uri.")
          (workspace-close-count      0)
          (workspace-resume-count     0)
          (old-registry
-           (application-tests--replacement-registry
+           (application-tests/replacement-registry
             "old"
             (lambda () (incf old-close-count))))
          (first-conversation
@@ -3469,9 +3469,9 @@ Pass the arguments in this form: {}" "Missing: uri.")
     (application-connect-task-presentation application)
     (unwind-protect
          (let* ((old-orchestrator
-                  (application--task-orchestrator application))
+                  (application/task-orchestrator application))
                 (workspace-registry
-                  (application-tests--replacement-registry
+                  (application-tests/replacement-registry
                    "workspace-new"
                    (lambda () (incf workspace-close-count))
                    :resume-function
@@ -3480,7 +3480,7 @@ Pass the arguments in this form: {}" "Missing: uri.")
            (test-call-with-function-replacements
             (list
              (list
-              'application--create-tool-registry
+              'application/create-tool-registry
               (lambda (configuration mcp-pool)
                 (declare (ignore configuration mcp-pool))
                 workspace-registry))
@@ -3493,7 +3493,7 @@ Pass the arguments in this form: {}" "Missing: uri.")
               (application-set-working-directory
                application workspace-one)))
            (let ((workspace-orchestrator
-                   (application--task-orchestrator application)))
+                   (application/task-orchestrator application)))
              (test-assert
               (and
                (= old-close-count 1)
@@ -3536,7 +3536,7 @@ Pass the arguments in this form: {}" "Missing: uri.")
                (test-call-with-function-replacements
                 (list
                  (list
-                  'application--create-tool-registry
+                  'application/create-tool-registry
                   (lambda (configuration mcp-pool)
                     (declare (ignore configuration mcp-pool))
                     (error
@@ -3602,7 +3602,7 @@ Pass the arguments in this form: {}" "Missing: uri.")
            (previous-defaults             *default-pathname-defaults*)
            (retirement-failure-enabled-p  t)
            (old-registry
-             (application-tests--replacement-registry
+             (application-tests/replacement-registry
               "retirement-old"
               (lambda ()
                 (when retirement-failure-enabled-p
@@ -3610,7 +3610,7 @@ Pass the arguments in this form: {}" "Missing: uri.")
                    'application-test-runtime-retirement-interruption)))))
            (new-close-count               0)
            (new-registry
-             (application-tests--replacement-registry
+             (application-tests/replacement-registry
               "retirement-new"
               (lambda ()
                 (incf new-close-count))))
@@ -3636,14 +3636,14 @@ Pass the arguments in this form: {}" "Missing: uri.")
               :worker        nil
               :agent         old-agent))
            (old-orchestrator
-             (application--task-orchestrator application))
+             (application/task-orchestrator application))
            (new-orchestrator
              (task-orchestrator-tool-orchestrator
               (tool-registry-find new-registry "child" "spawn")))
-           (mcp-registration-snapshot     (mcp--registry-snapshot))
-           (context-registration-snapshot (context--registry-snapshot))
+           (mcp-registration-snapshot     (mcp/registry-snapshot))
+           (context-registration-snapshot (context/registry-snapshot))
            (command-registration-snapshot
-             (application-command--registry-snapshot))
+             (application-command/registry-snapshot))
            (failure                       nil))
       (ensure-directories-exist workspace)
       (application-connect-task-presentation application)
@@ -3651,7 +3651,7 @@ Pass the arguments in this form: {}" "Missing: uri.")
            (test-call-with-function-replacements
             (list
              (list
-              'application--create-tool-registry
+              'application/create-tool-registry
               (lambda (replacement-configuration mcp-pool)
                 (declare (ignore replacement-configuration mcp-pool))
                 new-registry))
@@ -3732,11 +3732,11 @@ Pass the arguments in this form: {}" "Missing: uri.")
                 (equal (uiop:getcwd) previous-process-directory)
                 (equal *default-pathname-defaults* previous-defaults)
                 (equal mcp-registration-snapshot
-                       (mcp--registry-snapshot))
+                       (mcp/registry-snapshot))
                 (equal context-registration-snapshot
-                       (context--registry-snapshot))
+                       (context/registry-snapshot))
                 (equal command-registration-snapshot
-                       (application-command--registry-snapshot)))
+                       (application-command/registry-snapshot)))
                "runtime retirement rollback preserves process and extension state")))
         (setf retirement-failure-enabled-p nil)
         (ignore-errors
@@ -3747,9 +3747,9 @@ Pass the arguments in this form: {}" "Missing: uri.")
           (tool-registry-close-runtime-state new-registry))
         (uiop:chdir previous-process-directory)
         (setf *default-pathname-defaults* previous-defaults)
-        (mcp--registry-restore mcp-registration-snapshot)
-        (context--registry-restore context-registration-snapshot)
-        (application-command--registry-restore
+        (mcp/registry-restore mcp-registration-snapshot)
+        (context/registry-restore context-registration-snapshot)
+        (application-command/registry-restore
          command-registration-snapshot)
         (platform-delete-directory-tree
          *platform*
@@ -3902,7 +3902,7 @@ Pass the arguments in this form: {}" "Missing: uri.")
          (terminal                   (make-instance 'recording-terminal :columns 80))
          (ui                         (terminal-ui-create :terminal terminal))
          (registry                   (make-default-tool-registry)))
-    (world-repository-tests--initialize workspace)
+    (world-repository-tests/initialize workspace)
     (ensure-directories-exist lisp-workspace)
     (unwind-protect
          (let* ((conversation
@@ -3961,7 +3961,7 @@ Pass the arguments in this form: {}" "Missing: uri.")
            (test-assert (application-operation-find application "cwd")
                         "the workspace operation has a canonical local name")
            (test-assert (equal (application-command-invocation-arguments
-                                  (application-operation--command-invocation
+                                  (application-operation/command-invocation
                                    (application-command-find "cwd") '("directory name with spaces")))
                                '("directory name with spaces"))
                         "native command arguments preserve embedded spaces")
@@ -4081,7 +4081,7 @@ Pass the arguments in this form: {}" "Missing: uri.")
                         "effort switching preserves the latest rate snapshot")
            (test-assert (typep (application-agent application) 'agent)
                         "switching effort reconnects the agent")
-           (let* ((items  (application--model-items application))
+           (let* ((items  (application/model-items application))
                   (models (provider-registration-models
                            (provider-registration-find "chatgpt"))))
              (test-assert
@@ -4152,7 +4152,7 @@ Pass the arguments in this form: {}" "Missing: uri.")
                   (resumed (conversation-create resumed-configuration
                                                 :identifier "resumed-model")))
              (conversation-append-user-message resumed "use the saved choice")
-             (let ((restored (application--configuration-for-conversation
+             (let ((restored (application/configuration-for-conversation
                               configuration (conversation-load-by-id configuration "resumed-model"))))
                (test-assert
                 (string= (config :model restored) "gpt-5.6-luna")
@@ -4196,10 +4196,10 @@ Pass the arguments in this form: {}" "Missing: uri.")
            (conversation-append-user-message conversation "seed")
            (terminal-ui-start ui)
            (setf controller (application-input-controller-create application))
-           (application-input-controller--enqueue
+           (application-input-controller/enqueue
             controller ':message "active turn")
            (test-assert
-            (equal (application-input-controller--next-work controller)
+            (equal (application-input-controller/next-work controller)
                    '(:message "active turn"))
             "dispatch returns the accepted active message")
            (let ((active-identifier
@@ -4234,10 +4234,10 @@ Pass the arguments in this form: {}" "Missing: uri.")
             controller "first steering")
            (application-input-controller-submit-primary-prompt
             controller "second steering")
-           (application-input-controller--enqueue
+           (application-input-controller/enqueue
             controller ':message "edited follow later")
            (let* ((entries
-                    (application-input-controller--take-steering controller))
+                    (application-input-controller/take-steering controller))
                   (first-entry (first entries)))
               (setf steering-receipt (agent-steering-input-identifier (second entries)))
               (test-assert
@@ -4245,7 +4245,7 @@ Pass the arguments in this form: {}" "Missing: uri.")
                                     (user-message-input-text (agent-steering-input-content entry)))
                                   entries)
                            '("first steering" "second steering"))
-                    (= (length (application-input-controller--state
+                    (= (length (application-input-controller/state
                                 controller :steering-in-flight-items))
                        2))
                "taking steering durably moves each message in flight")
@@ -4266,18 +4266,18 @@ Pass the arguments in this form: {}" "Missing: uri.")
            (application-input-controller-stop controller)
            (setf controller nil
                  restored (application-input-controller-create application))
-           (let ((work (application-input-controller--state restored :work-items)))
+           (let ((work (application-input-controller/state restored :work-items)))
              (test-assert
               (equal (mapcar (lambda (item) (user-message-input-text (second item))) work)
                      '("active turn" "edited follow later"))
               "Active and queued work restore in their original FIFO order."))
-           (let ((steering (application-input-controller--state restored :steering-items)))
+           (let ((steering (application-input-controller/state restored :steering-items)))
              (test-assert
               (and (= (length steering) 1)
                    (string= (user-message-input-text (agent-steering-input-content (first steering))) "second steering")
                    (string= (agent-steering-input-identifier (first steering)) steering-receipt))
               "Restart filters appended steering and queues the unappended envelope for delivery."))
-           (let ((work (application-input-controller--next-work restored)))
+           (let ((work (application-input-controller/next-work restored)))
              (test-assert
               (and (eq (first work) ':message)
                    (string= (user-message-input-text (second work)) "active turn")
@@ -4294,23 +4294,23 @@ Pass the arguments in this form: {}" "Missing: uri.")
                  restored-after-append
                  (application-input-controller-create application))
            (test-assert
-            (equal (application-input-controller--state restored-after-append :work-items)
+            (equal (application-input-controller/state restored-after-append :work-items)
                    '((:message "edited follow later")))
             "Restart filters the appended active message without promoting the pending steering.")
            (test-input-controller-begin-external-work restored-after-append :kind ':idle-compaction)
            (test-input-controller-finish-external-work restored-after-append)
-           (application-input-controller--prepare-shutdown
+           (application-input-controller/prepare-shutdown
             restored-after-append ':interrupt)
-           (application-input-controller--publish-counts restored-after-append)
+           (application-input-controller/publish-counts restored-after-append)
            (application-input-controller-stop restored-after-append)
            (setf restored-after-append nil
                  restored-after-shutdown
                  (application-input-controller-create application))
-           (let ((work (application-input-controller--next-work restored-after-shutdown)))
+           (let ((work (application-input-controller/next-work restored-after-shutdown)))
              (test-assert
               (equal work '(:message "edited follow later"))
               "The queued follow-up dispatches after maintenance and shutdown."))
-           (let ((entries (application-input-controller--take-steering restored-after-shutdown)))
+           (let ((entries (application-input-controller/take-steering restored-after-shutdown)))
              (test-assert
               (and (= (length entries) 1)
                    (string= (agent-steering-input-identifier (first entries)) steering-receipt)
@@ -4368,7 +4368,7 @@ Pass the arguments in this form: {}" "Missing: uri.")
               (setf handled-condition condition))))
           (lambda ()
             (test-assert
-             (eq (application--run-message-input application "new question")
+             (eq (application/run-message-input application "new question")
                  ':failed)
              "provider protocol failures return the ordinary failed action")
             (test-assert
@@ -4410,7 +4410,7 @@ Pass the arguments in this form: {}" "Missing: uri.")
                                                                "selected-model"
                                                                (list (agent-test-message "Ready."))
                                                                :turn-completion ':end)))))
-      (test-assert (eq (application--run-message-input application "Hello before selection.") ':failed)
+      (test-assert (eq (application/run-message-input application "Hello before selection.") ':failed)
                    "a message without a model returns the ordinary failed action")
       (test-assert (test-client-notices application)
                    "the expected configuration failure is presented to the client")
@@ -4427,7 +4427,7 @@ Pass the arguments in this form: {}" "Missing: uri.")
          (test-assert (eq (application-provider application) provider)
                       "the user can select a model after the rejected message")))
       (test-assert
-       (eq (application--run-message-input application "Hello after selection.") ':continue)
+       (eq (application/run-message-input application "Hello after selection.") ':continue)
        "a later message completes in the same application")
       (test-assert
        (and (= (length (scripted-provider-input-snapshots provider)) 1)
@@ -4482,11 +4482,11 @@ Pass the arguments in this form: {}" "Missing: uri.")
                   nil)))
               (lambda ()
                 (test-assert
-                 (eq (application--run-message-input
+                 (eq (application/run-message-input
                       application "partial request" :fatal-agent-loop-errors-p nil)
                      ':failed)
                  "An expected failure returns the ordinary failed action.")
-                (let* ((records     (test-conversation--all-records conversation))
+                (let* ((records     (test-conversation/all-records conversation))
                        (tool-result (find :tool-result records :key #'first))
                        (marker      (find :turn-aborted records :key #'first)))
                   (test-assert
@@ -4510,17 +4510,17 @@ Pass the arguments in this form: {}" "Missing: uri.")
           (tool-registry-close-runtime-state registry)))))
   nil)
 
-(-> application-tests--pending-publication-durability (application-input-controller) null)
-(defun application-tests--pending-publication-durability (controller)
+(-> application-tests/pending-publication-durability (application-input-controller) null)
+(defun application-tests/pending-publication-durability (controller)
   "Test stale publication after snapshot and vault failures, followed by recovery."
   (labels ((capture (text sync-vault-p)
              (with-lock-held ((application-input-controller-lock controller))
                (deque-clear (application-input-controller-work-items controller))
                (deque-append (application-input-controller-work-items controller)
                              (list (list ':message text)))
-               (application-input-controller--capture-pending-publication-locked
+               (application-input-controller/capture-pending-publication-locked
                 controller
-                (application-input-controller--next-publication-generation-locked controller)
+                (application-input-controller/next-publication-generation-locked controller)
                 sync-vault-p))))
     (dolist (failure-kind '(:snapshot-write :vault-sync))
       (let* ((durable-before (application-input-controller-durable-pending-generation controller))
@@ -4537,13 +4537,13 @@ Pass the arguments in this form: {}" "Missing: uri.")
                   (when (and fail-p (eq failure-kind ':snapshot-write))
                     (error 'configuration-error :message "Injected pending snapshot failure."))
                   (apply writer arguments)))
-          (list 'application-recovery-input-vault--sync-pending-locked
+          (list 'application-recovery-input-vault/sync-pending-locked
                 (lambda (&rest arguments)
                   (declare (ignore arguments))
                   (error 'configuration-error :message "Injected pending vault failure."))))
          (lambda ()
            (test-assert
-            (null (application-input-controller--publish-pending-publication controller newer nil))
+            (null (application-input-controller/publish-pending-publication controller newer nil))
             "a failed newer publication reports failure")
            (test-assert
             (and (= (application-input-controller-published-pending-generation controller)
@@ -4552,12 +4552,12 @@ Pass the arguments in this form: {}" "Missing: uri.")
                     durable-before))
             "a partial publication advances only the attempted frontier")
            (test-assert
-            (null (application-input-controller--publish-pending-publication controller older nil))
+            (null (application-input-controller/publish-pending-publication controller older nil))
             "an uncovered stale non-strict publication reports failure")
            (test-assert
             (handler-case
                 (progn
-                  (application-input-controller--publish-pending-publication controller older t)
+                  (application-input-controller/publish-pending-publication controller older t)
                   nil)
               (configuration-error ()
                 t))
@@ -4566,15 +4566,15 @@ Pass the arguments in this form: {}" "Missing: uri.")
            (setf fail-p nil)
            (let ((fresh (capture "fresh durable state" nil)))
              (test-assert
-              (application-input-controller--publish-pending-publication controller fresh t)
+              (application-input-controller/publish-pending-publication controller fresh t)
               "a fresh generation can publish after a partial failure")
              (test-assert
               (= (application-input-controller-durable-pending-generation controller)
                  (getf fresh :generation))
               "successful publication advances the durable frontier")
              (test-assert
-              (and (application-input-controller--publish-pending-publication controller older t)
-                   (application-input-controller--publish-pending-publication controller newer t)
+              (and (application-input-controller/publish-pending-publication controller older t)
+                   (application-input-controller/publish-pending-publication controller newer t)
                    (= writes 2))
               "covered stale publications succeed without rewriting state")
              (multiple-value-bind (form complete-p) (snapshot-read (getf fresh :pathname))
@@ -4607,7 +4607,7 @@ Pass the arguments in this form: {}" "Missing: uri.")
          (publisher     nil)
          (original-note (symbol-function 'application-client-note-pending-input))
          (original-publisher
-           (symbol-function 'application-input-controller--publish-pending-publication)))
+           (symbol-function 'application-input-controller/publish-pending-publication)))
     (unwind-protect
          (progn
            (configuration-ensure-directories configuration)
@@ -4616,7 +4616,7 @@ Pass the arguments in this form: {}" "Missing: uri.")
            (setf controller
                  (application-input-controller-create
                   application :load-pending-p nil))
-           (application-tests--pending-publication-durability controller)
+           (application-tests/pending-publication-durability controller)
            (with-lock-held ((application-input-controller-lock controller))
              (deque-append
               (application-input-controller-work-items controller)
@@ -4633,7 +4633,7 @@ Pass the arguments in this form: {}" "Missing: uri.")
                  publisher
                  (make-thread
                   (lambda ()
-                    (application-input-controller--publish-counts controller))
+                    (application-input-controller/publish-counts controller))
                   :name "Blocked pending publication"))
            (with-lock-held (gate)
              (loop until entered-p
@@ -4656,15 +4656,15 @@ Pass the arguments in this form: {}" "Missing: uri.")
                  (symbol-function 'application-client-note-pending-input) original-note)
            (let ((old-publication
                    (with-lock-held ((application-input-controller-lock controller))
-                     (application-input-controller--capture-pending-publication-locked
+                     (application-input-controller/capture-pending-publication-locked
                       controller
-                      (application-input-controller--next-publication-generation-locked
+                      (application-input-controller/next-publication-generation-locked
                        controller)
                       nil))))
              (setf entered-p nil
                    released-p nil
                    (symbol-function
-                    'application-input-controller--publish-pending-publication)
+                    'application-input-controller/publish-pending-publication)
                    (lambda (writer-controller publication error-p)
                      (when (eq publication old-publication)
                        (with-lock-held (gate)
@@ -4677,7 +4677,7 @@ Pass the arguments in this form: {}" "Missing: uri.")
                    publisher
                    (make-thread
                     (lambda ()
-                      (application-input-controller--publish-pending-publication
+                      (application-input-controller/publish-pending-publication
                        controller old-publication t))
                     :name "Delayed stale pending publication"))
              (with-lock-held (gate)
@@ -4689,7 +4689,7 @@ Pass the arguments in this form: {}" "Missing: uri.")
                (deque-append
                 (application-input-controller-work-items controller)
                 '((:message "final shutdown"))))
-             (application-input-controller--prepare-shutdown controller ':interrupt)
+             (application-input-controller/prepare-shutdown controller ':interrupt)
              (with-lock-held (gate)
                (setf released-p t)
                (condition-notify condition))
@@ -4705,7 +4705,7 @@ Pass the arguments in this form: {}" "Missing: uri.")
                             '((:message "final shutdown"))))
                 "an older delayed publication cannot replace the shutdown snapshot"))))
       (setf (symbol-function 'application-client-note-pending-input) original-note
-            (symbol-function 'application-input-controller--publish-pending-publication)
+            (symbol-function 'application-input-controller/publish-pending-publication)
             original-publisher)
       (when publisher
         (ignore-errors
@@ -4743,7 +4743,7 @@ Pass the arguments in this form: {}" "Missing: uri.")
                                    :if-does-not-exist ':create)
              (write-line "ref: refs/heads/feature/status" stream))
            (test-assert
-            (string= (application--git-branch nested) "feature/status")
+            (string= (application/git-branch nested) "feature/status")
             "branch discovery reads the enclosing worktree HEAD directly")
            (with-open-file (stream head
                                    :direction         ':output
@@ -4751,7 +4751,7 @@ Pass the arguments in this form: {}" "Missing: uri.")
                                    :if-does-not-exist ':create)
              (write-line "892e223b0b7a2d7143787b7c9e4d7ecee644a83c" stream))
            (test-assert
-            (null (application--git-branch nested))
+            (null (application/git-branch nested))
             "detached worktrees omit branch status")
            (ensure-directories-exist worktree-marker)
            (ensure-directories-exist worktree-head)
@@ -4767,7 +4767,7 @@ Pass the arguments in this form: {}" "Missing: uri.")
                                    :if-does-not-exist ':create)
              (write-line "ref: refs/heads/worktree-branch" stream))
            (test-assert
-            (string= (application--git-branch worktree-nested) "worktree-branch")
+            (string= (application/git-branch worktree-nested) "worktree-branch")
             "branch discovery follows linked-worktree gitdir markers"))
       (platform-delete-directory-tree *platform* root
                                       :validate          t
@@ -4821,7 +4821,7 @@ Pass the arguments in this form: {}" "Missing: uri.")
                           (eq ':code-copy (termdown:widget-role widget)))
                      "a closing fence renders a widget copying its source"))
       (test-assert (find-if #'termdown:widget-p
-                            (application--markdown-body
+                            (application/markdown-body
                              (make-instance 'terminal-transcript-presenter :ui ui)
                              (format nil "intro~%```sh~%ls~%```~%outro")))
                    "finalized markdown bodies carry copy widgets")))
@@ -4857,7 +4857,7 @@ Pass the arguments in this form: {}" "Missing: uri.")
                                :summary   "Rebuild or drop the 1 private definition skipped at startup.")))
       (conversation-append-user-message conversation "typed by the user")
       (with-terminal-ui (active-ui ui)
-        (application--run-turn application text :operation-request request)
+        (application/run-turn application text :operation-request request)
         (let ((record (find-if (lambda (record)
                                  (getf (rest record) :operation-request))
                                (test-conversation-records
@@ -4867,7 +4867,7 @@ Pass the arguments in this form: {}" "Missing: uri.")
                        "the model receives the generated text")
           (test-assert (and record (getf (rest record) :automatic-p))
                        "the request is stored as an automatic message with its metadata")
-          (let ((shown (terminal--spans-text (application-tests--client-entry (make-instance 'terminal-transcript-presenter :ui ui) record))))
+          (let ((shown (terminal/spans-text (application-tests/client-entry (make-instance 'terminal-transcript-presenter :ui ui) record))))
             (test-assert (and (search "▸ fix-skipped-definitions" shown)
                               (not (search text shown)))
                          "a rendered transcript shows the same notice"))))

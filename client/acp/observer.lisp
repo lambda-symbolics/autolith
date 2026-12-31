@@ -34,8 +34,8 @@
     (t
      ':other)))
 
-(-> acp-tool--argument-preview (t) string)
-(defun acp-tool--argument-preview (value)
+(-> acp-tool/argument-preview (t) string)
+(defun acp-tool/argument-preview (value)
   "Render a bounded argument summary before sanitizing or measuring display cells."
   (let ((text (cond
                 ((stringp value)
@@ -68,7 +68,7 @@
                                           collect key)
                                      #'string<)))))
          (preview (when key
-                    (acp-tool--argument-preview (gethash key arguments)))))
+                    (acp-tool/argument-preview (gethash key arguments)))))
     (if (non-empty-string-p preview)
         (format nil "~A · ~A" name preview)
         name)))
@@ -87,8 +87,8 @@
     (let ((fence (make-string fence-length :initial-element #\`)))
       (format nil "~2%~Atext~%~A~&~A~2%" fence text fence))))
 
-(-> acp-session--send (acp-session hash-table) null)
-(defun acp-session--send (session update)
+(-> acp-session/send (acp-session hash-table) null)
+(defun acp-session/send (session update)
   "Send one session UPDATE to the editor, coalescing thoughts."
   (unless (acp-service-closed-p (acp-session-service session))
     (with-lock-held ((acp-session-update-lock session))
@@ -149,8 +149,8 @@
              (otherwise
               (agentcomms:acp-update-agent-message content)))))))))
 
-(-> acp-session--record (acp-session list &key (:skip (integer 0)) (:own-p boolean)) null)
-(defun acp-session--record (session record &key (skip 0) own-p)
+(-> acp-session/record (acp-session list &key (:skip (integer 0)) (:own-p boolean)) null)
+(defun acp-session/record (session record &key (skip 0) own-p)
   "Present RECORD once and track the durable cursor and active stream offsets."
   (destructuring-bind (sequence ordinal) (getf record :order)
     (let* ((data       (getf record :data))
@@ -160,12 +160,12 @@
            (durable-p  (zerop ordinal))
            (stream     (when active-p (gethash identifier (acp-session-streams session)))))
       (when (and durable-p (<= sequence (acp-session-record-sequence session)))
-        (return-from acp-session--record nil))
+        (return-from acp-session/record nil))
       (when stream
         (let ((end   (getf stream :end))
               (start (getf data :start)))
           (when (< end start)
-            (acp-session--recovery-gap session))
+            (acp-session/recovery-gap session))
           (setf skip (max skip (- end start)))))
       (case kind
         (:tool-call
@@ -175,7 +175,7 @@
            (setf (acp-session-tool-call session) nil))))
       (unless (and own-p (eq kind ':message) (eq (getf data :role) ':user))
         (when-let ((update (acp-record-update record :skip skip)))
-          (acp-session--send session update)))
+          (acp-session/send session update)))
       (when active-p
         (setf (gethash identifier (acp-session-streams session))
               (list :kind kind :role (getf data :role)
@@ -185,35 +185,35 @@
               (acp-session-record-sequence session) sequence))))
   nil)
 
-(-> acp-session--recovery-gap (acp-session) nil)
-(defun acp-session--recovery-gap (session)
+(-> acp-session/recovery-gap (acp-session) nil)
+(defun acp-session/recovery-gap (session)
   "Tell the editor when live transcript recovery cannot continue, then signal failure."
   (let ((message "Could not recover the live transcript. Reload the session to read saved history."))
-    (acp-session--send session (agentcomms:acp-update-agent-message (agentcomms:acp-text-content message)))
+    (acp-session/send session (agentcomms:acp-update-agent-message (agentcomms:acp-text-content message)))
     (error 'channel-subscription-unavailable :message message)))
 
-(-> acp-session--append (acp-session list) null)
-(defun acp-session--append (session data)
+(-> acp-session/append (acp-session list) null)
+(defun acp-session/append (session data)
   "Present the portion of a transcript append not already delivered."
   (let* ((stream (gethash (getf data :id) (acp-session-streams session)))
          (offset (getf data :offset))
          (text   (getf data :text)))
     (unless stream
-      (acp-session--recovery-gap session))
+      (acp-session/recovery-gap session))
     (let* ((end  (getf stream :end))
            (skip (max 0 (- end offset))))
       (when (< end offset)
-        (acp-session--recovery-gap session))
+        (acp-session/recovery-gap session))
       (when-let ((update (acp-record-update
                           (list :kind (getf stream :kind)
                                 :data (list :role (getf stream :role) :text text))
                           :skip skip)))
-        (acp-session--send session update))
+        (acp-session/send session update))
       (setf (getf stream :end) (max end (+ offset (length text))))))
   nil)
 
-(-> acp-session--replace-records (acp-session list boolean) null)
-(defun acp-session--replace-records (session data own-p)
+(-> acp-session/replace-records (acp-session list boolean) null)
+(defun acp-session/replace-records (session data own-p)
   "Apply canonical records and skip the streamed prefix of each replacement."
   (let ((seen    (make-hash-table :test #'equal))
         (records (getf data :records)))
@@ -231,11 +231,11 @@
       (unless (getf (find identifier (getf data :streams) :test #'equal :key (lambda (link) (getf link :id))) :more-p)
         (remhash identifier (acp-session-streams session))))
     (dolist (record records)
-      (acp-session--record session record :own-p own-p :skip (gethash (getf record :id) seen 0))))
+      (acp-session/record session record :own-p own-p :skip (gethash (getf record :id) seen 0))))
   nil)
 
-(-> acp-session--replay-through (acp-session (integer 0) &key (:single-page-p boolean)) null)
-(defun acp-session--replay-through (session sequence &key single-page-p)
+(-> acp-session/replay-through (acp-session (integer 0) &key (:single-page-p boolean)) null)
+(defun acp-session/replay-through (session sequence &key single-page-p)
   "Present the durable history through SEQUENCE. If SINGLE-PAGE-P is true, require it to fit one page."
   (when (< (acp-session-record-sequence session) sequence)
     (loop with cursor = (acp-session-record-cursor session)
@@ -249,14 +249,14 @@
                    for (number ordinal) = (getf record :order)
                    unless (and (integerp number) (eql ordinal 0) (< previous number)
                                (<= number sequence) (getf record :cursor))
-                     do (acp-session--recovery-gap session)
+                     do (acp-session/recovery-gap session)
                    do (setf previous number))
              (unless (if more-p
                          (and (not single-page-p) next (not (equal cursor next))
                               (equal next (getf (first (last records)) :cursor)))
                          (eql sequence (getf page :through-record-sequence)))
-               (acp-session--recovery-gap session))
-             (dolist (record records) (acp-session--record session record))
+               (acp-session/recovery-gap session))
+             (dolist (record records) (acp-session/record session record))
           while more-p
           do (setf cursor next))
     (setf (acp-session-record-sequence session) sequence))
@@ -265,7 +265,7 @@
 (defmethod channel-subscription-prepare-attachment ((session acp-session) cut &key replay-p)
   "Present history and stream records from CUT before retained events."
   (declare (ignore replay-p))
-  (acp-session--withdraw-approvals session)
+  (acp-session/withdraw-approvals session)
   (let* ((status    (getf cut :status))
          (captured  (shiftf (acp-session-load-cut session) nil))
          (initial-p (or captured (eq status ':fresh)))
@@ -275,20 +275,20 @@
       (maphash (lambda (id stream)
                  (when (and (plusp (getf stream :end))
                             (not (find id streams :test #'equal :key (lambda (record) (getf record :id)))))
-                   (acp-session--recovery-gap session)))
+                   (acp-session/recovery-gap session)))
                (acp-session-streams session))
       (dolist (record streams)
         (when (and (not captured) (plusp (getf (getf record :data) :start 0))
                    (not (gethash (getf record :id) (acp-session-streams session))))
-          (acp-session--recovery-gap session)))
-      (acp-session--replay-through session (getf cut :record-sequence)
+          (acp-session/recovery-gap session)))
+      (acp-session/replay-through session (getf cut :record-sequence)
                                    :single-page-p (not (acp-session-loaded-p session))))
     (when snapshot
       (when (and (eq status ':fresh) (not (acp-session-loaded-p session)))
-        (dolist (record (getf (getf snapshot :history) :records)) (acp-session--record session record))
+        (dolist (record (getf (getf snapshot :history) :records)) (acp-session/record session record))
         (setf (acp-session-record-sequence session) (getf cut :record-sequence)))
-      (dolist (record streams) (acp-session--record session record))
-      (acp-session--state session (getf snapshot :state) :initial-p (not (null initial-p)))))
+      (dolist (record streams) (acp-session/record session record))
+      (acp-session/state session (getf snapshot :state) :initial-p (not (null initial-p)))))
   nil)
 
 (defmethod channel-subscription-attachment-ready ((session acp-session) cut connection-id)
@@ -296,11 +296,11 @@
   (dolist (approval (if (eq (getf cut :status) ':resumed)
                         (getf cut :interactions)
                         (getf (getf (getf cut :snapshot) :state) :interactions)))
-    (acp-session--offer-approval session approval connection-id))
+    (acp-session/offer-approval session approval connection-id))
   nil)
 
-(-> acp-session--state (acp-session list &key (:initial-p boolean)) null)
-(defun acp-session--state (session state &key initial-p)
+(-> acp-session/state (acp-session list &key (:initial-p boolean)) null)
+(defun acp-session/state (session state &key initial-p)
   "Present the permission mode and any plan change in STATE."
   (let ((mode (getf state :permission-mode))
         (plan (getf state :plan)))
@@ -309,10 +309,10 @@
     (when (and mode (not (eq mode (acp-session-mode session))))
       (setf (acp-session-mode session) mode)
       (unless initial-p
-        (acp-session--send session (agentcomms:acp-update-current-mode (string-downcase (symbol-name mode))))))
+        (acp-session/send session (agentcomms:acp-update-current-mode (string-downcase (symbol-name mode))))))
     (when (or initial-p (not (equal plan (acp-session-plan session))))
       (setf (acp-session-plan session) plan)
-      (acp-session--send
+      (acp-session/send
        session
        (agentcomms:acp-update-plan
         (mapcar (lambda (step)
@@ -339,26 +339,26 @@
                            (equal (getf fields :operation-id) (channel-subscription-operation-id session))))))
          (ecase (getf data :op)
            (:insert
-            (dolist (record (getf data :records)) (acp-session--record session record :own-p own-p)))
+            (dolist (record (getf data :records)) (acp-session/record session record :own-p own-p)))
            (:append
-            (acp-session--append session data))
+            (acp-session/append session data))
            (:replace
-            (acp-session--replace-records session data own-p)))))
+            (acp-session/replace-records session data own-p)))))
       (:state
-       (acp-session--state session data))
+       (acp-session/state session data))
       (:work-finished
        (acp-session-flush session))
       ((:interaction-opened :interaction-updated)
        (let ((connection-id (with-lock-held ((channel-subscription-lock session))
                               (channel-subscription-connection-id session))))
          (when connection-id
-           (acp-session--offer-approval session data connection-id))))
+           (acp-session/offer-approval session data connection-id))))
       (:interaction-settled
-       (acp-session--withdraw-approvals session (getf data :id)))))
+       (acp-session/withdraw-approvals session (getf data :id)))))
   nil)
 
-(-> acp-session--offer-approval (acp-session list string) null)
-(defun acp-session--offer-approval (session approval connection-id)
+(-> acp-session/offer-approval (acp-session list string) null)
+(defun acp-session/offer-approval (session approval connection-id)
   "Schedule one editor request per approval revision on CONNECTION-ID."
   (when (eq (getf approval :kind) ':approval)
     (let* ((id        (getf approval :id))
@@ -372,16 +372,16 @@
                                               (channel-subscription-closing-p session)))
                                      (or (not previous) (< (acp-approval-offer-revision previous) revision)))
                             ;; Cancel and replace the old offer under the same lock.
-                            (when previous (acp-approval--cancel-request previous))
+                            (when previous (acp-approval/cancel-request previous))
                             (setf (gethash id approvals)
                                   (make-acp-approval-offer :revision revision :connection-id connection-id)))))))
       (when offer
-        (make-thread (lambda () (acp-session--approve session approval :tool-call tool-call :offer offer))
+        (make-thread (lambda () (acp-session/approve session approval :tool-call tool-call :offer offer))
                      :name "Autolith ACP approval"))))
   nil)
 
-(-> acp-session--withdraw-approvals (acp-session &optional (option string)) null)
-(defun acp-session--withdraw-approvals (session &optional id)
+(-> acp-session/withdraw-approvals (acp-session &optional (option string)) null)
+(defun acp-session/withdraw-approvals (session &optional id)
   "Withdraw approval ID, or all approvals if ID is NIL, and wake any editor request waiters."
   ;; Serialize withdrawal with request registration so neither misses the other.
   (with-lock-held ((channel-subscription-lock session))
@@ -389,17 +389,17 @@
       (if id
           (when-let ((offer (gethash id approvals)))
             (remhash id approvals)
-            (acp-approval--cancel-request offer))
+            (acp-approval/cancel-request offer))
           (progn
             (maphash (lambda (id offer)
                        (declare (ignore id))
-                       (acp-approval--cancel-request offer))
+                       (acp-approval/cancel-request offer))
                      approvals)
             (clrhash approvals)))))
   nil)
 
-(-> acp-approval--cancel-request (acp-approval-offer) null)
-(defun acp-approval--cancel-request (offer)
+(-> acp-approval/cancel-request (acp-approval-offer) null)
+(defun acp-approval/cancel-request (offer)
   "Wake the outgoing editor request waiter for OFFER."
   ;; The public cancellation call only notifies the peer. Wake the local waiter
   ;; independently because the peer can ignore that notification.
@@ -414,8 +414,8 @@
           (condition-notify (agentcomms::acp-pending-request-condition request))))))
   nil)
 
-(-> acp-session--approval-route (acp-session string acp-approval-offer) (option world-mux-route))
-(defun acp-session--approval-route (session id offer)
+(-> acp-session/approval-route (acp-session string acp-approval-offer) (option world-mux-route))
+(defun acp-session/approval-route (session id offer)
   "Return the route if OFFER is current for ID."
   (when (and (eq offer (gethash id (acp-session-approvals session)))
              (equal (acp-approval-offer-connection-id offer) (channel-subscription-connection-id session))
@@ -424,8 +424,8 @@
                       (acp-service-closed-p (acp-session-service session)))))
     (channel-subscription-route session)))
 
-(-> acp-session--permission-option (list) hash-table)
-(defun acp-session--permission-option (choice)
+(-> acp-session/permission-option (list) hash-table)
+(defun acp-session/permission-option (choice)
   "Return the ACP permission option for CHOICE."
   (let ((id (getf choice :id)))
     (agentcomms:acp-permission-option
@@ -438,8 +438,8 @@
        (t
         ':allow-always)))))
 
-(-> acp-session--approve (acp-session list &key (:tool-call (option string)) (:offer acp-approval-offer)) null)
-(defun acp-session--approve (session approval &key tool-call offer)
+(-> acp-session/approve (acp-session list &key (:tool-call (option string)) (:offer acp-approval-offer)) null)
+(defun acp-session/approve (session approval &key tool-call offer)
   "Ask the editor to decide APPROVAL and answer only while OFFER is current."
   (let* ((id            (getf approval :id))
          (connection    (channel-subscription-connection session))
@@ -456,13 +456,13 @@
     (acp-session-flush session)
     ;; Hold the subscription lock while checking that the offer is current.
     (unless (with-lock-held ((channel-subscription-lock session))
-              (when-let ((route (acp-session--approval-route session id offer)))
+              (when-let ((route (acp-session/approval-route session id offer)))
                 (with-lock-held ((world-mux-connection-lock connection))
                   (and (not (world-mux-connection-reason connection))
                        (world-mux-route-ready-p route)
                        (not (world-mux-route-close-reason route))
                        (equal connection-id (getf (world-mux-connection-hello connection) :connection-id))))))
-      (return-from acp-session--approve nil))
+      (return-from acp-session/approve nil))
     (handler-case
         (progn
           (when (getf approval :detail-available-p)
@@ -470,29 +470,29 @@
                   (agentcomms:json-object
                    "request" (channel-subscription-interaction-detail session approval :entry-only-p t))))
           (when (eq (getf content :kind) ':external-tool)
-            (let ((request (channel-view--complete-request session approval)))
+            (let ((request (channel-view/complete-request session approval)))
               (unless request
-                (return-from acp-session--approve nil))
-              (acp-session--send
+                (return-from acp-session/approve nil))
+              (acp-session/send
                session
                (agentcomms:acp-update-agent-message
                 (agentcomms:acp-text-content
                  (acp-plain-text->markdown
-                   (acp-session--external-approval-text (getf request :content))))))
+                   (acp-session/external-approval-text (getf request :content))))))
               (acp-session-flush session))))
       (world-mux-request-error (condition)
         (unless (eq (world-mux-request-error-code condition) ':conflict)
           (error condition))
-        (return-from acp-session--approve nil))
+        (return-from acp-session/approve nil))
       ((or channel-subscription-unavailable world-mux-interrupted) ()
-        (return-from acp-session--approve nil)))
+        (return-from acp-session/approve nil)))
     (multiple-value-bind (action choice)
-        (acp-session--request-approval session :id id :offer offer :report report :choices choices)
+        (acp-session/request-approval session :id id :offer offer :report report :choices choices)
       (when action
         (handler-case
             ;; Check the offer and enqueue the answer under the same lock.
             (let ((ticket (with-lock-held ((channel-subscription-lock session))
-                            (when-let ((route (acp-session--approval-route session id offer)))
+                            (when-let ((route (acp-session/approval-route session id offer)))
                               (world-mux-begin-call
                                connection ':answer-interaction
                                :channel-id (channel-subscription-identifier session) :route route
@@ -504,8 +504,8 @@
           (world-mux-interrupted () nil)))))
   nil)
 
-(-> acp-session--external-approval-text (list) string)
-(defun acp-session--external-approval-text (content)
+(-> acp-session/external-approval-text (list) string)
+(defun acp-session/external-approval-text (content)
   "Return the external command arguments and warning from approval CONTENT."
   (with-output-to-string (output)
     (write-line "External tool permission" output)
@@ -517,15 +517,15 @@
       (write-line (sanitize-text (or (getf content :entry) "")) output))
     (write-string "External execution is not confined by the local command sandbox." output)))
 
-(-> acp-session--request-approval
+(-> acp-session/request-approval
     (acp-session &key (:id string) (:offer acp-approval-offer) (:report hash-table) (:choices list))
     (values (member nil :choose :cancel) (option string)))
-(defun acp-session--request-approval (session &key id offer report choices)
+(defun acp-session/request-approval (session &key id offer report choices)
   "Return the explicit editor action and selected choice, or two NILs if no answer is available."
   (let ((connection (agentcomms:acp-agent-connection (acp-session-service session)))
         (request-id nil))
     (unless connection
-      (return-from acp-session--request-approval (values nil nil)))
+      (return-from acp-session/request-approval (values nil nil)))
     (handler-case
         (handler-case
             (let* ((result   (agentcomms:connection-request
@@ -533,14 +533,14 @@
                               (agentcomms:json-object
                                "sessionId" (channel-subscription-identifier session)
                                "toolCall" report
-                               "options" (map 'vector #'acp-session--permission-option choices))
+                               "options" (map 'vector #'acp-session/permission-option choices))
                               :timeout nil
                               :on-sent (lambda (identifier)
                                          (setf request-id identifier)
                                           ;; Check and register the offer under one lock.
                                          (with-lock-held ((channel-subscription-lock session))
-                                           (unless (acp-session--approval-route session id offer)
-                                              (return-from acp-session--request-approval (values nil nil)))
+                                           (unless (acp-session/approval-route session id offer)
+                                              (return-from acp-session/request-approval (values nil nil)))
                                            (setf (acp-approval-offer-editor-connection offer) connection
                                                  (acp-approval-offer-editor-request-id offer) identifier)))))
                    (outcome  (agentcomms:json-get result "outcome"))

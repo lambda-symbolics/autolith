@@ -10,8 +10,8 @@
   "Return the enabled lode settings file below the configuration root."
   (merge-pathnames *lode-state-file-name* (config :config-root configuration)))
 
-(-> lode-state--read-form (pathname string) t)
-(defun lode-state--read-form (file description)
+(-> lode-state/read-form (pathname string) t)
+(defun lode-state/read-form (file description)
   "Return the first form in FILE or signal LODE-DECLARATION-ERROR."
   (handler-case
       (with-standard-io-syntax
@@ -23,10 +23,10 @@
                               description (file-namestring file) condition)
              :field   :systems))))
 
-(-> lode-state--read-entries (pathname) list)
-(defun lode-state--read-entries (file)
+(-> lode-state/read-entries (pathname) list)
+(defun lode-state/read-entries (file)
   "Return the (SYSTEM . STATE) entries in lode state FILE."
-  (let ((form (lode-state--read-form file "lode state file")))
+  (let ((form (lode-state/read-form file "lode state file")))
     (unless (and (proper-list-p form)
                  (eq (first form) :lode-plugins)
                  (proper-list-p (rest form))
@@ -74,8 +74,8 @@
           (push (cons (copy-seq system) state) entries)))
       (sort entries #'string< :key #'first))))
 
-(-> lode-state--write (configuration list) list)
-(defun lode-state--write (configuration entries)
+(-> lode-state/write (configuration list) list)
+(defun lode-state/write (configuration entries)
   "Atomically write ENTRIES to CONFIGURATION's lode state file and return them."
   (let* ((entries (sort (copy-list entries) #'string< :key #'first))
          (file    (lode-state-file configuration))
@@ -107,7 +107,7 @@
   "Return CONFIGURATION's persisted (SYSTEM . STATE) entries."
   (let ((file (lode-state-file configuration)))
     (when (probe-file file)
-      (lode-state--read-entries file))))
+      (lode-state/read-entries file))))
 
 (-> lode-state (configuration string) (option (member :enabled :disabled)))
 (defun lode-state (configuration system)
@@ -133,7 +133,7 @@
          (remaining (remove system entries :key #'first :test #'string=)))
     (when state
       (push (cons (copy-seq system) state) remaining))
-    (lode-state--write configuration remaining)
+    (lode-state/write configuration remaining)
     state))
 
 (-> lode-declaration-find (string) (option lode-declaration))
@@ -143,12 +143,12 @@
         :key  (lambda (declaration) (lode-declaration-system declaration))
         :test #'string=))
 
-(-> lode--start
+(-> lode/start
     (configuration string &key (:registry (option tool-registry))
      (:mode (member :activate :boot :install))
      (:resolved-system (option asdf:system)) (:manifest-lookup (option function)))
     autolith-manager:activation-run)
-(defun lode--start (configuration system &key registry (mode ':boot) resolved-system manifest-lookup)
+(defun lode/start (configuration system &key registry (mode ':boot) resolved-system manifest-lookup)
   "Activate SYSTEM and complete the lifecycle transition selected by MODE.
 
 Boot and install run the configuration hook. Install enables the lode, and
@@ -158,7 +158,7 @@ activation, remove the active run's contributions."
                                    :registry        registry
                                    :resolved-system resolved-system
                                    :manifest-lookup manifest-lookup)))
-    (when (lode--active-run-p run)
+    (when (lode/active-run-p run)
       (handler-case
           (progn
             (unless (eq mode ':activate)
@@ -180,9 +180,9 @@ activation, remove the active run's contributions."
                    :cleanup-failures failures)))))
     run))
 
-(-> lode--boot (configuration list &key (:registry (option tool-registry)))
+(-> lode/boot (configuration list &key (:registry (option tool-registry)))
     (values list list))
-(defun lode--boot (configuration entries &key registry)
+(defun lode/boot (configuration entries &key registry)
   "Start ENTRIES in activation dependency order and return runs and failures.
 
 Each entry pairs a system name with its persisted state, or NIL for a new lode."
@@ -192,7 +192,7 @@ Each entry pairs a system name with its persisted state, or NIL for a new lode."
         (failures nil))
     (labels ((visit (entry)
                (destructuring-bind (system . state) entry
-                 (unless (or (gethash system visited) (lode--active-run-p (lode-run-for system)))
+                 (unless (or (gethash system visited) (lode/active-run-p (lode-run-for system)))
                    (setf (gethash system visited) t)
                    (handler-case
                        (multiple-value-bind (lode lookup)
@@ -202,12 +202,12 @@ Each entry pairs a system name with its persisted state, or NIL for a new lode."
                            (dolist (dependency (autolith-asdf:activation-depends-on lode))
                              (when-let ((dependency-entry (assoc dependency entries :test #'equal)))
                                (visit dependency-entry))))
-                         (let ((run (lode--start configuration system
+                         (let ((run (lode/start configuration system
                                                  :registry        registry
                                                  :mode            (if state ':boot ':install)
                                                  :resolved-system lode
                                                  :manifest-lookup lookup)))
-                           (if (lode--active-run-p run)
+                           (if (lode/active-run-p run)
                                (push run runs)
                                (push (list system run) failures))))
                      (serious-condition (condition)
@@ -224,4 +224,4 @@ Each entry pairs a system name with its persisted state, or NIL for a new lode."
       (let ((system (lode-declaration-system declaration)))
         (unless (assoc system entries :test #'equal)
           (push (cons system nil) entries))))
-    (lode--boot configuration (nreverse entries) :registry registry)))
+    (lode/boot configuration (nreverse entries) :registry registry)))

@@ -3,9 +3,9 @@
 ;;;; -- Mandatory Process Policy --
 
 #+(or linux darwin openbsd)
-(-> posix--check-protection (integer string) integer)
+(-> posix/check-protection (integer string) integer)
 #+(or linux darwin openbsd)
-(defun posix--check-protection (result operation)
+(defun posix/check-protection (result operation)
   "Return RESULT or signal a failed native protection OPERATION."
   (when (minusp result)
     (error 'platform-error :operation ':protect-folders
@@ -31,12 +31,12 @@
 ;;;; -- Linux Landlock --
 
 #+linux
-(-> landlock--call (integer string &rest integer) integer)
+(-> landlock/call (integer string &rest integer) integer)
 #+linux
-(defun landlock--call (number name &rest arguments)
+(defun landlock/call (number name &rest arguments)
   "Invoke Linux syscall NUMBER with word-sized ARGUMENTS and check the result."
   (destructuring-bind (&optional (a 0) (b 0) (c 0) (d 0)) arguments
-    (posix--check-protection
+    (posix/check-protection
      (sb-alien:alien-funcall
       (sb-alien:extern-alien "syscall" (function sb-alien:long sb-alien:long sb-alien:long
                                                 sb-alien:long sb-alien:long sb-alien:long sb-alien:long))
@@ -44,15 +44,15 @@
      name)))
 
 #+linux
-(-> landlock--allow (integer integer integer) null)
+(-> landlock/allow (integer integer integer) null)
 #+linux
-(defun landlock--allow (ruleset descriptor rights)
+(defun landlock/allow (ruleset descriptor rights)
   "Grant RIGHTS in RULESET to the object pinned by DESCRIPTOR."
   ;; struct landlock_path_beneath_attr is a packed u64 followed by an s32.
   (sb-alien:with-alien ((rule (array sb-alien:unsigned-long-long 2)))
     (setf (sb-alien:deref rule 0) rights
           (sb-alien:deref rule 1) descriptor)
-    (landlock--call 445 "landlock_add_rule" ruleset 1
+    (landlock/call 445 "landlock_add_rule" ruleset 1
                     (sb-sys:sap-int (sb-alien:alien-sap rule)) 0))
   nil)
 
@@ -70,9 +70,9 @@
         (call-next-method))))
 
 #+linux
-(-> landlock--visit-siblings (list function) list)
+(-> landlock/visit-siblings (list function) list)
 #+linux
-(defun landlock--visit-siblings (directories function)
+(defun landlock/visit-siblings (directories function)
   "Call FUNCTION on allowed sibling trees and return the visible names at each ancestor."
   (let ((ancestors nil))
     (labels ((visit (parent branches)
@@ -96,9 +96,9 @@
     ancestors))
 
 #+linux
-(-> landlock--prepare-rules (integer list integer) list)
+(-> landlock/prepare-rules (integer list integer) list)
 #+linux
-(defun landlock--prepare-rules (ruleset directories rights)
+(defun landlock/prepare-rules (ruleset directories rights)
   "Pin the same sibling objects for the world and workspace commands. Return their ancestor listings."
   (let ((descriptors nil)
         (rules       nil))
@@ -112,9 +112,9 @@
                       (unless (sb-posix:s-islnk mode)
                         ;; Files support execute, write, read, truncate and ioctl.
                         (let ((grant (if (sb-posix:s-isdir mode) rights #xc007)))
-                          (landlock--allow ruleset descriptor grant)
+                          (landlock/allow ruleset descriptor grant)
                           (push (cons descriptor grant) rules)))))))
-             (prog1 (landlock--visit-siblings directories #'allow)
+             (prog1 (landlock/visit-siblings directories #'allow)
                (setf *platform-workspace-launcher*
                      (cl-exec-sandbox:prepare-workspace-launcher
                       directories :landlock-rights rights :landlock-rules rules))))
@@ -123,24 +123,24 @@
 #+linux
 (defmethod platform-protect-folders ((platform posix-platform) directories)
   "Synchronize the Landlock domain across all SBCL threads before starting tools."
-  (let ((version (landlock--call 444 "Landlock ABI detection" 0 0 1)))
+  (let ((version (landlock/call 444 "Landlock ABI detection" 0 0 1)))
     (when (< version 8)
       (error 'platform-error :operation ':protect-folders
                              :message   "Protected folders require Landlock ABI 8 with thread synchronization."))
     ;; Handle filesystem rights through IOCTL_DEV and, from ABI 9, RESOLVE_UNIX.
     (sb-alien:with-alien ((rights sb-alien:unsigned-long-long (if (>= version 9) #x1ffff #xffff)))
-      (let ((ruleset (landlock--call 444 "landlock_create_ruleset"
+      (let ((ruleset (landlock/call 444 "landlock_create_ruleset"
                                      (sb-sys:sap-int (sb-alien:alien-sap (sb-alien:addr rights))) 8 0)))
         (unwind-protect
-             (let ((ancestors (landlock--prepare-rules ruleset directories rights)))
+             (let ((ancestors (landlock/prepare-rules ruleset directories rights)))
                ;; PR_SET_NO_NEW_PRIVS is propagated by LANDLOCK_RESTRICT_SELF_TSYNC.
-               (posix--check-protection
+               (posix/check-protection
                 (sb-alien:alien-funcall
                  (sb-alien:extern-alien "prctl" (function sb-alien:int sb-alien:int sb-alien:long
                                                           sb-alien:long sb-alien:long sb-alien:long))
                  38 1 0 0 0)
                 "prctl(PR_SET_NO_NEW_PRIVS)")
-               (landlock--call 446 "landlock_restrict_self(TSYNC)" ruleset 8)
+               (landlock/call 446 "landlock_restrict_self(TSYNC)" ruleset 8)
                (setf *landlock-ancestor-names* ancestors))
           (sb-posix:close ruleset)))))
   nil)
@@ -152,7 +152,7 @@
 (defmethod platform-protect-folders ((platform posix-platform) directories)
   "Lock the unveil table and carry it through exec with explicit exec promises."
   (flet ((unveil (path permissions)
-           (posix--check-protection
+           (posix/check-protection
             (sb-alien:alien-funcall
              (sb-alien:extern-alien "unveil" (function sb-alien:int sb-alien:c-string sb-alien:c-string))
              path permissions)
@@ -162,7 +162,7 @@
       (unveil (string-right-trim "/" (uiop:native-namestring directory)) ""))
     (unveil nil nil))
   (let ((promises "stdio rpath wpath cpath fattr flock getpw proc exec prot_exec tty error inet dns unix sendfd recvfd"))
-    (posix--check-protection
+    (posix/check-protection
      (sb-alien:alien-funcall
       (sb-alien:extern-alien "pledge" (function sb-alien:int sb-alien:c-string sb-alien:c-string))
       promises promises)
@@ -186,9 +186,9 @@
 ;;;; -- macOS Seatbelt --
 
 #+darwin
-(-> seatbelt--folder-profile (list) string)
+(-> seatbelt/folder-profile (list) string)
 #+darwin
-(defun seatbelt--folder-profile (directories)
+(defun seatbelt/folder-profile (directories)
   "Return a Seatbelt profile that denies access to DIRECTORIES and their contents."
   (with-output-to-string (stream)
     (write-line "(version 1) (allow default)" stream)
@@ -207,7 +207,7 @@
 #+darwin
 (defmethod platform-protect-folders ((platform posix-platform) directories)
   "Apply one Seatbelt profile to the current process and its descendants."
-  (let ((profile (seatbelt--folder-profile directories)))
+  (let ((profile (seatbelt/folder-profile directories)))
     (sb-alien:load-shared-object "/usr/lib/libsandbox.dylib")
     (sb-alien:with-alien ((diagnostic sb-alien:system-area-pointer (sb-sys:int-sap 0)))
       (unwind-protect

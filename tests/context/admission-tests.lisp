@@ -192,13 +192,13 @@
                        "base64 wire size is not interpreted as text tokens")))))
   nil)
 
-(-> context-admission-test--tool-output (t) hash-table)
-(defun context-admission-test--tool-output (output)
+(-> context-admission-test/tool-output (t) hash-table)
+(defun context-admission-test/tool-output (output)
   "Return a Codex function_call_output history item carrying OUTPUT."
   (json-object "type" "function_call_output" "call_id" "image-call" "output" output))
 
-(-> context-admission-test--tool-image (string) hash-table)
-(defun context-admission-test--tool-image (url)
+(-> context-admission-test/tool-image (string) hash-table)
+(defun context-admission-test/tool-image (url)
   "Return an input_image part at URL as Autolith encodes attached tool results."
   (json-object "type" "input_image" "image_url" url "detail" "high"))
 
@@ -209,12 +209,12 @@
         (long-url  (concatenate 'string "data:image/png;base64,"
                                 (make-string 100000 :initial-element #\a))))
     (flet ((direct (url)
-             (context-admission-test--tool-output
+             (context-admission-test/tool-output
               (vector (json-object "type" "input_text" "text" "screenshot")
-                      (context-admission-test--tool-image url))))
+                      (context-admission-test/tool-image url))))
            (nested (url)
-             (context-admission-test--tool-output
-              (vector (json-object "payload" (context-admission-test--tool-image url))))))
+             (context-admission-test/tool-output
+              (vector (json-object "payload" (context-admission-test/tool-image url))))))
       (with-test-configuration (configuration)
         (let ((provider (make-instance 'context-admission-test-provider :configuration configuration)))
           (flet ((estimate (item)
@@ -228,11 +228,11 @@
                          "image-shaped tool data is ordinary JSON")
             (test-assert (>= (estimate (nested long-url)) (floor (length long-url) 4))
                          "image-shaped tool data is counted by its encoded bytes"))))
-      (context-admission-test--with-measured-context
+      (context-admission-test/with-measured-context
        (lambda (agent)
          (let ((conversation (agent-conversation agent))
                (provider     (agent-provider agent)))
-           (context-admission-test--measure agent)
+           (context-admission-test/measure agent)
            (flet ((estimate (item)
                     (let* ((*provider-context-request* (provider-context-request-create provider conversation #()))
                            (request                    (provider-request-object provider conversation #())))
@@ -256,9 +256,9 @@
 admission."
   (let* ((data-url (concatenate 'string "data:image/png;base64,"
                                 (make-string 100000 :initial-element #\a)))
-         (image    (context-admission-test--tool-image data-url))
+         (image    (context-admission-test/tool-image data-url))
          (text     (json-object "type" "input_text" "text" "screenshot")))
-    (context-admission-test--with-measured-context
+    (context-admission-test/with-measured-context
      (lambda (agent)
        (let ((conversation (agent-conversation agent))
              (provider     (agent-provider agent)))
@@ -271,18 +271,18 @@ admission."
              conversation (json-object "type" "function_call" "call_id" "image-call"
                                        "name" "test" "arguments" "{}"))
             (conversation-append-provider-item
-             conversation (context-admission-test--tool-output (vector text image)))
-            (context-admission-test--measure agent)
+             conversation (context-admission-test/tool-output (vector text image)))
+            (context-admission-test/measure agent)
             (let* ((*provider-context-request* (provider-context-request-create provider conversation #()))
                    (request                    (provider-request-object provider conversation #())))
               (test-assert (= 1200 (provider-request-input-token-estimate provider request))
                            "a measured tool-output image is not charged again")
               (setf (gethash "input" request)
                     (concatenate 'vector (json-get request "input")
-                                 (vector (context-admission-test--tool-output (vector image)))))
+                                 (vector (context-admission-test/tool-output (vector image)))))
               (provider-open-response-stream provider request :conversation conversation)
               (test-assert (= (getf *provider-context-request* :wire-characters)
-                              (provider-context--request-characters
+                              (provider-context/request-characters
                                provider (provider-request-history provider request)))
                            "recorded wire size uses the same image charge as the estimates")
               (test-assert (> (getf *provider-context-request* :wire-characters)
@@ -290,8 +290,8 @@ admission."
                            "recorded wire size charges both tool-output images"))))))))
   nil)
 
-(-> context-admission-test--image-request ((integer 0) json-object) hash-table)
-(defun context-admission-test--image-request (count image)
+(-> context-admission-test/image-request ((integer 0) json-object) hash-table)
+(defun context-admission-test/image-request (count image)
   "Return a request with COUNT copies of the prepared IMAGE part."
   (json-object
    "input"
@@ -306,16 +306,16 @@ admission."
                           ("AUTOLITH_CONTEXT_OUTPUT_RESERVE" "256"))
     (with-test-configuration (configuration root)
       (let* ((provider   (make-instance 'context-admission-test-provider :configuration configuration))
-             (source     (test-conversation--write-tiny-png (merge-pathnames "source.png" root)))
+             (source     (test-conversation/write-tiny-png (merge-pathnames "source.png" root)))
              (attachment (image-input-prepare source (merge-pathnames "prepared/" root)))
              (image      (image-input-content-item attachment))
              (cap        *image-input-maximum-patches*))
         (unwind-protect
              (labels ((image-tokens (count)
                         (- (provider-request-input-token-estimate
-                            provider (context-admission-test--image-request count image))
+                            provider (context-admission-test/image-request count image))
                            (provider-request-input-token-estimate
-                            provider (context-admission-test--image-request 0 image))))
+                            provider (context-admission-test/image-request 0 image))))
 
                       (charged-p (count allowance)
                         ;; Allow one token per image for array delimiters and rounding.
@@ -330,10 +330,10 @@ admission."
               (let ((*provider-image-token-estimate* 9000))
                 (test-assert (charged-p 1 9000)
                              "an explicit per-image allowance still takes precedence"))
-              (provider-open-response-stream provider (context-admission-test--image-request 4 image))
+              (provider-open-response-stream provider (context-admission-test/image-request 4 image))
               (test-assert (= 1 (context-admission-test-provider-network-calls provider))
                            "four prepared images fit a window the flat allowance would refuse"))
-          (image-input--release-publication-root (image-attachment-pathname attachment))))))
+          (image-input/release-publication-root (image-attachment-pathname attachment))))))
   nil)
 
 (-> test-context-admission-checkpoint-transaction () null)
@@ -380,9 +380,9 @@ admission."
                (equal (mapcar #'json-encode before)
                       (mapcar #'json-encode (conversation-input-items loaded)))
                "reload sees no rejected checkpoint")))))))
-  (context-admission-test--with-measured-context
+  (context-admission-test/with-measured-context
    (lambda (agent)
-     (context-admission-test--measure agent :envelope-length 64)
+     (context-admission-test/measure agent :envelope-length 64)
      (let* ((conversation (agent-conversation agent))
             (previous     (copy-tree (conversation-context-usage-sample conversation)))
             (append       #'conversation-append-record))
@@ -400,7 +400,7 @@ admission."
                          (funcall append conversation record))))
            (lambda ()
              (test-assert (handler-case
-                              (progn (context-admission-test--measure agent :envelope-length 64) nil)
+                              (progn (context-admission-test/measure agent :envelope-length 64) nil)
                             (file-error () t))
                           "a failed measured-sample append propagates")))
           (test-assert (equal previous (conversation-context-usage-sample conversation))
@@ -408,7 +408,7 @@ admission."
           (test-assert (equal previous (conversation-context-usage-sample
                                         (conversation-load (conversation-pathname conversation))))
                        "failed publication preserves the durable measured anchor")
-          (context-admission-test--measure agent :envelope-length 64)
+          (context-admission-test/measure agent :envelope-length 64)
           (let* ((records (test-conversation-records (conversation-pathname conversation)))
                  (sample  (getf (rest (first (last records))) :sample)))
             (test-assert (equal '("small policy č" "[]") (getf sample :header-text))
@@ -423,15 +423,15 @@ admission."
     (with-test-configuration (configuration)
       (let* ((provider     (make-instance 'context-admission-test-provider
                                           :configuration configuration))
-             (application  (mission-inference-test--application configuration provider))
+             (application  (mission-inference-test/application configuration provider))
              (conversation (application-conversation application)))
         (application-mission-start
-         application (mission-test--specification :turns 5 :tokens most-positive-fixnum))
+         application (mission-test/specification :turns 5 :tokens most-positive-fixnum))
         (unwind-protect
              (let* ((context              (mission-context-find conversation))
                     (goal                 (mission-context-goal context))
                     (original-reservation (floor most-positive-fixnum 5)))
-               (mission--account-inference
+               (mission/account-inference
                 context
                 (lambda ()
                   (test-assert (= original-reservation (getf goal :tokens-reserved))
@@ -601,16 +601,16 @@ admission."
       (dolist (caller '(nil 8))
         (let* ((provider                         (make-instance 'context-admission-capped-test-provider
                                                                 :configuration configuration))
-               (application                      (mission-inference-test--application configuration provider))
+               (application                      (mission-inference-test/application configuration provider))
                (conversation                     (application-conversation application))
                (*provider-maximum-output-tokens* caller))
-          (application-mission-start application (mission-test--specification :turns 4 :tokens 100))
+          (application-mission-start application (mission-test/specification :turns 4 :tokens 100))
           (unwind-protect
                (let* ((context     (mission-context-find conversation))
                       (goal        (mission-context-goal context))
                       (reviewer    (list :turn-limit 3 :token-limit 30 :turns-used 0 :tokens-used 0))
                       (reservation (or caller 10)))
-                 (mission--account-inference
+                 (mission/account-inference
                   context
                   (lambda ()
                     (test-assert (and (= reservation (getf goal :tokens-reserved))
@@ -642,18 +642,18 @@ admission."
     (dolist (reviewer-p '(nil t))
       (with-test-configuration (configuration)
         (let* ((provider     (make-instance 'context-admission-test-provider :configuration configuration))
-               (application  (mission-inference-test--application configuration provider))
+               (application  (mission-inference-test/application configuration provider))
                (conversation (application-conversation application))
                (reviewer     (when reviewer-p
                                (list :turn-limit 4 :token-limit 100 :turns-used 0 :tokens-used 0))))
-          (application-mission-start application (mission-test--specification :turns 4 :tokens 100))
+          (application-mission-start application (mission-test/specification :turns 4 :tokens 100))
           (unwind-protect
                (let* ((context          (mission-context-find conversation))
                       (goal             (mission-context-goal context))
                       (original-refusal nil))
                  (test-assert
                   (handler-case
-                      (mission--account-inference
+                      (mission/account-inference
                        context
                        (lambda ()
                          (handler-bind ((provider-context-budget-error
@@ -691,18 +691,18 @@ admission."
     (dolist (mode '(:synthetic :outside-boundary :after-admission :second-refusal :caught-refusal))
       (with-test-configuration (configuration)
         (let* ((provider     (make-instance 'context-admission-test-provider :configuration configuration))
-               (application  (mission-inference-test--application configuration provider))
+               (application  (mission-inference-test/application configuration provider))
                (conversation (application-conversation application))
                (open         #'provider-open-response-stream)
                (large        (json-object "max_output_tokens" 6000))
                (entered-p    (member mode '(:after-admission :second-refusal))))
-          (application-mission-start application (mission-test--specification :turns 4 :tokens 100))
+          (application-mission-start application (mission-test/specification :turns 4 :tokens 100))
           (unwind-protect
                (let* ((context (mission-context-find conversation))
                       (goal    (mission-context-goal context)))
                  (test-assert
                   (handler-case
-                      (mission--account-inference
+                      (mission/account-inference
                        context
                        (lambda ()
                          (when entered-p (funcall open provider (json-object)))
@@ -750,8 +750,8 @@ admission."
                    "Gemini output ceilings participate in admission")
       (test-assert (= 10 (json-get (json-get copy "generationConfig") "maxOutputTokens"))
                    "the copied Gemini request carries the reduced ceiling")
-      (test-assert (equal (provider-context--wire-plan provider request)
-                          (provider-context--wire-plan provider copy))
+      (test-assert (equal (provider-context/wire-plan provider request)
+                          (provider-context/wire-plan provider copy))
                    "an output-only change preserves the measured input")
       (test-assert (= 1 (length (getf (provider-cache-wire-plan provider request) :items)))
                    "the cache plan measures Gemini history")))
@@ -800,13 +800,13 @@ admission."
     (dolist (reason '(:aborted :exhausted :gate-timeout))
       (with-test-configuration (configuration)
         (let* ((provider     (make-instance 'context-admission-test-provider :configuration configuration))
-               (application  (mission-inference-test--application configuration provider))
+               (application  (mission-inference-test/application configuration provider))
                (conversation (application-conversation application))
                (failure      (make-condition 'mission-error :reason reason :message "Supervisor stopped.")))
-          (application-mission-start application (mission-test--specification :turns 4 :tokens 100))
+          (application-mission-start application (mission-test/specification :turns 4 :tokens 100))
           (unwind-protect
                (test-call-with-function-replacements
-                (list (list 'mission--supervise
+                (list (list 'mission/supervise
                             (lambda (context label function)
                               (declare (ignore context label))
                               (handler-case (funcall function)
@@ -815,7 +815,7 @@ admission."
                   (let ((context (mission-context-find conversation)))
                     (test-assert
                      (handler-case
-                         (mission--account-inference
+                         (mission/account-inference
                           context
                           (lambda () (provider-open-response-stream
                                       provider (json-object "max_output_tokens" 6000)))
@@ -833,9 +833,9 @@ admission."
 
 ;;;; -- Measured Ordinary Context --
 
-(-> context-admission-test--with-measured-context
+(-> context-admission-test/with-measured-context
     (function &key (:provider-class symbol) (:model (option string))) t)
-(defun context-admission-test--with-measured-context
+(defun context-admission-test/with-measured-context
     (function &key (provider-class 'context-admission-test-provider) model)
   "Run FUNCTION with real request encoding and an inert transport."
   (with-test-environment (("AUTOLITH_CONTEXT_WINDOW" "5000")
@@ -862,10 +862,10 @@ admission."
                        (declare (ignore configuration conversation tools goal-context compaction-p)) nil)))
          (lambda () (funcall function agent)))))))
 
-(-> context-admission-test--measure
+(-> context-admission-test/measure
     (agent &key (:usage t) (:envelope-length (integer 1)) (:tools vector)
            (:during-request (option function)) (:goal-context (option string))) null)
-(defun context-admission-test--measure
+(defun context-admission-test/measure
     (agent &key (usage (json-object "input_tokens" 1000 "output_tokens" 200
                                    "total_tokens" 1200 "cached_input_tokens" 900))
          (envelope-length 30000) (tools #()) during-request goal-context)
@@ -884,7 +884,7 @@ admission."
                                                     :usage usage)))
     (provider-open-response-stream provider request :conversation conversation)
     (when during-request (funcall during-request conversation))
-    (agent--persist-provider-result agent result :request-number 1)
+    (agent/persist-provider-result agent result :request-number 1)
     (provider-context-note-response context result))
   nil)
 
@@ -903,18 +903,18 @@ admission."
 (defun test-context-estimate-portable-images ()
   "Test that the meter counts portable images before and after a usage measurement."
   (dolist (class '(context-admission-test-provider context-admission-test-chat-provider))
-    (context-admission-test--with-measured-context
+    (context-admission-test/with-measured-context
      (lambda (agent)
        (let* ((configuration (agent-configuration agent))
               (conversation  (agent-conversation agent))
               (provider      (agent-provider agent))
-              (image         (context-admission-test--tool-image
+              (image         (context-admission-test/tool-image
                               (concatenate 'string "data:image/png;base64,"
                                            (make-string 100000 :initial-element #\a))))
               (user          (clinker-transcript:user-message-item "inspect" (list image)))
               (call          (json-object "type" "function_call" "call_id" "image-call"
                                           "name" "test" "arguments" "{}"))
-              (output        (context-admission-test--tool-output (make-array 4 :initial-element image)))
+              (output        (context-admission-test/tool-output (make-array 4 :initial-element image)))
               (replacement   (- (* 4 (provider-image-token-allowance))
                                 (provider-request-characters nil image))))
          (flet ((estimate (adapter)
@@ -926,7 +926,7 @@ admission."
              (dolist (adapter (list provider nil))
                (test-assert (equal (list cold nil) (estimate adapter))
                             "the initial estimate charges one user image with or without a provider")))
-           (context-admission-test--measure agent)
+           (context-admission-test/measure agent)
            (test-assert (equal '(1200 t) (estimate provider))
                         "the meter uses the measured prefix including its image")
            (conversation-append-provider-item conversation call)
@@ -941,12 +941,12 @@ admission."
 (-> test-context-admission-measured-reasoning () null)
 (defun test-context-admission-measured-reasoning ()
   "Use full ordinary usage for retained reasoning, charging output once and new input now."
-  (context-admission-test--with-measured-context
+  (context-admission-test/with-measured-context
    (lambda (agent)
      (let* ((conversation (agent-conversation agent))
             (provider     (agent-provider agent)))
        (conversation-append-user-message conversation "Before the measured request.")
-       (context-admission-test--measure agent)
+       (context-admission-test/measure agent)
        (test-assert (conversation-context-usage-sample conversation) "ordinary usage has a projection anchor")
        (test-assert (not (agent-should-compact-p agent)) "opaque replay does not inflate the soft estimate")
        (let* ((*provider-context-request* (provider-context-request-create provider conversation #()))
@@ -984,12 +984,12 @@ admission."
 (-> test-context-admission-measured-transport-fields () null)
 (defun test-context-admission-measured-transport-fields ()
   "Anchor usage when the transport adds fields the wire encoder does not reproduce."
-  (context-admission-test--with-measured-context
+  (context-admission-test/with-measured-context
    (lambda (agent)
      (let* ((conversation (agent-conversation agent))
             (provider     (agent-provider agent)))
        (conversation-append-user-message conversation "Before the measured request.")
-       (context-admission-test--measure agent)
+       (context-admission-test/measure agent)
        (test-assert (conversation-context-usage-sample conversation)
                     "transport-only fields do not prevent the usage anchor")
        (let* ((*provider-context-request* (provider-context-request-create provider conversation #()))
@@ -1004,10 +1004,10 @@ admission."
         (lambda ()
           (let* ((*provider-context-request* (provider-context-request-create provider conversation #()))
                  (request                    (provider-request-object provider conversation #())))
-            (test-assert (nth-value 1 (provider-context--matched-input provider request))
+            (test-assert (nth-value 1 (provider-context/matched-input provider request))
                          "changed policy preserves measured transport fields and overrides")
             (setf (gethash "session_id" request) "tampered transport")
-            (test-assert (not (nth-value 1 (provider-context--matched-input provider request)))
+            (test-assert (not (nth-value 1 (provider-context/matched-input provider request)))
                          "encoder-invisible transport edits reject the anchor"))))))
    :provider-class 'context-admission-transport-fields-test-provider)
   nil)
@@ -1015,11 +1015,11 @@ admission."
 (-> test-context-admission-measured-request-tails () null)
 (defun test-context-admission-measured-request-tails ()
   "Test that admission counts temporary context, new input and image allowances."
-  (context-admission-test--with-measured-context
+  (context-admission-test/with-measured-context
    (lambda (agent)
      (let* ((conversation (agent-conversation agent))
             (provider     (agent-provider agent)))
-       (context-admission-test--measure agent)
+       (context-admission-test/measure agent)
        (let* ((*provider-context-request* (provider-context-request-create provider conversation #()))
               (request                    (provider-request-object provider conversation #()
                                                                    :goal-context (make-string 20000 :initial-element #\g))))
@@ -1038,7 +1038,7 @@ admission."
          (multiple-value-bind (tokens uncertain-p) (provider-request-input-token-estimate provider request)
            (test-assert (and uncertain-p (> tokens (provider-image-token-allowance)))
                         "new media retains its bounded allowance alongside measured input"))))))
-  (context-admission-test--with-measured-context
+  (context-admission-test/with-measured-context
    (lambda (agent)
      (let* ((configuration (agent-configuration agent))
             (conversation  (agent-conversation agent))
@@ -1050,7 +1050,7 @@ admission."
                       (declare (ignore configuration))
                       guidance)))
         (lambda ()
-          (context-admission-test--measure agent :goal-context guidance)
+          (context-admission-test/measure agent :goal-context guidance)
           (test-assert (= 1200 (context-estimate-known-tokens
                                 configuration conversation :provider provider))
                        "the meter counts already measured nonempty guidance once")
@@ -1068,7 +1068,7 @@ admission."
                                     1200)
                            "admission replaces measured guidance after reload"))))))))
   (with-test-environment (("AUTOLITH_PROVIDER_ENDPOINT" "https://chatgpt.com/backend-api/codex/responses"))
-    (context-admission-test--with-measured-context
+    (context-admission-test/with-measured-context
      (lambda (agent)
        (let* ((conversation (agent-conversation agent))
               (provider     (agent-provider agent))
@@ -1076,7 +1076,7 @@ admission."
                                                 "description" "Look up a value."
                                                 "parameters" (json-object "type" "object")))))
          (conversation-append-user-message conversation "Question")
-         (context-admission-test--measure agent :envelope-length 64)
+         (context-admission-test/measure agent :envelope-length 64)
          (let* ((*provider-context-request* (provider-context-request-create provider conversation tools))
                 (request                    (provider-request-object provider conversation tools))
                 (tokens                     (provider-request-input-token-estimate provider request)))
@@ -1099,7 +1099,7 @@ admission."
 (-> test-context-admission-measured-invalidation () null)
 (defun test-context-admission-measured-invalidation ()
   "Reject malformed samples and invalidate measurements at context ownership boundaries."
-  (context-admission-test--with-measured-context
+  (context-admission-test/with-measured-context
    (lambda (agent)
      (let* ((conversation (agent-conversation agent))
             (provider     (agent-provider agent)))
@@ -1109,15 +1109,15 @@ admission."
                            (json-object "input_tokens" 1000 "output_tokens" 0)
                            (json-object "input_tokens" 1000 "output_tokens" 200 "total_tokens" 2)
                            (json-object "input_tokens" 1000 "output_tokens" 200 "cached_input_tokens" 2000)))
-        (context-admission-test--measure agent :envelope-length 64)
+        (context-admission-test/measure agent :envelope-length 64)
         (let ((sample (copy-tree (conversation-context-usage-sample conversation))))
-          (context-admission-test--measure agent :usage usage :envelope-length 64)
+          (context-admission-test/measure agent :usage usage :envelope-length 64)
           (test-assert (equal sample (conversation-context-usage-sample conversation))
                        "invalid usage cannot replace the previous measurement")
           (test-assert (equal sample (conversation-context-usage-sample
                                       (conversation-load (conversation-pathname conversation))))
                        "replay retains the previous measurement after invalid usage")))
-       (context-admission-test--measure agent :envelope-length 64)
+       (context-admission-test/measure agent :envelope-length 64)
        (let* ((unconfigured (make-instance 'model-provider))
               (context      (provider-context-request-create unconfigured conversation #())))
           (test-assert (null (getf context :eligible-p))
@@ -1138,35 +1138,35 @@ admission."
                  (if (equal field "input")
                      (vector (json-object "type" "message" "role" "user" "content" "A changed covered prefix."))
                      "A changed request field."))
-           (multiple-value-bind (tokens matched-p) (provider-context--matched-input provider request)
+           (multiple-value-bind (tokens matched-p) (provider-context/matched-input provider request)
              (declare (ignore tokens))
              (test-assert (not matched-p) "changed encoded headers or covered items reject the baseline"))))
        (let* ((other                      (make-instance 'context-admission-test-provider
                                                          :configuration (agent-configuration agent)))
               (*provider-context-request* (provider-context-request-create other conversation #()))
               (request                    (provider-request-object other conversation #())))
-         (multiple-value-bind (tokens matched-p) (provider-context--matched-input other request)
+         (multiple-value-bind (tokens matched-p) (provider-context/matched-input other request)
            (declare (ignore tokens))
            (test-assert matched-p "an identically configured encoder revalidates portable coverage")))
        (let* ((other                      (conversation-create (agent-configuration agent)))
               (*provider-context-request* (provider-context-request-create provider other #()))
               (request                    (provider-request-object provider other #())))
-         (multiple-value-bind (tokens matched-p) (provider-context--matched-input provider request)
+         (multiple-value-bind (tokens matched-p) (provider-context/matched-input provider request)
            (declare (ignore tokens))
            (test-assert (not matched-p) "conversations do not share usage anchors")))
       (let ((sample (copy-tree (conversation-context-usage-sample conversation))))
-        (context-admission-test--measure
+        (context-admission-test/measure
          agent :envelope-length 64
          :during-request        (lambda (conversation)
                                   (conversation-append-user-message conversation "Arrived while awaiting a reply.")))
         (test-assert (equal sample (conversation-context-usage-sample conversation))
                      "concurrent input prevents advancing the measurement"))
-      (context-admission-test--measure agent :envelope-length 64)
+      (context-admission-test/measure agent :envelope-length 64)
       (conversation-append-provider-metadata conversation '(:usage (("input_tokens" 1200) ("output_tokens" 200))))
       (test-assert (conversation-context-usage-sample conversation)
                    "ordinary provider metadata does not discard the latest measured anchor")
       (let ((sample (copy-tree (conversation-context-usage-sample conversation))))
-        (agent--note-compaction-request
+        (agent/note-compaction-request
          agent (make-instance 'agent-observer) :request-number 2
          :usage                                                (json-object "input_tokens" 1200 "output_tokens" 200))
         (test-assert (equal sample (conversation-context-usage-sample conversation))
@@ -1179,7 +1179,7 @@ admission."
       (test-assert (null (conversation-context-usage-sample
                           (conversation-load (conversation-pathname conversation))))
                    "disk replay invalidates the sample at summary publication")
-      (context-admission-test--measure agent :envelope-length 64)
+      (context-admission-test/measure agent :envelope-length 64)
       (test-assert (conversation-context-usage-sample
                     (conversation-load (conversation-pathname conversation)))
                    "disk resume restores fingerprint evidence for revalidation"))))
@@ -1188,11 +1188,11 @@ admission."
 (-> test-context-admission-measured-high-usage () null)
 (defun test-context-admission-measured-high-usage ()
   "A genuinely full measured context crosses both limits despite a small serialization."
-  (context-admission-test--with-measured-context
+  (context-admission-test/with-measured-context
    (lambda (agent)
      (let* ((conversation (agent-conversation agent))
             (provider     (agent-provider agent)))
-       (context-admission-test--measure
+       (context-admission-test/measure
         agent :envelope-length 64
         :usage                 (json-object "input_tokens" 4800 "output_tokens" 200
                                             "total_tokens" 5000 "cached_input_tokens" 4700))
@@ -1209,19 +1209,19 @@ admission."
 (-> test-context-admission-measured-header-resume () null)
 (defun test-context-admission-measured-header-resume ()
   "Keep opaque measured history through disk resume and changed environment policy."
-  (context-admission-test--with-measured-context
+  (context-admission-test/with-measured-context
    (lambda (original)
      (let ((tools (vector (json-object "type" "function" "name" "lookup"
                                        "description" (make-string 2000 :initial-element #\d)
                                        "parameters" (json-object "type" "object")))))
-       (context-admission-test--measure original :tools tools)
+       (context-admission-test/measure original :tools tools)
        (let* ((conversation (agent-conversation original))
               (snapshot     (getf (conversation-context-usage-sample conversation) :header-text)))
          (test-assert (equal snapshot (list "small policy" (json-encode tools)))
                       "the first measured epoch stores raw prompt and canonical tool text")
-         (context-admission-test--measure original :tools tools
-                                          :usage          (json-object "input_tokens" 1300 "output_tokens" 200
-                                                                       "total_tokens" 1500))
+         (context-admission-test/measure original :tools tools
+                                          :usage         (json-object "input_tokens" 1300 "output_tokens" 200
+                                                                      "total_tokens" 1500))
          (let ((records (remove-if-not (lambda (record) (eq (first record) ':context-usage))
                                       (test-conversation-records (conversation-pathname conversation)))))
            (test-assert (null (getf (getf (rest (first (last records))) :sample) :header-text))
@@ -1265,10 +1265,10 @@ admission."
                                "wire admission retains opaque history before transport observation"))
                 (provider-open-response-stream provider request :conversation conversation)
                 (setf (gethash "instructions" request) "Post-encode tamper")
-                (test-assert (not (nth-value 1 (provider-context--matched-input provider request)))
+                (test-assert (not (nth-value 1 (provider-context/matched-input provider request)))
                              "changed soft headers do not authorize post-encode edits")
                 (setf (gethash "instructions" request) "small policy")
-                (test-assert (not (nth-value 1 (provider-context--matched-input provider request)))
+                (test-assert (not (nth-value 1 (provider-context/matched-input provider request)))
                              "restoring an old measured header also rejects post-encode tamper")))
             (let ((description (copy-seq (json-get (aref tools 0) "description"))))
               (setf (char description 10) #\č
@@ -1304,7 +1304,7 @@ admission."
                "genuine prompt growth crosses hard admission"))
             (setf prompt "small policy")
             (conversation-append-summary conversation (make-continuation :intent "A replacement context."))
-            (context-admission-test--measure agent :tools tools :envelope-length 64)
+            (context-admission-test/measure agent :tools tools :envelope-length 64)
             (let* ((records (test-conversation-records (conversation-pathname conversation)))
                    (sample  (getf (rest (first (last records))) :sample)))
               (test-assert (equal '("small policy" "[]") (getf sample :header-text))
@@ -1314,9 +1314,9 @@ admission."
 (-> test-context-admission-measured-header-identity () null)
 (defun test-context-admission-measured-header-identity ()
   "Reject model changes, modified measured history and malformed format-two persistence."
-  (context-admission-test--with-measured-context
+  (context-admission-test/with-measured-context
    (lambda (agent)
-     (context-admission-test--measure agent)
+     (context-admission-test/measure agent)
      (let* ((conversation (agent-conversation agent))
             (provider     (agent-provider agent))
             (sample       (copy-tree (conversation-context-usage-sample conversation))))
@@ -1338,7 +1338,7 @@ admission."
                         "snapshot text must match both stored component fingerprints")))
        (let ((empty (copy-tree sample)))
          (setf (getf empty :header-text) (list "" (second (getf sample :header-text)))
-               (getf empty :prompt) (provider-cache-prefix--entry ""))
+               (getf empty :prompt) (provider-cache-prefix/entry ""))
          (test-assert (conversation-context-usage-sample-p empty)
                       "empty prompt text is valid present snapshot evidence"))
        (let ((legacy (copy-tree sample)))
@@ -1356,31 +1356,31 @@ admission."
                            (declare (ignore configuration web-run-p hosted-web-search-p))
                            "small policy č")))
             (lambda ()
-              (test-assert (= 15 (provider-context--header-charge
-                                  loaded (provider-context--header-components provider #())))
+              (test-assert (= 15 (provider-context/header-charge
+                                  loaded (provider-context/header-components provider #())))
                            "Without retained text, admission charges current UTF-8 bytes.")))))
        (setf (conversation-context-usage-sample conversation) sample)
-       (let* ((components (provider-context--header-components provider #()))
+       (let* ((components (provider-context/header-components provider #()))
               (history    (provider-history-items provider conversation :include-ephemeral-p nil)))
-         (setf (getf components :policy) (provider-cache-prefix--entry "different model"))
-         (test-assert (not (provider-context--sample-matches-p
-                            sample (provider-cache-prefix--entry "different header") history :components components))
+         (setf (getf components :policy) (provider-cache-prefix/entry "different model"))
+         (test-assert (not (provider-context/sample-matches-p
+                            sample (provider-cache-prefix/entry "different header") history :components components))
                       "a different model policy cannot retain measured occupancy"))
        (let ((*provider-context-request* (provider-context-request-create provider conversation #())))
          (let ((request (provider-request-object provider conversation #())))
            (setf (gethash "encrypted_content"
                           (first (conversation-input-items-for-family conversation (provider-family provider))))
                  "Edited measured history")
-           (test-assert (not (nth-value 1 (provider-context--matched-input provider request)))
+           (test-assert (not (nth-value 1 (provider-context/matched-input provider request)))
                         "history is revalidated at admission rather than trusting its captured snapshot"))))))
   nil)
 
 (-> test-context-admission-measured-resume () null)
 (defun test-context-admission-measured-resume ()
   "Revalidate persisted measurements after restart and charge newly retained evidence."
-  (context-admission-test--with-measured-context
+  (context-admission-test/with-measured-context
    (lambda (original)
-     (context-admission-test--measure original :tools (agent--tool-namespaces original))
+     (context-admission-test/measure original :tools (agent/tool-namespaces original))
      (let* ((configuration (agent-configuration original))
             (conversation  (conversation-load (conversation-pathname (agent-conversation original))))
             (provider      (make-instance 'context-admission-test-provider :configuration configuration))
@@ -1394,19 +1394,19 @@ admission."
                     "restart restores portable coverage evidence")
        (test-assert (not (agent-should-compact-p agent))
                     "retained opaque replay does not cause startup compaction")
-       (let* ((tools                      (agent--tool-namespaces agent))
+       (let* ((tools                      (agent/tool-namespaces agent))
               (*provider-context-request* (provider-context-request-create provider conversation tools))
               (request                    (provider-request-object provider conversation tools)))
          (test-assert (= 1200 (provider-request-input-token-estimate provider request))
                       "the final encoded prefix revalidates the historical measurement")
          (setf (gethash "instructions" request) "Different wire policy.")
-         (test-assert (not (nth-value 1 (provider-context--matched-input provider request)))
+         (test-assert (not (nth-value 1 (provider-context/matched-input provider request)))
                       "restart does not bypass final wire validation"))
        (multiple-value-bind (before estimated-p)
            (application-context-usage application)
          (test-assert (and (= before 1200) (not estimated-p))
                       "an exact measured anchor without retained suffix is not estimated")
-         (let ((usage (application-client--usage application nil)))
+         (let ((usage (application-client/usage application nil)))
            (test-assert (and (getf usage :context-measured-p) (= before (getf usage :context-used)))
                         "a native attachment gets the measured occupancy after restart"))
          (conversation-append-provider-item
@@ -1422,14 +1422,14 @@ admission."
                         (context-estimate-known-tokens configuration conversation
                                                       :provider provider :tool-registry registry))
                      "the meter uses the same current estimate as soft compaction")
-        (let ((usage (application-client--usage application '(("input_tokens" 1200)))))
+        (let ((usage (application-client/usage application '(("input_tokens" 1200)))))
           (test-assert (and (not (getf usage :context-measured-p))
                             (= (getf usage :context-used) (application-context-usage application))
                             (= (getf usage :compaction-limit) (configuration-compaction-token-limit configuration)))
                        "native state includes the new evidence instead of the previous request count"))
         (test-assert (agent-should-compact-p agent)
                      "new retained evidence can cross the soft limit after restart"))
-       (agent--persist-provider-result
+       (agent/persist-provider-result
         agent (make-instance 'provider-result :output-items nil
                              :usage                         (json-object "input_tokens" 1000 "output_tokens" 200
                                                                          "total_tokens" 1200))
@@ -1506,27 +1506,27 @@ admission."
             (lambda ()
               (let ((context (provider-context-request-create old-provider conversation #())))
                 (test-assert (= renders 1) "Request accounting renders its system prompt once.")
-                (test-assert (equal (getf context :prompt) (provider-cache-prefix--entry "prompt 1"))
+                (test-assert (equal (getf context :prompt) (provider-cache-prefix/entry "prompt 1"))
                              "Component accounting uses that same rendered prompt.")))))
          (conversation-set-model-selection conversation "gpt-6.2-astra" "high" :provider "chatgpt")
          (conversation-append-user-message conversation (make-string 160000 :initial-element #\a))
          (let* ((*provider-context-request* (provider-context-request-create old-provider conversation #()))
                 (request                    (provider-request-object old-provider conversation #())))
-           (setf (getf *provider-context-request* :wire) (provider-context--wire-plan old-provider request)
+           (setf (getf *provider-context-request* :wire) (provider-context/wire-plan old-provider request)
                  (getf *provider-context-request* :wire-characters)
-                 (provider-context--request-characters old-provider (provider-request-history old-provider request)))
+                 (provider-context/request-characters old-provider (provider-request-history old-provider request)))
            (conversation-append-provider-item conversation reasoning)
            (provider-context-note-response
             *provider-context-request*
             (make-instance 'provider-result :output-items (list reasoning)
                            :usage                         (json-object "input_tokens" 1000 "output_tokens" 200))))
          (let ((sample (conversation-context-usage-sample conversation)))
-           (test-assert (equal "gpt-6.2-astra" (provider-context--switch-source-model new-provider sample))
+           (test-assert (equal "gpt-6.2-astra" (provider-context/switch-source-model new-provider sample))
                         "The stored measured model can be validated without catalog discovery.")
            (dolist (case '((:measured-model "other-model") (:measured-effort "low")))
              (let ((changed (copy-tree sample)))
                (setf (getf changed (first case)) (second case))
-               (test-assert (null (provider-context--switch-source-model new-provider changed))
+               (test-assert (null (provider-context/switch-source-model new-provider changed))
                             "Changed measured identity cannot reuse a policy proof.")))
            (let ((legacy (copy-tree sample)))
              (remf legacy :measured-model)
@@ -1569,6 +1569,6 @@ admission."
                               (provider-context-budget-error () t))
                             "new encoded context still counts at the request boundary")))
            (setf (gethash "input" request) (vector (json-object "type" "message" "role" "user" "content" "changed")))
-           (test-assert (not (nth-value 1 (provider-context--matched-input new-provider request)))
+           (test-assert (not (nth-value 1 (provider-context/matched-input new-provider request)))
                         "changed encoded history cannot reuse measured occupancy"))))))
   nil)

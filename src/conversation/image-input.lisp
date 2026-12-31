@@ -168,8 +168,8 @@
 
 (setf yolokuva:*image-error-class* 'image-input-error)
 
-(-> image-input--error (pathname &key (:stage keyword) (:message string) (:cause t)) nil)
-(defun image-input--error (pathname &key stage message cause)
+(-> image-input/error (pathname &key (:stage keyword) (:message string) (:cause t)) nil)
+(defun image-input/error (pathname &key stage message cause)
   "Signal a structured image failure for PATHNAME at STAGE."
   (error 'image-input-error
          :message  message
@@ -177,29 +177,29 @@
          :stage    stage
          :cause    cause))
 
-(-> image-input--limits () list)
-(defun image-input--limits ()
+(-> image-input/limits () list)
+(defun image-input/limits ()
   "Return the Codex high-detail size limits as yolokuva keyword arguments."
   (list :maximum-dimension *image-input-maximum-dimension*
         :patch-size        *image-input-patch-size*
         :maximum-patches   *image-input-maximum-patches*))
 
-(-> image-input--absolute (pathname) pathname)
-(defun image-input--absolute (pathname)
+(-> image-input/absolute (pathname) pathname)
+(defun image-input/absolute (pathname)
   "Return PATHNAME resolved through the platform, or signal a recognition failure."
   (handler-case
       (platform-truename *platform* pathname)
     (error (condition)
-      (image-input--error
+      (image-input/error
        pathname
        :stage   ':recognition
        :message (format nil "Image ~A does not exist or cannot be read." pathname)
        :cause   condition))))
 
-(-> image-input--inspect
+(-> image-input/inspect
     (pathname)
     (values keyword integer integer))
-(defun image-input--inspect (pathname)
+(defun image-input/inspect (pathname)
   "Identify PATHNAME, returning its image format and pixel dimensions."
   (yolokuva:image-inspect pathname
                           :maximum-octets *image-input-maximum-source-bytes*))
@@ -210,8 +210,8 @@
 (defvar *image-input-publication-roots* (make-hash-table :test #'equal)
   "Prepared artifacts awaiting durable publication or explicit disposal.")
 
-(-> image-input--release-publication-root (pathname) null)
-(defun image-input--release-publication-root (pathname)
+(-> image-input/release-publication-root (pathname) null)
+(defun image-input/release-publication-root (pathname)
   "Release PATHNAME after durable reference publication or explicit disposal."
   (with-recursive-lock-held (*image-input-publication-lock*)
     (remhash pathname *image-input-publication-roots*))
@@ -224,11 +224,11 @@
 The prepared image stays within the Codex high-detail limits: a fitting PNG,
 JPEG, or WebP image is copied, anything else becomes a resized PNG."
   (with-recursive-lock-held (*image-input-publication-lock*)
-   (let ((absolute (image-input--absolute source)))
-     (multiple-value-bind (format width height) (image-input--inspect absolute)
+   (let ((absolute (image-input/absolute source)))
+     (multiple-value-bind (format width height) (image-input/inspect absolute)
        (multiple-value-bind (output-format target-width target-height)
            (apply #'yolokuva:image-preparation format width height
-                  :pathname absolute (image-input--limits))
+                  :pathname absolute (image-input/limits))
          (let* ((identifier (make-identifier))
                 (target     (merge-pathnames
                               (make-pathname
@@ -251,7 +251,7 @@ JPEG, or WebP image is copied, anything else becomes a resized PNG."
              (image-input-error (condition)
                (error condition))
              (error (condition)
-               (image-input--error
+               (image-input/error
                 absolute
                 :stage   ':persistence
                 :message (format nil "Image ~A could not be stored: ~A" absolute condition)
@@ -300,14 +300,14 @@ JPEG, or WebP image is copied, anything else becomes a resized PNG."
                                     :ensure-absolute t
                                     :want-non-wild   t)
             (error (condition)
-              (image-input--error
+              (image-input/error
                (pathname location)
                :stage   ':recognition
                :message (format nil "Image location ~A is not a valid local pathname."
                                 location)
                :cause   condition)))))
-    (let ((resolved (image-input--absolute pathname)))
-      (image-input--inspect resolved)
+    (let ((resolved (image-input/absolute pathname)))
+      (image-input/inspect resolved)
       resolved)))
 
 
@@ -324,8 +324,8 @@ JPEG, or WebP image is copied, anything else becomes a resized PNG."
         :width    (image-attachment-width attachment)
         :height   (image-attachment-height attachment)))
 
-(-> image-input--artifact-name-p (string string) boolean)
-(defun image-input--artifact-name-p (name identifier)
+(-> image-input/artifact-name-p (string string) boolean)
+(defun image-input/artifact-name-p (name identifier)
   "Return true when artifact NAME is a safe basename for IDENTIFIER."
   (let ((pathname (pathname name)))
     (and (string= (file-namestring pathname) name)
@@ -349,7 +349,7 @@ JPEG, or WebP image is copied, anything else becomes a resized PNG."
           for height = (getf fields :height)
           when (and (non-empty-string-p identifier)
                     (non-empty-string-p artifact)
-                    (handler-case (image-input--artifact-name-p artifact identifier)
+                    (handler-case (image-input/artifact-name-p artifact identifier)
                       (error () nil))
                     (member mime '("image/png" "image/jpeg" "image/webp") :test #'equal)
                     (typep width '(integer 1))
@@ -372,20 +372,20 @@ JPEG, or WebP image is copied, anything else becomes a resized PNG."
          (height     (getf record :height)))
     (unless (and (non-empty-string-p identifier)
                  (non-empty-string-p artifact)
-                 (image-input--artifact-name-p artifact identifier)
+                 (image-input/artifact-name-p artifact identifier)
                  (non-empty-string-p source)
                  (member mime '("image/png" "image/jpeg" "image/webp")
                          :test #'string=)
                  (string= (or detail "") "high")
                  (typep width '(integer 1))
                  (typep height '(integer 1)))
-      (image-input--error
+      (image-input/error
        artifact-root
        :stage   ':loading
        :message "A persisted conversation image descriptor is malformed."))
     (let ((pathname (merge-pathnames artifact artifact-root)))
       (unless (probe-file pathname)
-        (image-input--error
+        (image-input/error
          pathname
          :stage   ':loading
          :message (format nil "Conversation image artifact ~A is missing." pathname)))
@@ -397,8 +397,8 @@ JPEG, or WebP image is copied, anything else becomes a resized PNG."
                      :width       width
                      :height      height))))
 
-(-> image-input--data-url (image-attachment) string)
-(defun image-input--data-url (attachment)
+(-> image-input/data-url (image-attachment) string)
+(defun image-input/data-url (attachment)
   "Return ATTACHMENT as a base64 data URL for one provider request."
   (yolokuva:image-data-url
    (yolokuva:image-read-octets (image-attachment-pathname attachment)
@@ -408,7 +408,7 @@ JPEG, or WebP image is copied, anything else becomes a resized PNG."
 (-> image-input-content-item (image-attachment) json-object)
 (defun image-input-content-item (attachment)
   "Return ATTACHMENT as one Codex-compatible provider image item."
-  (clinker-transcript:input-image-item (image-input--data-url attachment)))
+  (clinker-transcript:input-image-item (image-input/data-url attachment)))
 
 (-> image-input-content-items (image-attachment integer) list)
 (defun image-input-content-items (attachment label-number)

@@ -118,17 +118,17 @@
       (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore)))
   nil)
 
-(-> provider-tests--request-tools (json-object) vector)
-(defun provider-tests--request-tools (request)
+(-> provider-tests/request-tools (json-object) vector)
+(defun provider-tests/request-tools (request)
   "Return REQUEST's top-level standard Responses tools."
   (json-get request "tools"))
 
-(-> provider-tests--request-tool-of-type
+(-> provider-tests/request-tool-of-type
     (json-object string) (option json-object))
-(defun provider-tests--request-tool-of-type (request type)
+(defun provider-tests/request-tool-of-type (request type)
   "Return REQUEST's first standard Responses tool whose type equals TYPE."
   (find type
-        (provider-tests--request-tools request)
+        (provider-tests/request-tools request)
         :key  (lambda (tool)
                 (and (json-object-p tool)
                      (json-get tool "type")))
@@ -159,8 +159,8 @@
         (tool-registry-close-runtime-state registry))))
   nil)
 
-(-> provider-test--tool-result-forms (model-provider conversation) list)
-(defun provider-test--tool-result-forms (provider conversation)
+(-> provider-test/tool-result-forms (model-provider conversation) list)
+(defun provider-test/tool-result-forms (provider conversation)
   "Return, per tool result PROVIDER sends for CONVERSATION, the field that calls it failed.
 
 A result is its own Responses item, a tool_result block or a function
@@ -219,14 +219,14 @@ a Responses function-call output has."
                           (apply #'conversation-append-tool-result conversation call-id
                                  :tool-name "fs.read" arguments))
                  (test-assert
-                  (equal (provider-test--tool-result-forms provider conversation)
+                  (equal (provider-test/tool-result-forms provider conversation)
                          (list nil failed failed failed))
                   (format nil "~A marks each failed tool result and no successful one"
                           (type-of provider)))
                  (let ((reloaded (conversation-load-by-id
                                   configuration (conversation-identifier conversation))))
                    (test-assert
-                    (equal (provider-test--tool-result-forms provider reloaded)
+                    (equal (provider-test/tool-result-forms provider reloaded)
                            (list nil failed failed))
                     (format nil "~A marks the same durable results after a reload"
                             (type-of provider)))
@@ -317,7 +317,7 @@ a Responses function-call output has."
                    "Encode a request through ROUTE to MODEL with cache lifetime TTL."
                    (setf (config :prompt-cache-ttl configuration) ttl
                          (config :model configuration)
-                         (if (eq route ':openrouter) (openrouter--model-name model) model))
+                         (if (eq route ':openrouter) (openrouter/model-name model) model))
                    (provider-request-object (if (eq route ':openrouter)
                                                 (openrouter-provider-create configuration)
                                                 (anthropic-provider-create configuration))
@@ -353,7 +353,7 @@ a Responses function-call output has."
                  "Return the cache marker paths of a request through ROUTE sharing COUNT items."
                  (setf (config :model configuration)
                        (if (eq route ':openrouter)
-                           (openrouter--model-name "anthropic/claude-haiku-4.5")
+                           (openrouter/model-name "anthropic/claude-haiku-4.5")
                            "claude-haiku-4-5"))
                  (let ((*provider-shared-item-count* count))
                    (let ((provider (if (eq route ':openrouter) (openrouter-provider-create configuration) (anthropic-provider-create configuration))))
@@ -454,7 +454,7 @@ a Responses function-call output has."
       (test-assert (= (cost-ledger-total *provider-cost-ledger*) 21/10)
                    "configured prices estimate each token category")
       (test-assert (search "$2.1000 this process, 1 request unpriced"
-                           (application--cost-description configuration))
+                           (application/cost-description configuration))
                    "status reports spending next to unpriced requests")
       (setf (config :cost-limit configuration) 2)
       (test-assert (handler-case (progn (provider-stream-turn provider conversation) nil)
@@ -472,7 +472,7 @@ a Responses function-call output has."
                                              :credential-manager (mistral-credential-manager-create configuration))))
         (setf (config :cost-limit configuration) 4)
         (test-assert (handler-case
-                         (provider--call-with-bounded-retries
+                         (provider/call-with-bounded-retries
                           failing
                           (lambda (refresh callback)
                             (declare (ignore refresh))
@@ -636,7 +636,7 @@ a Responses function-call output has."
                           (subseq input 1))
                    (some (lambda (item)
                            (search "Current workspace agenda"
-                                   (context--message-text item)))
+                                   (context/message-text item)))
                          (subseq input 1)))
               "standard Responses input delivers mutable context after user history"))
            (test-assert
@@ -654,10 +654,10 @@ a Responses function-call output has."
                             (string= (json-get item "role") "developer"))
                           (subseq goal-input 1))
                    (search goal-text
-                           (context--message-text (aref goal-input 1)))
+                           (context/message-text (aref goal-input 1)))
                    (some (lambda (item)
                            (search "Current workspace agenda"
-                                   (context--message-text item)))
+                                   (context/message-text item)))
                          (subseq goal-input 2)))
               "goal and mutable context follow durable conversation input")
              (test-assert
@@ -679,11 +679,11 @@ a Responses function-call output has."
               "an agenda mutation preserves byte-identical stable instructions")
              (test-assert
               (some (lambda (item)
-                      (search "cache-prefix mutation" (context--message-text item)))
+                      (search "cache-prefix mutation" (context/message-text item)))
                     (subseq mutated-input 1))
               "an agenda mutation appears in trailing request context"))
            (test-assert
-            (null (provider-tests--request-tool-of-type request "web_search"))
+            (null (provider-tests/request-tool-of-type request "web_search"))
             "requests omit the nonfunctional native web search tool")
            (test-assert
             (string= (json-get (json-get request "reasoning") "effort") "max")
@@ -846,7 +846,7 @@ a Responses function-call output has."
   "Read the scripted input, then signal the OpenSSL unexpected-EOF condition."
   (let ((character (call-next-method)))
     (if (eq character ':eof)
-        (error (provider-tests--tls-eof-condition))
+        (error (provider-tests/tls-eof-condition))
         character)))
 
 (defclass test-failing-close-stream (test-character-input-stream)
@@ -927,8 +927,8 @@ a Responses function-call output has."
       (t
        (values outcome 200 nil)))))
 
-(-> provider-tests--tls-eof-condition () cl+ssl::ssl-error-ssl)
-(defun provider-tests--tls-eof-condition ()
+(-> provider-tests/tls-eof-condition () cl+ssl::ssl-error-ssl)
+(defun provider-tests/tls-eof-condition ()
   "Return the pinned cl+ssl condition for an OpenSSL 3+ unclean peer EOF."
   (make-condition 'cl+ssl::ssl-error-ssl
                   :handle        nil
@@ -936,8 +936,8 @@ a Responses function-call output has."
                   :queue         nil
                   :printed-queue "00000000:error:0A000126:SSL routines::unexpected eof while reading:ssl/record/example.c:1:"))
 
-(-> provider-tests--completed-sse-source (string) string)
-(defun provider-tests--completed-sse-source (response-id)
+(-> provider-tests/completed-sse-source (string) string)
+(defun provider-tests/completed-sse-source (response-id)
   "Return a minimal successful SSE response carrying RESPONSE-ID."
   (concatenate
    'string
@@ -952,10 +952,10 @@ a Responses function-call output has."
                  "id" response-id
                  "usage" (json-object "input_tokens" 1))))))
 
-(-> provider-tests--transport-provider
+(-> provider-tests/transport-provider
     (configuration list)
     test-transport-provider)
-(defun provider-tests--transport-provider (configuration outcomes)
+(defun provider-tests/transport-provider (configuration outcomes)
   "Return a test provider yielding transport OUTCOMES."
   (make-instance
    'test-transport-provider
@@ -973,7 +973,7 @@ a Responses function-call output has."
            (*context-last-deliveries*     (make-hash-table :test #'equal))
            (*context-last-delivery-order* nil)
            (conversation                  (conversation-create configuration))
-           (credentials                   (provider-tests--credentials configuration)))
+           (credentials                   (provider-tests/credentials configuration)))
       (fact-remember configuration
                        :title   "Granite reference"
                        :content "Inspect this reference before use."
@@ -985,8 +985,8 @@ a Responses function-call output has."
       (dolist (compaction-p '(nil t))
         (let* ((response-id  (if compaction-p "compaction-presentation" "ordinary-presentation"))
                (stream       (make-instance 'test-character-input-stream
-                                            :source (provider-tests--completed-sse-source response-id)))
-               (provider     (provider-tests--transport-provider configuration (list stream)))
+                                            :source (provider-tests/completed-sse-source response-id)))
+               (provider     (provider-tests/transport-provider configuration (list stream)))
                (fact-notices 0))
           (credential-source-save
            (credential-manager-primary-source (provider-credential-manager provider))
@@ -1011,7 +1011,7 @@ a Responses function-call output has."
   "Reconnect on TLS EOF across authenticated opens and SSE reads."
   (with-test-configuration (configuration)
     (let* ((conversation (conversation-create configuration))
-           (credentials  (provider-tests--credentials configuration))
+           (credentials  (provider-tests/credentials configuration))
            (*bounded-retry-sleep-function*
              (lambda (seconds)
                (declare (ignore seconds)))))
@@ -1020,7 +1020,7 @@ a Responses function-call output has."
         (let* ((output-p (eq boundary ':stream-after-output))
                (first-outcome
                  (if (eq boundary ':open)
-                     (provider-tests--tls-eof-condition)
+                     (provider-tests/tls-eof-condition)
                      (make-instance
                       'test-tls-eof-stream
                       :source
@@ -1036,9 +1036,9 @@ a Responses function-call output has."
                (success-outcome
                  (make-instance
                   'test-character-input-stream
-                  :source (provider-tests--completed-sse-source "tls-reconnected")))
+                  :source (provider-tests/completed-sse-source "tls-reconnected")))
                (provider
-                 (provider-tests--transport-provider
+                 (provider-tests/transport-provider
                   configuration (list first-outcome success-outcome)))
                (events   nil))
           (credential-source-save
@@ -1076,17 +1076,17 @@ a Responses function-call output has."
          (conversation
            (conversation-create configuration
                                 :identifier "provider-transport"))
-         (credentials   (provider-tests--credentials configuration)))
+         (credentials   (provider-tests/credentials configuration)))
     (unwind-protect
          (progn
            (let* ((success-stream
                     (make-instance
                      'test-character-input-stream
                      :source
-                     (provider-tests--completed-sse-source
+                     (provider-tests/completed-sse-source
                       "transport-retry-success")))
                   (provider
-                    (provider-tests--transport-provider
+                    (provider-tests/transport-provider
                      configuration
                      (list :syscall success-stream))))
              (credential-source-save
@@ -1113,10 +1113,10 @@ a Responses function-call output has."
                     (make-instance
                      'test-character-input-stream
                      :source
-                     (provider-tests--completed-sse-source
+                     (provider-tests/completed-sse-source
                       "name-service-retry-success")))
                   (provider
-                    (provider-tests--transport-provider
+                    (provider-tests/transport-provider
                      configuration
                      (list ':name-service success-stream))))
              (credential-source-save
@@ -1142,13 +1142,13 @@ a Responses function-call output has."
            (let* ((*provider-active-credential-values*           '("tls-secret"))
                   (*provider-active-credential-redaction-marker* "[redacted]")
                   (provider
-                    (provider-tests--transport-provider
+                    (provider-tests/transport-provider
                      configuration
                      (list '(:tls "certificate rejected tls-secret")))))
              (test-assert
               (handler-case
                   (progn
-                    (provider--open-response-stream
+                    (provider/open-response-stream
                      provider
                      (json-object)
                      :credentials  credentials
@@ -1162,13 +1162,13 @@ a Responses function-call output has."
                     "The provider TLS connection could not be established: certificate rejected [redacted]"))))
               "TLS failures append useful credential-redacted condition detail"))
            (let ((provider
-                   (provider-tests--transport-provider
+                   (provider-tests/transport-provider
                     configuration
                     (list ':simple-error))))
              (test-assert
               (handler-case
                   (progn
-                    (provider--open-response-stream
+                    (provider/open-response-stream
                      provider
                      (json-object)
                      :credentials  credentials
@@ -1184,10 +1184,10 @@ a Responses function-call output has."
                     (make-instance
                      'test-failing-close-stream
                      :source
-                     (provider-tests--completed-sse-source
+                     (provider-tests/completed-sse-source
                       "close-failure-success")))
                   (provider
-                    (provider-tests--transport-provider
+                    (provider-tests/transport-provider
                      configuration
                      (list stream))))
              (credential-source-save
@@ -1215,7 +1215,7 @@ a Responses function-call output has."
                      'test-failing-close-stream
                      :source "data: {"))
                   (provider
-                    (provider-tests--transport-provider
+                    (provider-tests/transport-provider
                      configuration
                      (list stream))))
              (credential-source-save
@@ -1245,7 +1245,7 @@ a Responses function-call output has."
                      'test-failing-close-stream
                      :source "retry buffer failure"))
                   (provider
-                    (provider-tests--transport-provider
+                    (provider-tests/transport-provider
                      configuration
                      (list (list stream 507 nil)))))
              (credential-source-save
@@ -1277,7 +1277,7 @@ a Responses function-call output has."
               (test-failing-close-stream-close-abort-p stream)
               "non-success provider responses remain under stream cleanup"))
            (let ((provider
-                   (provider-tests--transport-provider
+                   (provider-tests/transport-provider
                     configuration
                     (list :tls))))
              (credential-source-save
@@ -1302,8 +1302,8 @@ a Responses function-call output has."
       (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore)))
   nil)
 
-(-> provider-tests--credentials (configuration) oauth-credentials)
-(defun provider-tests--credentials (configuration)
+(-> provider-tests/credentials (configuration) oauth-credentials)
+(defun provider-tests/credentials (configuration)
   "Return four distinct synthetic credentials for provider containment tests."
   (make-instance
    'oauth-credentials
@@ -1314,8 +1314,8 @@ a Responses function-call output has."
    :expires-at    nil
    :source-path   (configuration-auth-path configuration)))
 
-(-> provider-tests--assert-credential-free (t list string) null)
-(defun provider-tests--assert-credential-free (root secrets description)
+(-> provider-tests/assert-credential-free (t list string) null)
+(defun provider-tests/assert-credential-free (root secrets description)
   "Assert ROOT contains none of SECRETS, reporting DESCRIPTION."
   (dolist (secret secrets)
     (test-assert
@@ -1332,7 +1332,7 @@ a Responses function-call output has."
            (conversation-create configuration
                                 :identifier "provider-secret-echo"))
          (provider      (provider-create configuration))
-         (credentials   (provider-tests--credentials configuration))
+         (credentials   (provider-tests/credentials configuration))
          (secrets       (oauth-credentials-secret-values credentials)))
     (labels
         ((attempt (response-function event-callback)
@@ -1427,7 +1427,7 @@ a Responses function-call output has."
                           headers))
                        (lambda (event)
                          (push event events)))))
-               (provider-tests--assert-credential-free
+               (provider-tests/assert-credential-free
                 (list result events)
                 secrets
                 "successful provider results and callbacks contain no credential")
@@ -1482,7 +1482,7 @@ a Responses function-call output has."
                             nil)
                         (provider-error (failure)
                           failure))))
-               (provider-tests--assert-credential-free
+               (provider-tests/assert-credential-free
                 condition
                 secrets
                 "structured provider failures contain no credential")
@@ -1514,7 +1514,7 @@ a Responses function-call output has."
                             nil)
                         (provider-error (failure)
                           failure))))
-               (provider-tests--assert-credential-free
+               (provider-tests/assert-credential-free
                 condition
                 secrets
                 "malformed provider events contain no credential"))
@@ -1555,7 +1555,7 @@ a Responses function-call output has."
                              nil)
                          (provider-error (failure)
                            failure))))
-                 (provider-tests--assert-credential-free
+                 (provider-tests/assert-credential-free
                   condition
                   secrets
                   "HTTP provider failures contain no credential")
@@ -1671,8 +1671,8 @@ a Responses function-call output has."
                  :session-id         (make-identifier)
                  :outcomes           outcomes))
 
-(-> provider-tests--authentication-hook (subscription-provider) null)
-(defun provider-tests--authentication-hook (provider)
+(-> provider-tests/authentication-hook (subscription-provider) null)
+(defun provider-tests/authentication-hook (provider)
   "Exercise Dexador condition bodies at the host hook, including hostile fields."
   (let* ((body     "{\"error\":{\"message\":\"Account refused\",\"code\":\"invalid_api_key\"}}")
          (stream   (make-string-input-stream body))
@@ -1696,7 +1696,7 @@ a Responses function-call output has."
                             (provider-signal-transport-failure provider condition)
                           (provider-unauthorized (failure)
                             failure)))
-             (terminal  (provider--authentication-condition provider failure)))
+             (terminal  (provider/authentication-condition provider failure)))
         (test-assert (typep failure 'provider-unauthorized)
                      "host401 remains catchable by bounded credential refresh")
         (test-assert (and (= (provider-error-status failure) 401)
@@ -1713,9 +1713,9 @@ a Responses function-call output has."
          (and (search "HTTP 401" (princ-to-string terminal))
               (search "auth-hook-request" (princ-to-string terminal))
               (if (second case)
-                  (and (not (typep failure 'provider--unauthorized-without-message))
+                  (and (not (typep failure 'provider/unauthorized-without-message))
                        (search (second case) (princ-to-string terminal)))
-                  (and (typep failure 'provider--unauthorized-without-message)
+                  (and (typep failure 'provider/unauthorized-without-message)
                        (not (search fallback (princ-to-string terminal)))))
               (or (null (third case)) (search (third case) (princ-to-string terminal))))
          "render body messages and codes, but omit synthesized fallback text")))
@@ -1734,7 +1734,7 @@ a Responses function-call output has."
                                          :method  ':post))
              (provider-unauthorized (condition)
                condition)))
-         (terminal                            (provider--authentication-condition provider failure))
+         (terminal                            (provider/authentication-condition provider failure))
          (report                              (princ-to-string terminal)))
     (test-assert (and (not (search "public-credential" report))
                       (not (search "public-extra" report))
@@ -1764,7 +1764,7 @@ a Responses function-call output has."
      "message and code are bounded while absent request identity stays absent")
     (test-assert
      (not (search "request NIL" (princ-to-string
-                                 (provider--authentication-condition provider failure))))
+                                 (provider/authentication-condition provider failure))))
      "missing diagnostic fields add no fabricated value"))
   nil)
 
@@ -1783,7 +1783,7 @@ a Responses function-call output has."
                           :turn-state   nil)))
     (unwind-protect
          (progn
-           (provider-tests--authentication-hook
+           (provider-tests/authentication-hook
             (test-codex-provider-create configuration nil))
            (let ((provider
                    (test-codex-provider-create
@@ -1809,7 +1809,7 @@ a Responses function-call output has."
                     (request-id    (copy-seq "request-authentication"))
                     (original
                       (make-condition (if missing-p
-                                          'provider--unauthorized-without-message
+                                          'provider/unauthorized-without-message
                                           'provider-unauthorized)
                                       :message    message
                                       :status     401
@@ -1895,8 +1895,8 @@ a Responses function-call output has."
       (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore)))
   nil)
 
-(-> provider-tests--stream-failure () condition)
-(defun provider-tests--stream-failure ()
+(-> provider-tests/stream-failure () condition)
+(defun provider-tests/stream-failure ()
   "Return a retryable stream failure carrying identifiers for the audit trail."
   (make-condition 'response-stream-error
                   :message     "Injected stream interruption."
@@ -1920,7 +1920,7 @@ a Responses function-call output has."
                                          (lambda (status details)
                                            (push (list status details) statuses)
                                            nil)))
-                (callback (agent--provider-event-callback
+                (callback (agent/provider-event-callback
                            observer
                            :conversation   conversation
                            :request-number 4)))
@@ -1930,9 +1930,9 @@ a Responses function-call output has."
                                    :elapsed-seconds   17
                                    :output-received-p t
                                    :retryable-p       t
-                                   :condition         (provider-tests--stream-failure)))
+                                   :condition         (provider-tests/stream-failure)))
            (let ((records nil))
-             (conversation--map-storage-records
+             (conversation/map-storage-records
               (conversation-pathname conversation)
               (lambda (record)
                 (when (eq (first record) ':provider)
@@ -1958,8 +1958,8 @@ a Responses function-call output has."
       (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore)))
   nil)
 
-(-> provider-tests--connected-stream-pair () (values stream t t t))
-(defun provider-tests--connected-stream-pair ()
+(-> provider-tests/connected-stream-pair () (values stream t t t))
+(defun provider-tests/connected-stream-pair ()
   "Return a loopback character stream plus the sockets holding it open."
   (let ((listener (make-instance 'sb-bsd-sockets:inet-socket
                                  :type     ':stream
@@ -1997,21 +1997,21 @@ a Responses function-call output has."
                 (if keepalive-p
                     (concatenate 'string
                                  (format nil "event: message~%: OPENROUTER PROCESSING~%~%: OPENROUTER PROCESSING~%")
-                                 (provider-tests--completed-sse-source "late-data"))
-                    (provider-tests--completed-sse-source "periodic-data"))
+                                 (provider-tests/completed-sse-source "late-data"))
+                    (provider-tests/completed-sse-source "periodic-data"))
                 :line-delays (if keepalive-p '(0.3 0.3 0.3 0.3) '(0.6 0 0.6 0))))
              (provider
-               (provider-tests--transport-provider
+               (provider-tests/transport-provider
                 configuration
                 (list stream
                       (make-instance 'test-character-input-stream
-                                     :source (provider-tests--completed-sse-source "inactivity-recovered")))))
+                                     :source (provider-tests/completed-sse-source "inactivity-recovered")))))
              (*sse-inactivity-seconds*       1)
              (*bounded-retry-sleep-function* (constantly nil))
              (events                         nil))
         (credential-source-save
          (credential-manager-primary-source (provider-credential-manager provider))
-         (provider-tests--credentials configuration))
+         (provider-tests/credentials configuration))
         (let ((result (provider-stream-turn
                        provider conversation :tool-namespaces #()
                        :event-callback                        (lambda (event) (push event events)))))
@@ -2034,7 +2034,7 @@ a Responses function-call output has."
           (test-assert (not (open-stream-p stream))
                        "Response cleanup closes the completed or stalled stream")))))
   (multiple-value-bind (stream client accepted listener)
-      (provider-tests--connected-stream-pair)
+      (provider-tests/connected-stream-pair)
     (unwind-protect
          (let ((*provider-error-body-deadline-seconds* 1)
                (started                                (get-universal-time)))
@@ -2049,7 +2049,7 @@ a Responses function-call output has."
       (ignore-errors (sb-bsd-sockets:socket-close client))
       (ignore-errors (sb-bsd-sockets:socket-close listener))))
   (multiple-value-bind (stream client accepted listener)
-      (provider-tests--connected-stream-pair)
+      (provider-tests/connected-stream-pair)
     (let* ((configuration                          (test-configuration))
            (root                                   (test-configuration-root configuration))
            (provider                               (provider-create configuration))
@@ -2134,7 +2134,7 @@ a Responses function-call output has."
               (test-assert
                (handler-case
                    (progn
-                     (openai-compatible--fetch-models
+                     (openai-compatible/fetch-models
                       configuration
                       :provider-name      "deadline-model-errors"
                       :endpoint           "https://provider.invalid/models"
@@ -2181,7 +2181,7 @@ a Responses function-call output has."
                         (lambda () (openrouter-validate-api-key "key"))
                         (lambda () (mistral-validate-api-key "key"))
                         (lambda ()
-                          (chatgpt-oauth--request
+                          (chatgpt-oauth/request
                            :url "https://provider.invalid/oauth" :content ""))))
                 (test-assert (signals-type-p thunk 'authentication-error)
                              "authentication response deadlines map to typed failures"))
@@ -2325,12 +2325,12 @@ a Responses function-call output has."
          (root          (test-configuration-root configuration))
          (conversation
            (conversation-create configuration :identifier "provider-headers"))
-         (provider      (provider-tests--transport-provider configuration nil))
-         (credentials   (provider-tests--credentials configuration)))
+         (provider      (provider-tests/transport-provider configuration nil))
+         (credentials   (provider-tests/credentials configuration)))
     (unwind-protect
          (flet ((header (headers name)
                   (rest (assoc name headers :test #'string=))))
-           (let ((headers (provider--codex-request-headers
+           (let ((headers (provider/codex-request-headers
                            provider credentials conversation
                            :accept "text/event-stream")))
              (test-assert
@@ -2407,7 +2407,7 @@ a Responses function-call output has."
 (defun test-provider-truncation-recovery ()
   "Exercise Chat truncation recovery and exhaustion through authenticated requests."
   (with-test-configuration (configuration)
-    (let ((snapshot                             (provider--registry-snapshot))
+    (let ((snapshot                             (provider/registry-snapshot))
           (*provider-maximum-transient-retries* 6)
           (*provider-maximum-streaming-retries* 2))
       (unwind-protect
@@ -2416,7 +2416,7 @@ a Responses function-call output has."
               :name     "truncation-test"
               :endpoint "https://provider.invalid/v1/chat/completions"
               :models   '("retry/chat-model"))
-             (openai-compatible-provider-tests--save-key
+             (openai-compatible-provider-tests/save-key
               configuration "truncation-test" "synthetic-truncation-key")
              (let* ((selected     (configuration-copy configuration :model "retry/chat-model"))
                     (provider     (provider-create selected))
@@ -2484,7 +2484,7 @@ a Responses function-call output has."
                                            (= (provider-stream-abandoned-attempts failure) 3)
                                            (string= (provider-error-request-id failure) "truncation-request"))
                                       "exhaustion returns the typed terminal failure and last request ID")))))))
-        (provider--registry-restore snapshot))))
+        (provider/registry-restore snapshot))))
   nil)
 
 (-> test-codex-context-request () null)
@@ -2647,9 +2647,9 @@ a Responses function-call output has."
          (declare (ignore context))
          (append
           (when row
-            (list (knowledge-catalog--contribution
+            (list (knowledge-catalog/contribution
                    :identifier "rule-catalog" :introduction "Rules"
-                   :rows (list (knowledge-catalog--row row nil)) :resource "fact:rules"
+                   :rows (list (knowledge-catalog/row row nil)) :resource "fact:rules"
                    :description-limit 0)))
           (when request-instruction
             (list (make-context-contribution :identifier  "request-context"
@@ -2663,7 +2663,7 @@ a Responses function-call output has."
                         (request  (provider-request-object provider conversation tools
                                                            :goal-context goal :compaction-p compaction-p)))
                    (close (provider-open-response-stream provider request :conversation conversation
-                                                         :credentials                   (provider-tests--credentials configuration)))
+                                                         :credentials                   (provider-tests/credentials configuration)))
                    (test-assert (equal url (first sent)) "Codex posts to the configured endpoint")
                    (second sent)))))
         (test-call-with-function-replacements
@@ -2866,7 +2866,7 @@ Transport is synthetic; retry delays are suppressed."
                   (quota-p (eq text quota)))
               (let ((condition
                       (handler-case
-                          (provider--call-with-bounded-retries
+                          (provider/call-with-bounded-retries
                            provider
                            (lambda (refresh callback)
                              (declare (ignore callback))
@@ -2917,7 +2917,7 @@ Transport is synthetic; retry delays are suppressed."
               (attempts  0)
               (escaped-p nil))
           (handler-case
-              (provider--call-with-bounded-retries
+              (provider/call-with-bounded-retries
                provider
                (lambda (refresh callback)
                  (declare (ignore refresh callback))
@@ -2974,10 +2974,10 @@ Transport is synthetic; retry delays are suppressed."
                                     :status-callback
                                     (lambda (kind details)
                                       (push (cons kind details) statuses))))
-                   (callback (agent--provider-event-callback observer)))
+                   (callback (agent/provider-event-callback observer)))
               (setf result
                     (handler-case
-                        (provider--call-with-bounded-retries
+                        (provider/call-with-bounded-retries
                          provider
                          (lambda (refresh event-callback)
                            (declare (ignore refresh))
@@ -3050,7 +3050,7 @@ Transport is synthetic; retry delays are suppressed."
                                     (push details notices)))))
                (failure
                  (handler-case
-                     (provider--call-with-bounded-retries
+                     (provider/call-with-bounded-retries
                       provider
                       (lambda (refresh callback)
                         (declare (ignore refresh))
@@ -3066,7 +3066,7 @@ Transport is synthetic; retry delays are suppressed."
                                                 :message "Service unavailable"
                                                 :code    "service_unavailable_error"))
                           (error last-condition)))
-                      (agent--provider-event-callback observer))
+                      (agent/provider-event-callback observer))
                    (provider-error (condition) condition))))
           (ecase mode
             (:partial

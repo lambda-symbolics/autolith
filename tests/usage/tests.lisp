@@ -36,14 +36,14 @@
                       nil))))
      (lambda ()
        (multiple-value-bind (storage added)
-           (usage--storage-scan "Data" #P"/usage/" total)
+           (usage/storage-scan "Data" #P"/usage/" total)
          (test-assert (= (usage-storage-bytes storage) 22) "hard links count once per root")
          (test-assert (= (usage-storage-files storage) 2) "unique regular files are counted")
          (test-assert (= (usage-storage-links storage) 1) "links are reported without traversal")
          (test-assert (= (usage-storage-errors storage) 1) "disappearing entries mark partial data")
          (test-assert (= added 22) "union starts with unique logical file bytes"))
        (multiple-value-bind (storage added)
-           (usage--storage-scan "Overlap" #P"/usage/" total)
+           (usage/storage-scan "Overlap" #P"/usage/" total)
          (test-assert (= (usage-storage-bytes storage) 22) "root measurements are independent")
          (test-assert (zerop added) "overlapping roots add no duplicate bytes")))))
   nil)
@@ -60,7 +60,7 @@
                      (error 'platform-error :operation ':status :pathname #P"/usage/"
                                             :message "Unavailable")))))
      (lambda ()
-       (let ((storage (usage--storage-scan "Data" #P"/usage/" (make-hash-table :test #'equal))))
+       (let ((storage (usage/storage-scan "Data" #P"/usage/" (make-hash-table :test #'equal))))
          (test-assert (zerop (usage-storage-bytes storage)) "no bytes were observed")
          (test-assert (= (usage-storage-errors storage) (if inaccessible-p 1 0))
                       "inaccessible storage is partial, absent storage is empty")))))
@@ -78,7 +78,7 @@
         (write-string "outside" stream))
       (test-fixture-make-symbolic-link *platform* (uiop:native-namestring target)
                                        (uiop:native-namestring link))
-      (let ((storage (usage--storage-scan
+      (let ((storage (usage/storage-scan
                       "Linked" (uiop:ensure-directory-pathname link)
                       (make-hash-table :test #'equal))))
         (test-assert (= (usage-storage-links storage) 1) "the root link is observed itself")
@@ -153,7 +153,7 @@
                             0)
                            (99
                             4096)))))
-           (lambda () (usage--collect-processes configuration report))))
+           (lambda () (usage/collect-processes configuration report))))
         (test-assert (eql (usage-report-channels report)
                           (case scenario
                             (:paged
@@ -193,7 +193,7 @@
       (fact-remember configuration :title "Global note" :content "One" :scope ':global)
       (fact-remember configuration :title "Workspace note" :content "Two")
       (agenda-add :configuration configuration :state (agenda-load configuration) :text "One item")
-      (usage--collect-counts configuration report)
+      (usage/collect-counts configuration report)
       (flet ((count-of (label)
                (rest (assoc label (usage-report-counts report) :test #'string=))))
         (test-assert (= (count-of "Facts") 2) "forgotten facts do not count")
@@ -205,7 +205,7 @@
        (list (list 'knowledge-base-read
                    (lambda (configuration)
                      (error 'file-error :pathname (configuration-fact-path configuration)))))
-       (lambda () (usage--collect-counts configuration report)))
+       (lambda () (usage/collect-counts configuration report)))
       (test-assert (null (rest (assoc "Facts" (usage-report-counts report) :test #'string=)))
                    "unreadable facts are unavailable rather than empty")
       (test-assert (member "Facts" (usage-report-warnings report) :test #'string=)
@@ -239,7 +239,7 @@
     (ensure-directories-exist (merge-pathnames "empty/"
                                               (configuration-conversation-root configuration)))
     (let ((report (make-usage-report)))
-      (usage--collect-counts configuration report)
+      (usage/collect-counts configuration report)
       (dolist (label '("Conversations" "Task conversations"))
         (test-assert (eql (rest (assoc label (usage-report-counts report) :test #'string=)) 2)
                      "nonempty stores count once across legacy and chunked layouts"))))
