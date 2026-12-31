@@ -151,6 +151,8 @@
            (inbox-p :initarg :inbox-p :initform nil :reader conversation-inbox-p :type
             boolean :documentation
             "Whether this is the history of the person's inbox channel, which no agent ever reads.")
+           (discipline-history :initform nil :accessor conversation-discipline-history :type list
+            :documentation "Last inspected sequence and newest-first tool entries for the current turn.")
            (pathname :initarg :pathname :reader conversation-pathname :type pathname
                      :documentation
                      "The stable top-level identity pathname for this conversation.")

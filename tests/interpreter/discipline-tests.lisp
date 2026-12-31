@@ -143,6 +143,26 @@
        (null (context-delivery-contributions
               (context-resolve-request configuration conversation #() :compaction-p t)))
        "compaction omits polling advice")
+      (flet ((jobs (source)
+               (loop for entry in (interpreter-discipline--turn-history source)
+                     when (and (komissar:tool-request-p entry)
+                               (equal "job.get" (komissar:tool-request-name entry)))
+                       collect (json-get (komissar:tool-request-arguments entry) "id"))))
+        (let ((*conversation-transcript-tail-record-limit* 1))
+          (conversation-append-provider-item
+           conversation (interpreter-discipline-tests--job-call "exec:3"))
+          (conversation-append-user-message conversation "Job finished." :automatic-p t))
+        (test-assert (equal (jobs conversation) '("exec:1" "exec:2" "exec:3"))
+                     "recover an inspection evicted before the next request")
+        (let ((*conversation-transcript-tail-octet-limit* 1))
+          (conversation-append-provider-item
+           conversation (interpreter-discipline-tests--job-call "exec:4")))
+        (let ((expected '("exec:1" "exec:2" "exec:3" "exec:4")))
+          (test-assert (equal (jobs conversation) expected)
+                       "recover an inspection larger than the transcript budget")
+          (test-assert (equal (jobs (conversation-load-snapshot (conversation-pathname conversation)))
+                              expected)
+                       "recover the same inspections after reopening the conversation")))
       (conversation-append-user-message conversation "Start another task.")
       (test-assert
        (null (interpreter-discipline-tests--contribution
