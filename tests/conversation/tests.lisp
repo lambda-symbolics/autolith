@@ -92,6 +92,32 @@
                      "The repaired log accepts the next message and reloads."))))
   nil)
 
+(-> test-conversation/migrate-past-damage (configuration) null)
+(defun test-conversation/migrate-past-damage (configuration)
+  "Test that startup skips non-list forms without rewriting damaged segments."
+  (let ((damaged nil))
+    (dolist (position '(:header :first-record :tail))
+      (let* ((conversation (conversation-create configuration))
+             (path         (conversation-log-pathname conversation)))
+        (conversation-append-record conversation '(:tool-result :call-id "one" :tool "run" :status :ok :output "ok"))
+        (ecase position
+          (:header
+           (snapshot-write-text path "||"))
+          (:first-record
+           (log-write path (list (sexp-store:log-first path) 42)))
+          (:tail
+           ;; The reader treats trailing NUL bytes after a complete record as a symbol.
+           (with-open-file (stream path :direction ':output :if-exists ':append)
+             (write-string (make-string 1744 :initial-element (code-char 0)) stream))))
+        (push (list path (read-file-into-byte-vector path)) damaged)))
+    (test-assert (and (startup-migrate-state configuration)
+                      (not (startup-migrate-state configuration)))
+                 "Only the first server startup converts this state.")
+    (loop for (path original) in damaged
+          do (test-assert (equalp original (read-file-into-byte-vector path))
+                          "Startup preserves every byte of a damaged conversation segment.")))
+  nil)
+
 (-> test-convert-history () null)
 (defun test-convert-history ()
   "Test that conversion covers sealed records, the active segment and unprocessed input."
@@ -121,9 +147,7 @@
       (snapshot-write-text (merge-pathnames "damaged.sexp" pending) "#<damaged>")
       (task-continuity/write (merge-pathnames "tasks/foo-bar/job/continuity.sexp" (config :data-root configuration))
                              '(:execution-id "job" :completion-owner-conversation "foo.bar"))
-      (test-assert (and (startup-migrate-state configuration)
-                        (not (startup-migrate-state configuration)))
-                   "Only the first server startup converts this state.")
+      (test-conversation/migrate-past-damage configuration)
       (let* ((records (test-conversation/all-records conversation))
              (state   (input-state-from-form (snapshot-read pending) id)))
         (test-assert (and (eq (getf (getf (rest (first records)) :submission) :source) ':queue)

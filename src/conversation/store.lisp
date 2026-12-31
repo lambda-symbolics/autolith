@@ -2990,7 +2990,7 @@ malformed current evidence returns NIL."
     (error ()
       nil)))
 
-(-> conversation/from-header (pathname pathname list) conversation)
+(-> conversation/from-header (pathname pathname t) conversation)
 (defun conversation/from-header (identity log-pathname header)
   "Validate HEADER and return its empty resumable conversation projection."
   (flet ((invalid (message)
@@ -3102,7 +3102,7 @@ malformed current evidence returns NIL."
                                         (rest record)))
         conversation))))
 
-(-> conversation/validate-segment-first-record (pathname list list) null)
+(-> conversation/validate-segment-first-record (pathname list t) null)
 (defun conversation/validate-segment-first-record (pathname header record)
   "Validate RECORD as PATHNAME's deterministic first durable record."
   (unless (conversation/record-form-p record)
