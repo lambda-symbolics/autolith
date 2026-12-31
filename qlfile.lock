@@ -116,8 +116,8 @@
   :version "git-0d6abe50831f046652c95fd18bff288fbc8b6580"))
 ("cl-lsp" .
  (:class qlot/source/git:source-git
-  :initargs (:remote-url "https://github.com/lambda-symbolics/cl-lsp.git" :ref "dfdff7967bb33f1d05b289f4e6d800534a61cbb9")
-  :version "git-dfdff7967bb33f1d05b289f4e6d800534a61cbb9"))
+  :initargs (:remote-url "https://github.com/lambda-symbolics/cl-lsp.git" :ref "c7895906a14c4f30581dfe7e2398e77164a680dd")
+  :version "git-c7895906a14c4f30581dfe7e2398e77164a680dd"))
 ("cl-resources" .
  (:class qlot/source/git:source-git
   :initargs (:remote-url "https://github.com/lambda-symbolics/cl-resources.git" :ref "04704fd830f6bc485d825e9569994cf39c85e26a")
