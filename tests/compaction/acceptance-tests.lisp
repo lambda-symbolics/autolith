@@ -398,10 +398,12 @@ it submits a checkpoint."
   (with-test-environment (("AUTOLITH_CONTEXT_WINDOW" "5000")
                           ("AUTOLITH_CONTEXT_OUTPUT_RESERVE" "256"))
     (with-test-configuration (configuration)
-      (let* ((conversation (conversation-create configuration))
-             (provider     (make-instance 'context-admission-test-provider :configuration configuration))
-             (agent        (agent-create :configuration configuration :conversation conversation
-                                         :provider provider :tool-registry (make-instance 'tool-registry))))
+      (let* ((conversation           (conversation-create configuration))
+             (provider               (make-instance 'context-admission-test-provider :configuration configuration))
+             (agent                  (agent-create :configuration configuration :conversation conversation
+                                                   :provider provider :tool-registry (make-instance 'tool-registry)))
+             (*context-contributors* nil)
+             (*context-resolver*     (cl-llm-provider-api:make-context-resolver)))
         (conversation-append-user-message conversation (make-string 12000 :initial-element #\h))
         (test-call-with-function-replacements
          (list (list 'system-prompt
@@ -451,7 +453,9 @@ it submits a checkpoint."
 (defun prepared-soft-test--run
     (&key (measured-tool-characters 0) (goal-characters 0))
   "Run one ordinary step after a measured Codex turn and report the delivered requests."
-  (with-test-environment (("AUTOLITH_CONTEXT_WINDOW" "5000")
+  ;; Allow for the change from direct tool schemas to the discovery tools.
+  ;; Only the request with the added goal should cross the soft limit.
+  (with-test-environment (("AUTOLITH_CONTEXT_WINDOW" "7000")
                           ("AUTOLITH_CONTEXT_OUTPUT_RESERVE" "256"))
     (with-test-configuration (configuration)
       (let* ((provider                                  (make-instance 'prepared-soft-test-provider
@@ -508,7 +512,7 @@ it submits a checkpoint."
 (-> test-compaction-prepared-soft-threshold () null)
 (defun test-compaction-prepared-soft-threshold ()
   "Test that only the necessary requests are sent and that the ordinary request contains fresh context."
-  (dolist (scenario '((12000 0 (nil)) (0 15600 (t nil))))
+  (dolist (scenario '((12000 0 (nil)) (0 20000 (t nil))))
     (destructuring-bind (tool-characters goal-characters requests) scenario
       (let* ((report (prepared-soft-test--run :measured-tool-characters tool-characters
                                               :goal-characters          goal-characters))
