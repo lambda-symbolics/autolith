@@ -21,6 +21,9 @@
    (remove-duplicates
     (append (uiop:symbol-call '#:autolith '#:active-image-source-paths source-root)
             '("script/check.lisp" "script/test-worker.lisp" "script/roots.lisp")
+            (loop for pattern in '("extras/*/*.asd" "extras/**/*.lisp")
+                  append (loop for path in (directory (merge-pathnames pattern source-root))
+                               collect (enough-namestring path source-root)))
             (loop for directory in '("release/" "tests/")
                   append (mapcar (lambda (pathname) (enough-namestring pathname source-root))
                                  (uiop:symbol-call '#:autolith '#:source-lisp-pathnames

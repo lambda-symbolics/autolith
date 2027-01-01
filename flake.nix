@@ -51,6 +51,7 @@
             fileset = pkgs.lib.fileset.difference ./. (pkgs.lib.fileset.unions [
               ./.github
               ./Formula
+              (pkgs.lib.fileset.maybeMissing ./extras)
               ./flake.lock
               ./flake.nix
               ./justfile

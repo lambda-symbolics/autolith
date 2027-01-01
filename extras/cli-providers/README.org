@@ -1,0 +1,64 @@
+#+TITLE: Antigravity and Claude Code providers
+
+* Installation
+
+Use a Git checkout of Autolith that matches your installation. Keep the
+checkout in place. These lodes are separate from the release archives,
+the installer and the Nix package.
+
+Install the official CLI for each provider you want and sign in there.
+Check that you can run =agy= or =claude= from an absolute directory on
+the Autolith server's =PATH=. Check the account and billing settings of
+that CLI. Your plan, API key or organization determines the available
+models, limits and charges. Autolith does not read or copy CLI tokens.
+
+In =${XDG_CONFIG_HOME:-~/.config}/autolith/init.lisp=, add either or
+both declarations. Substitute the absolute path to the directory that
+contains the three ASDF manifests.
+
+#+begin_src lisp
+(declare-lode :system "autolith-antigravity"
+              :source '(:file "/path/to/autolith/extras/cli-providers/"))
+
+(declare-lode :system "autolith-claude-code"
+              :source '(:file "/path/to/autolith/extras/cli-providers/"))
+#+end_src
+
+Restart the Autolith server. In a channel, run =(models)= and select a
+model, for example:
+
+#+begin_src lisp
+(model "antigravity/default")
+(model "claude-code/sonnet")
+#+end_src
+
+Use =antigravity/default= or =claude-code/default= for the model selected
+in the CLI. You can also choose =claude-code/sonnet=, =claude-code/opus=
+or =claude-code/haiku=. If a request fails, check sign-in and model
+access in a terminal under the account that runs the Autolith server.
+
+* Requests and permissions
+
+Each model request starts a new CLI process in a temporary directory.
+Autolith sends a text prompt through standard input. It includes the
+system instructions, conversation history, current context, goal, tool
+definitions and earlier tool results. Use a text-only channel. A tool
+result that contains an image also requires a different provider.
+
+Autolith buffers the reply and checks its structure before showing text
+or running tools. Each tool request goes through the usual Autolith
+permission checks. The next CLI request includes the result. A single
+user turn can therefore incur several model requests. The output limit
+is 16 MiB per stream.
+
+Claude Code runs in print mode with native tools disabled and without
+session persistence. Antigravity runs without a shared server and with
+strict permissions and deny rules for commands, files, URLs and MCP.
+Autolith does not approve native tool prompts. These settings are not a
+sandbox. Review global hooks, local logs and the data policy of your CLI
+before sending private material.
+
+* Vendor references
+
+- Google: [[https://antigravity.google/docs/cli/headless/][Headless mode]] and [[https://antigravity.google/docs/permissions/][permissions]].
+- Anthropic: [[https://code.claude.com/docs/en/cli-reference][CLI reference]], [[https://code.claude.com/docs/en/legal-and-compliance][legal and compliance]] and [[https://support.claude.com/en/articles/15036540-use-the-claude-agent-sdk-with-your-claude-plan][plan usage for claude -p]].

@@ -519,7 +519,11 @@ that start fresh Autolith processes. Private XDG roots isolate user preferences.
                     (check/test-load-lock-pathname source-root)
                     (lambda ()
                       (autolith-script-register-repository-lodes source-root)
-                      (asdf:load-system :autolith/repository-tests))))
+                      (asdf:load-system :autolith/repository-tests)
+                      (let ((manifests (directory (merge-pathnames "extras/*/*.asd" source-root))))
+                        (mapc #'asdf:load-asd manifests)
+                        (dolist (manifest manifests)
+                          (asdf:load-system (format nil "~A/tests" (pathname-name manifest))))))))
 
 (defun check/load-dependencies (source-root)
   "Make the locked dependencies of SOURCE-ROOT loadable and return their setup pathname."
