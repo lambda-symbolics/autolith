@@ -899,6 +899,7 @@
 (define-test-suite channel-deletion
   test-delete-channel-targets
   test-delete-channel-hosted
+  test-terminal-delete-scope
   test-terminal-delete-confirmation
   test-delete-channel-commit-boundary
   test-delete-channel-hosted-refusals)

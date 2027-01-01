@@ -246,23 +246,47 @@
                             (<= top cursor-row) (< cursor-row (+ top height))
                             (not (channel-view-interaction-waiting-p entry)))))))))
 
+(-> channel-view-interaction/picker-details (terminal-ui channel-view-interaction) (values list (option string)))
+(defun channel-view-interaction/picker-details (ui entry)
+  "Return the visible read-only rows of ENTRY and a paging hint if the rows exceed the available space."
+  (let* ((descriptor (channel-view-interaction-descriptor entry))
+         (lines      (getf descriptor :read-only-lines)))
+    (unless lines
+      (return-from channel-view-interaction/picker-details (values nil nil)))
+    ;; Reserve two rows outside the composer and two for the title and gap.
+    (let* ((terminal (terminal-ui-terminal ui))
+           (width    (max 1 (- (terminal-columns terminal) 4)))
+           (height   (max 1 (- (terminal-rows terminal) 4 (length (getf (getf descriptor :content) :choices)))))
+           (rows     (loop for line in lines append (wrap-text (sanitize-text line :single-line-p t) width)))
+           (count    (length rows))
+           (top      (min (channel-view-interaction-top entry) (max 0 (- count height))))
+           (end      (min count (+ top height))))
+      (setf (channel-view-interaction-top entry) top)
+      (values (loop for row in (subseq rows top end)
+                    collect (list (terminal-span ':dim "  · ") (terminal-span ':code row)))
+              (when (> count height)
+                (format nil "PgUp/PgDn ~D-~D of ~D" (1+ top) end count))))))
+
 (-> channel-view-interaction/show-picker (terminal-ui channel-view-interaction) null)
 (defun channel-view-interaction/show-picker (ui entry)
   "Display the current picker page at the available height."
   (let* ((descriptor (channel-view-interaction-descriptor entry))
          (content    (getf descriptor :content)))
-    (terminal-ui/show-picker
-     ui (channel-view-interaction-picker entry)
-     :title         (getf descriptor :title)
-     :visible-count (or (getf content :visible-count) *terminal-ui-visible-completions*)
-     :match-count   (and (getf content :query) (not (channel-view-interaction-revising-p entry)) (getf content :count))
-     :hint          (or (channel-view-interaction-notice entry)
-                        (when-let ((spans (getf content :hint-spans)))
-                          (application-spans-decode spans))
-                        (getf content :hint)
-                        (and (getf content :search-p
-                                   (channel-view-interaction/action-schema descriptor ':search))
-                             *terminal-ui-picker-search-hint*)))))
+    (multiple-value-bind (details hint) (channel-view-interaction/picker-details ui entry)
+      (terminal-ui/show-picker
+       ui (channel-view-interaction-picker entry)
+       :title         (getf descriptor :title)
+       :details       details
+       :visible-count (or (getf content :visible-count) *terminal-ui-visible-completions*)
+       :match-count   (and (getf content :query) (not (channel-view-interaction-revising-p entry)) (getf content :count))
+       :hint          (or (channel-view-interaction-notice entry)
+                          hint
+                          (when-let ((spans (getf content :hint-spans)))
+                            (application-spans-decode spans))
+                          (getf content :hint)
+                          (and (getf content :search-p
+                                     (channel-view-interaction/action-schema descriptor ':search))
+                               *terminal-ui-picker-search-hint*))))))
 
 (-> channel-view-interaction/show-composer (terminal-ui channel-view-interaction) null)
 (defun channel-view-interaction/show-composer (ui entry)
@@ -479,12 +503,32 @@
 (defun channel-view-interaction/event (entry event &key height columns)
   "Handle EVENT locally. Return an identified answer if one was chosen."
   (declare (ignore columns))
-  (let ((buffer (channel-view-interaction-hidden-input entry)))
+  (let* ((buffer  (channel-view-interaction-hidden-input entry))
+         (picker  (channel-view-interaction-picker entry))
+         (details (and picker (getf (channel-view-interaction-descriptor entry) :read-only-lines)
+                       (terminal-ui-selector-details (channel-view-interaction-ui entry)))))
     (when (channel-view-interaction-waiting-p entry)
       (return-from channel-view-interaction/event nil))
     (setf (channel-view-interaction-notice entry) nil)
     (cond
-      ((channel-view-interaction-picker entry)
+      ((and (or (not picker) details)
+            (or (member event '(:page-up :page-down :scroll-up :scroll-down))
+                (and (consp event) (eq (first event) ':scroll) (integerp (second event)))))
+       (let* ((page  (if details (length details) height))
+              (delta (case event
+                       (:page-up
+                        (- page))
+                       (:page-down
+                        page)
+                       (:scroll-up
+                        -1)
+                       (:scroll-down
+                        1)
+                       (otherwise
+                        (second event)))))
+         (setf (channel-view-interaction-top entry) (max 0 (+ (channel-view-interaction-top entry) delta)))
+         nil))
+      (picker
        (channel-view-interaction/picker-event entry event))
       ((member event '(:escape :interrupt :end-of-input))
        (channel-view-interaction/valueless-answer entry ':cancel))
@@ -492,21 +536,6 @@
        (if (find-if-not (lambda (character) (find character *line-whitespace*)) buffer)
            (channel-view-interaction/answer entry ':submit (copy-seq buffer))
            (progn (setf (channel-view-interaction-notice entry) "Enter an API key.") nil)))
-      ((or (member event '(:page-up :page-down :scroll-up :scroll-down))
-           (and (consp event) (eq (first event) ':scroll) (integerp (second event))))
-       (let ((delta (case event
-                      (:page-up
-                       (- height))
-                      (:page-down
-                       height)
-                      (:scroll-up
-                       -1)
-                      (:scroll-down
-                       1)
-                      (otherwise
-                       (second event)))))
-         (setf (channel-view-interaction-top entry) (max 0 (+ (channel-view-interaction-top entry) delta)))
-         nil))
       (buffer
        (channel-view-interaction/edit-hidden entry event)))))
 

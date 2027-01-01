@@ -367,6 +367,11 @@ hide its side panel while such frames show, as during the boot screen."))
     :accessor      terminal-ui-selector-hint
     :type          (or string list)
     :documentation "Optional modal picker hint text or styled spans after the title.")
+   (selector-details
+    :initform      nil
+    :accessor      terminal-ui-selector-details
+    :type          list
+    :documentation "Read-only rows below the choices in the active picker.")
    (idle-status-details
     :initform      nil
     :accessor      terminal-ui-idle-status-details

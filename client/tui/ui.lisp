@@ -2119,6 +2119,7 @@ modeline notice on the left if there is room between the two sides."
                  columns)))
          (values (append (list title-spans nil)
                          (terminal-ui/choice-rows selector columns)
+                         (terminal-ui-selector-details ui)
                          (list nil))
                  0 (length (terminal/spans-text title-spans)))))
       (t
@@ -2295,10 +2296,10 @@ publisher leaves pending geometry available for the reader's next poll."
   "Default hint for a searchable picker.")
 
 (-> terminal-ui/show-picker
-    (terminal-ui clinedi:selection-session &key (:title string) (:hint (or string list))
+    (terminal-ui clinedi:selection-session &key (:title string) (:hint (or string list)) (:details list)
      (:visible-count (integer 1)) (:match-count (option integer))) null)
-(defun terminal-ui/show-picker (ui session &key title hint (visible-count *terminal-ui-visible-completions*) match-count)
-  "Show SESSION in the composer. Reserve one row for the transcript."
+(defun terminal-ui/show-picker (ui session &key title hint details (visible-count *terminal-ui-visible-completions*) match-count)
+  "Show SESSION in the composer with optional read-only rows in DETAILS."
   (let* ((selector (clinedi:selection-session-selector session))
          (count    (min visible-count (max 1 (- (terminal-rows (terminal-ui-terminal ui)) 4)))))
     (unless (= count (selector-visible-count selector))
@@ -2307,7 +2308,8 @@ publisher leaves pending geometry available for the reader's next poll."
           (terminal-ui-selector-title ui)
           (terminal-ui/picker-search-title title (clinedi:selection-session-query session)
                                             (or match-count (length (selector-items selector))))
-          (terminal-ui-selector-hint ui) hint))
+          (terminal-ui-selector-hint ui) hint
+          (terminal-ui-selector-details ui) details))
   nil)
 
 (-> terminal-ui/hide-picker (terminal-ui) null)
@@ -2315,7 +2317,8 @@ publisher leaves pending geometry available for the reader's next poll."
   "Restore the composer after a picker."
   (setf (terminal-ui-selector ui) nil
         (terminal-ui-selector-title ui) nil
-        (terminal-ui-selector-hint ui) nil))
+        (terminal-ui-selector-hint ui) nil
+        (terminal-ui-selector-details ui) nil))
 
 
 ;;;; -- Public UI Lifecycle and Events --

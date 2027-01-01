@@ -70,6 +70,36 @@
         :capabilities '(:approvals)))))
   nil)
 
+(-> test-terminal-delete-scope () null)
+(defun test-terminal-delete-scope ()
+  "Test that you can page through the affected channels without selecting them."
+  (let* ((terminal (make-instance 'recording-terminal :columns 80 :rows 10))
+         (ui       (terminal-ui-create :terminal terminal :editor (line-editor-create)))
+         (view     (make-instance 'channel-view :connection (make-world-mux-connection)
+                                                :identifier "parent" :topics nil :read-only-p nil))
+         (channels (cons "parent" (loop for index from 1 to 7 collect (format nil "child-~D" index))))
+         (events   '(:page-down :page-up :submit)))
+    (setf (channel-view-ui view) ui
+          (channel-view-interactions view) (channel-view-interactions-create ui #'error))
+    (flet ((step-dialog (target)
+             "Check the visible page and send the next event to TARGET."
+             (let ((event (pop events)))
+               (assert event)
+               (test-assert (= 2 (length (selector-items (terminal-ui-selector ui))))
+                            "Only Cancel and Delete are selectable.")
+               (test-assert (some (lambda (row) (search (if (eq event ':page-up) "child-7" "child-1") row))
+                                  (terminal-ui-fullscreen/frame ui nil))
+                            "The first and last children are visible on their respective pages.")
+               (channel-view/pick-event target event))
+             nil))
+      (test-call-with-function-replacements
+       (list (list 'channel-view/step #'step-dialog))
+       (lambda ()
+         (test-assert (not (channel-view/confirm-delete view (list :target "parent" :channels channels)))
+                      "Enter after paging cancels deletion."))))
+    (test-assert (null events) "The dialog stayed open until Enter."))
+  nil)
+
 (-> test-terminal-delete-confirmation () null)
 (defun test-terminal-delete-confirmation ()
   "Test Cancel and confirmed Delete on a fresh channel before its first message."

@@ -831,14 +831,13 @@ REQUESTS replaces the initial requests for mentions and paths."
   (let ((channels (getf scope :channels)))
     (multiple-value-bind (action selection)
         (channel-view-pick
-         view (list :kind    ':picker
-                    :title   (format nil "Delete ~A (~D channel~:P)?"
-                                     (terminal-delete-label scope) (length channels))
-                    :content (list :default-id "cancel"
-                                   :choices    (list* (list :id "cancel" :label "Cancel")
-                                                     (list :id "delete" :label "Delete" :description "Delete all listed channels")
-                                                     (loop for id in channels
-                                                           collect (list :id (concatenate 'string "channel:" id) :label id))))))
+         view (list :kind            ':picker
+                    :title           (format nil "Delete ~A (~D channel~:P)?"
+                                             (terminal-delete-label scope) (length channels))
+                    :read-only-lines channels
+                    :content         '(:default-id "cancel"
+                                       :choices    ((:id "cancel" :label "Cancel")
+                                                    (:id "delete" :label "Delete" :description "Delete all listed channels")))))
       (and (eq action ':result) (equal selection "delete")))))
 
 (-> channel-view/delete (channel-view (option string)) null)
