@@ -648,6 +648,18 @@ with the provider in AUTHENTICATION-SELECTION and the selected AUTHENTICATION-ME
          (format t "~A~%" model))
        (force-output)))))
 
+(-> main/enable-lodes-command () clingon:command)
+(defun main/enable-lodes-command ()
+  "Return the command for enabling bundled lodes before the first session."
+  (make-command
+   :name        "enable-lodes"
+   :description "enable one or more bundled lodes at startup"
+   :usage       "SYSTEM [SYSTEM ...]"
+   :handler
+   (lambda (command)
+     (lode-enable-bundled (main/session-configuration command nil nil)
+                          (command-arguments command)))))
+
 (-> main/update-command () clingon:command)
 (defun main/update-command ()
   "Describe the launcher-owned update operation without starting a session."
@@ -726,6 +738,7 @@ release and exits without starting a session.
                          (list (main/client-command)
                                (main/auth-command)
                                (main/models-command)
+                               (main/enable-lodes-command)
                                (main/update-command)
                                (main/uninstall-command))
                          (when *main-world-commands-function*

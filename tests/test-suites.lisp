@@ -343,6 +343,7 @@
   test-lode-startup-skips-disabled-declaration
   test-lode-startup-reports-declaration-failure
   test-lode-startup-failure-document
+  test-lode-installer-selection
   test-lode-state-rejects-invalid-records
   test-lode-source-specifications
   test-lode-declarations

@@ -449,6 +449,20 @@ select_sandbox_module()
   esac
 }
 
+offer_lodes()
+{
+  [ "$publish_command_p" = true ] && [ -z "${CI:-}" ] || return 0
+  [ -t 1 ] && [ -t 2 ] && ( : < /dev/tty ) 2>/dev/null || return 0
+  picker=$target/libexec/autolith/script/install-lodes
+  [ -f "$picker" ] || return 0
+  if ! style_brand=$style_brand style_dim=$style_dim style_good=$style_good \
+       style_code=$style_code style_reset=$style_reset \
+       bash "$picker" "$target/bin/autolith" < /dev/tty; then
+    printf '%sCould not enable the selected lodes.%s Run the installer again to retry.\n' \
+      "$style_notice" "$style_reset" >&2
+  fi
+}
+
 offer_sandbox_module()
 {
   sandbox_module_location || return 0
@@ -822,6 +836,7 @@ fi
 
 prune_releases || printf 'Autolith could not prune old releases.\n' >&2
 offer_sandbox_module
+offer_lodes
 
 if [ "$publish_command_p" = true ]; then
   case :${PATH:-}: in

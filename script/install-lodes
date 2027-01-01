@@ -1,0 +1,135 @@
+#!/usr/bin/env bash
+# The installer supplies the palette, the release launcher and a terminal on stdin.
+set -e
+launcher=$1
+systems=()
+names=()
+hints=()
+selected=()
+for manifest in "${BASH_SOURCE[0]%/*}"/../lodes/*/*.asd; do
+  [[ -f $manifest ]] || continue
+  system=${manifest##*/}
+  system=${system%.asd}
+  case $system in
+    autolith-debug)      name=Debug;      hint='Breakpoints, stepping and stack frames' ;;
+    autolith-emacs)      name=Emacs;      hint='Emacs buffers, editor actions and Slynk' ;;
+    autolith-lsp)        name=LSP;        hint='Definitions, references and diagnostics' ;;
+    autolith-structural) name=Structural; hint='Search and edit code by syntax tree' ;;
+    autolith-systemone)  name='System One'; hint='Permission checks via Ollama or OpenRouter' ;;
+    *)                   name=$system;    hint='' ;;
+  esac
+  systems+=("$system")
+  names+=("$name")
+  hints+=("$hint")
+  selected+=(0)
+done
+count=${#systems[@]}
+(( count )) || exit 0
+cursor=0
+
+pick_all() {
+  local index
+  for index in "${!systems[@]}"; do selected[index]=$1; done
+}
+
+toggle() {
+  selected[$1]=$((1 - selected[$1]))
+}
+
+draw() {
+  local index mark color pointer total=0
+  for index in "${!systems[@]}"; do
+    mark='[ ]' color=$style_reset pointer=' '
+    if (( selected[index] )); then
+      mark='[x]' color=$style_good
+      total=$((total + 1))
+    fi
+    if [[ $interactive == yes ]] && (( cursor == index )); then
+      pointer="${style_brand}›${style_reset}"
+      color=$style_brand
+    fi
+    printf '%s│%s %s %s%d  %s  %-12s%s %s\n' "$style_dim" "$style_reset" \
+      "$pointer" "$color" "$((index + 1))" "$mark" "${names[index]}" "$style_reset" "${hints[index]}"
+  done
+  printf '%s╰─%s %s%d of %d selected%s\n' "$style_dim" "$style_reset" "$style_code" "$total" "$count" "$style_reset"
+}
+
+pick() {
+  local key sequence= key_style=$style_code end=$style_reset
+  printf '%s│%s %s\n' "$style_dim" "$end" \
+    "${key_style}↑ ↓${end} Move   ${key_style}Space${end} Toggle   ${key_style}a${end} All   ${key_style}c${end} Clear   ${key_style}Enter${end} Apply   ${key_style}q${end} Skip"
+  printf '%s│%s\n' "$style_dim" "$end"
+  draw
+  while IFS= read -rsn1 key; do
+    # Accept both cursor key modes. Ignore other escape sequences.
+    case $sequence$key in
+      $'\e'|$'\e['|$'\eO') sequence+=$key; continue ;;
+      $'\e[A'|$'\eOA') key=k ;;
+      $'\e[B'|$'\eOB') key=j ;;
+      $'\e['[0-9\;]) continue ;;
+      $'\e'*) sequence=; continue ;;
+    esac
+    sequence=
+    case $key in
+      '') return 0 ;;
+      q|Q|$'\004') return 1 ;;
+      k) cursor=$(((cursor + count - 1) % count)) ;;
+      j) cursor=$(((cursor + 1) % count)) ;;
+      ' ') toggle "$cursor" ;;
+      [1-9]) (( key <= count )) || continue; cursor=$((key - 1)); toggle "$cursor" ;;
+      a) pick_all 1 ;;
+      c) pick_all 0 ;;
+      *) continue ;;
+    esac
+    printf '\033[%dA\r' "$((count + 1))"
+    draw
+  done
+  return 1
+}
+
+pick_plain() {
+  local numbers number
+  draw
+  while printf 'Enter numbers separated by spaces, a for all, or Enter to skip: ' && read -ra numbers; do
+    case ${numbers[*]} in
+      ''|q|Q) return 1 ;;
+      a|A) pick_all 1; return 0 ;;
+    esac
+    pick_all 0
+    for number in "${numbers[@]}"; do
+      if [[ ! $number =~ ^[1-9][0-9]*$ ]] || (( ${#number} > ${#count} || number > count )); then
+        printf 'Choose numbers from 1 to %d.\n' "$count"
+        continue 2
+      fi
+      selected[number-1]=1
+    done
+    return 0
+  done
+  return 1
+}
+
+printf '\n%sOfficial lodes%s  %soptional%s\n' "$style_brand" "$style_reset" "$style_dim" "$style_reset"
+printf '%s╭─%s Choose lodes to enable at startup. Skip to keep your settings.\n' "$style_dim" "$style_reset"
+interactive=no
+if [[ -t 0 && -n $style_brand && ${TERM:-dumb} != dumb ]] && size=$(stty size 2>/dev/null) &&
+   (( ${size#* } >= 72 && ${size% *} >= count + 5 )); then
+  interactive=yes
+  pick || exit 0
+else
+  pick_plain || exit 0
+fi
+
+chosen=()
+labels=()
+for index in "${!systems[@]}"; do
+  if (( selected[index] )); then
+    chosen+=("${systems[index]}")
+    labels+=("${names[index]}")
+  fi
+done
+(( ${#chosen[@]} )) || exit 0
+printf '%sPreparing the selected lodes…%s\n' "$style_dim" "$style_reset"
+"$launcher" enable-lodes "${chosen[@]}" </dev/null
+printf '%sEnabled for the next start:%s' "$style_good" "$style_reset"
+printf '  %s' "${labels[@]}"
+printf '\n'

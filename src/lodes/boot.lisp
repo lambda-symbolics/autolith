@@ -16,7 +16,8 @@
   (handler-case
       (with-standard-io-syntax
         (with-open-file (stream file :direction :input)
-          (read stream nil nil)))
+          (let ((*read-eval* nil))
+            (read stream nil nil))))
     (error (condition)
       (error 'lode-declaration-error
              :message (format nil "The ~A ~A could not be read: ~A"
@@ -108,6 +109,23 @@
   (let ((file (lode-state-file configuration)))
     (when (probe-file file)
       (lode-state/read-entries file))))
+
+(-> lode-enable-bundled (configuration list) null)
+(defun lode-enable-bundled (configuration systems)
+  "Enable SYSTEMS for startup in one write after checking the bundled manifests."
+  (unless systems
+    (error 'lode-declaration-error :field   ':systems
+                                   :message "Choose at least one bundled lode."))
+  (let* ((pattern   (merge-pathnames "lodes/*/*.asd" (config :source-root configuration)))
+         (manifests (directory pattern))
+         (entries   (lode-state-entries configuration)))
+    (dolist (system systems)
+      (unless (find system manifests :key #'pathname-name :test #'equal)
+        (error 'lode-declaration-error :field   ':systems
+                                       :message (format nil "Unknown bundled lode ~S." system)))
+      (setf (alexandria:assoc-value entries system :test #'equal) ':enabled))
+    (lode-state/write configuration entries))
+  nil)
 
 (-> lode-state (configuration string) (option (member :enabled :disabled)))
 (defun lode-state (configuration system)

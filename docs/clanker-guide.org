@@ -46,6 +46,20 @@ The shell installer selects a package for your operating system and CPU:
 - macOS: Intel and Apple silicon
 - FreeBSD, NetBSD, and OpenBSD: x86-64
 
+After installation, choose any of the bundled lodes: Debug, Emacs, LSP,
+Structural and System One. Use the arrow keys to move and Space to select.
+Press =a= to select all, =c= to clear the selection or =q= to skip. Press
+Enter to enable your choices at the next start. Other lodes keep their
+current settings. In a narrow terminal or with =NO_COLOR= set, enter the
+numbers separated by spaces.
+
+To skip the picker, set ~CI=1~ for the shell or redirect the output to a
+file. You can enable lodes later, for example:
+
+#+BEGIN_SRC sh
+autolith enable-lodes autolith-debug autolith-lsp
+#+END_SRC
+
 Release packages include the AUI graphical client. Run =aui= to start it,
 or =autolith= to use the terminal client.
 
