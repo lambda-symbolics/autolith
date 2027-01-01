@@ -224,7 +224,7 @@
   "Create a fresh channel for DIRECTORY with the options LAUNCH without opening a view."
   (let* ((configuration   (main/world-configuration))
          (permission-mode (or (config :permission-mode configuration) ':ask))
-         (connection      (world-startup-connect configuration :start-p         t
+         (connection      (world-startup-connect configuration :start-p          t
                                                                 :permission-mode permission-mode
                                                                 :immutable-p     (getf launch :immutable-p))))
     (unwind-protect
