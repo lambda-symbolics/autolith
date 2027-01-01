@@ -917,6 +917,7 @@
   test-rename-command
   test-channel-id-command
   test-application-settings-command
+  test-shell-run-setting
   test-application-mcp-reload-capability-change
   test-command-view-fields-and-mcp
   test-command-view-model-warnings

@@ -1346,6 +1346,8 @@ use the same setters in the settings page and commands."
        (setf (config name configuration) value)
        (annealing-sync configuration)
        (unless value (annealing-stop configuration)))
+      (:shell-run-p
+       (world-server-set-shell-run (application-world-server application) application value))
       (:searxng-endpoint
        (setf (config name configuration) value)
        (default-tools/register-web-search (application-tool-registry application) configuration))

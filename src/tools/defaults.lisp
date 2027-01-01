@@ -176,13 +176,11 @@ KNOWLEDGE-P enables proposition proofs and structured views in fact: resources."
      '("path"))))
   registry)
 
-(-> default-tools/register-shell (tool-registry) tool-registry)
-(defun default-tools/register-shell (registry)
-  "Register external commands and supported owner-local reusable shells."
-  (let* ((pool        (or (tool-registry-runtime-binding registry 'shell-session-pool)
-                          (tool-registry-bind-runtime registry 'shell-session-pool
-                                                      (make-instance 'shell-session-pool))))
-         (description "Run one authorized POSIX shell command, synchronously or as an inspectable job. Never run ls. Use resource.read to list directories and read files. Retain private raw output and return exit/status metadata, a bounded head/tail preview, and shell-log: references for later ranges or search. Supply session to reuse one shell process. Omit it for a one-shot command.")
+(-> default-tools/register-shell-run (tool-registry shell-session-pool) tool)
+(defun default-tools/register-shell-run (registry pool)
+  "Register shell.run in REGISTRY with the same POOL as the session controls."
+  (let* ((*extension-registration-source* ':builtin)
+         (description                     "Run one authorized POSIX shell command, synchronously or as an inspectable job. Never run ls. Use resource.read to list directories and read files. Retain private raw output and return exit/status metadata, a bounded head/tail preview, and shell-log: references for later ranges or search. Supply session to reuse one shell process. Omit it for a one-shot command.")
          (properties
            (json-object
             "command" (tool-string-property "The shell command line to execute.")
@@ -193,7 +191,27 @@ KNOWLEDGE-P enables proposition proofs and structured views in fact: resources."
             "async" (tool-boolean-property "Run as a background job and return at once. In the primary session its completion wakes you, so do not poll it. Defaults to false."))))
     (default-tools/register
      registry (list 'shell-run-tool "shell" "run" description
-                    (tool-object-schema properties '("command")) :session-pool pool))
+                    (tool-object-schema properties '("command")) :session-pool pool))))
+
+(-> default-tools/set-shell-run (tool-registry boolean) null)
+(defun default-tools/set-shell-run (registry enabled-p)
+  "Add or remove shell.run in REGISTRY without replacing open shell sessions."
+  (let ((current (tool-registry-find registry "shell" "run")))
+    (cond
+      ((and enabled-p (not current))
+       (when-let ((pool (tool-registry-runtime-binding registry 'shell-session-pool)))
+         (default-tools/register-shell-run registry pool)))
+      ((and (not enabled-p) (typep current 'shell-run-tool))
+       (tool-registry-delete-if registry (lambda (tool) (eq tool current))))))
+  nil)
+
+(-> default-tools/register-shell (tool-registry &optional (option configuration)) tool-registry)
+(defun default-tools/register-shell (registry &optional configuration)
+  "Register shell session controls and the command tool if enabled in CONFIGURATION."
+  (let ((pool (or (tool-registry-runtime-binding registry 'shell-session-pool)
+                  (tool-registry-bind-runtime registry 'shell-session-pool
+                                              (make-instance 'shell-session-pool)))))
+    (default-tools/set-shell-run registry (or (null configuration) (config :shell-run-p configuration)))
     (dolist (operation '(:sessions :reset :close))
       (default-tools/register
        registry
@@ -244,7 +262,7 @@ KNOWLEDGE-P enables proposition proofs and structured views in fact: resources."
    (list
     'web-gist-tool
     "web_extra" "gist"
-    "Retrieve one HTML, Markdown, or plain-text page over HTTP or HTTPS, following redirects. HTML is converted to Markdown; Markdown and plain text are returned as text. Supply a known URL from the user or search results. JSON responses, such as REST API replies, are refused, so fetch those with shell.run instead."
+    "Retrieve one HTML, Markdown, or plain-text page over HTTP or HTTPS, then return it as text. Supply a known URL from the user or search results. JSON responses such as REST API replies are unsupported."
     (web-gist-parameters)))
   (default-tools/register-web-search registry configuration))
 
@@ -742,7 +760,7 @@ Omit mutable self tools and calls to stored procedures when IMMUTABLE-P is true.
     (channel-register-tools registry)
     (default-tools/register-web registry configuration)
     (default-tools/register-search registry search-worker)
-    (default-tools/register-shell registry)
+    (default-tools/register-shell registry configuration)
     (default-tools/register-papercut registry)
     (lode-register-tools registry)
     (lode-change-register-tools registry)

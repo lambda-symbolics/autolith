@@ -195,6 +195,9 @@ Other paths require full access through WORKSPACE-TOOL-AUTHORIZE-OUTSIDE-PATH."
                          (context tool-context)
                          (arguments hash-table))
   "Authorize one command, then run it once directly or as an inspectable job."
+  ;; A request can still hold a tool that the user disabled after dispatch.
+  (unless (config :shell-run-p (tool-context-configuration context))
+    (return-from tool-execute (tool-failure "The user disabled shell.run." :denied-p t)))
   (when (tool-argument arguments "session")
     (return-from tool-execute (shell-session-run context arguments)))
   (let* ((command            (tool-argument arguments "command" :required t))

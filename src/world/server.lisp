@@ -923,6 +923,32 @@ its agent, serves it again."
   (with-lock-held ((world-server-lock server))
     (copy-list (world-server-hosts server))))
 
+(-> world-server/sync-shell-run (world-server application) null)
+(defun world-server/sync-shell-run (server application)
+  "Apply the saved shell.run setting to APPLICATION without another write."
+  (let ((configuration (application-configuration application))
+        (enabled-p     (config :shell-run-p (world-server-configuration server))))
+    (unless (eq enabled-p (config :shell-run-p configuration))
+      (configuration-set configuration (configuration-setting configuration :shell-run-p)
+                         enabled-p :source ':durable)
+      (when-let ((registry (and (slot-boundp application 'tool-registry)
+                                (application-tool-registry application))))
+        (default-tools/set-shell-run registry enabled-p))))
+  nil)
+
+(-> world-server-set-shell-run (world-server application boolean) null)
+(defun world-server-set-shell-run (server application enabled-p)
+  "Save ENABLED-P for new channels and update APPLICATION and the other open channels."
+  (with-extension-registry-transaction
+    (with-lock-held ((world-server-lock server))
+      (let ((configuration (configuration-copy (world-server-configuration server))))
+        (setf (config :shell-run-p configuration) enabled-p
+              (world-server-configuration server) configuration)))
+    (world-server/sync-shell-run server application)
+    (dolist (host (world-server/hosts server))
+      (world-server/sync-shell-run server (world-host-application host))))
+  nil)
+
 (-> world-server/refresh-child-activities (world-server) null)
 (defun world-server/refresh-child-activities (server)
   "Publish current child-channel turns to their parent channels."
@@ -1984,8 +2010,11 @@ forgotten again when no thread could start."
         (error 'world-error :operation ':open-cancelled :identifier
                (world-host-channel host) :message
                "The owned channel startup was cancelled."))
+       ;; The setting may have changed between copying the configuration and listing the host.
+      (with-extension-registry-transaction
+        (world-server/sync-shell-run server application))
       (world-server/serve-host server host
-                               :adaptation-offer-p t))
+                              :adaptation-offer-p t))
      (serious-condition (condition)
             (unwind-protect
                 (application/discard-connection-resources application

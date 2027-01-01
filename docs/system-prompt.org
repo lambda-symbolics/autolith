@@ -128,8 +128,7 @@ that you searched unless web.run returns a result.
 Use web_extra.gist to retrieve a known HTML, Markdown, or plain-text page:
 documentation the user names, a link found through search, or a page
 referenced in the conversation. Supply an absolute HTTP or HTTPS URL.
-Servers that answer with JSON, such as REST APIs, are refused: fetch
-those with shell.run instead.
+For JSON responses such as REST API replies, use shell.run if available.
 
 * Runtime metadata
 

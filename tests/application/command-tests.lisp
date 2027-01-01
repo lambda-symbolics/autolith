@@ -880,6 +880,66 @@
        "The reported value is the result of the query.")))
   nil)
 
+(-> test-shell-run-setting () null)
+(defun test-shell-run-setting ()
+  "Test that shell.run registration follows the saved setting in open and new channels."
+  (with-test-configuration (base root)
+    (let ((server     (test-world-server base))
+          (registries nil))
+      (labels ((channel (configuration)
+                 (let ((registry (make-default-tool-registry :configuration configuration)))
+                   (push registry registries)
+                   (make-instance 'application :configuration configuration
+                                               :conversation  (conversation-create configuration)
+                                               :tool-registry registry
+                                               :world-server  server)))
+
+               (check-tools (application enabled-p)
+                 (let* ((configuration (application-configuration application))
+                        (registry      (application-tool-registry application))
+                        (catalog       (make-learn-tool registry nil))
+                        (context       (make-instance 'tool-context :registry registry :configuration configuration))
+                        (page          (tool-execute catalog context (json-object "namespace" "shell")))
+                        (schemas       (json-get (json-decode (tool-result-content page)) "tools"))
+                        (call          (json-object "name" "use" "arguments"
+                                                    (json-encode (json-object "name" "shell.run"
+                                                                              "arguments" (json-object "command" "true")))))
+                        (tool          (tool-registry-find registry "shell" "run")))
+                   (test-assert (eq enabled-p (not (null tool))) "The registry reflects the shell.run setting.")
+                   (test-assert (eq enabled-p (some (lambda (schema) (equal (json-get schema "name") "shell.run")) schemas))
+                                "The learn response reflects the shell.run setting.")
+                   (test-assert (if enabled-p
+                                    (eq tool (learn-tool-resolve catalog configuration call))
+                                    (handler-case (progn (learn-tool-resolve catalog configuration call) nil)
+                                      (tool-error () t)))
+                                "The use dispatcher resolves only a registered shell.run tool.")
+                   (test-assert (tool-registry-find registry "shell" "close") "Agents can close named shells.")
+                   tool)))
+        (unwind-protect
+             (let* ((configuration (configuration-copy base :working-directory root))
+                    (primary       (channel configuration))
+                    (other         (channel (configuration-copy configuration)))
+                    (previous      (check-tools primary t)))
+               (push (make-instance 'world-host :application other) (world-server-hosts server))
+               (application/builtin-settings-command primary "shell-run-p" nil)
+               (check-tools primary nil)
+               (check-tools other nil)
+               (check-tools (channel (configuration-copy (world-server-configuration server))) nil)
+               (check-tools (channel (configuration-create :config-root (config :config-root base)
+                                                           :data-root   (config :data-root base)
+                                                           :state-root  (config :state-root base)
+                                                           :cache-root  (config :cache-root base)
+                                                           :working-directory root :defer-provider-validation-p t)) nil)
+               (test-assert (tool-result-denied-p
+                             (tool-execute previous (make-instance 'tool-context :configuration configuration)
+                                           (json-object "command" "true")))
+                            "An earlier request cannot invoke the disabled tool.")
+               (application/builtin-settings-command primary "shell-run-p" t)
+               (check-tools primary t)
+               (check-tools other t))
+          (map nil #'tool-registry-close-runtime-state registries)))))
+  nil)
+
 (-> test-application-settings-command () null)
 (defun test-application-settings-command ()
   "Test that the settings command lists, shows, changes and validates settings."

@@ -1317,6 +1317,12 @@ You can use the same command without the picker:
 - Use =t= or =nil= for switches. Omit the value if you only want to inspect
   the setting. An explicit =nil= counts as a value.
 
+Agents can use =shell.run= by default. Enter =(settings :shell-run-p nil)=
+to remove it from =learn= and =use= in all channels on the server. The
+choice applies to new channels and future launches. You can still list,
+reset and close named shells. Enter =(settings :shell-run-p t)= to enable
+=shell.run= again.
+
 Settings have four scopes:
 
 - *Durable.* Your default model, reasoning effort, reasoning traces, timestamps

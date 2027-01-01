@@ -463,6 +463,13 @@ exist yet, and is only put in directory form."
   :environment               "AUTOLITH_DIAGNOSIS"
   :default                   t)
 
+(define-setting :shell-run-p (boolean-setting)
+  :label                     "Shell commands"
+  :group                     :behavior
+  :documentation             "Whether agents can discover and call shell.run."
+  :scope                     :durable
+  :default                   t)
+
 (define-setting :idle-compaction-p (boolean-setting)
   :label                           "Idle cache compaction"
   :group                           :behavior
