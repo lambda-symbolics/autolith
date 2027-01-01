@@ -164,12 +164,19 @@ If you used the old OpenCode credential files, sign in again.
 
 1. Close running Autolith sessions and leave any Autolith installation directory.
 2. Run =autolith uninstall=. Review the paths and enter =y= to confirm, or use
-   =autolith uninstall --yes= to confirm without a prompt.
+   =autolith uninstall --yes= to skip confirmation.
 3. If you used Nix, remove Autolith from the flake or profile. If you built a
    checkout, remove that directory separately.
 
 The command removes the managed installation, runtimes, built images, and caches.
 It keeps your conversations, facts, image commits, configuration, and credentials.
+
+On FreeBSD and NetBSD, authorize removal of the system-wide sandbox module
+with =sudo=, =doas= or =su=. This applies even with =--yes=. You can retry
+=autolith uninstall= if authorization fails. Autolith removes the module file
+only if this installation created it and the file is unchanged. If you added
+=exec_sandbox= to =/etc/modules.conf= on NetBSD, remove that entry too.
+Reboot to unload a running module.
 
 * Source development
 :PROPERTIES:

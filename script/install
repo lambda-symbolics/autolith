@@ -260,15 +260,60 @@ check_sha256()
   [ "$check_expected" = "${check_actual%% *}" ]
 }
 
-# Pass only the module bytes on stdin. The administrator never opens a path in
-# the download directory. The loader and destination come from the kernel match.
-install_sandbox_module()
+# Removal uses the installation paths even after a kernel upgrade.
+sandbox_module_location()
+{
+  case $os in
+    FreeBSD)
+      module_target=/boot/modules/mac_exec_sandbox.ko
+      module_loader=/sbin/kldload
+      ;;
+    NetBSD)
+      module_target=/stand/amd64/10.2/modules/exec_sandbox/exec_sandbox.kmod
+      module_loader=/sbin/modload
+      ;;
+    *) return 1 ;;
+  esac
+  module_name=${module_target##*/}
+}
+
+# Scope the root-owned receipt to this installation across release changes.
+sandbox_module_owner()
+{
+  module_root=$(CDPATH= cd -P -- "$install_root" && pwd) || return 1
+  module_owner=$(printf '%s\n' "$module_root" | PATH=$PATH:/sbin sha256 -q) || return 1
+  case $module_owner in *[!0-9a-f]*) return 1 ;; esac
+  [ "${#module_owner}" -eq 64 ]
+}
+
+sandbox_module_admin()
+{
+  if [ "$(id -u)" -eq 0 ]; then
+    module_admin=root
+  elif command -v sudo >/dev/null 2>&1; then
+    module_admin=sudo
+  elif command -v doas >/dev/null 2>&1; then
+    module_admin=doas
+  elif command -v su >/dev/null 2>&1; then
+    module_admin=su
+  else
+    say_note "${style_notice}Install sudo, doas or su to manage the sandbox module.${style_reset}"
+    return 1
+  fi
+}
+
+# Root receives the module bytes on stdin and never opens a user-supplied path.
+manage_sandbox_module()
 {
   set -- /usr/bin/env -i PATH=/bin:/sbin:/usr/bin:/usr/sbin /bin/sh -eu -c '
     umask 022
     target=$1
     loader=$2
     expected=$3
+    operation=$4
+    receipt=$target.autolith-$5
+    created_directory=none
+    staged=
 
     # Require root ownership and exclude group and other writers.
     trusted() {
@@ -279,15 +324,55 @@ install_sandbox_module()
       esac
     }
 
+    # The generation distinguishes a replacement that reuses the same inode.
+    identity() {
+      stat -f "%i:%v:%u:%g:%p" "$1"
+    }
+
     prepare_directory() {
       [ -n "$1" ] || return 0
       prepare_directory "${1%/*}"
-      [ -d "$1" ] || mkdir "$1"
+      if [ ! -d "$1" ]; then
+        [ "$operation" = install ] || exit 1
+        mkdir "$1"
+        created_directory=$(identity "$1")
+      fi
       trusted "$1"
+    }
+
+    cleanup() {
+      if [ -n "$staged" ]; then
+        rm -f -- "$staged/module" "$staged/receipt"
+        rmdir "$staged"
+      fi
+      if [ "$created_directory" != none ] && [ "$created_directory" = "$(identity "$directory")" ]; then
+        rmdir "$directory" 2>/dev/null || true
+      fi
     }
 
     directory=${target%/*}
     prepare_directory "$directory"
+    trap cleanup EXIT
+    if [ "$operation" = remove ]; then
+      trusted "$receipt" && [ -f "$receipt" ] || exit 1
+      read -r marker original digest created_directory < "$receipt"
+      [ "$marker" = autolith-v1 ] && [ "${#digest}" -eq 64 ] || exit 1
+      if [ -L "$target" ] || [ -e "$target" ]; then
+        current=$(identity "$target")
+        actual=
+        if [ "$current" = "$original" ] && trusted "$target" && [ -f "$target" ]; then
+          actual=$(sha256 -q "$target")
+        fi
+        if [ "$actual" = "$digest" ]; then
+          rm "$target"
+          echo removed
+        else
+          echo changed
+        fi
+      fi
+      rm "$receipt"
+      exit 0
+    fi
     if [ -e "$target" ] || [ -L "$target" ]; then
       [ -f "$target" ] && trusted "$target" &&
         [ "$(sha256 -q "$target")" = "$expected" ] || {
@@ -295,17 +380,21 @@ install_sandbox_module()
           exit 1
         }
     else
-      staged=$(mktemp "$directory/.autolith.XXXXXX")
-      cleanup() { rm -f -- "$staged"; }
-      trap cleanup EXIT
-      cat > "$staged"
-      [ "$(sha256 -q "$staged")" = "$expected" ]
-      chmod 644 "$staged"
-      ln "$staged" "$target"
+      staged=$(mktemp -d "$directory/.autolith.XXXXXX")
+      cat > "$staged/module"
+      [ "$(sha256 -q "$staged/module")" = "$expected" ]
+      chmod 644 "$staged/module"
+      # Publish the receipt first, so a failed load still leaves a removable file.
+      original=$(identity "$staged/module")
+      printf "autolith-v1 %s %s %s\n" "$original" "$expected" "$created_directory" > "$staged/receipt"
+      [ ! -e "$receipt" ] && [ ! -L "$receipt" ] || exit 1
+      ln "$staged/receipt" "$receipt"
+      ln "$staged/module" "$target" || { rm "$receipt"; exit 1; }
     fi
     "$loader" "$target"
-  ' sh "$module_target" "$module_loader" "$1"
+  ' sh "$module_target" "$module_loader" "${2:-}" "$1" "$module_owner"
   case $module_admin in
+    root) "$@" ;;
     sudo|doas) "$module_admin" "$@" ;;
     # BSD su takes shell arguments after the login name.
     su) su root -c 'exec "$@"' sh "$@" ;;
@@ -324,13 +413,14 @@ fetch_sandbox_module()
     curl --disable --fail --location --show-error --silent --proto '=https' --tlsv1.2 \
       --output "$module_work/$file" "$module_url/$file" || exit 1
   done
-  check_sha256 "$module_work/$module_asset.sha256" "$module_work/$module_asset" || {
+  PATH=$PATH:/sbin check_sha256 "$module_work/$module_asset.sha256" "$module_work/$module_asset" || {
     say_note "${style_failure}The module failed SHA-256 verification.${style_reset}" >&2
     exit 1
   }
   say_note "${style_good}Verified the SHA-256 checksum.${style_reset}"
   say_note "Authorize installation with ${style_code}$module_admin${style_reset}."
-  install_sandbox_module "$check_expected" < "$module_work/$module_asset"
+  sandbox_module_owner || exit 1
+  manage_sandbox_module install "$check_expected" < "$module_work/$module_asset"
 )
 
 select_sandbox_module()
@@ -345,8 +435,6 @@ select_sandbox_module()
         [ "$?" -eq 1 ] || return 1
       fi
       module_kernel=freebsd-15.2-RELEASE-GENERIC
-      module_target=/boot/modules/mac_exec_sandbox.ko
-      module_loader=/sbin/kldload
       ;;
     NetBSD-10.2)
       case $(uname -v) in 'NetBSD 10.2 (GENERIC) '*) ;; *) return 1 ;; esac
@@ -356,8 +444,6 @@ select_sandbox_module()
         return 1
       fi
       module_kernel=netbsd-10.2-GENERIC
-      module_target=/stand/amd64/10.2/modules/exec_sandbox/exec_sandbox.kmod
-      module_loader=/sbin/modload
       ;;
     *) return 1 ;;
   esac
@@ -365,22 +451,12 @@ select_sandbox_module()
 
 offer_sandbox_module()
 {
-  case $os in FreeBSD|NetBSD) ;; *) return 0 ;; esac
+  sandbox_module_location || return 0
   [ -t 1 ] && [ -t 2 ] && ( : < /dev/tty ) 2>/dev/null || return 0
   [ "$arch" = amd64 ] && [ "$(id -u)" -ne 0 ] || return 0
   PATH=$PATH:/sbin select_sandbox_module || return 0
-  if command -v sudo >/dev/null 2>&1; then
-    module_admin=sudo
-  elif command -v doas >/dev/null 2>&1; then
-    module_admin=doas
-  elif command -v su >/dev/null 2>&1; then
-    module_admin=su
-  else
-    say_note "${style_notice}Install sudo, doas or su to set up the sandbox module.${style_reset}"
-    return 0
-  fi
+  sandbox_module_admin || return 0
   module_releases=https://github.com/lambda-symbolics/autolith/releases
-  module_name=${module_target##*/}
   say_section 'Autolith sandbox'
   say_note 'Folder protection and command isolation require a kernel module.'
   say_field Release "$module_releases/tag/$requested_tag"
@@ -403,6 +479,25 @@ offer_sandbox_module()
     printf '%sSandbox module setup failed.%s Run %sautolith update%s to retry.\n' \
       "$style_failure" "$style_reset" "$style_code" "$style_reset" >&2
   fi
+}
+
+remove_sandbox_module()
+{
+  say_section 'Autolith sandbox'
+  say_field Module "$module_target"
+  sandbox_module_admin || return 1
+  if [ "$module_admin" != root ]; then
+    say_note "Authorize removal with ${style_code}$module_admin${style_reset}."
+  fi
+  result=$(manage_sandbox_module remove </dev/null) || {
+    say_note "${style_failure}Could not remove the sandbox module. Retry uninstall.${style_reset}"
+    return 1
+  }
+  case $result in
+    removed) say_done "Removed $module_name." ;;
+    changed) say_note "${style_notice}Kept $module_name because it changed.${style_reset}" ;;
+  esac
+  say_note "${style_notice}Reboot to unload the module if it is running.${style_reset}"
 }
 
 aui_launcher_directory()
@@ -488,6 +583,24 @@ publish_links()
       printf 'Autolith could not reconcile the AUI command in %s.\n' "$aui_publish_directory" >&2
   fi
 }
+
+# The launcher lists the module before confirmation and removes it afterwards.
+case ${1:-} in
+  --sandbox-module-path|--remove-sandbox-module)
+    [ "$#" -eq 1 ] || fail "unexpected arguments for $1."
+    os=$(uname -s)
+    sandbox_module_location || exit 0
+    sandbox_module_owner
+    if [ "$1" = --sandbox-module-path ]; then
+      if [ "$(stat -f '%u' "$module_target.autolith-$module_owner" 2>/dev/null)" = 0 ]; then
+        printf '%s\n' "$module_target"
+      fi
+    else
+      remove_sandbox_module
+    fi
+    exit 0
+    ;;
+esac
 
 while [ "$#" -gt 0 ]; do
   case $1 in

@@ -2917,13 +2917,19 @@ esac")
     (tool "modstat" "[ \"$*\" = '-n exec_sandbox' ]
 echo 'NAME CLASS SOURCE'
 if [ -f \"$AUTOLITH_TEST_RELEASE_FIXTURE/loaded\" ]; then echo 'exec_sandbox misc filesys'; fi")
-    (tool "stat" "echo 0:755")
-    (tool "sha256" (format nil "~A \"$2\" | awk '{print $1}'"
+    (tool "stat" (format nil "case $2 in
+  %u) [ -e \"$AUTOLITH_TEST_RELEASE_FIXTURE$3\" ] && echo 0 ;;
+  %u:%Lp) echo 0:755 ;;
+  %i:%v:%u:%g:%p) ~A -c %i:%W:%u:%g:%f \"$3\" 2>/dev/null || ~:*~A -f \"$2\" \"$3\" ;;
+  *) exit 64 ;;
+esac" (release-script-tests/host-tool "stat")))
+    (tool "sha256" (format nil "shift; ~A \"$@\" | awk '{print $1}'"
                            (if (release-archive/command-pathname "sha256sum")
                                (release-script-tests/host-tool "sha256sum")
                                (format nil "~A -a 256" (release-script-tests/host-tool "shasum")))))
     (dolist (name '("sudo" "doas" "su"))
       (tool name "echo \"${0##*/}\" >> \"$AUTOLITH_TEST_RELEASE_FIXTURE/authorization\"
+[ -z \"${AUTOLITH_TEST_DENY_AUTH:-}\" ] || exit 1
 if [ \"${0##*/}\" = su ]; then
   [ \"$1 $2\" = 'root -c' ]
   command=$3
@@ -2936,9 +2942,10 @@ exec simulate-root \"$@\""))
 shift 3
 cd -P \"$AUTOLITH_TEST_RELEASE_FIXTURE\"
 if [ -f tamper ]; then exec < /dev/null; fi
-exec /bin/sh -eu -c \"$4\" sh \"$PWD$6\" \"${7##*/}\" \"$8\"")
+exec /bin/sh -eu -c \"$4\" sh \"$PWD$6\" \"${7##*/}\" \"$8\" \"$9\" \"${10}\"")
     (dolist (name '("kldload" "modload"))
       (tool name "[ -f \"$1\" ]
+[ -z \"${AUTOLITH_TEST_DENY_LOAD:-}\" ] || exit 1
 printf '%s %s\\n' \"${0##*/}\" \"${1#$PWD}\" >> loaded")))
   nil)
 
@@ -2948,13 +2955,14 @@ printf '%s %s\\n' \"${0##*/}\" \"${1#$PWD}\" >> loaded")))
     null)
 (defun release-script-tests/bsd-module
     (&key os commands fixtures environment installer launcher release-root)
-  "Test that installation and update authorize only a matching, verified module."
+  "Test that installation, update and removal respect module ownership and authorization."
   (let* ((freebsd-p (string= os "FreeBSD"))
          (kernel    (if freebsd-p "15.2-RELEASE" "10.2"))
          (target    (if freebsd-p
                         "/boot/modules/mac_exec_sandbox.ko"
                         "/stand/amd64/10.2/modules/exec_sandbox/exec_sandbox.kmod"))
          (installed (merge-pathnames (subseq target 1) fixtures))
+         (directory (uiop:pathname-directory-pathname installed))
          (loaded    (merge-pathnames "loaded" fixtures))
          (auth      (merge-pathnames "authorization" fixtures))
          (tamper    (merge-pathnames "tamper" fixtures))
@@ -2964,20 +2972,43 @@ printf '%s %s\\n' \"${0##*/}\" \"${1#$PWD}\" >> loaded")))
                              tag os kernel (file-namestring installed)) fixtures))
          (checksum  (pathname (format nil "~A.sha256" asset)))
          (install   (format nil "cat ~A | /bin/sh" (uiop:escape-shell-token (namestring installer))))
-         (update    (format nil "~A update" (uiop:escape-shell-token (namestring launcher)))))
+         (update    (format nil "unset AUTOLITH_INSTALL_ROOT; ~A update"
+                            (uiop:escape-shell-token (namestring launcher))))
+         (latest    (format nil "AUTOLITH_TEST_LATEST_TAG=~A" tag))
+         (settings  (list* (format nil "PATH=~A" commands)
+                           (format nil "HOME=~A" fixtures)
+                           "XDG_DATA_HOME=" "XDG_STATE_HOME=" "XDG_CACHE_HOME=" "XDG_CONFIG_HOME="
+                           environment))
+         (setup     (cons (format nil "AUTOLITH_TEST_KERNEL=~A" kernel) settings))
+         (removal   (cons "AUTOLITH_TEST_KERNEL=upgraded" settings)))
     (release-script-tests/bsd-module-tools commands)
+    (when freebsd-p
+      (ensure-directories-exist installed))
     (test-write-text asset "verified module")
     (release-script-tests/write-checksum asset checksum)
     (flet ((interact (command answer &rest options)
-             (let* ((settings (append environment options
-                                      (list (format nil "PATH=~A" commands)
-                                            (format nil "AUTOLITH_TEST_KERNEL=~A" kernel))))
-                    (invocation (format nil "env ~{~A~^ ~} /bin/sh -c ~A"
-                                        (mapcar #'uiop:escape-shell-token settings)
-                                        (uiop:escape-shell-token command))))
+             (let ((invocation (format nil "env ~{~A~^ ~} /bin/sh -c ~A"
+                                       (mapcar #'uiop:escape-shell-token (append setup options))
+                                       (uiop:escape-shell-token command))))
                (with-input-from-string (input (format nil "~A~%" answer))
                  (uiop:run-program (release-script-tests/pty-command invocation answer)
                                    :input input :output ':string :error-output ':output))))
+
+           (uninstall (&key (confirm t) deny)
+             (multiple-value-bind (output diagnostics status)
+                 (release-script-tests/run
+                  (list* (namestring launcher) "uninstall" (when confirm (list "--yes")))
+                  :environment (if deny (cons "AUTOLITH_TEST_DENY_AUTH=1" removal) removal)
+                  :ignore-error-status t)
+               (declare (ignore output))
+               (test-assert (= status (cond ((not confirm)
+                                             64)
+                                            (deny
+                                             1)
+                                            (t
+                                             0)))
+                            (format nil "The ~A uninstall exits as expected: ~A" os diagnostics))
+               diagnostics))
 
            (module-row (output)
              (find-if (lambda (line) (search target line))
@@ -2996,10 +3027,10 @@ printf '%s %s\\n' \"${0##*/}\" \"${1#$PWD}\" >> loaded")))
           (release-script-tests/write-release-archive
            release-root fixtures :tag tag :platform "x86_64-netbsd" :record-platform "x86_64-netbsd"))
         (test-write-text tamper "")
-        (interact update "yes" (format nil "AUTOLITH_TEST_LATEST_TAG=~A" tag))
+        (interact update "yes" latest)
         (test-assert (and (equal (uiop:read-file-lines auth) '("doas"))
-                          (not (probe-file installed)) (not (probe-file loaded)))
-                     "A change after authorization prevents module publication and loading.")
+                          (not (probe-file directory)) (not (probe-file loaded)))
+                     "If verification fails, the installer removes the empty module directory.")
         (delete-file tamper)
         (delete-file auth)
         (test-write-text asset "wrong module")
@@ -3014,12 +3045,58 @@ printf '%s %s\\n' \"${0##*/}\" \"${1#$PWD}\" >> loaded")))
                         (equal (uiop:read-file-lines loaded)
                                (list (format nil "~A ~A" (if freebsd-p "kldload" "modload") target))))
                    "The verified module loads once and a later update skips the loaded module.")
+      (delete-file auth)
+      (test-assert (and (module-row (uninstall :confirm nil)) (not (probe-file auth))
+                        (probe-file installed) (probe-file launcher))
+                   "Uninstall lists the module before it asks for confirmation or authorization.")
+      (uninstall :deny t)
+      (test-assert (and (probe-file auth) (probe-file installed) (probe-file launcher))
+                   "Denied authorization leaves the command and module available for a retry.")
+      (uninstall)
+      (test-assert (and (not (probe-file launcher)) (not (probe-file installed))
+                        (probe-file loaded))
+                   "Uninstall removes the module file without unloading the running module.")
+      (test-assert (if freebsd-p
+                       (and (probe-file directory) (not (uiop:directory-files directory)))
+                       (not (probe-file directory)))
+                   "After a kernel upgrade, uninstall removes only the directory it created.")
       (delete-file loaded)
-      (test-write-text installed "other module")
+      (interact install "y" latest "AUTOLITH_TEST_DENY_LOAD=1")
+      (test-assert (and (probe-file installed) (not (probe-file loaded)))
+                   "The module is on disk even if the kernel rejects the load.")
+      (uninstall)
+      (test-assert (not (probe-file installed)) "Uninstall removes a module after a failed load.")
+      (interact install "y" latest)
+      (delete-file loaded)
+      (with-open-file (stream installed :direction ':output :if-exists ':overwrite)
+        (write-string "modified module" stream))
       (interact update "y")
       (test-assert (and (not (probe-file loaded))
-                        (string= (uiop:read-file-string installed) "other module"))
-                   "An update neither overwrites nor loads a conflicting module.")))
+                        (string= (uiop:read-file-string installed) "modified module"))
+                   "An update neither overwrites nor loads a conflicting module.")
+      (unless freebsd-p
+        (rename-file installed (merge-pathnames "old-module" fixtures))
+        (test-write-text installed "verified module"))
+      (uninstall)
+      (test-assert (string= (uiop:read-file-string installed)
+                            (if freebsd-p "modified module" "verified module"))
+                   "Uninstall preserves changed contents and replacements with identical bytes.")
+      (delete-file installed)
+      (interact install "y" latest)
+      (delete-file loaded)
+      (delete-file installed)
+      (test-fixture-make-symbolic-link *platform* (namestring asset) (namestring installed))
+      (uninstall)
+      (test-assert (and (probe-file asset)
+                        (string= (release-script-tests/readlink installed) (namestring asset)))
+                   "Uninstall preserves a replacement symlink and its target.")
+      (delete-file installed)
+      (test-write-text installed "verified module")
+      (interact install "y" latest)
+      (delete-file auth)
+      (uninstall)
+      (test-assert (and (probe-file loaded) (probe-file installed) (not (probe-file auth)))
+                   "Loading an administrator's file does not grant ownership to the installer.")))
   nil)
 
 (-> release-script-tests/installer-bsd (pathname pathname) null)

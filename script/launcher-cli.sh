@@ -59,7 +59,7 @@ autolith_uninstall_usage()
 autolith_uninstall_help()
 {
   autolith_uninstall_usage
-  printf '\nRemove the following without starting a session:\n- The %s installation\n- Managed runtimes\n- Built images\n- Caches\n\nUser data is kept:\n- Conversations\n- Memories\n- Agendas\n- Image commits\n- Settings\n- Credentials\n- Configuration\n\nUse --yes to skip the confirmation prompt.\n' "$(autolith_product_name)"
+  printf '\nRemove the following without starting a session:\n- The %s installation\n- Managed runtimes\n- Built images\n- Caches\n- The BSD sandbox module installed with this copy\n\nUser data is kept:\n- Conversations\n- Memories\n- Agendas\n- Image commits\n- Settings\n- Credentials\n- Configuration\n\nUse --yes to skip confirmation. Module removal requires administrator access.\n' "$(autolith_product_name)"
 }
 
 # The client and daemon can both start directly from a Nix store path.
@@ -368,6 +368,7 @@ autolith_uninstall()
   local home=${HOME:-}
   local directory_name data_root state_root cache_root config_root bin_directory
   local entry link target candidate status=0
+  local module_installer=${BASH_SOURCE[0]%/*}/install module_root= module_path=
   local -a targets=()
   local -a links=()
 
@@ -437,6 +438,20 @@ autolith_uninstall()
       fi
     done
   done
+  # The module belongs to the installation that created it, not to a release.
+  case $(uname -s) in
+    FreeBSD|NetBSD)
+      for candidate in "$install_root" "$data_root/installation"; do
+        [[ -d $candidate && ! -L $candidate ]] || continue
+        module_path=$(AUTOLITH_INSTALL_ROOT="$candidate" "$module_installer" --sandbox-module-path) ||
+          return 1
+        if [[ -n $module_path ]]; then
+          module_root=$candidate
+          break
+        fi
+      done
+      ;;
+  esac
 
   if [[ ${#targets[@]} -eq 0 && ${#links[@]} -eq 0 ]]; then
     printf 'There is nothing to remove for %s.\n' "$(autolith_product_name)" >&2
@@ -445,6 +460,9 @@ autolith_uninstall()
     for entry in ${targets[@]+"${targets[@]}"} ${links[@]+"${links[@]}"}; do
       printf '  %s\n' "$entry" >&2
     done
+    if [[ -n $module_path ]]; then
+      printf '  System-wide sandbox module, if unchanged:\n  %s\n' "$module_path" >&2
+    fi
     printf 'User data stays in %s, %s, and %s.\n' \
       "$data_root" "$state_root" "$config_root" >&2
     if [[ $uninstall_confirmed != true ]]; then
@@ -461,6 +479,10 @@ autolith_uninstall()
           return 1
           ;;
       esac
+    fi
+    # Keep the launcher for a retry if authorization or removal fails.
+    if [[ -n $module_path ]]; then
+      AUTOLITH_INSTALL_ROOT="$module_root" "$module_installer" --remove-sandbox-module >&2 || return 1
     fi
     for entry in ${links[@]+"${links[@]}"} ${targets[@]+"${targets[@]}"}; do
       if autolith_uninstall_remove "$entry"; then

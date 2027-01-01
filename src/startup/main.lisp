@@ -671,10 +671,11 @@ update through their flake or Nix profile."
    :name        "uninstall"
    :description "remove the installation and keep user data"
    :long-description
-   "Removes the packaged installation, managed runtimes, built images, and
-caches. Conversations, facts, agendas, image commits, settings, credentials,
-and configuration stay. The stable launcher performs the removal before any
-Lisp starts."
+   "Remove the packaged installation, managed runtimes, built images, caches
+and any unchanged BSD sandbox module that this installation created. Module
+removal requires administrator access. Keep conversations, facts, agendas,
+image commits, settings, credentials and configuration. The stable launcher
+performs the removal before Lisp starts."
    :options     (list (make-option ':flag
                                    :long-name   "yes"
                                    :key         ':yes
