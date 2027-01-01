@@ -416,8 +416,7 @@ recorded tool handler also replaces the handler in the definition record."
     (handler-case
         (let ((autolith-asdf::*current-lode*   lode)
               (*extension-registration-source* source))
-          (lode/ensure-load-hook)
-          (asdf:load-system name :force t)
+          (lode/load-system name :force-p t)
           (when configuration
             (lode-changes-apply configuration name))
           (lode-change-reinstall name registry)

@@ -38,6 +38,14 @@ lose their component paths and a reload cannot prune them."
                  (autolith-asdf::call-with-lode-file lode file #'call-next-method)
                  (call-next-method))))))
 
+(-> lode/load-system ((or asdf:system string) &key (:force-p boolean)) t)
+(defun lode/load-system (system &key force-p)
+  "Load SYSTEM and its dependencies. If FORCE-P is true, rebuild SYSTEM."
+  (lode/ensure-load-hook)
+  ;; The host is already in the image. A fresh FASL cache must not trigger
+  ;; a second load of Autolith while we are activating a lode.
+  (asdf:load-system system :force force-p :force-not '("autolith")))
+
 (-> lode/manifest-lookup (string pathname list) function)
 (defun lode/manifest-lookup (system manifest manifests)
   "Return a scoped ASDF search function for SYSTEM and its sibling MANIFESTS."
@@ -210,13 +218,12 @@ RESOLVED-SYSTEM and MANIFEST-LOOKUP from its dependency ordering pass."
           (handler-case
               (progn
                 (when (or force-p (not (asdf:component-loaded-p lode)))
-                  (lode/ensure-load-hook)
                   (let ((autolith-asdf::*current-lode* lode)
                         (asdf:*system-definition-search-functions*
                           (if search
                               (cons search asdf:*system-definition-search-functions*)
                               asdf:*system-definition-search-functions*)))
-                    (asdf:load-system lode :force force-p)))
+                    (lode/load-system lode :force-p force-p)))
                 (when configuration
                   (lode-changes-apply configuration name))
                 (setf run (autolith-manager:activate *lode-manager* lode :context context))
