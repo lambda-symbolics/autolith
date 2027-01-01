@@ -550,11 +550,13 @@ if notices are disabled."
                  (error () nil))
             collect (provider-registration-name registration))))
 
-(-> application/offered-provider-p (string (option string) list) boolean)
-(defun application/offered-provider-p (provider-name current-provider credentialed)
-  "Return true when PROVIDER-NAME is credentialed or serves the current model."
-  (or (and current-provider (string= provider-name current-provider))
-      (and (member provider-name credentialed :test #'string=) t)))
+(-> application/offered-provider-p (provider-registration (option string) list) boolean)
+(defun application/offered-provider-p (registration current-provider credentialed)
+  "Offer the current provider and those with local credentials or external sign-in."
+  (let ((name (provider-registration-name registration)))
+    (or (null (provider-registration-sign-in-methods registration))
+        (and current-provider (string= name current-provider))
+        (and (member name credentialed :test #'string=) t))))
 
 (-> application/model-items (application &key (:provider (option string))) list)
 (defun application/model-items (application &key provider)
@@ -569,7 +571,7 @@ if notices are disabled."
           for name = (provider-registration-name registration)
           when (if provider
                    (string= name (provider/canonical-name provider))
-                   (application/offered-provider-p name current-provider credentialed))
+                   (application/offered-provider-p registration current-provider credentialed))
             append
             (loop for metadata in (provider-registration-models registration)
                   for model = (provider-model-name metadata)

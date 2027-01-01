@@ -241,10 +241,12 @@ are normalized after executable init and cache loading establish their provider.
 
 (-> provider-registration-sign-in-methods (provider-registration) list)
 (defun provider-registration-sign-in-methods (registration)
-  "Return the sign-in methods for REGISTRATION in default order."
+  "Return the sign-in methods in default order, or NIL for external sign-in."
   (cond
     ((provider-registration-authenticator registration)
      '(:api-key))
+    ((eq (provider-registration-protocol registration) ':cli)
+     nil)
     ((member (provider-registration-name registration) '("vertex-gemini" "vertex-anthropic") :test #'equal)
      '(:adc))
     (t
@@ -263,10 +265,12 @@ are normalized after executable init and cache loading establish their provider.
 
 (-> provider-credential-status (configuration provider-registration &key (:refresh-p boolean)) keyword)
 (defun provider-credential-status (configuration registration &key refresh-p)
-  "Report :available, :missing, :unconfigured or :failed without exposing credentials.
+  "Report :available, :missing, :external, :unconfigured or :failed without exposing credentials.
 
 With REFRESH-P, acquire request credentials, which may refresh them. Otherwise
 inspect only local sources. Availability in that mode does not verify a token."
+  (unless (provider-registration-sign-in-methods registration)
+    (return-from provider-credential-status ':external))
   (handler-case
       (let* ((provider (funcall (provider-registration-factory registration) configuration))
              (manager  (provider-credential-manager provider)))

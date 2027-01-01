@@ -136,6 +136,7 @@
                        for provider = (when (member ':api-key methods)
                                         (provider-authentication-provider (application-configuration application) name))
                        for manager = (when provider (provider-credential-manager provider))
+                       when methods
                        collect (list :name        name
                                      :description (provider-registration-description registration)
                                      :methods     methods

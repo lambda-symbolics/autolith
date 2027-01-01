@@ -1595,7 +1595,7 @@ until it returns a result or the user leaves the dialog. Remote dialogs take pri
 
 (-> channel-view/model-choices (list (option string)) list)
 (defun channel-view/model-choices (catalog provider)
-  "Return the choices in CATALOG for PROVIDER or for the current and credentialed providers."
+  "Filter CATALOG by PROVIDER. Otherwise offer the current provider and those with local credentials or external sign-in."
   (let ((filter (and provider (provider/canonical-name provider)))
         (active (getf catalog :provider)))
     (loop for item in (getf catalog :items)
@@ -1604,7 +1604,7 @@ until it returns a result or the user leaves the dialog. Remote dialogs take pri
           for current-p = (and (equal name active) (equal (getf item :id) (getf catalog :model)))
           when (if filter
                    (equal name filter)
-                   (or (equal name active) (getf item :credential-stored-p)))
+                   (or (equal name active) (getf item :credential-stored-p) (getf item :external-auth-p)))
             collect (list :id id :label id :group name :current-p current-p
                           :model (getf item :id) :provider name
                           :description (format nil "~{~A~^; ~}"

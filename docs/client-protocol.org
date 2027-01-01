@@ -1064,6 +1064,10 @@ Keep API keys, sign-in instructions and authorization codes in the local
 client UI. Exclude them from transcripts, input history and logs. Use the
 same writable subscription throughout a sign-in attempt.
 
+Offer models with =:external-auth-p t= in the =:models= reply even if
+=:credential-stored-p= is nil. Sign in through the external application.
+These providers have no entry in =:auth-providers=.
+
 1. Request =:auth-providers=. The result contains =:current= and =:items=.
    Provider rows contain =:name=, =:description=, =:methods=, =:label= and
    =:note=. Build the provider and method choices locally.

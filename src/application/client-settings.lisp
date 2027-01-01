@@ -91,15 +91,16 @@
                   when (application-client/visible-setting-p setting)
                     collect (application-client/setting-item application setting)))))
 
-(-> application-client/model-item (provider-registration provider-model &key (:stored-p boolean)) list)
-(defun application-client/model-item (registration model &key stored-p)
-  "Return the metadata of MODEL. STORED-P tells whether a credential of REGISTRATION is stored."
-  (list :id                  (provider-model-name model)
-        :provider            (provider-registration-name registration)
-        :selection-id        (provider-model-selection-id (provider-model-name model) registration)
-        :description         (provider-model-description model)
-        :credential-stored-p stored-p
-        :context-window      (provider-model-context-window model)))
+(-> application-client/model-item (provider-registration provider-model keyword) list)
+(defun application-client/model-item (registration model credential-status)
+  "Return the metadata of MODEL and the CREDENTIAL-STATUS of REGISTRATION."
+  (list* :id                  (provider-model-name model)
+         :provider            (provider-registration-name registration)
+         :selection-id        (provider-model-selection-id (provider-model-name model) registration)
+         :description         (provider-model-description model)
+         :credential-stored-p (eq credential-status ':available)
+         :context-window      (provider-model-context-window model)
+         (when (eq credential-status ':external) '(:external-auth-p t))))
 
 (-> application-client-models (application) list)
 (defun application-client-models (application)
@@ -109,12 +110,11 @@
     (list :model (config :model configuration) :provider (and current (provider-registration-name current))
           :items
           (loop for registration in (provider-registrations)
-                for stored-p = (handler-case
-                                   (eq (provider-credential-status configuration registration :refresh-p nil) ':available)
-                                 (error () nil))
+                for status = (handler-case
+                                 (provider-credential-status configuration registration :refresh-p nil)
+                               (error () ':failed))
                 append (loop for model in (provider-registration-models registration)
-                             collect (application-client/model-item registration model
-                                                                    :stored-p stored-p))))))
+                             collect (application-client/model-item registration model status))))))
 
 (-> application-client/setting-input (application setting t) t)
 (defun application-client/setting-input (application setting wire-value)
