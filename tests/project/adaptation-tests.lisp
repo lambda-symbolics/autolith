@@ -9,16 +9,13 @@
     (conversation integer)
     null)
 (defun project-adaptation-tests/append-late-turn (conversation seconds-after)
-  "Append one synthetic user turn SECONDS-AFTER conversation creation."
-  (let ((record
-          (list :message
-                :seq (conversation-next-sequence conversation)
-                :time    (+ (conversation-created-at conversation) seconds-after)
-                :role    ':user
-                :content "later project work")))
-    (log-append (conversation-log-pathname conversation) record)
-    (conversation/note-activity conversation record)
-    (incf (conversation-next-sequence conversation)))
+  "Write a user turn to the log at SECONDS-AFTER the creation of CONVERSATION."
+  (log-append (conversation-log-pathname conversation)
+              (list :message
+                    :seq     (conversation-next-sequence conversation)
+                    :time    (+ (conversation-created-at conversation) seconds-after)
+                    :role    ':user
+                    :content "later project work"))
   nil)
 
 (-> project-adaptation-tests/substantial-conversation
@@ -26,14 +23,14 @@
     conversation)
 (defun project-adaptation-tests/substantial-conversation
     (configuration identifier)
-  "Create and persist one hour-long synthetic conversation."
+  "Persist and load a conversation with an hour of recorded activity."
   (let ((conversation
           (conversation-create configuration :identifier identifier)))
     (conversation-append-user-message conversation "begin project work")
     (project-adaptation-tests/append-late-turn
      conversation
      *project-adaptation-substantial-seconds*)
-    conversation))
+    (conversation-load (conversation-pathname conversation))))
 
 (-> project-adaptation-tests/offers (configuration conversation pathname) null)
 (defun project-adaptation-tests/offers (configuration conversation project-root)
@@ -127,6 +124,7 @@
       (conversation-append-user-message conversation "older")
       (conversation-append-summary conversation (make-continuation :intent "First checkpoint"))
       (project-adaptation-tests/append-late-turn conversation *project-adaptation-substantial-seconds*)
+      (setf conversation (conversation-load-snapshot identity))
       (conversation-append-summary conversation (make-continuation :intent "Second checkpoint"))
       (project-adaptation-tests/append-late-turn conversation 1)
       (let ((metadata (scan project-key)))
