@@ -146,6 +146,7 @@ exit \"$AUTOLITH_TEST_STATUS\"
 "
                (test-fake-sbcl-version)))
       (dolist (case '((1 "acp")
+                      (1 "run-job" "--permissions" "sandbox" "acp")
                       (75 "client" "--" "program" "--recovery" "" "two words")
                       (76 "client" "--" "program" "--from-source")))
         (destructuring-bind (expected-status &rest arguments) case

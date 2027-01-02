@@ -220,22 +220,60 @@
              *standard-output* (list (terminal-span ':notice "· no world server is running"))
              (world-terminal/status-output-styled-p *standard-output*)))))))
 
-(defmethod main/new-detached ((directory pathname) (launch list))
-  "Create a fresh channel for DIRECTORY with the options LAUNCH without opening a view."
+(-> main/call-with-new-channel (pathname list function) t)
+(defun main/call-with-new-channel (directory launch function)
+  "Open a fresh channel for DIRECTORY with LAUNCH. Call FUNCTION with the connection, channel ID and incarnation."
   (let* ((configuration   (main/world-configuration))
          (permission-mode (or (config :permission-mode configuration) ':ask))
          (connection      (world-startup-connect configuration :start-p          t
                                                                 :permission-mode permission-mode
                                                                 :immutable-p     (getf launch :immutable-p))))
     (unwind-protect
-         (let ((identifier (world-client-open connection :directory directory :new-p t
-                                                        :permission-mode permission-mode
-                                                        :launch          launch)))
-           (world-terminal/write-styled-line
-            *standard-output* (channel-open-instruction identifier)
-            (world-terminal/status-output-styled-p *standard-output*)))
-      (world-mux-close connection)))
+         (multiple-value-bind (identifier started-p incarnation)
+             (world-client-open connection :directory directory :new-p t
+                                           :permission-mode permission-mode
+                                           :launch          launch)
+           (declare (ignore started-p))
+           (funcall function connection identifier incarnation))
+      (world-mux-close connection))))
+
+(defmethod main/new-detached ((directory pathname) (launch list))
+  "Create a fresh channel for DIRECTORY with the options LAUNCH without opening a view."
+  (main/call-with-new-channel
+   directory launch
+   (lambda (connection identifier incarnation)
+     (declare (ignore connection incarnation))
+     (world-terminal/write-styled-line
+      *standard-output* (channel-open-instruction identifier)
+      (world-terminal/status-output-styled-p *standard-output*))))
   nil)
+
+(-> main/run-job (clingon:command) integer)
+(defun main/run-job (command)
+  "Run one assignment from COMMAND in the current directory and return the exit status."
+  (let ((launch (main/launch-options command :permission-mode (getopt* command ':permissions)))
+        (text   (run-job-prompt command)))
+    (handler-case
+        (main/call-with-new-channel
+         (uiop:getcwd) launch
+         (lambda (connection channel incarnation)
+           (run-job-submit connection :channel channel :incarnation incarnation :text text)))
+      ((or autolith-error world-protocol-error) (condition)
+        (format *error-output* "run-job: ~A~%" condition)
+        1))))
+
+(-> main/run-job-command () clingon:command)
+(defun main/run-job-command ()
+  "Return the command for one noninteractive assignment."
+  (make-command
+   :name             "run-job"
+   :description      "run one prompt in a new channel and print the final answer"
+   :usage            "[PROMPT]"
+   :long-description "Pass one quoted prompt or redirect standard input. The entire input is one message."
+   :handler
+   (lambda (command)
+     (let ((status (main/run-job command)))
+       (unless (zerop status) (uiop:quit status))))))
 
 (-> main/world-commands () list)
 (defun main/world-commands ()
@@ -243,6 +281,7 @@
   (list (main/usage-command)
         (main/world-status-command)
         (main/world-tell-command)
+        (main/run-job-command)
         (main/world-channel-command "detach" "detach a hosted channel from its terminal" ':detach)
         (main/world-channel-command "pause" "pause a hosted channel" ':pause)
         (main/world-start-command)

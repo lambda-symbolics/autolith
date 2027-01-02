@@ -1006,6 +1006,33 @@ has to wait for the editor, Escape behind that input is read after the switch.
 A yellow number counts messages received since this terminal last viewed the
 channel. =@= counts mentions.
 
+*** Run one assignment from a script
+
+Use =autolith run-job= to start a new channel in the current directory and
+wait for the final answer. Pass one quoted prompt or redirect standard
+input. Autolith treats the entire input as one message, even if it starts
+with a Lisp form.
+
+#+BEGIN_SRC sh
+autolith run-job 'Summarize the changes in the working tree.'
+autolith run-job --permissions sandbox < review.txt > answer.md
+#+END_SRC
+
+Autolith starts the local server if needed. Use the usual =--model=,
+=--provider= and =--permissions= options. You cannot approve requests from
+this client.
+
+You get the final answer on standard output after any follow-up turns for
+background jobs. You can reopen the saved conversation with =autolith open=.
+Diagnostics go to standard error.
+
+| Exit status | Meaning |
+|-------------+---------|
+|           0 | You received an answer. |
+|           1 | The job failed or ended without an answer. |
+|          64 | The invocation or prompt was invalid. |
+|         130 | The job was cancelled or you interrupted the client. |
+
 *** Manage channels from the shell
 
 Run =autolith status= to see the server process ID, the version of Autolith

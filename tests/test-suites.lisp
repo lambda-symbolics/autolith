@@ -758,6 +758,7 @@
   test-client-setting-revision
   test-client-setting-values
   test-client-model-credentials
+  test-client-run-job test-client-run-job-errors test-client-run-job-answer
   test-client-subscription-exact-completion
   test-client-subscription-early-completion
   test-client-subscription-closure-wakes-waiter

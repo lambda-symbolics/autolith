@@ -1,9 +1,10 @@
-#+title: The removed run-job command
+#+title: The original file-based run-job command
 
-Autolith had a =run-job= command from version 0.46.0 to version 0.76.0. The
-command was used to run one assignment without a terminal. The result was
-written to a file. The command was called from scripts and from CI. This
-document describes what users saw of the command in version 0.76.0.
+For the current command, see [[file:clanker-guide.org::*Run one assignment from a script][Run one assignment from a script]].
+
+From version 0.46.0 through 0.76.0, users ran =autolith run-job= from
+scripts and CI to save the result of one assignment to a file. This
+document describes the interface in version 0.76.0.
 
 * Invocation
 

@@ -131,6 +131,9 @@ autolith_launcher_parse()
         if [[ $command_seen == false && $argument == acp ]]; then
           acp_requested=true
         fi
+        if [[ $command_seen == false && $argument == run-job ]]; then
+          client_requested=true
+        fi
         if [[ $command_seen == false && $argument == client ]]; then
           client_requested=true
           options_ended=true
