@@ -62,6 +62,15 @@ autolith enable-lodes autolith-debug autolith-lsp
 
 Release packages include the AUI graphical client. Run =aui= to start it,
 or =autolith= to use the terminal client.
+On Linux, you can also open Autolith from the applications menu.
+
+The number in the AUI window title is the total of unread messages from
+all top-level chats. New messages in the current chat count as unread while
+the window is minimized or out of focus. Return to the chat to mark them as read.
+
+You can also see the count on the macOS Dock or a Linux launcher with Unity
+badge support. On GNOME without a compatible dock, open the notification list
+in the top bar. On Linux, you need GLib and a session bus for these indicators.
 
 On Apple silicon, use the native arm64 release even when installing from a
 Rosetta shell. You can also start that release from a translated application,
