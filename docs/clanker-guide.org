@@ -1035,11 +1035,11 @@ You get the final answer on standard output after any follow-up turns for
 background jobs. You can reopen the saved conversation with =autolith open=.
 Diagnostics go to standard error.
 
-| Exit status | Meaning |
-|-------------+---------|
-|           0 | You received an answer. |
-|           1 | The job failed or ended without an answer. |
-|          64 | The invocation or prompt was invalid. |
+| Exit status | Meaning                                              |
+|-------------+------------------------------------------------------|
+|           0 | You received an answer.                              |
+|           1 | The job failed or ended without an answer.           |
+|          64 | The invocation or prompt was invalid.                |
 |         130 | The job was cancelled or you interrupted the client. |
 
 *** Manage channels from the shell
