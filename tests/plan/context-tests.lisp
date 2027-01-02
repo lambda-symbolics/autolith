@@ -78,3 +78,37 @@
           (test-assert (not (search "old-worker" new))
                        "the projection does not retain the summarized old plan")))))
   nil)
+
+(-> test-plan-verifies-completed-subject () null)
+(defun test-plan-verifies-completed-subject ()
+  "Check the subject recorded at completion across changes to the knowledge view."
+  (with-test-configuration (base root)
+    (let ((configuration (configuration-copy base :working-directory root)))
+      (dolist (predicate '("item.selected" "item.checked"))
+        (knowledge-define-schema configuration
+                                 (knowledge-make-schema
+                                  :predicate predicate
+                                  :arguments '((:name "item" :type :entity)))))
+      (let* ((selected (knowledge-tests/said configuration "item.selected" '("a")
+                                             :quote "Select a"))
+             (steps '((:id "check" :text "Check {?item}" :status "done"
+                       :requires (("item.selected" "?item"))
+                       :verify ("item.checked" "?item")))))
+        (plan-update configuration
+                     (plan-tool/receipts steps nil (knowledge-tests/view configuration)))
+        (let ((step (first (workspace-plan-steps (plan-load configuration)))))
+          (flet ((check () (plan-step-check step (knowledge-tests/view configuration))))
+            (test-assert (getf (check) :unverified) "no check has been observed")
+            (knowledge-tests/said configuration "item.checked" '("b") :quote "Checked b")
+            (test-assert (getf (check) :unverified) "checking b cannot verify a")
+            (test-knowledge-retract configuration selected)
+            (knowledge-tests/said configuration "item.selected" '("b") :quote "Select b")
+            (let ((result (check)))
+              (test-assert (and (getf result :changed) (getf result :unverified))
+                           "a new selection cannot redirect a completed check"))
+            (let ((proof (knowledge-tests/said configuration "item.checked" '("a")
+                                               :quote "Checked a")))
+              (test-assert (not (getf (check) :unverified)) "checking a verifies a")
+              (test-knowledge-retract configuration proof)
+              (test-assert (getf (check) :unverified) "withdrawing a leaves only b")))))))
+  nil)
