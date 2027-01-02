@@ -168,8 +168,10 @@
 (-> world-delivery/record-p (t) boolean)
 (defun world-delivery/record-p (form)
   "Return true when FORM is one valid delivery record."
-  (and (sexp-store:record-check form :tag ':delivery :fields *world-delivery-fields*
-                                     :keyword-keys-p t)
+  (and (sexp-store:record-check form :tag              ':delivery
+                                     :fields           *world-delivery-fields*
+                                     :allow-other-keys nil
+                                     :keyword-keys-p   t)
        (let ((fields (rest form)))
          (and (or (non-empty-string-p (getf fields :text)) (not (null (getf fields :images))))
               (or (and (not (getf fields :intent)) (not (getf fields :submission)))
