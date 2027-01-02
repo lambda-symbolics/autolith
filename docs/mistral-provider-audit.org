@@ -15,9 +15,9 @@ The three sampled conversations used the direct Mistral provider. Their configur
 
 | Sample | Model | Cutoff | Assistant messages | Tool calls | Recorded reasoning items | Usage records | Reported reasoning tokens | Reported output tokens |
 |--------+-------+--------+--------------------+------------+--------------------------+---------------+---------------------------+------------------------|
-| Flash  | Flash |    556 |                 49 |        165 |                        0 |            58 |                   122,707 |                147,718 |
-| Nano A | Nano  |   2024 |                159 |        662 |                        0 |           171 |                   158,756 |                226,671 |
-| Nano B | Nano  |   2442 |                204 |        773 |                        0 |           217 |                   214,454 |                280,426 |
+| Flash  | Flash |    556 |                 49 |        165 |                        0 |            58 | 122,707                   | 147,718                |
+| Nano A | Nano  |   2024 |                159 |        662 |                        0 |           171 | 158,756                   | 226,671                |
+| Nano B | Nano  |   2442 |                204 |        773 |                        0 |           217 | 214,454                   | 280,426                |
 
 The 446 nonempty usage records had distinct response IDs within each sample. Records without usage were excluded rather than counted as zero-token completions. The counts are provider-reported usage, not proof of the model's internal cognition. The stored provider items are normalized results, not the original server-sent event streams, so they do not establish the exact historical wire shape.
 
@@ -71,8 +71,8 @@ The [[https://docs.mistral.ai/api/endpoint/chat][Mistral chat schema]] permits f
 
 | Received arguments | Normalized result |
 |--------------------+-------------------|
-| ="{\"n\":42}"=        | ={"n":42}=          |
-| ={"n":42}=           | ={}=                |
+| ="{\"n\":42}"=     | ={"n":42}=        |
+| ={"n":42}=         | ={}=              |
 
 The frequency of object arguments and the behavior of partial or mixed representations are unknown. This reproduction was not rerun during consolidation.
 

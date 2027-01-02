@@ -271,6 +271,17 @@ source location and include the reason, for example:
 ; mallet:suppress no-ignore-errors -- best-effort cleanup
 #+END_EXAMPLE
 
+** Align Org tables
+
+Run this command to align the tables in all tracked Org files:
+
+#+BEGIN_SRC sh
+emacs -Q --script script/align-org-tables.el
+#+END_SRC
+
+Append =--check= to list files with misaligned tables without editing them.
+The exit status is 1 if any table needs alignment.
+
 ** Debug checks interactively
 
 To diagnose a stalled worker, set =AUTOLITH_TEST_STACK_AFTER= to a positive
@@ -547,12 +558,12 @@ appear beneath the original invocation and arguments. Background handoffs keep
 Autolith reports the session status over the interactive terminal using the
 [[https://www.superlogical.com/rex/docs/build/program-status][OSC 7501 Program Status Protocol]] and =app=autolith=:
 
-| Status | When reported |
-|--------+---------------|
-| =idle= | At startup or after cancellation |
-| =working= | During foreground input and resumed model turns |
-| =done= or =error= | After success or failure, until the next input or model turn |
-| =blocked= | For an input selector (=kind=question=), an approval (=kind=permission=), or authentication (=kind=auth=) |
+| Status            | When reported                                                                                             |
+|-------------------+-----------------------------------------------------------------------------------------------------------|
+| =idle=            | At startup or after cancellation                                                                          |
+| =working=         | During foreground input and resumed model turns                                                           |
+| =done= or =error= | After success or failure, until the next input or model turn                                              |
+| =blocked=         | For an input selector (=kind=question=), an approval (=kind=permission=), or authentication (=kind=auth=) |
 
 Reports include the conversation title. Progress from children and background
 jobs appears in the transcript. Reports omit prompt text, assignments,
@@ -617,13 +628,13 @@ requires manual recovery.
 (resource.read :uri "channel:current" :start-sequence 120 :record-count 10)
 #+END_SRC
 
-| Resource | Use |
-|----------+-----|
-| =channel:current= | Read recent history, including records from before compaction. |
-| =channel:TARGET= | Read another channel by name, path or ID. |
-| =channel:list= | Find channels and their participants. Reading does not subscribe you. |
-| =papercut:current= | List active reports about the running Autolith harness or its tools. |
-| =papercut:id/ID= | Read one papercut. Percent-encode the stable ID if necessary. |
+| Resource           | Use                                                                   |
+|--------------------+-----------------------------------------------------------------------|
+| =channel:current=  | Read recent history, including records from before compaction.        |
+| =channel:TARGET=   | Read another channel by name, path or ID.                             |
+| =channel:list=     | Find channels and their participants. Reading does not subscribe you. |
+| =papercut:current= | List active reports about the running Autolith harness or its tools.  |
+| =papercut:id/ID=   | Read one papercut. Percent-encode the stable ID if necessary.         |
 
 History searches are limited to one channel and match all the search terms.
 Page by sequence number or read a long record on its own. Use =(papercuts)= to
@@ -985,11 +996,11 @@ While a channel opens, press Escape to return. You can type ahead for the
 channel that opens or the one you return to. If the input queue fills or a paste
 has to wait for the editor, Escape behind that input is read after the switch.
 
-| Marker | Meaning |
-|--------+---------|
-| =▌= | Current channel in this terminal |
-| =▸= / =▾= | Closed or open group |
-| =●= / =○= | Agent working or hosted but idle |
+| Marker    | Meaning                              |
+|-----------+--------------------------------------|
+| =▌=       | Current channel in this terminal     |
+| =▸= / =▾= | Closed or open group                 |
+| =●= / =○= | Agent working or hosted but idle     |
 | =·= / =?= | No running session or unknown status |
 
 A yellow number counts messages received since this terminal last viewed the
@@ -1033,12 +1044,12 @@ channel. In both cases, you also delete all channels nested in that channel.
 For local backups or diagnostics, these are the default roots. An absolute
 value for the corresponding XDG variable overrides each default.
 
-| Purpose | XDG variable | Default |
-|---------+--------------+---------|
-| Configuration | =XDG_CONFIG_HOME= | =~/.config/autolith/= |
-| Durable data | =XDG_DATA_HOME= | =~/.local/share/autolith/= |
-| Process state | =XDG_STATE_HOME= | =~/.local/state/autolith/= |
-| Cache | =XDG_CACHE_HOME= | =~/.cache/autolith/= |
+| Purpose       | XDG variable      | Default                    |
+|---------------+-------------------+----------------------------|
+| Configuration | =XDG_CONFIG_HOME= | =~/.config/autolith/=      |
+| Durable data  | =XDG_DATA_HOME=   | =~/.local/share/autolith/= |
+| Process state | =XDG_STATE_HOME=  | =~/.local/state/autolith/= |
+| Cache         | =XDG_CACHE_HOME=  | =~/.cache/autolith/=       |
 
 Packagers can set =AUTOLITH_DIRECTORY_NAME= to replace =autolith= in the
 per-user roots. See [[*Configure Autolith][Configure Autolith]].
@@ -1531,13 +1542,13 @@ the file during authentication and is not sent over the connection.
 
 The following environment variables configure newly created applications:
 
-| Variable | Default | Meaning |
-|-
-| =AUTOLITH_MANAGEMENT_REPL_TRANSPORT= | =unix= | =unix= or =tcp=. |
-| =AUTOLITH_MANAGEMENT_REPL_UNIX_SOCKET= | =${XDG_STATE_HOME:-~/.local/state}/autolith/management/repl.sock= | Unix socket pathname. |
-| =AUTOLITH_MANAGEMENT_REPL_TCP_ADDRESS= | =127.0.0.1= | IPv4 loopback listener address. |
-| =AUTOLITH_MANAGEMENT_REPL_TCP_PORT= | =4141= | TCP listener port. |
-| =AUTOLITH_MANAGEMENT_REPL_TOKEN_FILE= | =${XDG_CONFIG_HOME:-~/.config}/autolith/management-repl.token= | Mode-0600 token file. |
+| Variable                               | Default                                                           | Meaning                         |
+|----------------------------------------+-------------------------------------------------------------------+---------------------------------|
+| =AUTOLITH_MANAGEMENT_REPL_TRANSPORT=   | =unix=                                                            | =unix= or =tcp=.                |
+| =AUTOLITH_MANAGEMENT_REPL_UNIX_SOCKET= | =${XDG_STATE_HOME:-~/.local/state}/autolith/management/repl.sock= | Unix socket pathname.           |
+| =AUTOLITH_MANAGEMENT_REPL_TCP_ADDRESS= | =127.0.0.1=                                                       | IPv4 loopback listener address. |
+| =AUTOLITH_MANAGEMENT_REPL_TCP_PORT=    | =4141=                                                            | TCP listener port.              |
+| =AUTOLITH_MANAGEMENT_REPL_TOKEN_FILE=  | =${XDG_CONFIG_HOME:-~/.config}/autolith/management-repl.token=    | Mode-0600 token file.           |
 
 Evaluation and authentication deadlines are 10 seconds. Frames are bounded to
 1 MiB, source and output to 256 KiB, and queued evaluations and clients to 64.

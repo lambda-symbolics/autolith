@@ -22,17 +22,17 @@ directory.
 
 The command accepted these options:
 
-| Option                         | Meaning                                                                             |
-|--------------------------------+-------------------------------------------------------------------------------------|
-| =--input FILE=                 | A job file that contained one data-only S-expression.                               |
-| =--prompt TEXT=                | An inline assignment. With =--prompt -=, it was read from standard input.           |
-| =--id ID=                      | The identifier of an inline job. It was only valid together with =--prompt=.        |
-| =--output FILE=                | The file to which the result was written.                                           |
-| =--model MODEL=                | The model that was used for this launch only.                                       |
-| =--provider PROVIDER=          | The registered provider of =--model=.                                               |
-| =--permissions MODE=           | The permission mode: =ask=, =auto=, =sandbox= or =full=.                            |
-| =--immutable=                  | A switch that disabled changes of the source and of the configuration.              |
-| =--pristine=                   | A switch that booted the tracked source without private mutations and user init.    |
+| Option                         | Meaning                                                                               |
+|--------------------------------+---------------------------------------------------------------------------------------|
+| =--input FILE=                 | A job file that contained one data-only S-expression.                                 |
+| =--prompt TEXT=                | An inline assignment. With =--prompt -=, it was read from standard input.             |
+| =--id ID=                      | The identifier of an inline job. It was only valid together with =--prompt=.          |
+| =--output FILE=                | The file to which the result was written.                                             |
+| =--model MODEL=                | The model that was used for this launch only.                                         |
+| =--provider PROVIDER=          | The registered provider of =--model=.                                                 |
+| =--permissions MODE=           | The permission mode: =ask=, =auto=, =sandbox= or =full=.                              |
+| =--immutable=                  | A switch that disabled changes of the source and of the configuration.                |
+| =--pristine=                   | A switch that booted the tracked source without private mutations and user init.      |
 | =--site-config-root DIRECTORY= | The directory of the site configuration. It was loaded before the user configuration. |
 
 * Job file
@@ -102,12 +102,12 @@ If telemetry was enabled, the job was reported as one run.
 Jobs could not ask for approval. Requests were decided according to the
 permission mode:
 
-| Mode      | Shell commands                                                           | External tools that need approval |
-|-----------+--------------------------------------------------------------------------+-----------------------------------|
-| =full=    | Commands were allowed.                                                   | Tools were allowed.               |
-| =sandbox= | Commands ran in the sandbox. They were denied if no sandbox was available. | Tools were denied.              |
-| =auto=    | Commands were classified by the model.                                   | Tools were denied.                |
-| =ask=     | Commands were denied.                                                    | Tools were denied.                |
+| Mode      | Shell commands                                                             | External tools that need approval |
+|-----------+----------------------------------------------------------------------------+-----------------------------------|
+| =full=    | Commands were allowed.                                                     | Tools were allowed.               |
+| =sandbox= | Commands ran in the sandbox. They were denied if no sandbox was available. | Tools were denied.                |
+| =auto=    | Commands were classified by the model.                                     | Tools were denied.                |
+| =ask=     | Commands were denied.                                                      | Tools were denied.                |
 
 In the =auto= mode, a command was classified for full access or denial. The
 model received the prompt of the job as the instructions of the user.
@@ -138,16 +138,16 @@ This is a failed result:
 
 Results contained these fields:
 
-| Field          | Content                                                                              |
-|----------------+--------------------------------------------------------------------------------------|
-| =:id=          | The identifier of the job. It was an empty string if no identifier could be read.    |
-| =:status=      | The outcome of the job: =:succeeded=, =:failed= or =:cancelled=.                     |
-| =:result=      | The final response of the agent. Only successful results contained this field.       |
-| =:failure=     | A category and a message of at most 2,000 characters. Other results contained it.    |
-| =:trace-id=    | The identifier of the saved conversation. It was absent if no turn had started.      |
-| =:usage=       | The counts of input tokens, output tokens and provider requests.                     |
-| =:started-at=  | The start of the job as a UTC timestamp.                                             |
-| =:finished-at= | The end of the job as a UTC timestamp.                                               |
+| Field          | Content                                                                           |
+|----------------+-----------------------------------------------------------------------------------|
+| =:id=          | The identifier of the job. It was an empty string if no identifier could be read. |
+| =:status=      | The outcome of the job: =:succeeded=, =:failed= or =:cancelled=.                  |
+| =:result=      | The final response of the agent. Only successful results contained this field.    |
+| =:failure=     | A category and a message of at most 2,000 characters. Other results contained it. |
+| =:trace-id=    | The identifier of the saved conversation. It was absent if no turn had started.   |
+| =:usage=       | The counts of input tokens, output tokens and provider requests.                  |
+| =:started-at=  | The start of the job as a UTC timestamp.                                          |
+| =:finished-at= | The end of the job as a UTC timestamp.                                            |
 
 The =:result= text was limited to 500,000 bytes and 5,000 lines. These limits
 were changed with the environment variables =AUTOLITH_TASK_MAX_OUTPUT_BYTES=
@@ -159,24 +159,24 @@ this status, because the command had no time limit.
 
 Failures had one of these categories:
 
-| Category               | Cause                                                                            |
-|------------------------+----------------------------------------------------------------------------------|
-| =:input-not-found=     | The job file did not exist.                                                      |
-| =:invalid-input=       | The job file or the prompt could not be read, or a limit was exceeded.           |
-| =:invalid-envelope=    | A field of the job was missing, unknown or invalid.                              |
-| =:unsupported-version= | =:version= was not 1.                                                            |
-| =:provider-failure=    | The provider, the authentication, a rate limit or the transport failed.          |
-| =:child-failure=       | The turn failed for another reason or did not complete.                          |
-| =:cancelled=           | The turn was cancelled. The status was =:cancelled=.                             |
+| Category               | Cause                                                                                |
+|------------------------+--------------------------------------------------------------------------------------|
+| =:input-not-found=     | The job file did not exist.                                                          |
+| =:invalid-input=       | The job file or the prompt could not be read, or a limit was exceeded.               |
+| =:invalid-envelope=    | A field of the job was missing, unknown or invalid.                                  |
+| =:unsupported-version= | =:version= was not 1.                                                                |
+| =:provider-failure=    | The provider, the authentication, a rate limit or the transport failed.              |
+| =:child-failure=       | The turn failed for another reason or did not complete.                              |
+| =:cancelled=           | The turn was cancelled. The status was =:cancelled=.                                 |
 | =:process-failure=     | A failure happened outside the turn, for example during the creation of the session. |
 
 * Exit status
 
-| Status | Meaning                                 |
-|--------+-----------------------------------------|
-| 0      | The job succeeded.                      |
-| 1      | The job failed or was cancelled.        |
-| 64     | The call or the job input was invalid.  |
+| Status | Meaning                                |
+|--------+----------------------------------------|
+|      0 | The job succeeded.                     |
+|      1 | The job failed or was cancelled.       |
+|     64 | The call or the job input was invalid. |
 
 Invalid job inputs produced a failure result and the status 64. Invalid calls
 produced no result file. A call without =--output= is an example of an invalid

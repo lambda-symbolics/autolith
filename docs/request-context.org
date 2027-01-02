@@ -11,11 +11,11 @@ do not invalidate the stable provider cache prefix.
 
 ** Config keys
 
-| Key                         | Kind    | Current Lisp source                            |
-|-----------------------------+---------+------------------------------------------------|
-| =:lisp-image-entries=         | text    | bounded rows from =lisp-image-prompt-entries=   |
-| =:agenda=                     | text    | bounded active rows from =agenda-prompt-item-lines= |
-| =:agenda-p=                   | boolean | current workspace agenda has active items          |
+| Key                   | Kind    | Current Lisp source                                 |
+|-----------------------+---------+-----------------------------------------------------|
+| =:lisp-image-entries= | text    | bounded rows from =lisp-image-prompt-entries=       |
+| =:agenda=             | text    | bounded active rows from =agenda-prompt-item-lines= |
+| =:agenda-p=           | boolean | current workspace agenda has active items           |
 
 * Saved worker images
 

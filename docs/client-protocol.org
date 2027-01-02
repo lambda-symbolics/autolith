@@ -91,10 +91,10 @@ The =:result= of the handshake contains:
 Verify that =:server-id= matches the identifier from the launcher.
 Check the returned capabilities before you subscribe. The three capabilities are:
 
-| Capability | Use |
-|------------+-----|
-| =:approvals= | Answer approval prompts with =:approves-p t=. |
-| =:debugger= | Answer debugger restart prompts. |
+| Capability    | Use                                                                  |
+|---------------+----------------------------------------------------------------------|
+| =:approvals=  | Answer approval prompts with =:approves-p t=.                        |
+| =:debugger=   | Answer debugger restart prompts.                                     |
 | =:evaluation= | Evaluate Lisp in the client process and receive cancellation events. |
 
 The interaction types are =:approval= and =:restart=.
@@ -150,66 +150,66 @@ route-private data and for mutations.
 
 *** World and connection requests
 
-| Method | Required fields | Optional fields | Mutation |
-|--------+-----------------+-----------------+----------|
-| =:hello= | =:versions=, =:capabilities= | =:operation-scope=, =:client-pid= | no |
-| =:subscribe= | =:subscription-id=, =:topics= | =:channel-id=, =:epoch=, =:cursor=, =:incarnation=, =:evaluates-p=, =:watches-p=, =:approves-p= | no |
-| =:unsubscribe= | =:subscription-id= | none | no |
-| =:operation-status= | =:operation-id= | none | no |
-| =:open= | none | =:directory=, =:channel=, =:permission-mode=, =:launch=, =:new-p=, =:mcp-servers=, =:inbox-p=, =:latest-p=, =:switch-p= | yes |
-| =:status= | none | none | no |
-| =:close= | =:channel-id= | none | yes |
-| =:pause= | =:channel-id= | none | yes |
-| =:resume= | =:channel-id= | none | yes |
-| =:park= | =:channel-id= | none | yes |
-| =:detach= | =:channel-id= | none | yes |
-| =:catalogue= | none | =:revision=, =:topology-revision=, =:offset=, =:limit=, =:status-only-p=, =:details-p=, =:runtime-p= | no |
-| =:resolve= | none | =:participant-id=, =:designator=, =:channel-id= | no |
-| =:quiesce= | none | =:channels= | yes |
-| =:changed= | =:domains= | =:channel-id= | no |
-| =:history= | =:channel-id= | =:before=, =:after=, =:through-record-sequence=, =:limit= | no |
-| =:wake-channel= | =:channel-id= | none | no |
-| =:person-unread= | none | none | no |
-| =:stop= | none | none | yes |
+| Method              | Required fields               | Optional fields                                                                                                         | Mutation |
+|---------------------+-------------------------------+-------------------------------------------------------------------------------------------------------------------------+----------|
+| =:hello=            | =:versions=, =:capabilities=  | =:operation-scope=, =:client-pid=                                                                                       | no       |
+| =:subscribe=        | =:subscription-id=, =:topics= | =:channel-id=, =:epoch=, =:cursor=, =:incarnation=, =:evaluates-p=, =:watches-p=, =:approves-p=                         | no       |
+| =:unsubscribe=      | =:subscription-id=            | none                                                                                                                    | no       |
+| =:operation-status= | =:operation-id=               | none                                                                                                                    | no       |
+| =:open=             | none                          | =:directory=, =:channel=, =:permission-mode=, =:launch=, =:new-p=, =:mcp-servers=, =:inbox-p=, =:latest-p=, =:switch-p= | yes      |
+| =:status=           | none                          | none                                                                                                                    | no       |
+| =:close=            | =:channel-id=                 | none                                                                                                                    | yes      |
+| =:pause=            | =:channel-id=                 | none                                                                                                                    | yes      |
+| =:resume=           | =:channel-id=                 | none                                                                                                                    | yes      |
+| =:park=             | =:channel-id=                 | none                                                                                                                    | yes      |
+| =:detach=           | =:channel-id=                 | none                                                                                                                    | yes      |
+| =:catalogue=        | none                          | =:revision=, =:topology-revision=, =:offset=, =:limit=, =:status-only-p=, =:details-p=, =:runtime-p=                    | no       |
+| =:resolve=          | none                          | =:participant-id=, =:designator=, =:channel-id=                                                                         | no       |
+| =:quiesce=          | none                          | =:channels=                                                                                                             | yes      |
+| =:changed=          | =:domains=                    | =:channel-id=                                                                                                           | no       |
+| =:history=          | =:channel-id=                 | =:before=, =:after=, =:through-record-sequence=, =:limit=                                                               | no       |
+| =:wake-channel=     | =:channel-id=                 | none                                                                                                                    | no       |
+| =:person-unread=    | none                          | none                                                                                                                    | no       |
+| =:stop=             | none                          | none                                                                                                                    | yes      |
 
 *** Channel requests
 
-| Method | Required fields | Optional fields | Mutation |
-|--------+-----------------+-----------------+----------|
-| =:state= | none | none | no |
-| =:settings= | none | none | no |
-| =:models= | none | none | no |
-| =:interaction-detail= | =:interaction-id=, =:revision= | =:offset=, =:limit=, =:field-index=, =:entry-only-p= | no |
-| =:facts= | none | =:scope=, =:query=, =:offset=, =:limit= | no |
-| =:fact-get= | =:fact-id= | none | no |
-| =:fact-save= | none | =:fact-id=, =:revision=, =:scope=, =:title=, =:tags=, =:content= | yes |
-| =:fact-forget= | =:fact-id=, =:revision= | none | yes |
-| =:set-setting= | =:name=, =:value= | =:revision= | yes |
-| =:operations= | none | =:topic= | no |
-| =:complete= | =:kind=, =:query= | =:limit= | no |
-| =:invoke= | none | =:operation=, =:arguments=, =:input= | yes |
-| =:resolve-channel-deletion= | =:subscription-id= | =:target= | no |
-| =:delete-channel= | =:subscription-id=, =:source=, =:target=, =:channels= | none | yes |
-| =:jobs= | none | =:cursor=, =:limit= | no |
-| =:job-cancel= | =:job-id= | none | yes |
-| =:image-content= | =:image-id= | =:offset=, =:limit= | no |
-| =:upload= | =:content= | =:name=, =:mime=, =:resource-id=, =:offset=, =:more-p= | yes |
-| =:submit= | =:text= | =:uploads=, =:steer-p=, =:source=, =:cancel-on-disconnect-p= | yes |
-| =:cancel= | none | =:submission-id=, =:target-operation-id= | yes |
-| =:interrupt-turn= | =:turn-token=, =:subscription-id= | none | yes |
-| =:cancel-input= | =:submission-id= | =:return-draft-p= | yes |
-| =:input-history= | =:subscription-id= | =:start=, =:before=, =:limit= | no |
-| =:auth-providers= | =:subscription-id= | none | no |
-| =:auth-set-key= | =:subscription-id=, =:provider=, =:key= | none | yes |
-| =:auth-start= | =:subscription-id=, =:provider=, =:method= | none | yes |
-| =:auth-status= | =:subscription-id=, =:auth-id= | none | no |
-| =:auth-cancel= | =:subscription-id=, =:auth-id= | none | yes |
-| =:evaluate= | =:source= | none | yes |
-| =:evaluated= | =:evaluation=, =:succeeded-p=, =:text= | =:sections= | no |
-| =:onboarding-state= | none | none | no |
-| =:onboarding-record= | =:lessons=, =:status= | none | yes |
-| =:user-operation= | =:source= | =:status=, =:text= | yes |
-| =:answer-interaction= | =:interaction-id=, =:revision=, =:action= | =:value= | yes |
+| Method                      | Required fields                                       | Optional fields                                                  | Mutation |
+|-----------------------------+-------------------------------------------------------+------------------------------------------------------------------+----------|
+| =:state=                    | none                                                  | none                                                             | no       |
+| =:settings=                 | none                                                  | none                                                             | no       |
+| =:models=                   | none                                                  | none                                                             | no       |
+| =:interaction-detail=       | =:interaction-id=, =:revision=                        | =:offset=, =:limit=, =:field-index=, =:entry-only-p=             | no       |
+| =:facts=                    | none                                                  | =:scope=, =:query=, =:offset=, =:limit=                          | no       |
+| =:fact-get=                 | =:fact-id=                                            | none                                                             | no       |
+| =:fact-save=                | none                                                  | =:fact-id=, =:revision=, =:scope=, =:title=, =:tags=, =:content= | yes      |
+| =:fact-forget=              | =:fact-id=, =:revision=                               | none                                                             | yes      |
+| =:set-setting=              | =:name=, =:value=                                     | =:revision=                                                      | yes      |
+| =:operations=               | none                                                  | =:topic=                                                         | no       |
+| =:complete=                 | =:kind=, =:query=                                     | =:limit=                                                         | no       |
+| =:invoke=                   | none                                                  | =:operation=, =:arguments=, =:input=                             | yes      |
+| =:resolve-channel-deletion= | =:subscription-id=                                    | =:target=                                                        | no       |
+| =:delete-channel=           | =:subscription-id=, =:source=, =:target=, =:channels= | none                                                             | yes      |
+| =:jobs=                     | none                                                  | =:cursor=, =:limit=                                              | no       |
+| =:job-cancel=               | =:job-id=                                             | none                                                             | yes      |
+| =:image-content=            | =:image-id=                                           | =:offset=, =:limit=                                              | no       |
+| =:upload=                   | =:content=                                            | =:name=, =:mime=, =:resource-id=, =:offset=, =:more-p=           | yes      |
+| =:submit=                   | =:text=                                               | =:uploads=, =:steer-p=, =:source=, =:cancel-on-disconnect-p=     | yes      |
+| =:cancel=                   | none                                                  | =:submission-id=, =:target-operation-id=                         | yes      |
+| =:interrupt-turn=           | =:turn-token=, =:subscription-id=                     | none                                                             | yes      |
+| =:cancel-input=             | =:submission-id=                                      | =:return-draft-p=                                                | yes      |
+| =:input-history=            | =:subscription-id=                                    | =:start=, =:before=, =:limit=                                    | no       |
+| =:auth-providers=           | =:subscription-id=                                    | none                                                             | no       |
+| =:auth-set-key=             | =:subscription-id=, =:provider=, =:key=               | none                                                             | yes      |
+| =:auth-start=               | =:subscription-id=, =:provider=, =:method=            | none                                                             | yes      |
+| =:auth-status=              | =:subscription-id=, =:auth-id=                        | none                                                             | no       |
+| =:auth-cancel=              | =:subscription-id=, =:auth-id=                        | none                                                             | yes      |
+| =:evaluate=                 | =:source=                                             | none                                                             | yes      |
+| =:evaluated=                | =:evaluation=, =:succeeded-p=, =:text=                | =:sections=                                                      | no       |
+| =:onboarding-state=         | none                                                  | none                                                             | no       |
+| =:onboarding-record=        | =:lessons=, =:status=                                 | none                                                             | yes      |
+| =:user-operation=           | =:source=                                             | =:status=, =:text=                                               | yes      |
+| =:answer-interaction=       | =:interaction-id=, =:revision=, =:action=             | =:value=                                                         | yes      |
 
 Identifiers are nonempty strings unless a different type is specified.
 Use booleans for fields ending in =-p=. Interaction revisions are positive
@@ -790,14 +790,14 @@ Text can include a range from =:start= up to but excluding =:end=. These
 positions count characters. If =:truncated-p= is true, indicate that only
 part of the record is visible.
 
-| Kind | Fields in the record data |
-|------+---------------------------|
-| =:message= | =:role=, =:text=, =:format= and optional =:images= for user messages |
-| =:input=, =:output= | =:text= and =:format= |
-| =:thought=, =:compaction= | =:text= |
-| =:notice= | =:format :plain=, =:text=, =:level= and optional =:ranges= and =:links= |
-| =:tool-call= | =:name=, =:arguments= and =:call-id=. Text edits may include =:edited-lines= and =:edit-diff=. |
-| =:tool-result= | =:call-id= of the matching call, =:status= and =:text= |
+| Kind                      | Fields in the record data                                                                      |
+|---------------------------+------------------------------------------------------------------------------------------------|
+| =:message=                | =:role=, =:text=, =:format= and optional =:images= for user messages                           |
+| =:input=, =:output=       | =:text= and =:format=                                                                          |
+| =:thought=, =:compaction= | =:text=                                                                                        |
+| =:notice=                 | =:format :plain=, =:text=, =:level= and optional =:ranges= and =:links=                        |
+| =:tool-call=              | =:name=, =:arguments= and =:call-id=. Text edits may include =:edited-lines= and =:edit-diff=. |
+| =:tool-result=            | =:call-id= of the matching call, =:status= and =:text=                                         |
 
 User messages can include an ordered list of image descriptors in =:images=.
 Each descriptor contains =:id=, =:artifact=, =:mime=, =:width= and =:height=.
@@ -850,11 +850,11 @@ The current semantic range kinds are:
 
 Links contain =:start=, =:end= and one of the following target fields:
 
-| Target field | Local action |
-|--------------+--------------|
-| =:copy-text= | Copy the string to the clipboard. |
+| Target field   | Local action                       |
+|----------------+------------------------------------|
+| =:copy-text=   | Copy the string to the clipboard.  |
 | =:insert-text= | Insert the string into the editor. |
-| =:url= | Open the URL in the browser. |
+| =:url=         | Open the URL in the browser.       |
 
 For plain output, display =:text= once. Ignore unfamiliar range kinds.
 Preserve the text.

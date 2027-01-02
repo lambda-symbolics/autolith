@@ -13,8 +13,8 @@ The search tools are the default for discovery, do not shell out to
 rg/find if not needed.
 After at most 2 searches, read the most promising results.
 
-| Tool           | Use                                                                                                     |
-|----------------+---------------------------------------------------------------------------------------------------------|
+| Tool             | Use                                                                                                     |
+|------------------+---------------------------------------------------------------------------------------------------------|
 | =search.content= | Bare identifier for a specific symbol/phrase. Keep plain matching unless a regex/fuzzy match is needed. |
 | =search.files=   | One or two terms for a file or topic.                                                                   |
 | =search.glob=    | Extension or tree pattern.                                                                              |
@@ -52,14 +52,14 @@ fields listed for that operation. For revision-gated edits, use the URI and
 
 *** Files, scratchpads, and global skill sources
 
-| op | Required | Optional |
-|----+----------+----------|
-| =replace-lines= | =start-line=, =end-line=, =content= | =start-anchor=, =end-anchor= |
-| =delete-lines= | =start-line=, =end-line= | =start-anchor=, =end-anchor= |
-| =insert-before= | =line=, =content= | =anchor= |
-| =insert-after= | =line=, =content= | =anchor= |
-| =replace-empty= | =content= | |
-| =scratchpad-delete= | | |
+| op                  | Required                            | Optional                     |
+|---------------------+-------------------------------------+------------------------------|
+| =replace-lines=     | =start-line=, =end-line=, =content= | =start-anchor=, =end-anchor= |
+| =delete-lines=      | =start-line=, =end-line=            | =start-anchor=, =end-anchor= |
+| =insert-before=     | =line=, =content=                   | =anchor=                     |
+| =insert-after=      | =line=, =content=                   | =anchor=                     |
+| =replace-empty=     | =content=                           |                              |
+| =scratchpad-delete= |                                     |                              |
 
 - Use original line numbers starting at 1. Only target lines listed as
   visible for the revision. Ranges include both ends. Operations must not
@@ -83,13 +83,13 @@ fields listed for that operation. For revision-gated edits, use the URI and
 Send one operation per call. Use =agenda:current= for agenda operations and
 =papercut:id/<percent-encoded-stable-id>= for papercut operations.
 
-| op | Required | Optional |
-|----+----------+----------|
-| =agenda-add= | =text= | =status=, =fact-ids= |
-| =agenda-update= | =id= and at least one of =text=, =status=, =fact-ids= | The other fields from that set |
-| =agenda-remove= | =id= | |
-| =papercut-assess= | =verdict=, =note= | =diagnostic= |
-| =papercut-close= | =resolution= | =diagnostic= |
+| op                | Required                                              | Optional                       |
+|-------------------+-------------------------------------------------------+--------------------------------|
+| =agenda-add=      | =text=                                                | =status=, =fact-ids=           |
+| =agenda-update=   | =id= and at least one of =text=, =status=, =fact-ids= | The other fields from that set |
+| =agenda-remove=   | =id=                                                  |                                |
+| =papercut-assess= | =verdict=, =note=                                     | =diagnostic=                   |
+| =papercut-close=  | =resolution=                                          | =diagnostic=                   |
 
 - Use the stable item ID for =id=. Supply nonempty =text= for the complete
   agenda item. The complete submitted text is stored for additions and replacements.
@@ -112,17 +112,17 @@ exact =fact:id/<percent-encoded-stable-id>=, send one revision-gated operation.
 See =docs/agent-reference/knowledge.org= under the source root for scope and
 workflow details.
 
-| op | Destination | Required | Optional |
-|----+-------------+----------+----------|
-| =fact-assert= | =fact:relevant=, =fact:workspace=, =fact:global= or your =fact:personal= | =content= or =predicate= and =arguments= or both | Other fact fields below |
-| =fact-replace= | Exact fact | | Fact fields below |
-| =fact-retract= | Exact fact | | =reason=, =support= |
-| =predicate-define= | =fact:relevant= | =predicate=, =arguments= | =key=, =template=, =description=, =scope= |
-| =predicate-retire= | =fact:relevant= | =predicate= | =scope= |
-| =rule-define= | =fact:relevant= | =id=, =premises=, =conclusion= | =guards=, =bindings=, =predicates=, =description= |
-| =contract-define= | =fact:relevant= | =id=, =tool= | =when=, =requires=, =effects=, =observes=, =accepts=, =description=, =scope= |
-| =contract-retire= | =fact:relevant= | =id= | =scope= |
-| =diagnosis-retire= | =fact:relevant= | =id= | =scope= |
+| op                 | Destination                                                              | Required                                         | Optional                                                                     |
+|--------------------+--------------------------------------------------------------------------+--------------------------------------------------+------------------------------------------------------------------------------|
+| =fact-assert=      | =fact:relevant=, =fact:workspace=, =fact:global= or your =fact:personal= | =content= or =predicate= and =arguments= or both | Other fact fields below                                                      |
+| =fact-replace=     | Exact fact                                                               |                                                  | Fact fields below                                                            |
+| =fact-retract=     | Exact fact                                                               |                                                  | =reason=, =support=                                                          |
+| =predicate-define= | =fact:relevant=                                                          | =predicate=, =arguments=                         | =key=, =template=, =description=, =scope=                                    |
+| =predicate-retire= | =fact:relevant=                                                          | =predicate=                                      | =scope=                                                                      |
+| =rule-define=      | =fact:relevant=                                                          | =id=, =premises=, =conclusion=                   | =guards=, =bindings=, =predicates=, =description=                            |
+| =contract-define=  | =fact:relevant=                                                          | =id=, =tool=                                     | =when=, =requires=, =effects=, =observes=, =accepts=, =description=, =scope= |
+| =contract-retire=  | =fact:relevant=                                                          | =id=                                             | =scope=                                                                      |
+| =diagnosis-retire= | =fact:relevant=                                                          | =id=                                             | =scope=                                                                      |
 
 The formal definition and retirement operations require active knowledge.
 Typed fact fields and partial retraction by =support= also require active
@@ -250,8 +250,8 @@ Use =(autolith:redact text :language "en")= in worker forms or scratchpads
 for local censorship-model redaction. It returns a string and =:ok= on
 success, or =nil= and a failure status.
 
-| Tool        | Use                                                                        |
-|-------------+----------------------------------------------------------------------------|
+| Tool          | Use                                                                        |
+|---------------+----------------------------------------------------------------------------|
 | =lisp.source= | Read source matching pinned SBCL before instrumenting implementation Lisp. |
 | =lisp.repls=  | Inspect the live REPL pool.                                                |
 | =lisp.images= | Inspect saved-image notes.                                                 |
@@ -264,12 +264,12 @@ instructions you need, call =skill.load= again.
 Look up each configured MCP server by its exact namespace in =learn=.
 Autolith updates MCP discovery automatically.
 
-| Tool                              | Use                                                                                  |
-|-----------------------------------+--------------------------------------------------------------------------------------|
-| =skill.load=                        | Read the current instructions by exact catalog name.                                  |
-| =mcp.status=                        | Inspect connections.                                                                 |
-| =mcp.resources= / =mcp.read-resource= | Resources.                                                                           |
-| =mcp.prompts= / =mcp.get-prompt=      | Prompts.                                                                             |
+| Tool                                  | Use                                                  |
+|---------------------------------------+------------------------------------------------------|
+| =skill.load=                          | Read the current instructions by exact catalog name. |
+| =mcp.status=                          | Inspect connections.                                 |
+| =mcp.resources= / =mcp.read-resource= | Resources.                                           |
+| =mcp.prompts= / =mcp.get-prompt=      | Prompts.                                             |
 
 ** Images
 
@@ -306,13 +306,13 @@ the same route as =channel.send=. Ask the child to report its findings back to
 your channel. To read the child's history, pass =channel:id/ID= to =resource.read=,
 using the channel ID for =ID=.
 
-| Tool          | Use                                                                                                                                               |
-|---------------+---------------------------------------------------------------------------------------------------------------------------------------------------|
-| =child.spawn=   | Independent or specialized work that significantly improves correctness or speed. Do not spawn a single child for work you can complete directly. |
-| =job.get=       | Inspect a tool job when its completion preview is not enough. |
-| =job.list=      | Rediscover visible IDs.                                                                                                                           |
-| =job.cancel=    | Stop work that is no longer needed.                                                                                                               |
-| =channel.send=  | Send work to a child by name or channel path, or report back to =@parent=. |
-| =child.rename=  | Give a child a name that says what it does.                                                                                                       |
-| =child.update=  | Update an idle child's model, effort or permissions, or compact its history. All update options are optional.                                     |
-| =child.remove=  | Delete an idle child you no longer need, with its channel and its own children.                                                                   |
+| Tool           | Use                                                                                                                                               |
+|----------------+---------------------------------------------------------------------------------------------------------------------------------------------------|
+| =child.spawn=  | Independent or specialized work that significantly improves correctness or speed. Do not spawn a single child for work you can complete directly. |
+| =job.get=      | Inspect a tool job when its completion preview is not enough.                                                                                     |
+| =job.list=     | Rediscover visible IDs.                                                                                                                           |
+| =job.cancel=   | Stop work that is no longer needed.                                                                                                               |
+| =channel.send= | Send work to a child by name or channel path, or report back to =@parent=.                                                                        |
+| =child.rename= | Give a child a name that says what it does.                                                                                                       |
+| =child.update= | Update an idle child's model, effort or permissions, or compact its history. All update options are optional.                                     |
+| =child.remove= | Delete an idle child you no longer need, with its channel and its own children.                                                                   |

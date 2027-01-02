@@ -140,29 +140,29 @@ a partially live identity set, or resumes cleanup for a published deletion.
 
 * Library boundaries
 
-| Library | Generic implementation | Autolith integration |
-|---------+------------------------+----------------------|
-| agentcomms | ACP v1 schema, symmetric JSON-RPC, owned request handlers and session lifecycle | Sessions as world-server channels, durable replay, event projection and editor approvals |
-| cl-llm-provider-api | Wire clients, request execution, context resolution, structured contracts, layered provider registry with model discovery | Builtin registrations, extension sources, the model cache file, subscription adapters, conversation projection, contributors |
-| cl-rfc8628 | Scoped credential use and coordinated refresh | Credential paths, bootstrap ownership, provider exchanges                        |
-| mcparen/managed | Connection lifecycle, discovery snapshots and budgets | Configuration, authorization, tool registry and provider schema projection |
-| cl-lsp | Stdio JSON-RPC, language-server lifecycle, document synchronization and diagnostics | Trusted configuration, project selection, tool operations and edit hooks |
-| lisp-em | Bounded Emacs server protocol framing, socket ownership and quoting | Trusted socket configuration, base64-bound Emacs Lisp forms and JSON result decoding |
-| lambda-debugger | Live restart selection, recovery validation and execution, observable outcomes and typed condition metadata | Control conditions, source evaluation policy, model diagnosis and terminal renderer |
-| surgeon | Definition kinds, apropos, lambda lists, restart choice, definition signatures, exact undo capture and source form spans | Tool rendering, mutation journal, image commits, replay and the contributor and command undo methods |
-| cl-hashline | Visible-line validation, SHA-256 anchors, original-coordinate edits and revision-gated publication callbacks | JSON operations, observation state, bounded reads, temporary files and platform atomic publication |
-| setinka | Typed settings, layered sources, durable stores, listeners and dependent reconciliation | Setting definitions, provider-aware model checks, the preferences file and runtime side effects |
-| argo | JSON value model, strict RFC 8259 decoding, validated encoding and limits | Provider wire items, tool arguments and conversation replay |
-| sexp-store | Validated transactions, segmented logs and sidecars | Record schemas, scope, lifecycle and corruption policy |
-| datalisp | Typed terms, predicate schemas, bounded rules, joins, explicit negation, proof alternatives, conflicts and queries | Stored identities, evidence, visibility, prose, trust, contracts and annealing |
-| clinker-transcript | Ordered projection and reconciliation | Conversation meaning and durable repair decisions |
-| image-daemon/runtime | Process supervision and the management REPL | World startup, channel subscriptions and shutdown |
-| clinedi | Modal sessions, editor/history state and terminal transports | Completion, submission, paste and interruption policy |
-| sito | Fuzzy scores, match positions and ranking of short strings | The sidebar's channel filter and @mention completion |
-| prezdivka | Readable two-word names, random or fixed by a key, and a free one among taken names | The handle a new agent starts with |
-| cl-termdown | Column layout, Markdown fence lifecycle and semantic span presentation | Transcript composition, source-copy widgets and stream finalization |
-| clermaid | Bounded Mermaid parsing and terminal-cell diagram layout | Mermaid fenced blocks through cl-termdown |
-| cl-exec-sandbox | Bounded raw capture files, process cleanup, capture metadata and byte head/tail sampling | Private execution-owned log artifacts, preview budgets, retention, durable references and authorized resource reads |
+| Library              | Generic implementation                                                                                                    | Autolith integration                                                                                                         |
+|----------------------+---------------------------------------------------------------------------------------------------------------------------+------------------------------------------------------------------------------------------------------------------------------|
+| agentcomms           | ACP v1 schema, symmetric JSON-RPC, owned request handlers and session lifecycle                                           | Sessions as world-server channels, durable replay, event projection and editor approvals                                     |
+| cl-llm-provider-api  | Wire clients, request execution, context resolution, structured contracts, layered provider registry with model discovery | Builtin registrations, extension sources, the model cache file, subscription adapters, conversation projection, contributors |
+| cl-rfc8628           | Scoped credential use and coordinated refresh                                                                             | Credential paths, bootstrap ownership, provider exchanges                                                                    |
+| mcparen/managed      | Connection lifecycle, discovery snapshots and budgets                                                                     | Configuration, authorization, tool registry and provider schema projection                                                   |
+| cl-lsp               | Stdio JSON-RPC, language-server lifecycle, document synchronization and diagnostics                                       | Trusted configuration, project selection, tool operations and edit hooks                                                     |
+| lisp-em              | Bounded Emacs server protocol framing, socket ownership and quoting                                                       | Trusted socket configuration, base64-bound Emacs Lisp forms and JSON result decoding                                         |
+| lambda-debugger      | Live restart selection, recovery validation and execution, observable outcomes and typed condition metadata               | Control conditions, source evaluation policy, model diagnosis and terminal renderer                                          |
+| surgeon              | Definition kinds, apropos, lambda lists, restart choice, definition signatures, exact undo capture and source form spans  | Tool rendering, mutation journal, image commits, replay and the contributor and command undo methods                         |
+| cl-hashline          | Visible-line validation, SHA-256 anchors, original-coordinate edits and revision-gated publication callbacks              | JSON operations, observation state, bounded reads, temporary files and platform atomic publication                           |
+| setinka              | Typed settings, layered sources, durable stores, listeners and dependent reconciliation                                   | Setting definitions, provider-aware model checks, the preferences file and runtime side effects                              |
+| argo                 | JSON value model, strict RFC 8259 decoding, validated encoding and limits                                                 | Provider wire items, tool arguments and conversation replay                                                                  |
+| sexp-store           | Validated transactions, segmented logs and sidecars                                                                       | Record schemas, scope, lifecycle and corruption policy                                                                       |
+| datalisp             | Typed terms, predicate schemas, bounded rules, joins, explicit negation, proof alternatives, conflicts and queries        | Stored identities, evidence, visibility, prose, trust, contracts and annealing                                               |
+| clinker-transcript   | Ordered projection and reconciliation                                                                                     | Conversation meaning and durable repair decisions                                                                            |
+| image-daemon/runtime | Process supervision and the management REPL                                                                               | World startup, channel subscriptions and shutdown                                                                            |
+| clinedi              | Modal sessions, editor/history state and terminal transports                                                              | Completion, submission, paste and interruption policy                                                                        |
+| sito                 | Fuzzy scores, match positions and ranking of short strings                                                                | The sidebar's channel filter and @mention completion                                                                         |
+| prezdivka            | Readable two-word names, random or fixed by a key, and a free one among taken names                                       | The handle a new agent starts with                                                                                           |
+| cl-termdown          | Column layout, Markdown fence lifecycle and semantic span presentation                                                    | Transcript composition, source-copy widgets and stream finalization                                                          |
+| clermaid             | Bounded Mermaid parsing and terminal-cell diagram layout                                                                  | Mermaid fenced blocks through cl-termdown                                                                                    |
+| cl-exec-sandbox      | Bounded raw capture files, process cleanup, capture metadata and byte head/tail sampling                                  | Private execution-owned log artifacts, preview budgets, retention, durable references and authorized resource reads          |
 
 Retained shell output is split across =src/task/shell-logs.lisp= (private
 manifests and leases), =src/task/shell-log-retention.lisp= (deletion of old
@@ -275,16 +275,16 @@ receive separate namespaces even when identifiers coincide. Source locks use
 DATA paths so old and new writers share the same locks. Picker metadata is
 current if it contains the pathname, size and write date of the active segment.
 
-| State         | Components                                               |
-|---------------+----------------------------------------------------------|
-| Conversations | headers, messages, provider items, model choices         |
+| State         | Components                                                 |
+|---------------+------------------------------------------------------------|
+| Conversations | headers, messages, provider items, model choices           |
 | Fact store    | personal, workspace, and global facts, evidence, supports, |
-|               | predicates, rules, retractions, contracts, procedures,    |
-|               | diagnoses, and cases                                      |
+|               | predicates, rules, retractions, contracts, procedures,     |
+|               | diagnoses, and cases                                       |
 | Viewers       | the last knowledge snapshot each viewer saw (derived)      |
 | Agendas       | versioned workspace plans and fact identifiers             |
-| Papercuts     | user-visible defect reports and closure tombstones       |
-| Input vault   | queued follow-ups and steering after a crash             |
+| Papercuts     | user-visible defect reports and closure tombstones         |
+| Input vault   | queued follow-ups and steering after a crash               |
 
 - The append-only =facts.sexp= journal under the data root has a =:facts=
   header. Multi-record writes use a single =:transaction= form. Readers ignore
@@ -613,22 +613,22 @@ stable launcher
 
 Here's a rough, probably outdated map of the repository
 
-| Area                          | Primary source boundaries and dependencies                                                   |
-|-------------------------------+----------------------------------------------------------------------------------------------|
-| Application loop              | =src/startup/=, =src/agent/=, =src/application/=, =src/application/input-controller.lisp=       |
-| Terminal                      | =autolith/tui=, =client/tui/=, Clinedi, cl-colorist                                           |
-| Providers and credentials     | =src/provider/=                                                                                |
-| Tools and workspace resources | =src/tools/=, =src/resource/=, cl-exec-sandbox, clifff                                           |
-| Readable durable state        | =src/conversation/=, =src/state/=, =src/resource/agenda.lisp=, sexp-store                       |
+| Area                          | Primary source boundaries and dependencies                                                                                            |
+|-------------------------------+---------------------------------------------------------------------------------------------------------------------------------------|
+| Application loop              | =src/startup/=, =src/agent/=, =src/application/=, =src/application/input-controller.lisp=                                             |
+| Terminal                      | =autolith/tui=, =client/tui/=, Clinedi, cl-colorist                                                                                   |
+| Providers and credentials     | =src/provider/=                                                                                                                       |
+| Tools and workspace resources | =src/tools/=, =src/resource/=, cl-exec-sandbox, clifff                                                                                |
+| Readable durable state        | =src/conversation/=, =src/state/=, =src/resource/agenda.lisp=, sexp-store                                                             |
 | Facts and knowledge           | =src/state/facts.lisp=, =src/knowledge/=, =src/resource/fact.lisp=, =src/resource/fact-knowledge.lisp=, =src/agent/fact-context.lisp= |
-| Procedures                    | =src/knowledge/procedures.lisp=, =src/agent/procedure-context.lisp=, =src/tools/procedure.lisp= |
-| Workers and tasks             | =src/workers/=, =src/task/=, cl-jobpond, sbcl-workers                                            |
-| Live mutation                 | =src/self/=, =src/state/{durable-mutations,image-commits}.lisp=, surgeon                         |
-| Images and recovery           | =src/startup/active-image.lisp=, =recovery/=, =bin/=, sbcl-generations                               |
-| Configuration and startup     | =src/configuration/=, =src/world/transport/startup.lisp=, =src/state/updates.lisp=, sexp-config |
-| Channels and world server     | =src/world/=, image-daemon                                                                     |
-| Channel clients               | =src/world/transport/clients.lisp=, =src/application/{clients,approvals}.lisp=, =client/acp/=   |
-| Client screen and sidebar     | =client/tui/screen.lisp=, =client/tui/sidebar.lisp=, =client/tui/sidebar-panel.lisp=, clinedi |
+| Procedures                    | =src/knowledge/procedures.lisp=, =src/agent/procedure-context.lisp=, =src/tools/procedure.lisp=                                       |
+| Workers and tasks             | =src/workers/=, =src/task/=, cl-jobpond, sbcl-workers                                                                                 |
+| Live mutation                 | =src/self/=, =src/state/{durable-mutations,image-commits}.lisp=, surgeon                                                              |
+| Images and recovery           | =src/startup/active-image.lisp=, =recovery/=, =bin/=, sbcl-generations                                                                |
+| Configuration and startup     | =src/configuration/=, =src/world/transport/startup.lisp=, =src/state/updates.lisp=, sexp-config                                       |
+| Channels and world server     | =src/world/=, image-daemon                                                                                                            |
+| Channel clients               | =src/world/transport/clients.lisp=, =src/application/{clients,approvals}.lisp=, =client/acp/=                                         |
+| Client screen and sidebar     | =client/tui/screen.lisp=, =client/tui/sidebar.lisp=, =client/tui/sidebar-panel.lisp=, clinedi                                         |
 
 Read [[file:clanker-guide.org][the guide]] for setup and operation. Read =AGENTS.md= for
 repository rules and development policy.

@@ -13,14 +13,14 @@ progress out of the store.
 Read collections with optional =query= and =max-results=. Follow the turn's
 =fact:= resource permissions.
 
-| URI                                    | Access                                                        |
-|----------------------------------------+---------------------------------------------------------------|
-| =fact:relevant=                        | Current workspace, global and your personal facts. Assert to workspace by default, or specify global. |
-| =fact:workspace=                       | Read and assert facts for the current workspace.               |
-| =fact:global=                          | Read and assert facts that apply across workspaces.             |
-| =fact:personal=                        | Read and assert facts owned by your registered identity.      |
-| =fact:all=                             | Read-only across workspaces, including only your own personal facts. |
-| =fact:id/<percent-encoded-stable-id>=   | Inspect one case-sensitive ID and its evidence. Edit a stored assertion here. |
+| URI                                   | Access                                                                                                |
+|---------------------------------------+-------------------------------------------------------------------------------------------------------|
+| =fact:relevant=                       | Current workspace, global and your personal facts. Assert to workspace by default, or specify global. |
+| =fact:workspace=                      | Read and assert facts for the current workspace.                                                      |
+| =fact:global=                         | Read and assert facts that apply across workspaces.                                                   |
+| =fact:personal=                       | Read and assert facts owned by your registered identity.                                              |
+| =fact:all=                            | Read-only across workspaces, including only your own personal facts.                                  |
+| =fact:id/<percent-encoded-stable-id>= | Inspect one case-sensitive ID and its evidence. Edit a stored assertion here.                         |
 
 Use =resource.edit= directly on a writable collection for one or more
 =fact-assert= operations. On =fact:relevant=, batch predicate definitions,
@@ -61,14 +61,14 @@ flags or environment setup, save a workspace procedure on the spot with
 
 Match the mechanism to the work:
 
-| Choose | Use it for |
-|--------+------------|
-| Typed fact | Structured state, quantities, dates, versions, or flags that feed calculations, conflict checks, rules, or plans. |
-| Rule | Relationships, derived metrics, or invariants that should recompute automatically and flag contradictions. |
-| Procedure | Repeated multi-step workflows, finicky commands, or reusable queries. |
-| Saved diagnosis | Recurring, parameterized failures distinguished by reusable structured probes. |
-| Prose fact | Preferences, conventions, and qualitative lessons that do not need derivation or conflict checks. |
-| Direct tools | Truly one-off commands, calculations, and ad-hoc debugging. |
+| Choose          | Use it for                                                                                                        |
+|-----------------+-------------------------------------------------------------------------------------------------------------------|
+| Typed fact      | Structured state, quantities, dates, versions, or flags that feed calculations, conflict checks, rules, or plans. |
+| Rule            | Relationships, derived metrics, or invariants that should recompute automatically and flag contradictions.        |
+| Procedure       | Repeated multi-step workflows, finicky commands, or reusable queries.                                             |
+| Saved diagnosis | Recurring, parameterized failures distinguished by reusable structured probes.                                    |
+| Prose fact      | Preferences, conventions, and qualitative lessons that do not need derivation or conflict checks.                 |
+| Direct tools    | Truly one-off commands, calculations, and ad-hoc debugging.                                                       |
 
 Check the request-local catalogs for existing predicates, rules, contracts
 and diagnoses. Read =fact:predicates=, =fact:rules=, =fact:contracts= or
