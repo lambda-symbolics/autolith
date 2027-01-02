@@ -127,15 +127,17 @@
 
 (-> fact-knowledge/render-catalog
     (string list function &key (:query (option string)) (:maximum-results (option integer))
+                               (:filter (option function))
                                (:empty-message string))
     string)
-(defun fact-knowledge/render-catalog (kind entries writer &key query maximum-results empty-message)
+(defun fact-knowledge/render-catalog (kind entries writer &key query maximum-results filter empty-message)
   "Return complete definitions from ENTRIES that match QUERY.
 
 ENTRIES are (NAME SCOPE VERSION STATE BODY). WRITER receives one entry and
 an output stream. QUERY is a name fragment or an exact selector of the form
 NAME SCOPE [VERSION] [STATE]. If QUERY or MAXIMUM-RESULTS is supplied, bound
-the number of definitions. Otherwise return all definitions."
+the number of definitions. Otherwise return all definitions. FILTER, when
+provided, replaces name matching with a predicate on the definition body."
   (let* ((qualified-p (and query (find #\Space query)))
          (matches     (sort (loop for entry in entries
                                   for name = (first entry)
@@ -143,6 +145,7 @@ the number of definitions. Otherwise return all definitions."
                                   for state = (fourth entry)
                                   for label = (format nil "~A~@[ ~(~A~)~]" selector state)
                                   for rank = (cond
+                                             (filter (when (funcall filter (fifth entry)) 0))
                                                ((or (null query) (string-equal query name)
                                                     (string-equal query selector) (string-equal query label))
                                                 0)
@@ -204,7 +207,10 @@ the number of definitions. Otherwise return all definitions."
     string)
 (defun fact-knowledge/render-contracts (base workspace &key query maximum-results)
   "Return the complete definitions of the contracts visible from WORKSPACE."
-  (let ((entries
+  (let* ((prefix "observes:")
+         (predicate (when (and query (uiop:string-prefix-p prefix query))
+                      (subseq query (length prefix))))
+         (entries
           (loop for entry being the hash-values of (knowledge-base-contracts-table base)
                 for scope = (getf entry :scope)
                 for contract = (rest (getf entry :contract))
@@ -212,6 +218,11 @@ the number of definitions. Otherwise return all definitions."
                   collect (list (getf contract :id) scope (getf entry :contract-version) nil contract))))
     (fact-knowledge/render-catalog "contracts" entries #'fact-knowledge/write-contract
                                     :query query :maximum-results maximum-results
+                                    :filter (when predicate
+                                              (lambda (contract)
+                                                (find predicate (getf contract :observes)
+                                                      :key (lambda (item) (getf item :predicate))
+                                                      :test #'equal)))
                                     :empty-message "No contracts are defined.")))
 
 (-> fact-knowledge/write-procedure (list stream) null)
