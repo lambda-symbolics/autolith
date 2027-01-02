@@ -756,7 +756,8 @@ signal a TOOL-ERROR for an empty string."
 The list has one plist for each operation. :START is the number of the first
 replaced line, :LINES is the list of the replaced lines, and :ADDED-START is the
 number of the first added line in the result. :LINES is NIL for insertions.
-:ADDED-START is NIL for deletions."))
+:ADDED-START is NIL for deletions. The optional second value contains the
+styled rows of an external diff for the whole edit."))
 
 (defmethod resource-edited-lines ((resource resource) (context tool-context) (arguments hash-table))
   "Return NIL for a resource that is not edited by lines."
@@ -767,7 +768,7 @@ number of the first added line in the result. :LINES is NIL for insertions.
   (:documentation
    "Return the lines that a call of TOOL with ARGUMENTS replaces, or NIL.
 
-The list has the format returned by RESOURCE-EDITED-LINES."))
+The values have the format returned by RESOURCE-EDITED-LINES."))
 
 (defmethod tool-call-edited-lines ((tool tool) (context tool-context) (arguments hash-table))
   "Return NIL for a tool that does not edit resources."
@@ -941,7 +942,7 @@ so direct adapter calls never accumulate notes in the global value.")
   (resource-tool-edit (resource-tool/resolve tool context arguments) tool context arguments))
 
 (defmethod tool-call-edited-lines ((tool resource-edit-tool) (context tool-context) (arguments hash-table))
-  "Return the lines that the edit replaces in the resource identified by ARGUMENTS."
+  "Return the replaced lines and optional diff for the resource in ARGUMENTS."
   (resource-edited-lines (resource-tool/resolve tool context arguments) context arguments))
 
 

@@ -369,26 +369,37 @@ A read that starts with an overlong line fails before retaining its snapshot."
              :details (resource-tool/stale-edit-details base-revision)))))))
 
 (defmethod resource-edited-lines ((resource text-resource) (context tool-context) (arguments hash-table))
-  "Resolve the operations against the observed revision that they edit."
+  "Resolve the operations against the observed revision and return the lines and optional diff."
   (let ((conversation (tool-context-conversation context))
         (revision     (tool-argument arguments "base-revision"))
         (operations   (tool-argument arguments "operations")))
     (when revision
-      (with-recursive-lock-held ((conversation-resource-observation-lock conversation))
-        (let* ((state       (text-resource-edit-state resource conversation revision))
-               (observation (text-resource/check-revision
-                             resource state (text-resource-current-observation resource context)))
-               (lines       (text-resource-observation-lines observation))
-               (edits       (nth-value 1 (text-resource/edit-text
-                                          (resource-observation-content observation)
-                                          (map 'list #'text-resource/json-operation operations)
-                                          (text-resource-observation-state-visible-ranges state)))))
-          (loop for edit in (sort (copy-list edits) #'< :key (lambda (edit) (getf edit :input-index)))
-                for start = (getf edit :start)
-                collect (list :start       start
-                              :lines       (when (member (getf edit :kind) '(:replace :delete))
-                                             (coerce (subseq lines (1- start) (getf edit :end)) 'list))
-                              :added-start (getf edit :added-start))))))))
+      (multiple-value-bind (observation after edits)
+          (with-recursive-lock-held ((conversation-resource-observation-lock conversation))
+            (let* ((state (text-resource-edit-state resource conversation revision))
+                   (base  (text-resource/check-revision
+                           resource state (text-resource-current-observation resource context))))
+              (multiple-value-bind (content normalized)
+                  (text-resource/edit-text (resource-observation-content base)
+                                           (map 'list #'text-resource/json-operation operations)
+                                           (text-resource-observation-state-visible-ranges state))
+                (values base content normalized))))
+        (let ((path (text-resource-source-pathname observation)))
+          (values (text-resource/replaced-lines (text-resource-observation-lines observation) edits)
+                  (when path
+                    (edit-diff-render (config :edit-diff-tool (tool-context-configuration context))
+                                      :path path :before (resource-observation-content observation)
+                                      :after after))))))))
+
+(-> text-resource/replaced-lines (vector list) list)
+(defun text-resource/replaced-lines (lines edits)
+  "Return the replaced LINES and the resolved coordinates of EDITS in input order."
+  (loop for edit in (sort (copy-list edits) #'< :key (lambda (edit) (getf edit :input-index)))
+        for start = (getf edit :start)
+        collect (list :start       start
+                      :lines       (when (member (getf edit :kind) '(:replace :delete))
+                                     (coerce (subseq lines (1- start) (getf edit :end)) 'list))
+                      :added-start (getf edit :added-start))))
 
 
 ;;;; -- Line Operation Mechanics --

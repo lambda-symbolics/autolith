@@ -120,7 +120,9 @@
                                     :name      (or (function-call-canonical-name item) "tool")
                                     :arguments (application-transcript/arguments (json-get item "arguments")))
                               (when-let ((lines (getf properties :edited-lines)))
-                                (list :edited-lines lines))))))))))))))
+                                (list :edited-lines lines))
+                              (when-let ((diff (getf properties :edit-diff)))
+                                (list :edit-diff diff))))))))))))))
 
 (-> application-transcript/delivery (list) list)
 (defun application-transcript/delivery (message)

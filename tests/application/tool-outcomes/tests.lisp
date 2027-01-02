@@ -4,9 +4,10 @@
 
 (-> test-application-resource-edit-resolved-preview () null)
 (defun test-application-resource-edit-resolved-preview ()
-  "Test that recorded edits show the replaced lines at the resolved positions in input order."
+  "Test that previews use the complete resolved edit and fall back to the replaced lines."
   (with-test-configuration (base-configuration root)
-    (let* ((configuration (configuration-copy base-configuration :working-directory root))
+    (let* ((configuration (configuration-copy base-configuration :working-directory root :edit-diff-tool ':difftastic))
+           (snapshots     nil)
            (relative      "example +.txt")
            (absolute      (merge-pathnames relative (config :working-directory configuration)))
            (uri           (format nil "workspace:~A" (workspace-file/encode-identifier relative)))
@@ -36,20 +37,64 @@
                                          :name      "edit"
                                          :arguments (json-encode (json-object "uri" target "base-revision" revision
                                                                               "operations" operations)))))
+           (create-call   (agent-test-call
+                           :call-id "new" :namespace "resource" :name "edit"
+                           :arguments (json-encode
+                                       (json-object "uri" "workspace:new.txt" "create-new" t
+                                                    "operations" (json-array (json-object "op" "replace-empty"
+                                                                                          "content" "created"))))))
            (agent         (agent-create
                            :configuration configuration
                            :provider      (make-instance 'scripted-provider
-                                                         :results (list (agent-test-result "edits" calls)
+                                                        :results (list (agent-test-result "edits" (append calls (list create-call)))
                                                                         (agent-test-result
                                                                          "done" (list (agent-test-message "Done.")))))
                            :conversation  conversation :tool-registry registry :worker ':unused)))
-      (agent-run-user-turn agent "Edit the file.")
+      (test-call-with-function-replacements
+       (list (list 'edit-diff/run
+                   (lambda (tool directory files)
+                     (push (list tool directory
+                                 (mapcar (lambda (file)
+                                           (uiop:read-file-string (merge-pathnames file directory)))
+                                         files))
+                           snapshots)
+                     (case (length snapshots)
+                       (1
+                        (format nil "~C[91mbravo~C[0m~%~C[92mreplacement~C[0m~C]0;title~C"
+                                #\Escape #\Escape #\Escape #\Escape #\Escape #\Bel))
+                       (2
+                        nil)
+                       (3
+                        (error 'file-error :pathname (first files)))
+                       (4
+                        (format nil "~C[92mcreated~C[0m~%" #\Escape #\Escape))))))
+       (lambda () (agent-run-user-turn agent "Edit the file.")))
+      (test-assert (= 4 (length snapshots)) "Each call produces one comparison for all its operations.")
+      (test-assert (equal (third (first snapshots)) '("" "created")) "A new file is compared with empty text.")
+      (dolist (snapshot (rest snapshots))
+        (destructuring-bind (tool directory texts) snapshot
+          (test-assert (and (eq tool ':difftastic)
+                            (equal texts (list (format nil "alpha~%bravo~%charlie~%delta~%echo")
+                                               (format nil "alpha~%replacement~%second~%charlie~%delta~%echo~%inserted")))
+                            (not (uiop:directory-exists-p directory)))
+                       "The renderer receives both files. The temporary copies are removed after the call.")))
       (let ((records (remove-if-not (lambda (record)
                                       (and (eq (first record) ':provider-item)
                                            (search "function_call" (getf (rest record) :wire-json))))
                                     (test-conversation-records (conversation-pathname conversation)))))
-        (test-assert (= (length records) 3) "each edit call is recorded")
-        (dolist (record records)
+        (test-assert (equal (getf (rest (fourth records)) :edit-diff) '(((:add-highlight "created"))))
+                     "A new file has a diff even without replaced lines.")
+        (let* ((record (first records))
+               (entry  (application-tests/client-entry (application-tests/presenter :columns 100) record)))
+          (test-assert (and (equal (getf (rest record) :edit-diff)
+                                   '(((:remove-highlight "bravo")) ((:add-highlight "replacement"))))
+                            (not (search "bravo" (getf (rest record) :wire-json))))
+                       "Only the transcript includes the removed text. Terminal controls are discarded.")
+          (test-assert (and (find ':diff-add-highlight entry :key #'terminal-span-style)
+                            (find ':diff-remove-highlight entry :key #'terminal-span-style)
+                            (= 1 (test-substring-count "replacement" (terminal/spans-text entry))))
+                       "The replayed edit has a single diff with highlights for both sides."))
+        (dolist (record (list (second records) (third records)))
           (let* ((entry    (application-tests/client-entry (application-tests/presenter :columns 100) record))
                  (text     (uiop:split-string (terminal/spans-text entry) :separator '(#\Newline)))
                  (inserted (position-if (lambda (row) (search "inserted" row)) text))

@@ -28,6 +28,7 @@
       :lambda-logo-5 :lambda-logo-6 :user :tool :success :failure :notice :dim
       :annotation :hint :selected :surface :surface-code :surface-diff-add
       :surface-diff-remove :strong :emphasis :code :code-copy ,@*terminal-link-style-names* :lisp-prompt
+      :diff-add :diff-remove :diff-add-highlight :diff-remove-highlight
       :plan-active :timestamp-time :mermaid-box :mermaid-edge :mermaid-arrow
       :mermaid-label :agent-spinner :agent-name :child-name :agent-tool :command-spinner
       :command-id :command-tool :status-plain :status-dim :status-accent :legend-plain

@@ -738,12 +738,14 @@ Record usage even if an item is refused. Mark successful ordinary responses for 
                             :test #'equal))))
                (when (and plan (getf plan :argument-error))
                  (setf (gethash "arguments" item) "{}"))
-               (agent/append-provider-item
-                agent
-                item
-                :edited-lines   (agent/call-edited-lines agent plan)
-                :persistence    (if plan (getf plan :persistence) ':durable)
-                :request-number request-number)))
+               (multiple-value-bind (lines diff)
+                   (agent/call-edited-lines agent plan)
+                 (agent/append-provider-item
+                  agent item
+                  :edited-lines   lines
+                  :edit-diff      diff
+                  :persistence    (if plan (getf plan :persistence) ':durable)
+                  :request-number request-number))))
            (setf completed-p t))
       (agent/record-provider-result-usage
        agent result :request-number request-number
@@ -775,9 +777,9 @@ Record usage even if an item is refused. Mark successful ordinary responses for 
                (and context (list :reasoning-context context))))))
   nil)
 
-(-> agent/call-edited-lines (agent list) list)
+(-> agent/call-edited-lines (agent list) (values list &optional list))
 (defun agent/call-edited-lines (agent plan)
-  "Return the lines that the tool call in PLAN replaces, or NIL if the lines are unknown."
+  "Return the replaced lines and optional diff for PLAN, or NIL for an unknown edit."
   (when-let ((tool (getf plan :tool)))
     ;; Execution reports the reason if the edit is invalid.
     (handler-case
@@ -794,11 +796,12 @@ Record usage even if an item is refused. Mark successful ordinary responses for 
 (-> agent/append-provider-item
     (agent json-object
      &key (:edited-lines list)
+          (:edit-diff list)
           (:persistence tool-conversation-persistence)
           (:request-number (option integer)))
     json-object)
 (defun agent/append-provider-item
-    (agent item &key edited-lines (persistence ':durable) request-number)
+    (agent item &key edited-lines edit-diff (persistence ':durable) request-number)
   "Append ITEM and report a refused item as an agent-loop-error.
 
 A transcript invariant the store refuses ends this turn.  Translating here keeps
@@ -809,6 +812,7 @@ knowledge of which store invariant a response broke."
         (conversation-append-provider-item
          conversation item
          :edited-lines edited-lines
+         :edit-diff    edit-diff
          :persistence  persistence)
       (conversation-error (condition)
         (error 'agent-loop-error

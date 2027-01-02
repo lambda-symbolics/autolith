@@ -1403,6 +1403,26 @@ from a particular configuration, use =(config :model configuration)=.
 Change the current value of a setting with =(setf (config :reasoning-traces-p) t)=.
 Use =configuration-copy= to make a separate configuration.
 
+To highlight changes within lines, open *Settings* in the TUI or AUI and
+choose *Transcript > Edit diff tool*. You can also set the tool in =init.lisp=:
+
+#+BEGIN_SRC lisp
+(setf (settings :edit-diff-tool) :difftastic)
+#+END_SRC
+
+Install the programs on the server and put them on its =PATH=.
+
+| Value            | Programs                  |
+|------------------+---------------------------|
+| =:builtin=       | None (default)            |
+| =:difftastic=    | =difft=                   |
+| =:delta=         | =git= and =delta=         |
+| =:diff-so-fancy= | =git= and =diff-so-fancy= |
+
+For each new =resource.edit= preview, the server compares the complete file
+with the proposed result of all operations. The preview is saved in the
+transcript. If the program is missing or fails, you see the built-in preview.
+
 *Upgrading from preferences versions 1 through 7:* Run Autolith 0.53 once
 to write version 8 before you upgrade to 0.54 or later.
 

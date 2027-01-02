@@ -231,6 +231,7 @@
                                           (:file "tools/workspace")
                                           (:file "tools/visible-tree")
                                           (:file "tools/lisp-paren-check")
+                                          (:file "resource/edit-diff")
                                           (:file "resource/text")
                                           (:file "resource/workspace-file")
                                           (:file "resource/asdf-source")

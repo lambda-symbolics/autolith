@@ -1156,6 +1156,21 @@ use the line numbers in OPERATION."
                        ':dim
                        (format nil "… +~D more operation~:P" omitted))))))))))
 
+(-> application/edit-diff-rows (t) list)
+(defun application/edit-diff-rows (diff)
+  "Return terminal rows for a recognized external DIFF or NIL for the built-in layout."
+  (let ((styles '((:plain :plain) (:dim :dim) (:strong :strong)
+                  (:add :diff-add) (:remove :diff-remove)
+                  (:add-highlight :diff-add-highlight) (:remove-highlight :diff-remove-highlight))))
+    (when (and (listp diff) (some #'consp diff))
+      (loop for row in diff
+            unless (listp row) do (return nil)
+            collect (loop for span in row
+                          for style = (and (consp span) (second (assoc (first span) styles)))
+                          unless (and style (consp (rest span)) (stringp (second span)) (null (cddr span)))
+                            do (return-from application/edit-diff-rows nil)
+                          collect (terminal-span style (second span)))))))
+
 (defmethod application-tool-call-entry
     ((layout (eql ':resource-edit)) (application transcript-presenter) (call list))
   "Present the edit operations. Show the changed lines of text files."
@@ -1172,13 +1187,14 @@ use the line numbers in OPERATION."
               (application/generic-argument-rows
                application arguments :excluded-keys '("operations"))
               (list nil)
-              (application/resource-operation-rows
-               application (and arguments (json-get arguments "operations"))
-               :change-rows-function
-               (when path
-                 (lambda (operation index)
-                   (application/text-operation-change-rows
-                    operation :path path :edit (nth index edited-lines)))))))))
+              (or (application/edit-diff-rows (getf call :edit-diff))
+                  (application/resource-operation-rows
+                   application (and arguments (json-get arguments "operations"))
+                   :change-rows-function
+                   (when path
+                     (lambda (operation index)
+                       (application/text-operation-change-rows
+                        operation :path path :edit (nth index edited-lines))))))))))
 
 (defmethod application-tool-call-entry
     ((layout (eql ':shell-run)) (application transcript-presenter) (call list))

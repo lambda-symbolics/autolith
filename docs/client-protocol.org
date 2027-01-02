@@ -796,7 +796,7 @@ part of the record is visible.
 | =:input=, =:output= | =:text= and =:format= |
 | =:thought=, =:compaction= | =:text= |
 | =:notice= | =:format :plain=, =:text=, =:level= and optional =:ranges= and =:links= |
-| =:tool-call= | =:name=, =:arguments=, =:call-id= and optional =:edited-lines= for edits of text files |
+| =:tool-call= | =:name=, =:arguments= and =:call-id=. Text edits may include =:edited-lines= and =:edit-diff=. |
 | =:tool-result= | =:call-id= of the matching call, =:status= and =:text= |
 
 User messages can include an ordered list of image descriptors in =:images=.
@@ -918,6 +918,20 @@ list has one entry for each operation in =:arguments=:
   =nil= for deletions.
 
 The field is missing if the server cannot resolve the edit.
+
+If =:data= contains =:edit-diff=, display it once for the whole call in place
+of the per-operation previews. Each row is a list of =(style text)= pairs.
+An empty row is =nil=. For example:
+
+#+begin_src lisp
+(:edit-diff (((:dim "12 ") (:remove "- (+ x ") (:remove-highlight "1") (:remove ")"))
+             ((:dim "12 ") (:add "+ (+ x ") (:add-highlight "2") (:add ")"))))
+#+end_src
+
+The styles are =:plain=, =:dim=, =:strong=, =:add=, =:remove=,
+=:add-highlight= and =:remove-highlight=. Use the highlight styles for the
+changed parts of a line. Treat the text as untrusted. If you cannot display
+the diff, use =:edited-lines= and the operations in =:arguments=.
 
 Examples of =:details=:
 

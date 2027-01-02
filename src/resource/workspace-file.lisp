@@ -490,6 +490,20 @@ Directories and missing files keep their ordinary observation."
   (with-recursive-lock-held (*workspace-file-mutation-lock*)
     (call-next-method)))
 
+(defmethod resource-edited-lines
+    ((resource workspace-file-resource) (context tool-context) (arguments hash-table))
+  "Preview a new file against empty text without reading the destination."
+  (if (json-true-p (gethash "create-new" arguments))
+      (let ((tool       (config :edit-diff-tool (tool-context-configuration context)))
+            (operations (gethash "operations" arguments)))
+        (when (and (not (eq tool ':builtin)) (not (gethash "base-revision" arguments))
+                   (= (length operations) 1) (equal (gethash "op" (aref operations 0)) "replace-empty"))
+          (let ((after (text-resource/edit-text "" (map 'list #'text-resource/json-operation operations)
+                                                (structlisp:make-integer-interval-set))))
+            (values nil (edit-diff-render tool :path (workspace-file-resource-pathname resource)
+                                               :before "" :after after)))))
+      (call-next-method)))
+
 (defmethod text-resource-create ((resource workspace-file-resource) (context tool-context) operations)
   "Create RESOURCE through its validated edit pipeline and atomic no-overwrite publication."
   (with-recursive-lock-held (*workspace-file-mutation-lock*)
