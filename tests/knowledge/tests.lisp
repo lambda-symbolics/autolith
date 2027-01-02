@@ -1320,6 +1320,19 @@
           (update (leave "done") (room-step))
           (test-assert (search "(done; it relied on" (listing))
                        "restating a done step keeps its receipt")
+          (let ((room (knowledge-tests/said configuration "event.room" '("review" "West")
+                                            :quote "Meet in West")))
+            (update (json-object "step" "Note room {?room}" "status" "done" "id" "leave"
+                                 "requires" #(#("event.room" "review" "?room"))))
+            (let* ((step (first (workspace-plan-steps (plan-load configuration))))
+                   (receipt (plan-step-receipt step)))
+              (test-assert (equal (getf receipt :facts) (list room))
+                           "changing requirements under a stable id records the new support")
+              (test-knowledge-retract configuration room)
+              (test-assert (equal (getf (plan-step-check step (knowledge-tests/view configuration))
+                                        :changed)
+                                  (list room))
+                           "withdrawing the new support invalidates the revised receipt")))
           (let ((failed (test-resource-call
                          registry context
                          :namespace "plan"
