@@ -4491,7 +4491,7 @@ Pass the arguments in this form: {}" "Missing: uri.")
                        (marker      (find :turn-aborted records :key #'first)))
                   (test-assert
                    (and tool-result marker
-                        (eq (getf (rest tool-result) :status) ':error)
+                        (eq (getf (rest tool-result) :category) ':failure)
                         (string= (getf (rest tool-result) :output)
                                  *conversation-interrupted-tool-output*)
                         (= (getf (rest marker) :last-complete-seq)
