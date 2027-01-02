@@ -11,9 +11,9 @@
                                        :configuration configuration
                                        :conversation  (conversation-create configuration
                                                                            :identifier (make-identifier)))))
-      (dolist (case (list (list ':related-facts '(:count 2 :facts 3) '(:strong))
-                          (list ':related-facts '(:count 2 :stale 1) '(:strong :notice))
-                          (list ':related-facts '(:count 2 :unverified 1) '(:strong :notice))
+      (dolist (case (list (list ':related-facts '(:count 2 :facts 3) '(:notice))
+                          (list ':related-facts '(:count 2 :stale 1) '(:notice :notice))
+                          (list ':related-facts '(:count 2 :unverified 1) '(:notice :notice))
                           (list ':knowledge-changes '(:count 1) '(:notice))
                           (list ':plan-changes '(:count 1) '(:notice))))
         (destructuring-bind (status details styles) case
@@ -27,10 +27,10 @@
              (lambda ()
                (agent-observer-status (application-agent-observer application) status details)))
             (test-assert (and (terminal-styled-text-p presented)
-                              (every (lambda (style)
-                                       (some (lambda (span) (eq (terminal-span-style span) style))
-                                             (rest presented)))
-                                     styles))
+                              (equal styles
+                                     (loop for span in (rest presented)
+                                           when (find-if #'digit-char-p (terminal-span-text span))
+                                             collect (terminal-span-style span))))
                          (format nil "~A has visible semantic styles" status))
             (let ((text (string-right-trim '(#\Newline) (terminal/spans-text presented))))
               (test-assert (and (plusp (length text))
