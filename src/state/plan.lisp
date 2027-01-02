@@ -397,6 +397,11 @@ may add :ID, :REQUIRES fact patterns, a :VERIFY pattern, and a :RECEIPT."
                                               (term-display term))))
     text))
 
+(-> plan/completed-verification (plan-step) list)
+(defun plan/completed-verification (step)
+  "Bind shared variables in STEP's verification to the recorded completion."
+  (instantiate-pattern (plan-step-verify step) (getf (plan-step-receipt step) :bindings)))
+
 (-> plan-step-check (plan-step knowledge-view) list)
 (defun plan-step-check (step view)
   "Return STEP's state against VIEW as a plist.
@@ -432,7 +437,7 @@ step also reports :CHANGED, the facts it relied on that no longer hold, and
                                         (getf (plan-step-receipt step) :facts)))
             :unverified (and (eq (plan-step-status step) ':done)
                              (plan-step-verify step)
-                             (null (view-solve view (list (plan-step-verify step))
+                             (null (view-solve view (list (plan/completed-verification step))
                                                     :limit 1)))))))
 
 (-> plan/step-note (plan-step list knowledge-view) (option string))
@@ -457,7 +462,7 @@ step also reports :CHANGED, the facts it relied on that no longer hold, and
                (rest (getf check :changed))))
       ((getf check :unverified)
        (format nil "done, but ~A is not observed"
-               (pattern-display (plan-step-verify step))))
+               (pattern-display (plan/completed-verification step))))
       ((eq (plan-step-status step) ':done)
        nil)
       ((eq (getf check :state) ':blocked)

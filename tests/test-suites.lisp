@@ -85,6 +85,7 @@
   test-compaction-tail-summarizes-displaced-evidence)
 
 (define-test-suite plan-context
+  test-plan-verifies-completed-subject
   test-plan-state-context-projects-current-plan
   test-plan-state-context-omits-missing-plan
   test-plan-state-context-rebuilds-requirements-and-receipts)
