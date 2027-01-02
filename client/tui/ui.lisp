@@ -1348,6 +1348,7 @@ its parenthesis open, and are dropped once the name closes it itself."
   (not
    (null
     (or (terminal-ui/animated-status-row-p ui)
+        (terminal-ui-status-prompt ui)
         (terminal-ui-notice-on-status-row-p ui)
         (terminal-ui/annealing-progress ui)
         (terminal-ui-idle-status-details ui)
@@ -1934,6 +1935,9 @@ exponent shapes the fade."
 Activity is left-aligned. The transcript position, worked time, context meter
 or compaction label and annealing progress are right-aligned. Append the
 modeline notice on the left if there is room between the two sides."
+  (when-let ((prompt (terminal-ui-status-prompt ui)))
+    (return-from terminal-ui/status-row-at
+      (list (terminal-span ':status-accent (termdown:fit-text prompt row-width)))))
   (let* ((annealing      (terminal-ui/annealing-spans ui now (min 30 (floor row-width 2))))
          (progress-width (if annealing (+ (termdown:spans-width annealing) 2) 0))
          (remaining      (- row-width progress-width))

@@ -437,6 +437,11 @@ hide its side panel while such frames show, as during the boot screen."))
     :accessor      terminal-ui-notice-on-status-row-p
     :type          boolean
     :documentation "Whether to append the current notice on the left of the modeline.")
+   (status-prompt
+    :initform      nil
+    :accessor      terminal-ui-status-prompt
+    :type          (option string)
+    :documentation "The input prompt that replaces the modeline during a dialog.")
    (status-details
     :initform      nil
     :accessor      terminal-ui-status-details

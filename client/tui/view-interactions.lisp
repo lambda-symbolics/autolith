@@ -52,13 +52,15 @@
      (list (terminal-span ':failure "! restart debugger") (terminal-span ':dim "  ")
            (terminal-span ':code (sanitize-text (getf condition :type) :single-line-p t))
            (terminal-span ':plain (string #\Newline))
-           (terminal-span ':notice (format nil "  ~A" (sanitize-text (getf condition :report) :single-line-p t))))
+           (terminal-span ':notice
+                          (format nil "~{  ~A~^~%~}"
+                                  (uiop:split-string (sanitize-text (getf condition :report)) :separator '(#\Newline)))))
      (loop for field in (getf condition :fields)
            append (list (terminal-span ':plain (string #\Newline))
-                        (terminal-span ':notice (format nil "~A: " (sanitize-text (getf field :name) :single-line-p t)))
+                        (terminal-span ':notice (format nil "  ~A: " (sanitize-text (getf field :name) :single-line-p t)))
                         (terminal-span ':code (sanitize-text (getf field :value) :single-line-p t))))
      (when-let ((location (getf condition :location)))
-       (list (terminal-span ':plain (string #\Newline)) (terminal-span ':notice "location: ")
+       (list (terminal-span ':plain (string #\Newline)) (terminal-span ':notice "  location: ")
              (terminal-span ':code
                             (sanitize-text
                              (format nil "~A~A" (or (getf location :pathname) "input")
@@ -143,6 +145,7 @@
   "Clear private input. If RELEASE-P is true, restore the saved draft."
   (when (and release-p (channel-view-interaction-composer-active-p entry))
     (let ((ui (channel-view-interaction-ui entry)))
+      (setf (terminal-ui-status-prompt ui) nil)
       (terminal-ui-set-input ui (channel-view-interaction-saved-input entry))
       (terminal-ui-set-lisp-input ui (channel-view-interaction-saved-lisp-input-p entry))
       (setf (channel-view-interaction-composer-active-p entry) nil)))
@@ -299,10 +302,6 @@
           (channel-view-interaction-composer-active-p entry) t)
     (terminal-ui-set-input ui "")
     (terminal-ui-set-lisp-input ui t))
-  (terminal-ui-append-finalized
-   ui (format nil "debugger-input/~A/~D" (getf (channel-view-interaction-descriptor entry) :id)
-                                       (getf (channel-view-interaction-descriptor entry) :revision))
-   (application-hint-line (getf (getf (channel-view-interaction-descriptor entry) :content) :message)))
   (when-let ((notice (channel-view-interaction-notice entry)))
     (terminal-ui-append-finalized ui (list "debugger-input-notice" (getf (channel-view-interaction-descriptor entry) :id) notice)
                                  (terminal-failure-line notice)))
@@ -324,6 +323,11 @@
                             (if (eq (getf (channel-view-interaction-descriptor entry) :kind) ':approval)
                                 ':permission
                                 ':question))))
+    (setf (terminal-ui-status-prompt ui)
+          (when (and entry (channel-view-interaction-composer-p entry)
+                     (not (channel-view-interaction-waiting-p entry)))
+            (when-let ((message (getf (getf (channel-view-interaction-descriptor entry) :content) :message)))
+              (sanitize-text message :single-line-p t))))
     (cond
       (blocked-kind
        (unless previous
@@ -609,7 +613,10 @@
                    (not (channel-view-interaction-waiting-p entry)))
         (return-from channel-view-interactions-dispatch t))
       (when native-p
-        (setf answer (channel-view-interaction/composer-answer entry action payload)))
+        ;; The editor keeps an empty draft. In a restart dialog, Enter dismisses it.
+        (setf answer (if (and (eq event ':submit) (eq action ':kept))
+                         (channel-view-interaction/valueless-answer entry ':cancel)
+                         (channel-view-interaction/composer-answer entry action payload))))
       (when answer
         (channel-view-interaction/clear entry :release-p nil)
         (setf (channel-view-interaction-waiting-p entry) t

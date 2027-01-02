@@ -303,7 +303,7 @@ The plist contains the :TOOL, :JOB-ID, :STATE and :REASON of the job."
 (defun application-lisp/read-restart-value (interaction)
   "Ask for a Lisp argument form through INTERACTION and return the submitted source."
   (when (application-interaction-revise
-         interaction :content '(:message "enter one Lisp form; its multiple values become restart arguments")
+         interaction :content '(:message "Enter a Lisp form (multiple values become multiple restart arguments)")
          :actions             '((:id :submit :label "Invoke restart") (:id :cancel :label "Dismiss"))
          :answer-schema       '((:action :submit :schema (:type :string)) (:action :cancel :schema (:type :null)))
          :validate-answer     (lambda (action value) (or (eq action ':cancel) (non-empty-string-p value))))
