@@ -16,8 +16,8 @@ let
     inherit repo rev hash;
     name = "${repo}-${rev}-source";
   };
-  auiSource = fetchSource "aui" auiRevision "sha256-YOIXTtIN0R7MHMRWDOo9tfojsyxGi+STIkGCS9zjs0o=";
-  lightfastSource = fetchSource "lightfast" lightfastRevision "sha256-3n1dnZdCVi8lVmzQISxmbSTwgeB2H5pxy3iIviXvUUI=";
+  auiSource = fetchSource "aui" auiRevision "sha256-qrqBQJaE/9SU1GUess8uzewgUbU4+yulsLhBRTaXaWs=";
+  lightfastSource = fetchSource "lightfast" lightfastRevision "sha256-0q5t1PSQ8gSbLoGVh72yIBZcH3QZ9PGvkXRhbJyjGew=";
   bridge = pkgs.callPackage ./aui-bridge.nix {
     src = lightfastSource;
     version = "unstable-${builtins.substring 0 7 lightfastRevision}";
@@ -63,8 +63,9 @@ let
   # The saved core reopens the OpenSSL libraries that CL+SSL loaded by name.
   nativeEnvironment = let
     variable = if stdenv.hostPlatform.isDarwin then "DYLD_LIBRARY_PATH" else "LD_LIBRARY_PATH";
+    libraries = [ pkgs.openssl ] ++ lib.optional stdenv.hostPlatform.isLinux pkgs.glib;
   in ''
-    export ${variable}="${lib.makeLibraryPath [ pkgs.openssl ]}''${${variable}:+:''${${variable}}}"
+    export ${variable}="${lib.makeLibraryPath libraries}''${${variable}:+:''${${variable}}}"
   '';
   # The pinned imagemagick_light disables PNG support.
   screenshotConverter = if stdenv.hostPlatform.isDarwin then
@@ -120,6 +121,18 @@ pkgs.runCommand "autolith-${version}" {
   cp -r "${auiSource}/assets/fonts" "$out/share/aui/assets/"
   cp "${auiSource}/assets/"{mascot,mascot-dark,icon}.png "$out/share/aui/assets/"
   cp "${auiSource}/LICENSE.lisp" "$out/share/aui/"
+  ${lib.optionalString stdenv.hostPlatform.isLinux ''
+    mkdir -p "$out/share/applications"
+    cat > "$out/share/applications/aui.desktop" <<EOF
+    [Desktop Entry]
+    Type=Application
+    Name=Autolith
+    Exec=$out/bin/aui open
+    Icon=$out/share/aui/assets/icon.png
+    StartupWMClass=aui
+    Categories=Development;
+    EOF
+  ''}
   mkdir -p "$out/share/licenses"
   ln -s "${bridge}/share/licenses/lightfast" "$out/share/licenses/lightfast"
 
