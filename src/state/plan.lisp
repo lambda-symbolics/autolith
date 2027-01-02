@@ -383,10 +383,18 @@ may add :ID, :REQUIRES fact patterns, a :VERIFY pattern, and a :RECEIPT."
 
 (-> plan/unmet-pattern (plan-step knowledge-view) (option list))
 (defun plan/unmet-pattern (step view)
-  "Return the first of STEP's required patterns no fact in VIEW satisfies with those before it."
-  (loop for count from 1 to (length (plan-step-requires step))
-        unless (view-solve view (subseq (plan-step-requires step) 0 count) :limit 1)
-          return (nth (1- count) (plan-step-requires step))))
+  "Report the first unmet requirement with bindings from a uniquely satisfied prefix."
+  (loop with requirements = (plan-step-requires step)
+        for pattern in requirements
+        for count from 1
+        unless (view-solve view (subseq requirements 0 count) :limit 1)
+          return (if (= count 1)
+                     pattern
+                     (multiple-value-bind (solutions cut-p)
+                         (view-solve view (subseq requirements 0 (1- count)) :limit 2)
+                       (if (and (not cut-p) solutions (null (rest solutions)))
+                           (instantiate-pattern pattern (first (first solutions)))
+                           pattern)))))
 
 (-> plan-step-text-with (plan-step list) string)
 (defun plan-step-text-with (step bindings)
@@ -466,7 +474,9 @@ step also reports :CHANGED, the facts it relied on that no longer hold, and
       ((eq (plan-step-status step) ':done)
        nil)
       ((eq (getf check :state) ':blocked)
-       (format nil "blocked: nothing satisfies ~A" (pattern-display (getf check :unmet))))
+       (format nil "blocked: ~A ~A"
+               (if (rest (plan-step-requires step)) "no matching combination for" "nothing satisfies")
+               (pattern-display (getf check :unmet))))
       ((eq (getf check :state) ':unknown)
        "requirements not fully checked: the search reached its limit")
       ((getf check :conflicted)
