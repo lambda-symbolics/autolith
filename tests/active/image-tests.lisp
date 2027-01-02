@@ -95,6 +95,25 @@
                      "the source check uses the temporary directory of the running process"))))
   nil)
 
+(-> test-active-image-keeps-dependencies () null)
+(defun test-active-image-keeps-dependencies ()
+  "Test that ASDF keeps a preloaded dependency whose FASLs are missing."
+  (with-test-configuration (configuration root)
+    (declare (ignore configuration))
+    (let ((cache                       (merge-pathnames "empty-cache/" root))
+          (asdf::*immutable-systems*   nil)
+          (asdf::*preloaded-systems*   (make-hash-table :test #'equal))
+          (asdf::*output-translations* nil))
+      (asdf:initialize-output-translations
+       `(:output-translations (t ,cache) :ignore-inherited-configuration))
+      (active-image/keep-dependencies (asdf:system-source-directory :autolith))
+      (asdf:load-system "split-sequence")
+      (test-assert (not (uiop:directory-exists-p cache))
+                   "a preloaded dependency is not compiled and loaded again")
+      (test-assert (not (gethash "autolith" asdf::*immutable-systems*))
+                   "Autolith itself stays reloadable")))
+  nil)
+
 (-> test-active-image-process-command () null)
 (defun test-active-image-process-command ()
   "Test that fresh Autolith processes select an active core or load from source."

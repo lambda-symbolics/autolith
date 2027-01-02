@@ -123,6 +123,22 @@ takes a fraction of a second, and otherwise loads the system from source."
 
 ;;;; -- Image Entry and Publication --
 
+(-> active-image/keep-dependencies (pathname) null)
+(defun active-image/keep-dependencies (source-root)
+  "Make ASDF keep the preloaded dependencies of the Autolith at SOURCE-ROOT.
+
+A booted image can look for FASLs in another cache directory than its build
+used. ASDF then considers every preloaded system out of date, and the first
+user system that shares a dependency would compile and load it again. Autolith
+and its lodes stay reloadable."
+  (let ((own-names (cons "autolith"
+                         (mapcar #'pathname-name
+                                 (directory (merge-pathnames "lodes/*/*.asd" source-root))))))
+    (dolist (name (asdf:already-loaded-systems))
+      (unless (member (asdf:primary-system-name name) own-names :test #'string=)
+        (asdf:register-immutable-system name))))
+  nil)
+
 (-> active-image/toplevel (list) null)
 (defun active-image/toplevel (arguments)
   "Run Autolith in a booted active image whose first of ARGUMENTS is its source root."
@@ -137,6 +153,7 @@ takes a fraction of a second, and otherwise loads the system from source."
         (platform-setenv "AUTOLITH_SOURCE_ROOT" (namestring source-root))
         (uiop:call-image-restore-hook)
         (asdf:initialize-output-translations)
+        (active-image/keep-dependencies source-root)
         (restart-case
             (if (equal (second arguments) "--autolith-daemon")
                 (daemon-main (cddr arguments))
