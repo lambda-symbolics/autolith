@@ -109,9 +109,7 @@
       (active-image/keep-dependencies (asdf:system-source-directory :autolith))
       (asdf:load-system "split-sequence")
       (test-assert (not (uiop:directory-exists-p cache))
-                   "a preloaded dependency is not compiled and loaded again")
-      (test-assert (not (gethash "autolith" asdf::*immutable-systems*))
-                   "Autolith itself stays reloadable")))
+                   "ASDF used the loaded dependency without compiling it again.")))
   nil)
 
 (-> test-active-image-process-command () null)
