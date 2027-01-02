@@ -1887,23 +1887,28 @@
                                            :application application :main-thread (current-thread)))
            (events          (list nil))
            (queued-boundary nil)
+           (before-turn     (symbol-function 'application-world-before-turn))
            (publish         (symbol-function 'application-clients-publish)))
        (setf (application-input-controller application) controller)
        (task-augment-tool-registry (agent-tool-registry (application-agent application)))
        (unwind-protect
             (test-call-with-function-replacements
-             (list (list 'application-clients-publish
+             (list (list 'application-world-before-turn
+                         (lambda (owner kind)
+                           (funcall before-turn owner kind)
+                           ;; Queue channel work before mission expansion for both kinds of turns.
+                           (when (and (eq owner application)
+                                      (member kind '(:message :job-completion))
+                                      (mission-goal-p (application-goal application))
+                                      (deque-empty-p (application-input-controller-work-items controller)))
+                             (setf queued-boundary (list ':command "/status"))
+                             (application-input-controller-enqueue-work controller queued-boundary))
+                           nil))
+                   (list 'application-clients-publish
                          (lambda (owner event &rest options)
                            (apply publish owner event options)
                            (when (eq owner application)
                              (push event (first events))
-                             ;; Defer mission expansion behind pending channel work.
-                             (when (and (eq :work-started (first event))
-                                        (member (getf (rest event) :kind) '(:message :job-completion))
-                                        (mission-goal-p (application-goal application))
-                                        (deque-empty-p (application-input-controller-work-items controller)))
-                               (setf queued-boundary (list ':command "/status"))
-                               (application-input-controller-enqueue-work controller queued-boundary))
                              (when (and (eq :work-finished (first event)) queued-boundary)
                                (test-assert (eq queued-boundary
                                                 (first (deque->list (application-input-controller-work-items controller))))
