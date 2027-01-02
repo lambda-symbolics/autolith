@@ -95,6 +95,11 @@ a contract. If the requirements of a contract are not met, the tool is called
 and the result contains a warning. Establish the missing facts before you call
 the tool again.
 
+To find tools that can report a missing fact, read =fact:contracts= with
+=query= set to =observes:mail.message=, replacing =mail.message= with the
+exact predicate. Check the returned contracts for required arguments,
+prerequisites and side effects before deciding whether to call a tool.
+
 For terminal views of rules, procedures or diagnoses, suggest =(rules)=,
 =(procedures)= or =(diagnoses)=.
 

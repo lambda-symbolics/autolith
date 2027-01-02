@@ -1900,6 +1900,16 @@
                             (null (holding '("mail.message" "q4" "?m"))))
                        "a call handed off to a background job records neither effects nor observations"))
         (when (eq mode ':active)
+          (flet ((observing (predicate)
+                   (let ((result (test-resource-call registry context
+                                                     :namespace "resource" :name "read"
+                                                     :arguments (list "uri" "fact:contracts"
+                                                                      "query" (format nil "observes:~A" predicate)))))
+                     (test-assert (tool-result-success-p result) "read the observation catalog")
+                     (search "send-report" (tool-result-content result)))))
+            (test-assert (observing "mail.message") "find a contract by its result predicate")
+            (test-assert (not (observing "report.sent")) "predicted effects do not count as observations")
+            (test-assert (not (observing "mail")) "an observation lookup requires the full predicate"))
           (let ((listing (test-resource-call registry context
                                                       :namespace "resource"
                                                       :name      "read"
