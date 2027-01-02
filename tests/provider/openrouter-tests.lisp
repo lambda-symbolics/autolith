@@ -312,7 +312,7 @@
 
 (-> test-openrouter-cache-breakpoints () null)
 (defun test-openrouter-cache-breakpoints ()
-  "Mark Claude cache breakpoints before temporary context, and no others."
+  "Test that Claude cache breakpoints precede all temporary content."
   (with-test-environment (("AUTOLITH_OPENROUTER_PROVIDER_ROUTING" nil))
     (with-test-configuration (configuration)
       (setf (configuration-validation-deferred-p configuration) t)
@@ -357,14 +357,22 @@
                                            :output      "Blocked."
                                            :success-p   nil
                                            :persistence ':next-response)
+          ;; Chat combines assistant text and tool calls in the same message.
+          ;; The last reusable message precedes the whole exchange.
           (let ((claude (messages "anthropic/claude-haiku-4.5")))
-            (test-assert (and (= (length claude) 6)
-                              (marked-p (aref claude 2))
+            (test-assert (and (= (length claude) 5)
+                              (marked-p (aref claude 0))
+                              (marked-p (aref claude 1))
+                              (search "Cache this history." (json-encode (aref claude 1)))
+                              (notany #'marked-p (subseq claude 2))
                               (search "Durable answer." (json-encode (aref claude 2)))
-                              (notany #'marked-p (subseq claude 3))
-                              (search "volatile-call" (json-encode (aref claude 3)))
-                              (search "Blocked." (json-encode (aref claude 4))))
-                         "an exchange lasting one response follows the durable breakpoint"))))))
+                              (let ((calls (json-get (aref claude 2) "tool_calls")))
+                                (and (= (length calls) 1)
+                                     (equal "volatile-call" (json-get (aref calls 0) "id"))))
+                              (equal "volatile-call" (json-get (aref claude 3) "tool_call_id"))
+                              (search "Blocked." (json-encode (aref claude 3)))
+                              (search "Temporary goal." (json-encode (aref claude 4))))
+                         "The last breakpoint precedes the assistant message with a temporary call."))))))
   nil)
 
 (-> test-openrouter-context-suffix () null)

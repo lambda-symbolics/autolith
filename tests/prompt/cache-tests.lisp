@@ -390,7 +390,7 @@
 
 (-> test-prompt-cache-request-observation () null)
 (defun test-prompt-cache-request-observation ()
-  "Carry the projected prefix through a real agent loop without provider transport."
+  "Test that the agent reports the reusable prefix and the final request plan."
   (with-test-configuration (configuration)
     (let* ((conversation (conversation-create configuration :identifier "cache-observation"))
            (provider     (provider-create configuration))
@@ -409,11 +409,20 @@
               (lambda (provider conversation &key tool-namespaces event-callback
                                                   goal-context compaction-p)
                 (declare (ignore event-callback))
-                (provider-cache-prefix-observe provider (provider-request-object provider conversation tool-namespaces :goal-context goal-context :compaction-p compaction-p))                (make-instance 'provider-result
-                                                                                                                                                                                               :response-id     "cache-observation"
-                                                                                                                                                                                               :output-items nil :tool-calls nil
-                                                                                                                                                                                               :usage           (prompt-cache-tests/usage 1000 0)
-                                                                                                                                                                                               :turn-completion ':end))))
+                (provider-cache-prefix-observe
+                 provider
+                 (provider-request-object provider conversation tool-namespaces
+                                          :goal-context goal-context
+                                          :compaction-p compaction-p))
+                (let* ((part  (json-object "type" "output_text" "text" "Observed."))
+                       (reply (json-object "type" "message" "role" "assistant"
+                                           "content" (json-array part))))
+                  (make-instance 'provider-result
+                                 :response-id     "cache-observation"
+                                 :output-items    (list reply)
+                                 :tool-calls      nil
+                                 :usage           (prompt-cache-tests/usage 1000 0)
+                                 :turn-completion ':end)))))
        (lambda ()
          (agent-run-user-turn agent "observe this request" :observer observer)))
       (test-assert
