@@ -77,9 +77,9 @@
 (defun plan-tool/receipts (steps previous view)
   "Return STEPS with a receipt on each structured step newly marked done.
 
-Reuse existing receipts for completed steps with unchanged ids. For newly
-completed steps, record the bindings and facts that satisfy the requirements.
-Later changes to those facts can be reported without rerunning the step."
+Reuse a completed step's receipt when its id and requirements are unchanged.
+Otherwise record the bindings and facts that satisfy the submitted requirements
+so later changes to those facts can be reported without rerunning the step."
   (mapcar
    (lambda (step)
      (let* ((identifier (getf step :id))
@@ -91,7 +91,8 @@ Later changes to those facts can be reported without rerunning the step."
                     (or (getf step :requires) (getf step :verify))
                     view))
           step)
-         ((and old (eq (plan-step-status old) ':done) (plan-step-receipt old))
+         ((and old (eq (plan-step-status old) ':done) (plan-step-receipt old)
+               (equal (plan-step-requires old) (getf step :requires)))
           (append step (list :receipt (plan-step-receipt old))))
          (t
           (let ((solution (first (view-solve view (getf step :requires) :limit 1))))
