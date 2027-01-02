@@ -643,9 +643,14 @@
       (with-open-file (stream pathname :direction ':output :if-exists ':supersede
                                        :external-format ':utf-8)
         (write-string "(setf (config :turn-timestamps-p) t
-      (config :compaction-threshold-percent) 70)" stream))
-      (user-init-load configuration)
-      (test-assert (and (config :turn-timestamps-p configuration)
+      (config :compaction-threshold-percent) 70)
+(setf (settings :edit-diff-tool) :difftastic)" stream))
+      (let ((*active-application* nil))
+        (user-init-load configuration))
+      (test-assert (eq (getf (preferences-load-values configuration) :edit-diff-tool) ':difftastic)
+                   "An assignment in init.lisp saves the chosen diff tool.")
+      (test-assert (and (eq (config :edit-diff-tool configuration) ':difftastic)
+                        (config :turn-timestamps-p configuration)
                         (= (config :compaction-threshold-percent configuration) 70))
                    "init.lisp changes the configuration it initializes")
       (let ((*active-application* (make-instance 'application :configuration configuration)))

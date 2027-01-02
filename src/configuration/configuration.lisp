@@ -435,6 +435,15 @@ exist yet, and is only put in directory form."
   :documentation                      "Whether requests that re-read uncached context are reported."
   :scope                              :durable)
 
+(define-setting :edit-diff-tool (choice-setting)
+  :label                        "Edit diff tool"
+  :group                        :transcript
+  :documentation                "The tool that the server uses to show file edits in the transcript."
+  :type                         'keyword
+  :scope                        :durable
+  :options                      '(:builtin :difftastic :delta :diff-so-fancy)
+  :default                      ':builtin)
+
 (define-setting :knowledge-mode (choice-setting)
   :label                        "Structured knowledge"
   :group                        :behavior

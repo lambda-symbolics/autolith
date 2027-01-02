@@ -1485,8 +1485,11 @@ Return the value for a query about NAME and NIL otherwise."
 
 (-> (setf settings) (t t) t)
 (defun (setf settings) (value name)
-  "Set NAME to VALUE through the settings command and return VALUE."
-  (funcall 'settings name value)
+  "Set NAME to VALUE in the configuration being initialized or through the running application.
+Return VALUE."
+  (if *user-init-configuration*
+      (setf (config (application/setting-name name) *user-init-configuration*) value)
+      (funcall 'settings name value))
   value)
 
 
