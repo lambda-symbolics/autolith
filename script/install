@@ -13,6 +13,7 @@ xdg_base_directory()
 release_base_url=${AUTOLITH_RELEASE_BASE_URL:-https://sh.lambda-symbolics.com/releases}
 home=${HOME:-}
 data_home=$(xdg_base_directory "${XDG_DATA_HOME:-}" "$home/.local/share")
+aui_desktop=${data_home%/}/applications/aui.desktop
 install_root=${AUTOLITH_INSTALL_ROOT:-$data_home/autolith/installation}
 bin_directory=${AUTOLITH_BIN_DIR:-$home/.local/bin}
 requested_tag=
@@ -20,6 +21,7 @@ temporary_root=
 publication_lock=
 current_temporary=
 command_temporary=
+desktop_temporary=
 aui_update_launcher=
 publish_command_p=true
 musl_requested_p=false
@@ -135,6 +137,10 @@ cleanup()
   [ -z "$publication_lock" ] || rmdir -- "$publication_lock"
   [ -z "$current_temporary" ] || rm -f -- "$current_temporary"
   [ -z "$command_temporary" ] || rm -f -- "$command_temporary"
+  if [ -n "$desktop_temporary" ]; then
+    rm -f -- "$desktop_temporary/aui.desktop"
+    rmdir -- "$desktop_temporary"
+  fi
   [ -z "$temporary_root" ] || remove_release_tree "$temporary_root"
 }
 
@@ -537,18 +543,94 @@ aui_launcher_directory()
   printf '%s\n' "$aui_launcher_directory"
 }
 
+# Use both levels of desktop entry escaping for Exec, and only the string
+# escaping for Icon. Use ENVIRON so awk does not reinterpret path backslashes.
+write_aui_desktop()
+{
+  AUI_DESKTOP_ROOT=$1 LC_ALL=C awk 'BEGIN {
+    root = ENVIRON["AUI_DESKTOP_ROOT"]
+    if (root ~ /[[:cntrl:]]/) exit 1
+    slash = sprintf("%c", 92)
+    for (i = 1; i <= length(root); i++) {
+      ch = substr(root, i, 1)
+      if (ch == slash) {
+        icon = icon slash slash
+        exec = exec slash slash slash slash
+      } else {
+        icon = icon ch
+        if (ch == "%") exec = exec "%"
+        if (ch == "\"" || ch == "$" || ch == "`") exec = exec slash slash
+        exec = exec ch
+      }
+    }
+    print "[Desktop Entry]"
+    print "Type=Application"
+    print "Name=Autolith"
+    print "Exec=\"" exec "/current/bin/aui\" open"
+    print "Icon=" icon "/current/share/aui/assets/icon.png"
+    print "StartupWMClass=aui"
+    print "Categories=Development;"
+    print "X-Autolith-Managed=true"
+  }'
+}
+
+aui_desktop_owned_p()
+{
+  [ ! -L "${aui_desktop%/*}" ] && [ ! -L "$aui_desktop" ] &&
+    [ -f "$aui_desktop" ] && [ -O "$aui_desktop" ] || return 1
+  desktop_expected=$(write_aui_desktop "$1") || return 1
+  printf '%s\n' "$desktop_expected" | cmp -s - "$aui_desktop"
+}
+
+remove_aui_desktop()
+{
+  if aui_desktop_owned_p "$1"; then
+    rm -f -- "$aui_desktop"
+  fi
+}
+
+publish_aui_desktop()
+{
+  desktop_directory=${aui_desktop%/*}
+  [ ! -L "$desktop_directory" ] || return 0
+  [ ! -e "$aui_desktop" ] && [ ! -L "$aui_desktop" ] || return 0
+  mkdir -p -- "$desktop_directory" || return 1
+  desktop_temporary=$(mktemp -d "$desktop_directory/.aui.XXXXXX") || return 1
+  write_aui_desktop "$1" > "$desktop_temporary/aui.desktop" || return 1
+  # Link into the directory so an existing entry cannot be replaced or followed.
+  ln -- "$desktop_temporary/aui.desktop" "$desktop_directory/" || return 1
+  rm -f -- "$desktop_temporary/aui.desktop" && rmdir -- "$desktop_temporary" || return 1
+  desktop_temporary=
+}
+
 reconcile_aui_command()
 {
-  aui_link=$1/aui
-  aui_target=$(CDPATH= cd -P -- "$install_root" && pwd) || return 1
-  aui_target=$aui_target/current/bin/aui
+  aui_install_root=$(CDPATH= cd -P -- "$install_root" && pwd) || return 1
+  aui_target=$aui_install_root/current/bin/aui
+  aui_icon=$aui_install_root/current/share/aui/assets/icon.png
   if [ -f "$aui_target" ] && [ -x "$aui_target" ]; then
-    [ "$2" = true ] || return 0
-    if [ ! -e "$aui_link" ] && [ ! -L "$aui_link" ] && ! command -v aui >/dev/null 2>&1; then
-      ln -s "$aui_target" "$aui_link"
+    if [ -n "$1" ] && [ "$2" = true ]; then
+      aui_link=$1/aui
+      if [ ! -e "$aui_link" ] && [ ! -L "$aui_link" ] && ! command -v aui >/dev/null 2>&1; then
+        ln -s "$aui_target" "$aui_link" || return 1
+      fi
+      if [ "$os" = Linux ]; then
+        if [ -f "$aui_icon" ] && [ -L "$aui_link" ] && [ "$(readlink "$aui_link")" = "$aui_target" ]; then
+          publish_aui_desktop "$aui_install_root" || return 1
+        else
+          remove_aui_desktop "$aui_install_root" || return 1
+        fi
+      fi
     fi
-  elif [ -L "$aui_link" ] && [ "$(readlink "$aui_link")" = "$aui_target" ]; then
-    rm -f -- "$aui_link"
+  elif [ -n "$1" ]; then
+    aui_link=$1/aui
+    if [ -L "$aui_link" ] && [ "$(readlink "$aui_link")" = "$aui_target" ]; then
+      rm -f -- "$aui_link" || return 1
+    fi
+  fi
+  if [ "$os" = Linux ] &&
+     { [ ! -f "$aui_target" ] || [ ! -x "$aui_target" ] || [ ! -f "$aui_icon" ]; }; then
+    remove_aui_desktop "$aui_install_root"
   fi
 }
 
@@ -592,14 +674,26 @@ publish_links()
     fi
   fi
   current_temporary=
-  if [ -n "$aui_publish_directory" ]; then
-    reconcile_aui_command "$aui_publish_directory" "$aui_publish_p" ||
-      printf 'Autolith could not reconcile the AUI command in %s.\n' "$aui_publish_directory" >&2
-  fi
+  reconcile_aui_command "$aui_publish_directory" "$aui_publish_p" ||
+    printf 'Autolith could not reconcile the AUI command and desktop entry.\n' >&2
 }
 
-# The launcher lists the module before confirmation and removes it afterwards.
+# The launcher lists these artifacts before confirmation and removes them afterwards.
 case ${1:-} in
+  --aui-desktop-path|--remove-aui-desktop)
+    [ "$#" -eq 1 ] || fail "unexpected arguments for $1."
+    [ "$(uname -s)" = Linux ] && [ -n "$home" ] || exit 0
+    [ -d "$install_root" ] || exit 0
+    aui_install_root=$(CDPATH= cd -P -- "$install_root" && pwd)
+    if [ "$1" = --aui-desktop-path ]; then
+      if aui_desktop_owned_p "$aui_install_root"; then
+        printf '%s\n' "$aui_desktop"
+      fi
+    else
+      remove_aui_desktop "$aui_install_root"
+    fi
+    exit 0
+    ;;
   --sandbox-module-path|--remove-sandbox-module)
     [ "$#" -eq 1 ] || fail "unexpected arguments for $1."
     os=$(uname -s)

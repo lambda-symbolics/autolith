@@ -1343,9 +1343,10 @@ printf '(:SBCL-GENERATIONS-IMAGE-MANIFEST :VERSION 2\\n)\\n' > \"$active/manifes
          (checksum
            (merge-pathnames (format nil "~A.tar.gz.sha256" release-name)
                             fixture-root))
-         (install-root   (merge-pathnames "installation/" root))
+         (install-root   (merge-pathnames "installation % cash$/" root))
          (bin-directory  (merge-pathnames "bin/" root))
          (aui-command    (merge-pathnames "aui" bin-directory))
+         (desktop        (merge-pathnames "data/applications/aui.desktop" root))
          (curl           (merge-pathnames "curl" fixture-bin))
          (installer      (merge-pathnames "script/install" source-root)))
     (release-script-tests/make-release source-root release-root)
@@ -1393,6 +1394,7 @@ esac
 printf '%s\\n' \"$@\"
 ")
       (release-script-tests/chmod "755" aui))
+    (test-write-text (merge-pathnames "share/aui/assets/icon.png" fixture-release) "icon")
     (let ((runtime (merge-pathnames "runtime/bin/sbcl" fixture-release)))
       (test-write-text runtime (format nil "#!/bin/sh~%exit 0~%"))
       (release-script-tests/chmod "755" runtime))
@@ -1419,7 +1421,7 @@ printf '%s\\n' \"$@\"
     (dolist (name (cons (if (release-archive/command-pathname "sha256sum")
                            "sha256sum"
                            "shasum")
-                        '("awk" "basename" "bash" "cp" "dirname" "find" "git" "grep" "gzip"
+                        '("awk" "basename" "bash" "cmp" "cp" "dirname" "find" "git" "grep" "gzip"
                           "ln" "ls" "mkdir" "mktemp" "openssl" "readlink" "rm" "rmdir"
                           "sed" "sh" "sort" "tar")))
       (let ((tool (merge-pathnames name fixture-bin)))
@@ -1433,10 +1435,20 @@ printf '%s\\n' \"$@\"
               (format nil "AUTOLITH_TEST_RELEASE_FIXTURE=~A"
                       (namestring fixture-root))
               "AUTOLITH_RELEASE_BASE_URL=https://example.invalid"
+              (format nil "XDG_DATA_HOME=~A" (merge-pathnames "data/" root))
+              (format nil "HOME=~A" (merge-pathnames "installer-home/" root))
+              (format nil "XDG_STATE_HOME=~A" (merge-pathnames "state/" root))
+              (format nil "XDG_CACHE_HOME=~A" (merge-pathnames "cache/" root))
               (format nil "AUTOLITH_INSTALL_ROOT=~A"
                       (string-right-trim "/" (namestring install-root)))
               (format nil "AUTOLITH_BIN_DIR=~A"
                       (string-right-trim "/" (namestring bin-directory))))))
+      (release-script-tests/run
+       (list (namestring installer) "--without-command-link" "--version" tag)
+       :environment base-environment
+       :output      nil)
+      (test-assert (and (not (probe-file aui-command)) (not (probe-file desktop)))
+                   "An install without command links does not publish an AUI desktop entry")
       (release-script-tests/run
        (list "sh" "-c" "umask 022; exec \"$@\"" "sh"
              (namestring installer) "--version" tag)
@@ -1464,6 +1476,14 @@ printf '%s\\n' \"$@\"
                 (namestring (merge-pathnames "current/bin/aui"
                                              (platform-truename *platform* install-root))))
        "the installer links the bundled AUI through the selected release")
+      (let ((prefix (namestring (platform-truename *platform* root))))
+        (test-assert
+         (equal (uiop:read-file-lines desktop)
+                (list "[Desktop Entry]" "Type=Application" "Name=Autolith"
+                      (format nil "Exec=\"~Ainstallation %% cash\\\\$/current/bin/aui\" open" prefix)
+                      (format nil "Icon=~Ainstallation % cash$/current/share/aui/assets/icon.png" prefix)
+                      "StartupWMClass=aui" "Categories=Development;" "X-Autolith-Managed=true"))
+         "The desktop entry uses the current release and escapes the executable path"))
       (test-assert
        (string= (release-script-tests/run (list (namestring aui-command) "two words"))
                 (format nil "two words~%"))
@@ -1477,12 +1497,14 @@ printf '%s\\n' \"$@\"
                 (remove-if
                  (lambda (entry)
                    (or (uiop:string-prefix-p "AUTOLITH_INSTALL_ROOT=" entry)
+                       (uiop:string-prefix-p "XDG_DATA_HOME=" entry)
+                       (uiop:string-prefix-p "HOME=" entry)
                        (uiop:string-prefix-p "AUTOLITH_BIN_DIR=" entry)))
                  base-environment)
                 (list (format nil "HOME=~A" (namestring fallback-home))
                       "XDG_DATA_HOME=relative/data"
                       (format nil "AUTOLITH_BIN_DIR=~A"
-                              (namestring bin-directory))))))
+                              (namestring (merge-pathnames ".local/bin/" fallback-home)))))))
         (uiop:ensure-all-directories-exist (list fallback-home))
         (release-script-tests/run
          (list "sh" "-c" "umask 022; exec \"$@\"" "sh"
@@ -1495,6 +1517,8 @@ printf '%s\\n' \"$@\"
            (format nil "releases/~A-x86_64-linux/bin/autolith" tag)
            fallback-root))
          "the installer falls back from a relative XDG data home")
+        (test-assert (probe-file (merge-pathnames ".local/share/applications/aui.desktop" fallback-home))
+                     "A relative XDG data home does not override the default desktop entry directory")
         (dolist (relative '(".local/share/autolith/"
                             ".local/share/autolith/installation/"
                             ".local/share/autolith/installation/releases/"))
@@ -1548,9 +1572,8 @@ printf '%s\\n' \"$@\"
                (obsolete    (merge-pathnames "recovery/autolith-recovery.core" oldest))
                (selected    (merge-pathnames "current/bin/autolith" install-root))
                (environment
-                 (list* "AUTOLITH_RELEASE_LATEST_URL=https://example.invalid/latest"
-                        (format nil "XDG_DATA_HOME=~A" (merge-pathnames "data/" root))
-                        base-environment)))
+                 (cons "AUTOLITH_RELEASE_LATEST_URL=https://example.invalid/latest"
+                       base-environment)))
           (dolist (entry (list (list oldest "v0.9.0" "x86_64-linux")
                                (list older "v0.9.1" "x86_64-linux")
                                (list newer "v0.10.0" "x86_64-linux")
@@ -1619,6 +1642,8 @@ printf '%s\\n' \"$@\"
                           (list "test" "!" "-L" (namestring aui-command))
                           :ignore-error-status t)))
        "switching to a release without AUI removes the owned link")
+      (test-assert (not (probe-file desktop))
+                   "Switching to a release without AUI removes the owned desktop entry")
       (let ((independent-aui (merge-pathnames "independent-aui" root)))
         (test-write-text independent-aui "#!/bin/sh
 exit 0
@@ -1635,7 +1660,25 @@ exit 0
           (test-assert
            (string= (release-script-tests/readlink aui-command)
                     (namestring independent-aui))
-           "selecting a release preserves an independent AUI link")))
+           "selecting a release preserves an independent AUI link")
+          (test-assert (not (probe-file desktop))
+                       "An independent AUI link does not confer ownership of a desktop entry"))
+        (delete-file aui-command))
+      (let ((independent (merge-pathnames "independent.desktop" root)))
+        (test-write-text independent "An independent desktop entry")
+        (release-script-tests/run
+         (list "ln" "-s" (namestring independent) (namestring desktop))
+         :output nil)
+        (dolist (selected-tag (list tag next-tag))
+          (release-script-tests/run
+           (list (namestring installer) "--version" selected-tag)
+           :environment base-environment
+           :output      nil)
+          (test-assert
+           (and (string= (release-script-tests/readlink desktop) (namestring independent))
+                (string= (uiop:read-file-string independent) "An independent desktop entry"))
+           "Selecting a release preserves a desktop symlink and the target of that link"))
+        (release-script-tests/run (list "rm" (namestring desktop)) :output nil))
       (release-script-tests/run
        (list (namestring installer))
        :environment
@@ -1644,7 +1687,57 @@ exit 0
                 base-environment :test #'string=)
         '("AUTOLITH_RELEASE_BASE_URL=https://example.invalid/releases"
           "AUTOLITH_RELEASE_LATEST_URL=https://example.invalid/releases/latest"))
-       :output nil)))
+       :output nil)
+      (let* ((other-root (merge-pathnames "other-installation/" root))
+             (other-bin  (merge-pathnames "other-bin/" root))
+             (other-env
+               (append (remove-if (lambda (entry)
+                                    (or (uiop:string-prefix-p "AUTOLITH_INSTALL_ROOT=" entry)
+                                        (uiop:string-prefix-p "AUTOLITH_BIN_DIR=" entry)))
+                                  base-environment)
+                       (list (format nil "AUTOLITH_INSTALL_ROOT=~A" other-root)
+                             (format nil "AUTOLITH_BIN_DIR=~A" other-bin))))
+             (original (uiop:read-file-string desktop)))
+        (release-script-tests/run
+         (list (namestring installer) "--version" tag)
+         :environment other-env
+         :output      nil)
+        (release-script-tests/run
+         (list (namestring (merge-pathnames "autolith" other-bin)) "uninstall" "--yes")
+         :environment other-env
+         :output      nil)
+        (test-assert (string= original (uiop:read-file-string desktop))
+                     "Installing and uninstalling a second root preserves the first desktop entry")
+        (let ((edited (concatenate 'string original (format nil "Comment=Custom text~%"))))
+          (test-write-text desktop edited)
+          (release-script-tests/run
+           (list (namestring installer) "--version" next-tag)
+           :environment base-environment
+           :output      nil)
+          (test-assert (string= edited (uiop:read-file-string desktop))
+                       "Selecting a release without AUI preserves a customized entry")
+          (delete-file desktop)))
+      (let ((command (namestring (merge-pathnames "autolith" bin-directory))))
+        (release-script-tests/run
+         (list (namestring installer) "--without-command-link" "--reconcile-aui-from" command
+               "--version" tag)
+         :environment base-environment
+         :output      nil)
+        (test-assert (and (probe-file desktop) (probe-file aui-command))
+                     "Reconciliation through an owned launcher publishes AUI and its desktop entry")
+        (multiple-value-bind (output error-output status)
+            (release-script-tests/run (list command "uninstall")
+                                      :environment         base-environment
+                                      :ignore-error-status t)
+          (declare (ignore output))
+          (test-assert (and (= status 64) (search (namestring desktop) error-output)
+                            (probe-file desktop))
+                       "The uninstall preview lists the owned entry without deleting it"))
+        (release-script-tests/run (list command "uninstall" "--yes")
+                                  :environment base-environment
+                                  :output      nil)
+        (test-assert (and (not (probe-file desktop)) (not (probe-file aui-command)))
+                     "Uninstall removes the desktop entry and command of the selected root"))))
   nil)
 
 (-> release-script-tests/install-darwin-host-tools

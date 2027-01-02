@@ -371,7 +371,8 @@ autolith_uninstall()
   local home=${HOME:-}
   local directory_name data_root state_root cache_root config_root bin_directory
   local entry link target candidate status=0
-  local module_installer=${BASH_SOURCE[0]%/*}/install module_root= module_path=
+  local installer=${BASH_SOURCE[0]%/*}/install module_root= module_path=
+  local desktop_root desktop_path=
   local -a targets=()
   local -a links=()
 
@@ -443,10 +444,17 @@ autolith_uninstall()
   done
   # The module belongs to the installation that created it, not to a release.
   case $(uname -s) in
+    Linux)
+      desktop_root=${install_root:-$data_root/installation}
+      if [[ -d $desktop_root && -x $installer ]]; then
+        desktop_path=$(AUTOLITH_INSTALL_ROOT="$desktop_root" "$installer" --aui-desktop-path) ||
+          return 1
+      fi
+      ;;
     FreeBSD|NetBSD)
       for candidate in "$install_root" "$data_root/installation"; do
         [[ -d $candidate && ! -L $candidate ]] || continue
-        module_path=$(AUTOLITH_INSTALL_ROOT="$candidate" "$module_installer" --sandbox-module-path) ||
+        module_path=$(AUTOLITH_INSTALL_ROOT="$candidate" "$installer" --sandbox-module-path) ||
           return 1
         if [[ -n $module_path ]]; then
           module_root=$candidate
@@ -456,13 +464,16 @@ autolith_uninstall()
       ;;
   esac
 
-  if [[ ${#targets[@]} -eq 0 && ${#links[@]} -eq 0 ]]; then
+  if [[ ${#targets[@]} -eq 0 && ${#links[@]} -eq 0 && -z $desktop_path ]]; then
     printf 'There is nothing to remove for %s.\n' "$(autolith_product_name)" >&2
   else
     printf '%s uninstall removes:\n' "$(autolith_product_name)" >&2
     for entry in ${targets[@]+"${targets[@]}"} ${links[@]+"${links[@]}"}; do
       printf '  %s\n' "$entry" >&2
     done
+    if [[ -n $desktop_path ]]; then
+      printf '  %s\n' "$desktop_path" >&2
+    fi
     if [[ -n $module_path ]]; then
       printf '  System-wide sandbox module, if unchanged:\n  %s\n' "$module_path" >&2
     fi
@@ -485,7 +496,10 @@ autolith_uninstall()
     fi
     # Keep the launcher for a retry if authorization or removal fails.
     if [[ -n $module_path ]]; then
-      AUTOLITH_INSTALL_ROOT="$module_root" "$module_installer" --remove-sandbox-module >&2 || return 1
+      AUTOLITH_INSTALL_ROOT="$module_root" "$installer" --remove-sandbox-module >&2 || return 1
+    fi
+    if [[ -n $desktop_path ]]; then
+      AUTOLITH_INSTALL_ROOT="$desktop_root" "$installer" --remove-aui-desktop >&2 || return 1
     fi
     for entry in ${links[@]+"${links[@]}"} ${targets[@]+"${targets[@]}"}; do
       if autolith_uninstall_remove "$entry"; then
