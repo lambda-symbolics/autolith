@@ -3,12 +3,13 @@
 ;;;; -- Application Command Protocol Tests --
 
 (-> application-command-tests/command
-    (&key (:definition-name symbol) (:name string) (:aliases list)
+    (&key (:definition-name symbol) (:name string) (:aliases list) (:tip string)
           (:busy-behavior keyword) (:terminal-behavior keyword)
           (:handler function))
     application-command)
 (defun application-command-tests/command
     (&key definition-name name aliases (busy-behavior ':inspect)
+          (tip "exists for command protocol tests.")
           (terminal-behavior ':shared)
           (handler (lambda (application)
                      (declare (ignore application))
@@ -20,7 +21,7 @@
    :aliases           aliases
    :argument          nil
    :description       "test command"
-   :tip               "exists for command protocol tests."
+   :tip               tip
    :busy-behavior     busy-behavior
    :terminal-behavior terminal-behavior
    :handler           handler))

@@ -189,10 +189,10 @@
    (string= (application-command-name (application-command-find "usage")) "status")
    "declared aliases resolve through their canonical command definitions")
   (let* ((command
-           (make-instance
-            'application-command
-            :name "test-tip"
-            :tip  "Try `(let ((label \"(x)\")) (list 'resume label))` (or later), then `'(a (b c))`."))
+           (application-command-tests/command
+            :definition-name 'test-tip
+            :name            "test-tip"
+            :tip             "Try `(let ((label \"(x)\")) (list 'resume label))` (or later), then `'(a (b c))`."))
          (spans (application/command-tip-spans command)))
     (test-assert
      (equal (loop for span in spans
